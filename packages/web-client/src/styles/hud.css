@@ -888,7 +888,7 @@ body,
 /* ===== 通用弹窗（景点 / 明信片） ===== */
 .guofeng-modal {
   width: min(640px, 92vw);
-  max-height: 82vh;
+  max-height: min(86dvh, calc(100dvh - 16px));
   overflow-y: auto;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;

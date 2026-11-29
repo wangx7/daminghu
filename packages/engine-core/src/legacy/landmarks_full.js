@@ -452,9 +452,13 @@ function buildOsmScenicSteles(solidMat, collider, snowMeshes) {
     v.box(-1, 1, 0, 1, 4, 0, C.STONE);
     v.box(-1, 5, 0, 1, 5, 0, C.ROOF);
     const sg = placeVox(v, null, solidMat, null, x, 2, z, collider, snowMeshes, 5);
-    const board = createSignboard({ title, subtitle, width: 3.4, height: 1.4, bgColor: '#2c2520' });
-    board.position.set(0, 3.3, 0.72);
-    sg.add(board);
+    // Vox(-1..1, 1..4, 0..0) 实际几何中心为 x=0.5, z∈[0,1]；双面外贴且宽度 2.8m 严丝合缝不穿模
+    const frontBoard = createSignboard({ title, subtitle, width: 2.8, height: 1.3, bgColor: '#2c2520' });
+    frontBoard.position.set(0.5, 3.2, 1.15);
+    const backBoard = createSignboard({ title, subtitle, width: 2.8, height: 1.3, bgColor: '#2c2520' });
+    backBoard.position.set(0.5, 3.2, -0.15);
+    backBoard.rotation.y = Math.PI;
+    sg.add(frontBoard, backBoard);
     grp.add(sg);
   }
   return grp;

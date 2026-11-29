@@ -17,6 +17,15 @@ import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAd
 import { buildSeasonalTuanMesh } from './skinRenderer';
 import { disposeObject3D } from './threeDispose';
 
+export interface LocalDriverPose {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vehicle: VehicleMode;
+}
+
 export interface BoardableVehicleHint {
   driverId: string;
   driverName: string;
@@ -482,10 +491,26 @@ export class RemotePlayerManager {
         this.avatars.set(snap.id, a);
       }
 
+      const prevPassengerOf = a.passengerOf;
       a.targetPos.set(snap.x, snap.y, snap.z);
       a.targetYaw = snap.yaw;
 
       if (!isNew) {
+        // 乘客刚下车/跳伞离座时，重置历史插值缓冲避免被旧快照拉回
+        if (prevPassengerOf !== null && snap.passengerOf === null) {
+          a.samples = [
+            {
+              t: now,
+              x: snap.x,
+              y: snap.y,
+              z: snap.z,
+              yaw: snap.yaw,
+              vx: snap.vx ?? 0,
+              vy: snap.vy ?? 0,
+              vz: snap.vz ?? 0,
+            },
+          ];
+        } else {
         const prev = a.samples[a.samples.length - 1];
         const rawDtMs = prev ? now - prev.t : 55;
         // 同一毫秒内重复到达的包直接覆盖最新样本
@@ -549,6 +574,7 @@ export class RemotePlayerManager {
               a.samples.splice(0, a.samples.length - MAX_SAMPLE_BUFFER);
             }
           }
+        }
         }
       }
       a.alive = snap.alive;
@@ -805,7 +831,7 @@ export class RemotePlayerManager {
     return dots;
   }
 
-  update(dt: number, elapsed: number) {
+  update(dt: number, elapsed: number, localDriver?: LocalDriverPose | null) {
     const now = this.platform.now();
     // 帧率无关指数平滑系数（30/60/120Hz 表现一致）
     const posBlend = 1 - Math.exp(-22 * dt);
@@ -848,9 +874,22 @@ export class RemotePlayerManager {
       }
     }
 
-    // 第二遍：将同乘载具的乘客严格贴合在司机已平滑插值后的座位坐标，消除相对抖动
+    // 第二遍：将同乘载具的乘客严格贴合在司机（本地司机或远端司机）当前帧的座位坐标，彻底消除延迟甩尾
     for (const a of this.avatars.values()) {
       if (!a.passengerOf || a.seatIndex < 0) continue;
+      if (localDriver && localDriver.id && a.passengerOf === localDriver.id) {
+        const seat = computeSeatWorldPos(
+          localDriver.x,
+          localDriver.y,
+          localDriver.z,
+          localDriver.yaw,
+          localDriver.vehicle,
+          a.seatIndex,
+        );
+        a.root.position.set(seat.x, seat.y, seat.z);
+        a.root.rotation.y = lerpAngle(a.root.rotation.y, a.targetYaw, yawBlend);
+        continue;
+      }
       const drv = this.avatars.get(a.passengerOf);
       if (drv && drv.alive) {
         const seat = computeSeatWorldPos(

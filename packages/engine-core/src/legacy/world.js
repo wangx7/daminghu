@@ -604,10 +604,10 @@ export class ChunkWorld {
           // 景区 3D 可坐休息区：古风实木靠背长椅 或 汉白玉石桌石凳（团团按 E 即可坐下小憩！）
           const sid = `chunk_seat_${jx}_${jz}`;
           if (hash(jx, jz, 17) < 0.58) {
-            addBox3D(b, jx - 1.2, baseY, jz - 0.3, 3.4, 0.55, 1.1, 0x8b5a2b);   // 立体厚座板
-            addBox3D(b, jx - 1.2, baseY + 0.55, jz - 0.45, 3.4, 0.9, 0.28, 0x6e4320); // 靠背
-            addBox3D(b, jx - 1.2, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x4a2f1c); // 左扶手腿
-            addBox3D(b, jx + 1.85, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x4a2f1c);// 右扶手腿
+            addBox3D(b, jx - 1.2, baseY, jz - 0.3, 3.4, 0.55, 1.1, 0xa86f3d);   // 立体厚座板
+            addBox3D(b, jx - 1.2, baseY + 0.55, jz - 0.45, 3.4, 0.9, 0.28, 0x87542b); // 靠背
+            addBox3D(b, jx - 1.2, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24); // 左扶手腿
+            addBox3D(b, jx + 1.85, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);// 右扶手腿
             if (this.collider) {
               this.collider.addSeat({
                 id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',

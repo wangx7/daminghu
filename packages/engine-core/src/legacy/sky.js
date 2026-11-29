@@ -63,13 +63,13 @@ export const TIME_PRESETS = {
   },
   night: {
     name: '亥子 · 夜色',
-    skyTop: 0x050b1c, skyMid: 0x0e1b38, skyHor: 0x1b2d52,
-    fog: 0x152547,
-    sunColor: 0x8fb4f5, sunIntensity: 0.68, sunPos: [-120, 180, -100],
-    hemiSky: 0x385696, hemiGround: 0x1a263d, hemiIntensity: 0.72,
-    waterShallow: 0x183254, waterDeep: 0x0c1b33,
-    cloudColor: 0x2c426e, cloudOpacity: 0.45,
-    nightFactor: 1.0, bloomStrength: 0.42,
+    skyTop: 0x071026, skyMid: 0x122244, skyHor: 0x223863,
+    fog: 0x1b3056,
+    sunColor: 0xa6c4fa, sunIntensity: 0.92, sunPos: [-120, 180, -100],
+    hemiSky: 0x5c7ec2, hemiGround: 0x2f4363, hemiIntensity: 1.02,
+    waterShallow: 0x1d3c63, waterDeep: 0x0f223f,
+    cloudColor: 0x354f82, cloudOpacity: 0.45,
+    nightFactor: 1.0, bloomStrength: 0.4,
   },
 };
 
@@ -163,13 +163,20 @@ export class SkyAndLighting {
           float disc = smoothstep(0.9982, 0.9994, sd);
           col += uSunColor * (halo * (1.0 - uNight * 0.55) + disc * 1.15);
 
-          // 夜间满天繁星闪烁
-          if (uNight > 0.35 && h > 0.08) {
-            vec3 cell = floor(d * 180.0);
+          // 夜间细腻圆点繁星闪烁（用单元内径向距离画柔光星点，告别大块矩形白块）
+          if (uNight > 0.35 && h > 0.06) {
+            vec3 starGrid = d * 240.0;
+            vec3 cell = floor(starGrid);
+            vec3 local = fract(starGrid) - 0.5;
             float r = hash31(cell);
-            if (r > 0.994) {
-              float tw = 0.6 + 0.4 * sin(uTime * 3.0 + r * 900.0);
-              col += vec3(0.92, 0.96, 1.0) * tw * smoothstep(0.35, 0.9, uNight) * smoothstep(0.08, 0.25, h);
+            if (r > 0.986) {
+              vec3 jitter = vec3(hash31(cell + 7.1), hash31(cell + 13.7), hash31(cell + 29.3)) - 0.5;
+              float dist = length(local - jitter * 0.45);
+              float starRadius = mix(0.10, 0.22, fract(r * 137.5));
+              float dotGlow = smoothstep(starRadius, 0.0, dist);
+              float tw = 0.58 + 0.42 * sin(uTime * (2.2 + fract(r * 53.0) * 2.5) + r * 900.0);
+              vec3 starCol = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 0.93, 0.78), fract(r * 97.3));
+              col += starCol * dotGlow * tw * smoothstep(0.35, 0.9, uNight) * smoothstep(0.06, 0.24, h);
             }
           }
           gl_FragColor = vec4(col, 1.0);

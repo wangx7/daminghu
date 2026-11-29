@@ -1163,9 +1163,13 @@ export class DamingLakeGame {
 
     this.living.update(dt, this.elapsed, this.player, !!this.world.palette.showLotus);
     const inDirector = this.director.update(dt);
+    let remoteUpdatedThisFrame = false;
     if (!inDirector) {
       const passengerDriverId = this.room.currentPassengerOf;
       if (passengerDriverId) {
+        // 本地为乘客时先推进远端司机插值，再将自身与相机对齐到当帧车体座位，消除 1 帧滞后错位
+        this.remotePlayers.update(dt, this.elapsed);
+        remoteUpdatedThisFrame = true;
         const seat = this.remotePlayers.getDriverSeatWorldPos(passengerDriverId, this.room.currentSeatIndex);
         if (seat) {
           this.player.pos.set(seat.x, seat.y, seat.z);
@@ -1191,7 +1195,7 @@ export class DamingLakeGame {
             this.player.pos.z,
             minSep,
             this.room.currentPassengerOf,
-            this.room.getSnapshot().localPlayerId,
+            this.room.currentPlayerId,
           );
           const totalDx = p1.dx + p2.dx;
           const totalDz = p1.dz + p2.dz;
@@ -1233,8 +1237,24 @@ export class DamingLakeGame {
     this.sky.update(dt, focusPos);
     this.sound.update(this.player);
     this.combat.update(dt, this.elapsed, this.player.pos, this.camera);
-    this.room.update(dt, this.getLocalNetState());
-    this.remotePlayers.update(dt, this.elapsed);
+    const localNetState = this.getLocalNetState();
+    this.room.update(dt, localNetState);
+    if (!remoteUpdatedThisFrame) {
+      this.remotePlayers.update(
+        dt,
+        this.elapsed,
+        this.room.active
+          ? {
+              id: this.room.currentPlayerId,
+              x: localNetState.x,
+              y: localNetState.y,
+              z: localNetState.z,
+              yaw: localNetState.yaw,
+              vehicle: localNetState.vehicle,
+            }
+          : null,
+      );
+    }
     this.checkLandmarkDiscovery();
 
     this.hudEmitAcc += dt;

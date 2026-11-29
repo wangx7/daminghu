@@ -479,13 +479,22 @@ export function createSignboard({
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  const mat = new THREE.MeshStandardMaterial({
+  const faceMat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness: 0.42,
     metalness: 0.12,
     emissive: new THREE.Color(textColor),
     emissiveMap: tex,
-    emissiveIntensity: 0.24,
+    emissiveIntensity: 0.28,
   });
-  return new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.3), mat);
+  // 左右上下 4 个窄侧面使用纯色大漆木框材质，避免侧面出现被压扁成竖线的畸形文字
+  const edgeMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(bgColor),
+    roughness: 0.55,
+    metalness: 0.15,
+  });
+  return new THREE.Mesh(
+    new THREE.BoxGeometry(width, height, 0.26),
+    [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, faceMat],
+  );
 }

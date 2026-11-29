@@ -285,6 +285,10 @@ export class P2PRoomClient {
     return this.status === 'connected';
   }
 
+  get currentPlayerId(): string {
+    return this.localPlayerId;
+  }
+
   get inPlayingMatch(): boolean {
     return this.status === 'connected' && this.phase === 'playing';
   }
@@ -1780,6 +1784,37 @@ export class P2PRoomClient {
         }
         hostEntity.skinId = localState.skinId;
         hostEntity.weaponId = localState.weaponId;
+      }
+
+      // 房主权威对齐所有同乘乘客坐标与速度至司机座位，确保高速行车时命中判定与第三视角不滞后
+      for (const e of this.hostEntities.values()) {
+        if (!e.passengerOf || e.seatIndex < 0 || !e.alive) continue;
+        const drv = this.hostEntities.get(e.passengerOf);
+        if (!drv || !drv.alive) continue;
+        let lx = 0;
+        let ly = 0;
+        let lz = 0;
+        if (drv.vehicle === 'car') {
+          lx = 0.72;
+          ly = 0.75;
+          lz = -0.05;
+        } else if (drv.vehicle === 'heli') {
+          lx = e.seatIndex === 0 ? -1.05 : e.seatIndex === 1 ? 1.05 : 0;
+          ly = 1.05;
+          lz = e.seatIndex === 2 ? -1.15 : 0.25;
+        } else if (drv.vehicle === 'boat') {
+          lx = 0;
+          ly = 0.48;
+          lz = 1.25;
+        }
+        const sin = Math.sin(drv.yaw);
+        const cos = Math.cos(drv.yaw);
+        e.x = drv.x + lx * cos + lz * sin;
+        e.y = drv.y + ly;
+        e.z = drv.z - lx * sin + lz * cos;
+        e.vx = drv.vx ?? 0;
+        e.vy = drv.vy ?? 0;
+        e.vz = drv.vz ?? 0;
       }
 
       if (this.phase === 'playing' && this.config.mode !== 'coop_roam') {
