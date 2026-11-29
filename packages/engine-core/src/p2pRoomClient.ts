@@ -143,7 +143,8 @@ interface HostProjectile {
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PEER_PREFIX = 'daminghu-p2p-';
-const SYNC_INTERVAL = 0.055; // ~18Hz
+const SYNC_INTERVAL = 0.05; // 20Hz
+const SNAPSHOT_BACKPRESSURE_BYTES = 16384;
 const BOT_NAMES_RED = ['超然小侠', '明湖赤羽', '鹊华红枫', '历下炎阳', '泉城烈风'];
 const BOT_NAMES_BLUE = ['荷风青岚', '汇波沧澜', '碧水游侠', '雪梅清影', '明湖青松'];
 const BOT_SKINS: SkinId[] = ['spring_willow', 'summer_lotus', 'autumn_maple', 'winter_snow'];
@@ -243,6 +244,7 @@ export class P2PRoomClient {
 
   private syncAcc = 0;
   private msgSeq = 1;
+  private lastLocalPos: { x: number; y: number; z: number; at: number } | null = null;
   private joinTimer: number | null = null;
   private joinRetryTimer: number | null = null;
   private reconnectTimer: number | null = null;
@@ -760,6 +762,7 @@ export class P2PRoomClient {
     this.errorMessage = '';
     this.statusHint = '';
     this.reconnectAttempts = 0;
+    this.lastLocalPos = null;
     this.localHp = 100;
     this.localAlive = true;
     this.localVehicleHp = 0;
@@ -1203,6 +1206,9 @@ export class P2PRoomClient {
         entity.y = msg.y;
         entity.z = msg.z;
         entity.yaw = msg.yaw;
+        entity.vx = typeof msg.vx === 'number' && Number.isFinite(msg.vx) ? msg.vx : 0;
+        entity.vy = typeof msg.vy === 'number' && Number.isFinite(msg.vy) ? msg.vy : 0;
+        entity.vz = typeof msg.vz === 'number' && Number.isFinite(msg.vz) ? msg.vz : 0;
       }
       const prevVehicle = entity.vehicle;
       entity.vehicle = msg.vehicle;
@@ -1736,6 +1742,21 @@ export class P2PRoomClient {
       const hostEntity = this.hostEntities.get(this.localPlayerId);
       if (hostEntity) {
         if (hostEntity.alive) {
+          const invDt = dt > 0.001 ? 1 / dt : 0;
+          const rawVx = (localState.x - hostEntity.x) * invDt;
+          const rawVy = (localState.y - hostEntity.y) * invDt;
+          const rawVz = (localState.z - hostEntity.z) * invDt;
+          // 传送/复活瞬移时速度归零，避免远端外推飞出
+          const speedSq = rawVx * rawVx + rawVy * rawVy + rawVz * rawVz;
+          if (speedSq < 90 * 90) {
+            hostEntity.vx = (hostEntity.vx ?? 0) * 0.35 + rawVx * 0.65;
+            hostEntity.vy = (hostEntity.vy ?? 0) * 0.35 + rawVy * 0.65;
+            hostEntity.vz = (hostEntity.vz ?? 0) * 0.35 + rawVz * 0.65;
+          } else {
+            hostEntity.vx = 0;
+            hostEntity.vy = 0;
+            hostEntity.vz = 0;
+          }
           hostEntity.x = localState.x;
           hostEntity.y = localState.y;
           hostEntity.z = localState.z;
@@ -1817,18 +1838,47 @@ export class P2PRoomClient {
       this.syncAcc += dt;
       if (this.syncAcc >= SYNC_INTERVAL) {
         this.syncAcc = 0;
-        this.sendToHost({
-          type: 'state',
-          x: localState.x,
-          y: localState.y,
-          z: localState.z,
-          yaw: localState.yaw,
-          vehicle: localState.vehicle,
-          skinId: localState.skinId,
-          weaponId: localState.weaponId,
-        });
+        const now = this.platform.now();
+        let vx = 0;
+        let vy = 0;
+        let vz = 0;
+        if (this.lastLocalPos) {
+          const elapsedSec = (now - this.lastLocalPos.at) / 1000;
+          if (elapsedSec > 0.01 && elapsedSec < 0.5) {
+            const rawVx = (localState.x - this.lastLocalPos.x) / elapsedSec;
+            const rawVy = (localState.y - this.lastLocalPos.y) / elapsedSec;
+            const rawVz = (localState.z - this.lastLocalPos.z) / elapsedSec;
+            if (rawVx * rawVx + rawVy * rawVy + rawVz * rawVz < 90 * 90) {
+              vx = rawVx;
+              vy = rawVy;
+              vz = rawVz;
+            }
+          }
+        }
+        this.lastLocalPos = { x: localState.x, y: localState.y, z: localState.z, at: now };
+
+        if (this.hostConn?.open && !this.isConnBackpressured(this.hostConn)) {
+          this.sendToHost({
+            type: 'state',
+            x: Number(localState.x.toFixed(2)),
+            y: Number(localState.y.toFixed(2)),
+            z: Number(localState.z.toFixed(2)),
+            yaw: Number(localState.yaw.toFixed(3)),
+            vx: Number(vx.toFixed(2)),
+            vy: Number(vy.toFixed(2)),
+            vz: Number(vz.toFixed(2)),
+            vehicle: localState.vehicle,
+            skinId: localState.skinId,
+            weaponId: localState.weaponId,
+          });
+        }
       }
     }
+  }
+
+  private isConnBackpressured(conn: DataConnection): boolean {
+    const dc = (conn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
+    return typeof dc?.bufferedAmount === 'number' && dc.bufferedAmount > SNAPSHOT_BACKPRESSURE_BYTES;
   }
 
   private broadcastWorldSnapshot() {
@@ -1841,6 +1891,9 @@ export class P2PRoomClient {
       y: Number(e.y.toFixed(2)),
       z: Number(e.z.toFixed(2)),
       yaw: Number(e.yaw.toFixed(3)),
+      vx: Number((e.vx ?? 0).toFixed(2)),
+      vy: Number((e.vy ?? 0).toFixed(2)),
+      vz: Number((e.vz ?? 0).toFixed(2)),
       vehicle: e.vehicle,
       passengerOf: e.passengerOf,
       seatIndex: e.seatIndex,
@@ -1856,13 +1909,19 @@ export class P2PRoomClient {
     }));
 
     this.callbacks.onWorldSnapshot?.(entities, this.localPlayerId);
-    this.broadcastToGuests({
+    const snapshotMsg: HostToClientMsg = {
       type: 'world_snapshot',
       entities,
       redScore: this.redScore,
       blueScore: this.blueScore,
       timeRemainingSec: this.timeRemainingSec,
-    });
+    };
+    for (const conn of this.guestConns.values()) {
+      // 弱网拥塞时跳过旧位置快照，避免 DataChannel 队头阻塞雪崩
+      if (conn.open && !this.isConnBackpressured(conn)) {
+        conn.send(snapshotMsg);
+      }
+    }
   }
 
   private broadcastRoomSync() {

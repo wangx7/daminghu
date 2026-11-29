@@ -58,6 +58,117 @@ export function computeSeatWorldPos(
   };
 }
 
+export interface MotionSample {
+  t: number; // 本地接收时间戳 (ms)
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+export interface SampledMotionPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  teleported: boolean;
+}
+
+const TELEPORT_DIST_SQ = 900; // > 30m 视为传送/复活瞬移
+const MAX_SAMPLE_BUFFER = 8;
+const DEFAULT_MAX_EXTRAPOLATION_MS = 180;
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = b - a;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+function cubicHermite(p0: number, v0: number, p1: number, v1: number, dtSec: number, u: number): number {
+  const u2 = u * u;
+  const u3 = u2 * u;
+  const h00 = 2 * u3 - 3 * u2 + 1;
+  const h10 = u3 - 2 * u2 + u;
+  const h01 = -2 * u3 + 3 * u2;
+  const h11 = u3 - u2;
+  // 限制切线长度防止低帧率/突停时样条过冲
+  const seg = p1 - p0;
+  const maxSlope = Math.max(Math.abs(seg) * 1.8, 0.25);
+  const m0 = Math.max(-maxSlope, Math.min(maxSlope, v0 * dtSec));
+  const m1 = Math.max(-maxSlope, Math.min(maxSlope, v1 * dtSec));
+  return h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1;
+}
+
+/**
+ * 自适应快照插值 + 速度惯性外推（Dead Reckoning）：
+ * - renderTimeMs 落在历史快照区间内时使用 Cubic Hermite 样条插值，消除“走一下停一下”的卡顿感；
+ * - 弱网偶发延迟超过最新快照时，利用速度向量做带阻尼衰减的短时外推（默认上限 180ms）。
+ */
+export function sampleMotionBuffer(
+  samples: readonly MotionSample[],
+  renderTimeMs: number,
+  maxExtrapolationMs = DEFAULT_MAX_EXTRAPOLATION_MS,
+): SampledMotionPose | null {
+  const len = samples.length;
+  if (len === 0) return null;
+  if (len === 1) {
+    const s = samples[0];
+    return { x: s.x, y: s.y, z: s.z, yaw: s.yaw, teleported: false };
+  }
+
+  const first = samples[0];
+  if (renderTimeMs <= first.t) {
+    return { x: first.x, y: first.y, z: first.z, yaw: first.yaw, teleported: false };
+  }
+
+  const latest = samples[len - 1];
+  if (renderTimeMs >= latest.t) {
+    const rawExtraMs = Math.max(0, renderTimeMs - latest.t);
+    const clampedMs = Math.min(maxExtrapolationMs, rawExtraMs);
+    const extraSec = clampedMs / 1000;
+    const maxSec = Math.max(0.001, maxExtrapolationMs / 1000);
+    // 平滑减速外推积分：越接近外推上限越趋近匀速减缓，避免超调回弹
+    const effectiveSec = extraSec * (1 - 0.35 * (extraSec / maxSec));
+    return {
+      x: latest.x + latest.vx * effectiveSec,
+      y: latest.y + latest.vy * effectiveSec,
+      z: latest.z + latest.vz * effectiveSec,
+      yaw: latest.yaw,
+      teleported: false,
+    };
+  }
+
+  // 在缓冲中找到包裹 renderTimeMs 的相邻两帧 [s0, s1]
+  for (let i = len - 2; i >= 0; i--) {
+    const s0 = samples[i];
+    const s1 = samples[i + 1];
+    if (renderTimeMs >= s0.t && renderTimeMs <= s1.t) {
+      const dx = s1.x - s0.x;
+      const dy = s1.y - s0.y;
+      const dz = s1.z - s0.z;
+      if (dx * dx + dy * dy + dz * dz > TELEPORT_DIST_SQ) {
+        return { x: s1.x, y: s1.y, z: s1.z, yaw: s1.yaw, teleported: true };
+      }
+      const spanMs = Math.max(1, s1.t - s0.t);
+      const u = Math.max(0, Math.min(1, (renderTimeMs - s0.t) / spanMs));
+      const dtSec = spanMs / 1000;
+      return {
+        x: cubicHermite(s0.x, s0.vx, s1.x, s1.vx, dtSec, u),
+        y: cubicHermite(s0.y, s0.vy, s1.y, s1.vy, dtSec, u),
+        z: cubicHermite(s0.z, s0.vz, s1.z, s1.vz, dtSec, u),
+        yaw: lerpAngle(s0.yaw, s1.yaw, u),
+        teleported: false,
+      };
+    }
+  }
+
+  return { x: latest.x, y: latest.y, z: latest.z, yaw: latest.yaw, teleported: false };
+}
+
 interface RemoteAvatar {
   id: string;
   root: THREE.Group;
@@ -90,6 +201,10 @@ interface RemoteAvatar {
 
   targetPos: THREE.Vector3;
   targetYaw: number;
+  samples: MotionSample[];
+  avgIntervalMs: number;
+  jitterMs: number;
+  interpDelayMs: number;
   labelDirty: boolean;
 }
 
@@ -240,6 +355,7 @@ export class RemotePlayerManager {
 
     this.scene.add(root);
 
+    const now = this.platform.now();
     const avatar: RemoteAvatar = {
       id: snap.id,
       root,
@@ -270,6 +386,21 @@ export class RemotePlayerManager {
       chatExpireAt: 0,
       targetPos: new THREE.Vector3(snap.x, snap.y, snap.z),
       targetYaw: snap.yaw,
+      samples: [
+        {
+          t: now,
+          x: snap.x,
+          y: snap.y,
+          z: snap.z,
+          yaw: snap.yaw,
+          vx: snap.vx ?? 0,
+          vy: snap.vy ?? 0,
+          vz: snap.vz ?? 0,
+        },
+      ],
+      avgIntervalMs: 55,
+      jitterMs: 12,
+      interpDelayMs: 80,
       labelDirty: true,
     };
     this.redrawLabel(avatar);
@@ -338,12 +469,14 @@ export class RemotePlayerManager {
   }
 
   syncEntities(entities: NetEntitySnapshot[], localPlayerId: string) {
+    const now = this.platform.now();
     const activeIds = new Set<string>();
     for (const snap of entities) {
       if (snap.id === localPlayerId) continue;
       activeIds.add(snap.id);
 
       let a = this.avatars.get(snap.id);
+      const isNew = !a;
       if (!a) {
         a = this.createAvatar(snap);
         this.avatars.set(snap.id, a);
@@ -351,6 +484,73 @@ export class RemotePlayerManager {
 
       a.targetPos.set(snap.x, snap.y, snap.z);
       a.targetYaw = snap.yaw;
+
+      if (!isNew) {
+        const prev = a.samples[a.samples.length - 1];
+        const rawDtMs = prev ? now - prev.t : 55;
+        // 同一毫秒内重复到达的包直接覆盖最新样本
+        if (prev && rawDtMs <= 1) {
+          prev.x = snap.x;
+          prev.y = snap.y;
+          prev.z = snap.z;
+          prev.yaw = snap.yaw;
+          if (typeof snap.vx === 'number') prev.vx = snap.vx;
+          if (typeof snap.vy === 'number') prev.vy = snap.vy;
+          if (typeof snap.vz === 'number') prev.vz = snap.vz;
+        } else {
+          const clampedDtMs = Math.max(16, Math.min(250, rawDtMs));
+          const dev = Math.abs(clampedDtMs - a.avgIntervalMs);
+          a.avgIntervalMs = a.avgIntervalMs * 0.85 + clampedDtMs * 0.15;
+          a.jitterMs = a.jitterMs * 0.85 + dev * 0.15;
+
+          const dx = prev ? snap.x - prev.x : 0;
+          const dy = prev ? snap.y - prev.y : 0;
+          const dz = prev ? snap.z - prev.z : 0;
+          const distSq = dx * dx + dy * dy + dz * dz;
+
+          if (distSq > TELEPORT_DIST_SQ) {
+            // 传送/复活大跳变：重置历史缓冲，立即瞬移到位
+            a.samples = [
+              {
+                t: now,
+                x: snap.x,
+                y: snap.y,
+                z: snap.z,
+                yaw: snap.yaw,
+                vx: 0,
+                vy: 0,
+                vz: 0,
+              },
+            ];
+            a.root.position.set(snap.x, snap.y, snap.z);
+            a.root.rotation.y = snap.yaw;
+          } else {
+            const dtSec = Math.max(0.016, rawDtMs / 1000);
+            const hasExplicitVel =
+              typeof snap.vx === 'number' &&
+              typeof snap.vy === 'number' &&
+              typeof snap.vz === 'number' &&
+              (snap.vx !== 0 || snap.vy !== 0 || snap.vz !== 0 || distSq < 0.0004);
+            const vx = hasExplicitVel ? snap.vx! : dx / dtSec;
+            const vy = hasExplicitVel ? snap.vy! : dy / dtSec;
+            const vz = hasExplicitVel ? snap.vz! : dz / dtSec;
+
+            a.samples.push({
+              t: now,
+              x: snap.x,
+              y: snap.y,
+              z: snap.z,
+              yaw: snap.yaw,
+              vx,
+              vy,
+              vz,
+            });
+            if (a.samples.length > MAX_SAMPLE_BUFFER) {
+              a.samples.splice(0, a.samples.length - MAX_SAMPLE_BUFFER);
+            }
+          }
+        }
+      }
       a.alive = snap.alive;
       a.root.visible = snap.alive;
       a.vehicle = snap.vehicle;
@@ -607,19 +807,33 @@ export class RemotePlayerManager {
 
   update(dt: number, elapsed: number) {
     const now = this.platform.now();
-    const alpha = Math.min(1, dt * 12);
-    for (const a of this.avatars.values()) {
-      // 若距离过远（如传送/复活）直接瞬移，否则平滑插值
-      if (a.root.position.distanceToSquared(a.targetPos) > 900) {
-        a.root.position.copy(a.targetPos);
-      } else {
-        a.root.position.lerp(a.targetPos, alpha);
-      }
+    // 帧率无关指数平滑系数（30/60/120Hz 表现一致）
+    const posBlend = 1 - Math.exp(-22 * dt);
+    const yawBlend = 1 - Math.exp(-18 * dt);
+    const delayBlend = 1 - Math.exp(-4 * dt);
 
-      let diff = a.targetYaw - a.root.rotation.y;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      a.root.rotation.y += diff * alpha;
+    // 第一遍：使用自适应快照插值 + 速度外推更新所有独立移动的远端角色/司机
+    for (const a of this.avatars.values()) {
+      if (!a.passengerOf) {
+        const targetDelay = Math.max(65, Math.min(190, a.avgIntervalMs * 1.15 + a.jitterMs * 1.5));
+        a.interpDelayMs += (targetDelay - a.interpDelayMs) * delayBlend;
+
+        const pose = sampleMotionBuffer(a.samples, now - a.interpDelayMs);
+        if (pose) {
+          const ddx = pose.x - a.root.position.x;
+          const ddy = pose.y - a.root.position.y;
+          const ddz = pose.z - a.root.position.z;
+          if (pose.teleported || ddx * ddx + ddy * ddy + ddz * ddz > TELEPORT_DIST_SQ) {
+            a.root.position.set(pose.x, pose.y, pose.z);
+            a.root.rotation.y = pose.yaw;
+          } else {
+            a.root.position.x += ddx * posBlend;
+            a.root.position.y += ddy * posBlend;
+            a.root.position.z += ddz * posBlend;
+            a.root.rotation.y = lerpAngle(a.root.rotation.y, pose.yaw, yawBlend);
+          }
+        }
+      }
 
       if (a.vehicle === 'heli') {
         a.heliRotor.rotation.y = elapsed * 32;
@@ -631,6 +845,26 @@ export class RemotePlayerManager {
       }
       if (a.labelDirty) {
         this.redrawLabel(a);
+      }
+    }
+
+    // 第二遍：将同乘载具的乘客严格贴合在司机已平滑插值后的座位坐标，消除相对抖动
+    for (const a of this.avatars.values()) {
+      if (!a.passengerOf || a.seatIndex < 0) continue;
+      const drv = this.avatars.get(a.passengerOf);
+      if (drv && drv.alive) {
+        const seat = computeSeatWorldPos(
+          drv.root.position.x,
+          drv.root.position.y,
+          drv.root.position.z,
+          drv.root.rotation.y,
+          drv.vehicle,
+          a.seatIndex,
+        );
+        a.root.position.set(seat.x, seat.y, seat.z);
+        a.root.rotation.y = lerpAngle(a.root.rotation.y, a.targetYaw, yawBlend);
+      } else {
+        a.root.position.lerp(a.targetPos, posBlend);
       }
     }
 

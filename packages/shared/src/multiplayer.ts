@@ -36,6 +36,9 @@ export interface NetEntitySnapshot {
   y: number;
   z: number;
   yaw: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
   vehicle: VehicleMode;
   passengerOf: string | null;
   seatIndex: number;
@@ -137,6 +140,9 @@ export type ClientToHostMsg =
       y: number;
       z: number;
       yaw: number;
+      vx?: number;
+      vy?: number;
+      vz?: number;
       vehicle: VehicleMode;
       skinId: SkinId;
       weaponId: EquippedWeaponId;

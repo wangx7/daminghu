@@ -1,4 +1,4 @@
-const CACHE_NAME = 'daminghu-static-v2';
+const CACHE_NAME = 'daminghu-static-v3';
 const CORE_ASSETS = [
   './',
   './index.html',

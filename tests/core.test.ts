@@ -17,7 +17,7 @@ import {
   type AimCandidate,
   type BallisticTarget,
 } from '../packages/engine-core/src/combatBallistics.ts';
-import { computeSeatWorldPos, computeVehicleSeatOffset } from '../packages/engine-core/src/remotePlayerManager.ts';
+import { computeSeatWorldPos, computeVehicleSeatOffset, sampleMotionBuffer } from '../packages/engine-core/src/remotePlayerManager.ts';
 import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
 
 test('shared catalog: skins and weapons integrity', () => {
@@ -569,4 +569,35 @@ test('room host join: duplicate join message from same guest is idempotent and r
 
   assert.equal(notices.filter((n) => n === '好友加入房间').length, 1);
   assert.equal(sent.filter((m) => m.type === 'welcome').length, 2);
+});
+
+test('remote motion interpolation: Hermite interpolation, bounded dead reckoning, and teleport snap', () => {
+  const samples = [
+    { t: 1000, x: 0, y: 2, z: 0, yaw: 0, vx: 10, vy: 0, vz: 0 },
+    { t: 1100, x: 1, y: 2, z: 0, yaw: 0.4, vx: 10, vy: 0, vz: 0 },
+  ];
+
+  // 1) 区间内 50% 时刻应精确插值到中点 (0.5, 2, 0)，yaw = 0.2
+  const mid = sampleMotionBuffer(samples, 1050);
+  assert.ok(mid !== null);
+  assert.ok(Math.abs(mid.x - 0.5) < 1e-4);
+  assert.ok(Math.abs(mid.yaw - 0.2) < 1e-4);
+  assert.equal(mid.teleported, false);
+
+  // 2) 超出最新样本 100ms 应利用速度平滑外推，且超出上限 180ms 后停止继续发散
+  const extra100 = sampleMotionBuffer(samples, 1200, 180);
+  const extra500 = sampleMotionBuffer(samples, 1600, 180);
+  assert.ok(extra100 !== null && extra500 !== null);
+  assert.ok(extra100.x > 1.5 && extra100.x < 2.1);
+  assert.ok(extra500.x > extra100.x && extra500.x < 2.6);
+
+  // 3) >30m 传送应直接瞬移而非拉丝插值
+  const teleportSamples = [
+    { t: 1000, x: 0, y: 2, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0 },
+    { t: 1100, x: 80, y: 2, z: 0, yaw: 1.5, vx: 0, vy: 0, vz: 0 },
+  ];
+  const tp = sampleMotionBuffer(teleportSamples, 1050);
+  assert.ok(tp !== null);
+  assert.equal(tp.teleported, true);
+  assert.equal(tp.x, 80);
 });
