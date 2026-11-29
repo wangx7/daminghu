@@ -20,6 +20,8 @@ const TEAM_SIZES: TeamSize[] = [1, 2, 3, 4, 5];
 const isConnected = computed(() => store.room.status === 'connected');
 const isBusy = computed(() => store.room.status === 'creating' || store.room.status === 'joining');
 const isHost = computed(() => store.room.isHost);
+const isInAppBrowser =
+  typeof navigator !== 'undefined' && /MicroMessenger|QQ\/|Weibo|DingTalk/i.test(navigator.userAgent);
 
 const inviteUrl = computed(() => {
   if (!store.room.roomCode) return '';
@@ -162,6 +164,14 @@ function teleportToFriend(id: string) {
         </div>
       </div>
 
+      <div v-if="isInAppBrowser" class="mp-warn">
+        📱 检测到微信/QQ 内置浏览器，WebRTC 联机可能受限；若加入失败，请点击右上角「···」选择「在浏览器打开」（Safari / Chrome）。
+      </div>
+
+      <div v-if="store.room.statusHint" class="mp-hint">
+        ⏳ {{ store.room.statusHint }}
+      </div>
+
       <div v-if="store.room.errorMessage" class="mp-error">
         ⚠️ {{ store.room.errorMessage }}
       </div>
@@ -169,6 +179,12 @@ function teleportToFriend(id: string) {
 
     <!-- 已进房状态：房间码、二维码、玩法配置、队员列表 -->
     <template v-else>
+      <div v-if="store.room.statusHint" class="mp-hint">
+        🔄 {{ store.room.statusHint }}
+      </div>
+      <div v-if="isHost" class="mp-hint">
+        💡 手机建房若切去微信发链接，切回本页会自动恢复连接；面对面让好友直接扫码最稳。
+      </div>
       <div class="mp-room-head">
         <div class="mp-code-info">
           <div class="mp-code-row">

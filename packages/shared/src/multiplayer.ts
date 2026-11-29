@@ -63,6 +63,7 @@ export interface RoomSnapshot {
   blueScore: number;
   timeRemainingSec: number;
   errorMessage: string;
+  statusHint?: string;
 }
 
 export interface ChatBubbleEvent {

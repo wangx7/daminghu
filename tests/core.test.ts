@@ -523,3 +523,50 @@ test('room host mortar flight: hits moving target that enters impact zone during
   assert.ok(hits.length > 0, 'moving target entering mortar landing zone should be hit on arrival');
   assert.ok(movingTarget.hp < 100, 'moving target HP should decrease upon impact');
 });
+
+test('room network options: default ICE includes TURN fallback and custom iceServers override defaults', () => {
+  const { platform } = createFakePlatform();
+  const defaultRoom = new P2PRoomClient({}, null, platform);
+  const defaultOpts = (defaultRoom as any).buildPeerOptions();
+  const defaultServers = defaultOpts.config?.iceServers ?? [];
+  assert.ok(
+    defaultServers.some((s: { urls?: string | string[] }) => String(s.urls).startsWith('turn:') || String(s.urls).startsWith('turns:')),
+    'default ICE servers should include at least one TURN relay for mobile NAT traversal',
+  );
+
+  const customIce = [{ urls: 'turn:custom.example.com:3478', username: 'u', credential: 'p' }];
+  const customRoom = new P2PRoomClient({}, null, platform, { iceServers: customIce });
+  const customOpts = (customRoom as any).buildPeerOptions();
+  assert.deepEqual(customOpts.config?.iceServers, customIce);
+});
+
+test('room host join: duplicate join message from same guest is idempotent and resends welcome', () => {
+  const { platform } = createFakePlatform();
+  const notices: string[] = [];
+  const room = new P2PRoomClient(
+    {
+      onNotice: (title) => notices.push(title),
+    },
+    null,
+    platform,
+  );
+
+  const r = room as any;
+  r.status = 'connected';
+  r.isHost = true;
+  r.roomCode = 'DMH123';
+  r.localPlayerId = 'host-1';
+  const sent: any[] = [];
+  const fakeConn = {
+    peer: 'guest-dup',
+    open: true,
+    send: (msg: any) => sent.push(msg),
+    close: () => {},
+  };
+
+  r.handleClientMessage(fakeConn, { type: 'join', name: '小游侠', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+  r.handleClientMessage(fakeConn, { type: 'join', name: '小游侠', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+
+  assert.equal(notices.filter((n) => n === '好友加入房间').length, 1);
+  assert.equal(sent.filter((m) => m.type === 'welcome').length, 2);
+});

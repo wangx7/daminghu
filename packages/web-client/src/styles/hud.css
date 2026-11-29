@@ -1717,6 +1717,26 @@ body,
   font-size: 12px;
 }
 
+.mp-hint {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(125, 211, 252, 0.42);
+  color: #bae6fd;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.mp-warn {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(252, 211, 77, 0.48);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .mp-room-head {
   display: flex;
   align-items: center;

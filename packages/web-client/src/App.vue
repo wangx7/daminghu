@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { DamingLakeGame } from '@daminghu/engine-core';
 import { WEAPON_CATALOG } from '@daminghu/shared';
 import GameHud from './components/GameHud.vue';
+import { getP2PNetworkOptions } from './netConfig';
 import { useGameStore } from './stores/gameStore';
 
 const stageRef = ref<HTMLElement | null>(null);
@@ -53,6 +54,7 @@ function mountGame() {
       {
         playerName: store.playerNickname,
         initialVisitedIds: store.visitedLandmarks,
+        network: getP2PNetworkOptions(),
       },
     );
     store.landmarks = instance.getLandmarks();
