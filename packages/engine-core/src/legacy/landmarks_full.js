@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { Vox } from './voxel/vox.js';
 import { buildSnowCap, createSignboard } from './collider.js';
+import { sampleTerrain, DOCKS } from './map_data.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -285,11 +286,15 @@ function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
   return placeVox(v, g, solidMat, glowMat, -58, 6, -368, collider, snowMeshes, 7);
 }
 
-// 5. 通用古风名楼工厂（支持按 OSM 真实轮廓长宽 rx/rz 比例 + 外廊柱/二层回廊栏杆/花窗差异化生成）
+// 5. 古风名楼工厂（支持按 OSM 真实轮廓长宽 rx/rz + 明湖居古戏楼 / 枕湖楼白墙黛瓦 / 明湖楼重檐歇山差异化生成）
 function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, collider, snowMeshes, rxOverride, rzOverride) {
   const v = new Vox(), g = new Vox();
   const rx = rxOverride ?? (twoStory ? 10 : 8);
   const rz = rzOverride ?? (twoStory ? 6 : 5);
+  const isMinghuju = name === '明湖居';
+  const isZhenhulou = name === '枕湖楼';
+  const isMinghulou = name === '明湖楼';
+
   v.box(-rx - 2, 0, -rz - 2, rx + 2, 1, rz + 2, C.STONE);
   // 退缩 2 格的实心墙身（外圈留出真实檐廊柱！）
   const wx = Math.max(3, rx - 2);
@@ -297,9 +302,14 @@ function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, collide
   v.box(-wx, 2, -wz, wx, 7, wz, (bx, by, bz) => {
     const onWall = Math.abs(bx) === wx || Math.abs(bz) === wz;
     if (!onWall) return C.WALL_W;
-    if (by >= 3 && by <= 5 && ((bx + bz) % 3 === 0)) return C.WOOD;
+    if (by >= 3 && by <= 5 && ((bx + bz) % 3 === 0)) return isZhenhulou ? C.WOOD : C.WOOD;
     return (Math.abs(bx) === wx && Math.abs(bz) === wz) ? C.RED : C.WALL_W;
   });
+  // 一层暖光花窗
+  for (let bx = -wx + 2; bx <= wx - 2; bx += 4) {
+    g.box(bx, 3, wz, bx + 1, 5, wz, C.GLOW_WARM);
+    g.box(bx, 3, -wz, bx + 1, 5, -wz, C.GLOW_WARM);
+  }
   // 外圈朱红廊柱
   for (let bx = -rx; bx <= rx; bx += 4) {
     v.box(bx, 2, -rz, bx, 7, -rz, C.RED).box(bx, 2, rz, bx, 7, rz, C.RED);
@@ -311,19 +321,48 @@ function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, collide
   g.set(-rx - 1, 7, rz + 1, C.LANTERN).set(rx + 1, 7, rz + 1, C.LANTERN);
   if (rx >= 14) g.set(-5, 7, rz + 1, C.LANTERN).set(5, 7, rz + 1, C.LANTERN);
 
+  // 明湖居（老残游记古戏楼）：正面二层伸出古戏楼挑台与大红喜庆宫灯
+  if (isMinghuju) {
+    v.box(-6, 8, rz, 6, 8, rz + 3, C.WOOD);
+    for (let bx = -6; bx <= 6; bx += 2) v.set(bx, 9, rz + 3, C.RED);
+    v.box(-6, 9, rz + 3, -6, 12, rz + 3, C.RED).box(6, 9, rz + 3, 6, 12, rz + 3, C.RED);
+    v.box(-7, 13, rz + 1, 7, 13, rz + 4, C.ROOF);
+    v.box(-5, 14, rz + 2, 5, 14, rz + 3, C.ROOF);
+    g.set(-6, 12, rz + 4, C.LANTERN).set(6, 12, rz + 4, C.LANTERN);
+  }
+
   let signY = 7.4;
+  let signZ = rz + 1.35;
   if (twoStory) {
     const ux = Math.max(3, rx - 3);
     const uz = Math.max(3, rz - 2);
-    // 二层外廊木护栏
-    for (let bx = -rx; bx <= rx; bx += 2) v.set(bx, 9, -rz, C.RED_D).set(bx, 9, rz, C.RED_D);
-    for (let bz = -rz; bz <= rz; bz += 2) v.set(-rx, 9, bz, C.RED_D).set(rx, 9, bz, C.RED_D);
-    v.box(-ux, 9, -uz, ux, 13, uz, (bx, by, bz) => (Math.abs(bx) === ux || Math.abs(bz) === uz) ? C.RED_D : C.WALL_W);
+    // 二层外廊护栏（枕湖楼采用素雅汉白玉/白墙风貌，其余用朱红木栏）
+    const railCol = isZhenhulou ? C.MARBLE : C.RED_D;
+    for (let bx = -rx; bx <= rx; bx += 2) v.set(bx, 9, -rz, railCol).set(bx, 9, rz, railCol);
+    for (let bz = -rz; bz <= rz; bz += 2) v.set(-rx, 9, bz, railCol).set(rx, 9, bz, railCol);
+
+    // 枕湖楼二层保持实景白墙灰瓦红柱；明湖居/明湖楼二层带暖光观景通窗
+    v.box(-ux, 9, -uz, ux, 13, uz, (bx, by, bz) => {
+      const corner = Math.abs(bx) === ux && Math.abs(bz) === uz;
+      if (isZhenhulou) return corner ? C.RED : C.WALL_W;
+      return (Math.abs(bx) === ux || Math.abs(bz) === uz) ? C.RED_D : C.WALL_W;
+    });
+    for (let bx = -ux + 2; bx <= ux - 2; bx += 4) {
+      g.box(bx, 10, uz, bx + 1, 12, uz, C.GLOW_WARM);
+      if (isMinghulou) g.box(bx, 10, -uz, bx + 1, 12, -uz, C.GLOW_WARM);
+    }
+
     const steps = Math.min(5, Math.max(3, Math.min(ux, uz)));
     for (let s = 0; s < steps; s++) v.box(-ux - 1 + s, 14 + s, -uz - 1 + s, ux + 1 - s, 14 + s, uz + 1 - s, C.ROOF);
     const ridgeX = Math.max(1, ux - steps);
-    v.box(-ridgeX, 14 + steps, 0, ridgeX, 14 + steps, 0, C.GOLD);
-    signY = 7.4;
+    v.box(-ridgeX, 14 + steps, 0, ridgeX, 14 + steps, 0, isZhenhulou ? C.STONE : C.GOLD);
+    if (isMinghuju) {
+      signY = 12.6;
+      signZ = rz + 4.2;
+    } else if (isMinghulou) {
+      signY = 8.4;
+      signZ = rz + 2.2;
+    }
   } else {
     const steps = Math.min(4, Math.max(2, Math.min(rx, rz)));
     for (let s = 0; s < steps; s++) v.box(-rx - 1 + s, 9 + s, -rz - 1 + s, rx + 1 - s, 9 + s, rz + 1 - s, C.ROOF);
@@ -333,18 +372,64 @@ function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, collide
 
   const grp = placeVox(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 8, rotY);
   const sign = createSignboard({ title: name, width: 4.8, height: 1.9 });
-  sign.position.set(0, signY, rz + 1.35);
+  sign.position.set(0, signY, signZ);
   grp.add(sign);
   return grp;
 }
 
-// 6. 环湖 & 湖心名亭工厂（4 种差异化古亭形制：八角重檐 / 临水歇山亭榭 / 六角曲亭 / 精巧四角攒尖亭）
+// 6. 环湖 & 湖心名亭工厂（5 种实景差异化古亭形制：临水石台八角亭 / 四角重檐大方亭 / 临水歇山亭榭 / 六角曲亭 / 精巧四角攒尖亭）
 function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   let signY = 6.8, signZ = 4.4;
 
-  if (style === 'octagon') {
-    // 八角重檐亭（天心水面亭、环波亭）
+  if (style === 'grand_square') {
+    // 四角重檐大方亭（环波亭实景：边长约 10m、高约 11m，红柱青瓦、重檐出厦、起脊飞檐、汉白玉石栏）
+    v.box(-5, 0, -5, 5, 1, 5, (px, py, pz) => ((px + pz) & 1) ? C.STONE : C.MARBLE);
+    // 四周汉白玉石栏板（四面留出居中入口）
+    for (let k = -5; k <= 5; k++) {
+      if (Math.abs(k) >= 2) {
+        v.set(k, 2, -5, C.MARBLE).set(k, 2, 5, C.MARBLE);
+        v.set(-5, 2, k, C.MARBLE).set(5, 2, k, C.MARBLE);
+      }
+    }
+    // 12 根朱红亭柱（四角主柱 + 外廊副柱，撑起宽大重檐）
+    for (const [px, pz] of [[-4, -4], [4, -4], [-4, 4], [4, 4], [-2, -4], [2, -4], [-2, 4], [2, 4], [-4, -2], [-4, 2], [4, -2], [4, 2]]) {
+      v.box(px, 2, pz, px, 6, pz, C.RED);
+    }
+    v.box(-1, 2, -1, 1, 2, 1, C.STONE);
+    v.set(0, 2, 3, C.MARBLE).set(0, 2, -3, C.MARBLE).set(3, 2, 0, C.MARBLE).set(-3, 2, 0, C.MARBLE);
+    // 下层出厦重檐青瓦屋顶
+    v.box(-6, 7, -6, 6, 7, 6, C.ROOF);
+    v.box(-5, 8, -5, 5, 8, 5, C.ROOF);
+    for (const [cx, cz] of [[-7, -7], [7, -7], [-7, 7], [7, 7]]) {
+      v.set(cx, 8, cz, C.ROOF);
+    }
+    // 上层高脊攒尖飞檐屋顶
+    v.box(-3, 9, -3, 3, 9, 3, C.RED_D);
+    for (let s = 0; s < 4; s++) {
+      const r = 4 - s;
+      v.box(-r, 10 + s, -r, r, 10 + s, r, C.ROOF);
+    }
+    for (const [cx, cz] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) {
+      v.set(cx, 11, cz, C.ROOF);
+    }
+    v.box(0, 14, 0, 0, 15, 0, C.GOLD);
+    g.set(-4, 6, 5, C.LANTERN).set(4, 6, 5, C.LANTERN).set(-4, 6, -5, C.LANTERN).set(4, 6, -5, C.LANTERN);
+    g.set(0, 9, 4, C.GLOW_WARM).set(0, 9, -4, C.GLOW_WARM);
+    signY = 7.4; signZ = 5.4;
+  } else if (style === 'octagon') {
+    // 临水石台基八角攒尖亭（天心水面亭实景：宽阔临水石台 + 汉白玉石栏 + 红柱八角攒尖）
+    v.box(-7, 0, -7, 7, 0, 7, (px, py, pz) => ((px + pz) & 1) ? C.STONE : C.STONE_D);
+    for (let k = -7; k <= 7; k++) {
+      if (Math.abs(k) >= 2) {
+        v.set(k, 1, -7, C.MARBLE).set(k, 1, 7, C.MARBLE);
+        v.set(-7, 1, k, C.MARBLE).set(7, 1, k, C.MARBLE);
+      }
+      if (k % 3 === 0 && Math.abs(k) >= 3) {
+        v.set(k, 2, -7, C.MARBLE).set(k, 2, 7, C.MARBLE);
+        v.set(-7, 2, k, C.MARBLE).set(7, 2, k, C.MARBLE);
+      }
+    }
     const inOct = (px, pz, R) => Math.max(Math.abs(px), Math.abs(pz)) <= R && (Math.abs(px) + Math.abs(pz)) <= Math.round(R * 1.414);
     for (let px = -5; px <= 5; px++) for (let pz = -5; pz <= 5; pz++) {
       if (inOct(px, pz, 5)) v.box(px, 0, pz, px, 1, pz, C.MARBLE);
@@ -658,6 +743,401 @@ function buildOsmSpecialSites(solidMat, glowMat, collider, snowMeshes) {
   return grp;
 }
 
+// 9. 五大湖心古岛 1:1 真实风貌精装（翠柳屏岛 / 汇泉岛 / 北洋洲 / 小离岛 / 生态岛）
+function buildLakeIslandLandscapes(solidMat, glowMat, collider, snowMeshes) {
+  const grp = new THREE.Group();
+  const WILLOW_LIGHT = 0x73c45d;
+  const WILLOW_MID = 0x4ba346;
+  const WILLOW_DARK = 0x2f7a38;
+  const REED_G = 0x5d8c42;
+  const REED_TIP = 0xd8c38a;
+  const SPRING_GLOW = 0x7be0ff;
+
+  const isLand = (wx, wz) => {
+    const t = sampleTerrain(wx, wz);
+    return !!t && !t.isWater;
+  };
+
+  // 优雅高挑体素垂柳（高干不挡人眼视线 + 疏朗伞状薄冠 + 稀疏飘逸垂丝，告别笨重“西蓝花”方块坨）
+  const stampWillow = (v, ox, oz, lx, lz, trunkH = 7, leanX = 0, leanZ = 0) => {
+    if (!isLand(ox + lx, oz + lz)) return;
+    // 1. 修长微倾树干 + 主分杈（高挑至 7~9m，树下留出完整观湖视野）
+    for (let y = 0; y <= trunkH; y++) {
+      const t = y / trunkH;
+      const sx = Math.round(t * t * leanX);
+      const sz = Math.round(t * t * leanZ);
+      v.set(lx + sx, y, lz + sz, C.WOOD);
+    }
+    const cx = lx + leanX;
+    const cz = lz + leanZ;
+    // 3 根斜伸主枝
+    for (const [bx, bz] of [[1, 0], [-1, 1], [0, -1]]) {
+      v.set(cx + bx, trunkH, cz + bz, C.WOOD);
+      v.set(cx + bx * 2, trunkH + 1, cz + bz * 2, C.WOOD);
+    }
+
+    // 2. 疏朗轻盈伞状树冠（仅 1~2 层薄冠 + 自然镂空透光）
+    const crownY = trunkH + 2;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 10) continue;
+        // 外圈刻意留白镂空，形成轻盈空气感
+        if (d2 >= 7 && ((dx * 3 + dz * 5) & 1) !== 0) continue;
+        const col = d2 <= 2 ? WILLOW_LIGHT : ((dx + dz) & 1) ? WILLOW_MID : WILLOW_DARK;
+        v.set(cx + dx, crownY, cz + dz, col);
+        if (d2 <= 4 && ((dx + dz) & 1) === 0) {
+          v.set(cx + dx, crownY + 1, cz + dz, WILLOW_LIGHT);
+        }
+        // 3. 稀疏飘逸的垂柳丝（只在少数外缘点轻垂 2~3 格，底端保持在 y >= 4 以上不挡视野）
+        if (d2 >= 5 && d2 <= 10 && Math.abs(dx * 5 + dz * 7) % 3 === 0) {
+          const drape = 2 + (Math.abs(dx + dz) % 2);
+          for (let k = 1; k <= drape; k++) {
+            const vy = crownY - k;
+            if (vy >= 4) v.set(cx + dx, vy, cz + dz, k === drape ? WILLOW_LIGHT : WILLOW_MID);
+          }
+        }
+      }
+    }
+  };
+
+  // 古风暖光石灯笼
+  const stampStoneLantern = (v, g, ox, oz, lx, lz) => {
+    if (!isLand(ox + lx, oz + lz)) return;
+    v.set(lx, 0, lz, C.STONE_D).set(lx, 1, lz, C.STONE).set(lx, 2, lz, C.STONE);
+    g.set(lx, 3, lz, C.GLOW_WARM);
+    v.set(lx, 4, lz, C.ROOF);
+  };
+
+  // 太湖石假山景石 + 翠竹/粉花点缀
+  const stampTaihuRock = (v, ox, oz, lx, lz, height = 4) => {
+    if (!isLand(ox + lx, oz + lz)) return;
+    for (let dx = -1; dx <= 2; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (!isLand(ox + lx + dx, oz + lz + dz)) continue;
+        const h = Math.max(1, height - Math.abs(dx) - Math.abs(dz));
+        for (let y = 0; y < h; y++) {
+          // 留出太湖石“透漏”石孔
+          if (y === 1 && dx === 0 && dz === 0 && height >= 4) continue;
+          v.set(lx + dx, y, lz + dz, ((dx + y + dz) & 1) ? C.STONE : C.STONE_D);
+        }
+      }
+    }
+    if (isLand(ox + lx + 2, oz + lz + 1)) {
+      v.set(lx + 2, 0, lz + 1, WILLOW_DARK).set(lx + 2, 1, lz + 1, WILLOW_MID).set(lx + 2, 2, lz + 1, C.PINK);
+    }
+  };
+
+  // 湿地芦苇蒲草丛
+  const stampReeds = (v, ox, oz, spots) => {
+    for (const [lx, lz] of spots) {
+      if (!isLand(ox + lx, oz + lz)) continue;
+      const h = 2 + (Math.abs(lx * 7 + lz * 11) % 2);
+      for (let y = 0; y < h; y++) v.set(lx, y, lz, REED_G);
+      v.set(lx, h, lz, REED_TIP);
+    }
+  };
+
+  // 岛内青石游步道（自动裁剪在真实岛屿陆地内）
+  const stampPath = (v, ox, oz, x0, z0, x1, z1, halfW = 1) => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0)));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cx = Math.round(x0 + (x1 - x0) * t);
+      const cz = Math.round(z0 + (z1 - z0) * t);
+      for (let dx = -halfW; dx <= halfW; dx++) {
+        for (let dz = -halfW; dz <= halfW; dz++) {
+          if (isLand(ox + cx + dx, oz + cz + dz)) {
+            v.set(cx + dx, 0, cz + dz, ((cx + cz + dx + dz) & 1) ? C.STONE : C.STONE_D);
+          }
+        }
+      }
+    }
+  };
+
+  // 9A) 翠柳屏岛 (-391, 69) —— 西接玉带三孔桥，环岛垂柳成屏 + 太湖石屏 + 东侧临水「翠柳亭」+ 青石游步道
+  {
+    const ox = -391, oz = 69;
+    const v = new Vox(), g = new Vox();
+
+    // 1. 西桥头 (-12, 4) -> 岛中石碑广场 (0, 0) -> 东侧翠柳亭 (14, 0) 连续青石板游步道
+    stampPath(v, ox, oz, -12, 4, 0, 2, 1);
+    stampPath(v, ox, oz, 0, 2, 13, 0, 1);
+    // 岛中石碑观景小广场
+    for (let dx = -3; dx <= 4; dx++) {
+      for (let dz = -2; dz <= 4; dz++) {
+        if (isLand(ox + dx, oz + dz)) {
+          v.set(dx, 0, dz, ((dx + dz) & 1) ? C.STONE : C.MARBLE);
+        }
+      }
+    }
+
+    // 2. 东侧临水「翠柳亭」（红柱 + 汉白玉矮栏 + 灰瓦四角飞檐 + 暖光宫灯）
+    const tx = 14, tz = 0;
+    if (isLand(ox + tx, oz + tz)) {
+      v.box(tx - 3, 0, tz - 3, tx + 3, 0, tz + 3, (x, y, z) => ((x + z) & 1) ? C.STONE : C.MARBLE);
+      for (let k = -3; k <= 3; k++) {
+        if (Math.abs(k) > 1) {
+          v.set(tx + k, 1, tz - 3, C.MARBLE).set(tx + k, 1, tz + 3, C.MARBLE);
+          v.set(tx - 3, 1, tz + k, C.MARBLE).set(tx + 3, 1, tz + k, C.MARBLE);
+        }
+      }
+      for (const [px, pz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) {
+        v.box(tx + px, 1, tz + pz, tx + px, 5, tz + pz, C.RED);
+      }
+      // 四角攒尖飞檐瓦顶
+      for (let y = 0; y <= 3; y++) {
+        const r = 4 - y;
+        v.box(tx - r, 6 + y, tz - r, tx + r, 6 + y, tz + r, y === 3 ? C.GOLD : C.ROOF);
+      }
+      // 檐角翘起
+      for (const [cx, cz] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) {
+        v.set(tx + cx, 7, tz + cz, C.ROOF);
+      }
+      // 亭中暖光大宫灯
+      g.set(tx, 5, tz, C.LANTERN);
+      g.set(tx - 3, 5, tz, C.GLOW_WARM).set(tx + 3, 5, tz, C.GLOW_WARM);
+
+      // 与亭相连的北侧 6m 精致红柱灰瓦小曲廊（还原实景“岛上亭 + 长廊 + 铺装广场”）
+      for (let dz = -4; dz >= -8; dz--) {
+        if (!isLand(ox + tx, oz + tz + dz)) break;
+        v.box(tx - 1, 0, tz + dz, tx + 1, 0, tz + dz, C.STONE);
+        v.set(tx - 1, 1, tz + dz, C.RED_D).set(tx + 1, 1, tz + dz, C.RED_D);
+        if (dz === -4 || dz === -8) {
+          v.box(tx - 1, 1, tz + dz, tx - 1, 4, tz + dz, C.RED);
+          v.box(tx + 1, 1, tz + dz, tx + 1, 4, tz + dz, C.RED);
+        }
+        v.box(tx - 2, 5, tz + dz, tx + 2, 5, tz + dz, C.ROOF);
+        v.box(tx - 1, 6, tz + dz, tx + 1, 6, tz + dz, C.ROOF);
+      }
+      g.set(tx, 4, tz - 6, C.GLOW_WARM);
+    }
+
+    // 3. 疏朗留白：按「四棵柳岛」真名仅植 4 棵高挑舒展标志性垂柳，270° 观湖视野全敞开！
+    const willows = [
+      [-9, -7, 8, -1, -1],  // 西北角高柳映玉带桥
+      [18, -5, 7, 1, -1],   // 东北角廊后飘柳
+      [17, 7, 8, 1, 1],     // 东南角亭畔垂柳
+      [-8, 8, 7, -1, 1],    // 西南角桥畔垂柳
+    ];
+    for (const [wx, wz, wh, lx, lz] of willows) {
+      stampWillow(v, ox, oz, wx, wz, wh, lx, lz);
+    }
+
+    // 4. 南侧亲水观湖木栈台（无遮挡赏荷看湖）+ 石碑北侧太湖石屏 + 暖光石灯笼 + 低矮芦苇
+    for (let dx = 2; dx <= 10; dx++) {
+      for (let dz = 6; dz <= 9; dz++) {
+        if (isLand(ox + dx, oz + dz)) v.set(dx, 0, dz, C.WOOD);
+      }
+    }
+    stampPath(v, ox, oz, 5, 2, 6, 6, 1);
+    stampTaihuRock(v, ox, oz, 0, -4, 4);
+    stampStoneLantern(v, g, ox, oz, -8, 4);
+    stampStoneLantern(v, g, ox, oz, -3, 3);
+    stampStoneLantern(v, g, ox, oz, 4, 3);
+    stampStoneLantern(v, g, ox, oz, 9, 3);
+    stampReeds(v, ox, oz, [[-12, -3], [16, 7], [2, 10]]);
+
+    const islandGrp = placeVox(v, g, solidMat, glowMat, ox, 2, oz, collider, snowMeshes, 5);
+    const pavilionSign = createSignboard({ title: '翠柳亭', width: 2.8, height: 1.1, bgColor: '#24150f' });
+    pavilionSign.position.set(14.5, 5.4, -3.2);
+    pavilionSign.rotation.y = Math.PI;
+    const pavilionSignS = createSignboard({ title: '翠柳亭', width: 2.8, height: 1.1, bgColor: '#24150f' });
+    pavilionSignS.position.set(14.5, 5.4, 3.2);
+    islandGrp.add(pavilionSign, pavilionSignS);
+    grp.add(islandGrp);
+  }
+
+  // 9B) 汇泉岛 (236, -115) —— 按实景航拍还原：白墙灰瓦传统院落（汇泉寺风貌）+ 临水画舫木码头 + 疏朗垂柳
+  {
+    const ox = 236, oz = -115;
+    const v = new Vox(), g = new Vox();
+
+    // 1. 岛中临水白墙灰瓦传统院落（正房 + 青砖粉墙院落，取代原先误设的泉池）
+    const hx = -2, hz = -4;
+    if (isLand(ox + hx, oz + hz)) {
+      v.box(hx - 7, 0, hz - 5, hx + 7, 0, hz + 5, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+      // 正房（白墙 + 朱红门窗 + 灰瓦歇山顶）
+      v.box(hx - 6, 1, hz - 4, hx + 6, 5, hz + 1, C.WALL_W);
+      v.box(hx - 5, 1, hz - 3, hx + 5, 4, hz, 0); // 留空内部
+      for (const px of [hx - 6, hx - 2, hx + 2, hx + 6]) {
+        v.box(px, 1, hz + 1, px, 5, hz + 1, C.RED);
+      }
+      // 暖光格栅窗
+      for (const wx of [hx - 4, hx + 4]) {
+        g.box(wx - 1, 2, hz + 1, wx, 4, hz + 1, C.GLOW_WARM);
+      }
+      // 灰瓦双坡屋顶
+      for (let s = 0; s < 4; s++) {
+        v.box(hx - 7 + s, 6 + s, hz - 5 + s, hx + 7 - s, 6 + s, hz + 2 - s, C.ROOF);
+      }
+      v.box(hx - 4, 10, hz - 2, hx + 4, 10, hz - 2, C.STONE);
+      // 矮白墙灰瓦院墙（南侧留院门）
+      for (let kx = hx - 7; kx <= hx + 7; kx++) {
+        if (Math.abs(kx - hx) >= 2) {
+          v.box(kx, 1, hz + 5, kx, 3, hz + 5, C.WALL_W);
+          v.set(kx, 4, hz + 5, C.ROOF);
+        }
+      }
+      for (let kz = hz + 1; kz <= hz + 5; kz++) {
+        v.box(hx - 7, 1, kz, hx - 7, 3, kz, C.WALL_W).set(hx - 7, 4, kz, C.ROOF);
+        v.box(hx + 7, 1, kz, hx + 7, 3, kz, C.WALL_W).set(hx + 7, 4, kz, C.ROOF);
+      }
+      g.set(hx - 2, 4, hz + 5, C.LANTERN).set(hx + 2, 4, hz + 5, C.LANTERN);
+    }
+
+    // 2. 东侧临水画舫木码头（木栈道 + 入水原木系船桩 + 红柱暖灯笼）
+    for (let dx = 11; dx <= 18; dx++) {
+      for (let dz = -4; dz <= 4; dz++) {
+        if (isLand(ox + dx, oz + dz) || dx >= 14) v.set(dx, 0, dz, C.WOOD);
+      }
+    }
+    for (const [px, pz] of [[18, -4], [18, 0], [18, 4], [14, -4], [14, 4]]) {
+      v.box(px, -2, pz, px, 2, pz, C.WOOD);
+      v.set(px, 3, pz, C.GOLD);
+    }
+    v.box(12, 1, -4, 12, 5, -4, C.RED).box(12, 1, 4, 12, 5, 4, C.RED);
+    g.set(12, 5, -3, C.LANTERN).set(12, 5, 3, C.LANTERN);
+
+    stampPath(v, ox, oz, -2, 2, 12, 0, 1);
+
+    for (const [wx, wz, wh, lx, lz] of [
+      [-14, -10, 8, -1, -1], [12, -11, 7, 1, -1], [12, 11, 8, 1, 1], [-13, 10, 7, -1, 1],
+    ]) {
+      stampWillow(v, ox, oz, wx, wz, wh, lx, lz);
+    }
+    for (const [lx, lz] of [[-5, 6], [3, 6], [9, -3], [9, 3]]) {
+      stampStoneLantern(v, g, ox, oz, lx, lz);
+    }
+    stampReeds(v, ox, oz, [[-19, -5], [-12, -15], [13, -14], [10, 15], [-14, 14]]);
+    grp.add(placeVox(v, g, solidMat, glowMat, ox, 2, oz, collider, snowMeshes, 5));
+  }
+
+  // 9C) 北洋洲 (-177, -230) —— 传统自然洲渚：茂密古柳林 + 望湖石台 + 芦苇荡 + 暖光石灯
+  {
+    const ox = -177, oz = -230;
+    const v = new Vox(), g = new Vox();
+
+    // 洲东望湖石台
+    for (let dx = 7; dx <= 13; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        if (isLand(ox + dx, oz + dz)) {
+          v.set(dx, 0, dz, ((dx + dz) & 1) ? C.STONE : C.MARBLE);
+        }
+      }
+    }
+    stampPath(v, ox, oz, 0, 2, 9, 0, 1);
+
+    for (const [wx, wz, wh, lx, lz] of [
+      [-14, -6, 8, -1, -1], [14, -7, 7, 1, -1], [-12, 7, 7, -1, 1],
+    ]) {
+      stampWillow(v, ox, oz, wx, wz, wh, lx, lz);
+    }
+    stampTaihuRock(v, ox, oz, -6, -3, 4);
+    for (const [lx, lz] of [[-3, 3], [4, 3], [12, -3], [12, 3]]) {
+      stampStoneLantern(v, g, ox, oz, lx, lz);
+    }
+    stampReeds(v, ox, oz, [[-20, 0], [-12, -11], [0, -11], [12, -10], [18, 0], [10, 11], [-10, 11]]);
+    grp.add(placeVox(v, g, solidMat, glowMat, ox, 2, oz, collider, snowMeshes, 5));
+  }
+
+  // 9D) 小离岛 (-132, 160) —— 轻量化亲水观景小岛（木栈台 + 2 棵高柳 + 太湖石 + 石灯）
+  {
+    const ox = -132, oz = 160;
+    const v = new Vox(), g = new Vox();
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = 4; dz <= 8; dz++) {
+        if (isLand(ox + dx, oz + dz)) v.set(dx, 0, dz, C.WOOD);
+      }
+    }
+    for (const [wx, wz, wh, lx, lz] of [[-7, -6, 7, -1, -1], [7, -5, 8, 1, -1]]) {
+      stampWillow(v, ox, oz, wx, wz, wh, lx, lz);
+    }
+    stampTaihuRock(v, ox, oz, -4, -3, 3);
+    stampStoneLantern(v, g, ox, oz, -3, 4);
+    stampStoneLantern(v, g, ox, oz, 3, 4);
+    stampReeds(v, ox, oz, [[-9, -2], [-6, -9], [5, -9], [9, -2], [9, 7], [-8, 8]]);
+    grp.add(placeVox(v, g, solidMat, glowMat, ox, 2, oz, collider, snowMeshes, 5));
+  }
+
+  // 9E) 生态岛 (373, -275) —— 还原真实大明湖生态鸟岛：木桩围堰 + 茂密成片芦苇荡 + 原生态孤柳（无人工建筑/石灯）
+  {
+    const ox = 373, oz = -275;
+    const v = new Vox();
+    // 沿岛屿水际线打一圈高低错落的原木围堰桩（供白鹭、鸬鹚栖息）
+    for (let dx = -12; dx <= 12; dx += 2) {
+      for (let dz = -15; dz <= 15; dz += 2) {
+        const landHere = isLand(ox + dx, oz + dz);
+        const nearWater =
+          !isLand(ox + dx + 2, oz + dz) ||
+          !isLand(ox + dx - 2, oz + dz) ||
+          !isLand(ox + dx, oz + dz + 2) ||
+          !isLand(ox + dx, oz + dz - 2);
+        if (landHere && nearWater) {
+          const pileH = 1 + (Math.abs(dx * 3 + dz * 7) % 2);
+          v.box(dx, -2, dz, dx, pileH, dz, C.WOOD);
+        }
+      }
+    }
+    // 成片自然湿地芦苇蒲草丛
+    const reedSpots = [];
+    for (let dx = -9; dx <= 9; dx += 2) {
+      for (let dz = -12; dz <= 12; dz += 2) {
+        if (Math.abs(dx) <= 2 && Math.abs(dz) <= 2) continue; // 避开岛名碑
+        if (((dx * 5 + dz * 3) & 3) !== 0) reedSpots.push([dx, dz]);
+      }
+    }
+    stampReeds(v, ox, oz, reedSpots);
+    stampWillow(v, ox, oz, -5, -7, 7, -1, -1);
+    stampWillow(v, ox, oz, 5, 6, 7, 1, 1);
+    grp.add(placeVox(v, null, solidMat, null, ox, 2, oz, collider, snowMeshes, 5));
+  }
+
+  return grp;
+}
+
+// 10. 核心画舫游船码头精装（司家码头 / 历下亭码头 / 超然楼码头 / 南门码头：红柱灰瓦迎宾牌楼 + 暖灯笼 + 双面码头匾）
+function buildFeaturedDocks(solidMat, glowMat, collider, snowMeshes) {
+  const grp = new THREE.Group();
+  const featuredIds = new Set(['sijia_dock', 'lixia_dock', 'chaoran_dock', 'south_dock']);
+
+  for (const dk of DOCKS) {
+    if (!featuredIds.has(dk.id)) continue;
+    const dx = dk.boatX - dk.x;
+    const dz = dk.boatZ - dk.z;
+    const rotY = Math.atan2(dx, dz);
+
+    const v = new Vox(), g = new Vox();
+    // 码头入口侧（z = -4）立古风三间红柱灰瓦迎宾牌楼（中开间 4m 宽畅通登船）
+    for (const px of [-4, -2, 2, 4]) {
+      v.box(px, 0, -4, px, 5, -4, C.RED);
+      v.set(px, 0, -4, C.MARBLE); // 汉白玉柱础
+    }
+    // 牌楼横枋与起脊灰瓦重檐顶
+    v.box(-4, 5, -4, 4, 5, -4, C.GOLD);
+    v.box(-5, 6, -5, 5, 6, -3, C.ROOF);
+    v.box(-3, 7, -5, 3, 7, -3, C.ROOF);
+    v.box(-2, 8, -4, 2, 8, -4, C.GOLD);
+    // 两侧低矮汉白玉迎宾栏板与暖光大宫灯
+    v.box(-4, 1, -3, -4, 1, 2, C.MARBLE).box(4, 1, -3, 4, 1, 2, C.MARBLE);
+    v.set(-4, 2, 2, C.MARBLE).set(4, 2, 2, C.MARBLE);
+    g.set(-3, 4, -3, C.LANTERN).set(3, 4, -3, C.LANTERN);
+    g.set(-4, 3, 2, C.GLOW_WARM).set(4, 3, 2, C.GLOW_WARM);
+
+    const dg = placeVox(v, g, solidMat, glowMat, dk.x, 1, dk.z, collider, snowMeshes, 6, rotY);
+    // 双面高清码头牌匾（水上靠船与岸上入口双向可见）
+    const signWater = createSignboard({ title: dk.name, width: 3.8, height: 1.3, bgColor: '#24150f', seal: '' });
+    signWater.position.set(0.5, 6.2, -2.85);
+    const signLand = createSignboard({ title: dk.name, width: 3.8, height: 1.3, bgColor: '#24150f', seal: '' });
+    signLand.position.set(0.5, 6.2, -5.15);
+    signLand.rotation.y = Math.PI;
+    dg.add(signWater, signLand);
+    grp.add(dg);
+  }
+
+  return grp;
+}
+
 export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -703,7 +1183,7 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
   // 4. 湖心 & 环湖 15 座名亭（按真实形制差异化构建 + 补齐 OSM 沧浪亭、苍碧亭、灰山亭、闹春亭、问山亭）
   const pavilions = [
     ['天心水面亭',  117,  -15, 'octagon'],
-    ['环波亭',     -240,  -60, 'octagon'],
+    ['环波亭',     -240,  -60, 'grand_square'],
     ['浩然亭',     -318,  146, 'water_xie'],
     ['九曲亭',     -522,   52, 'hex_curve'],
     ['百花亭',      399,  144, 'square'],
@@ -722,9 +1202,11 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
     scene.add(buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, snowMeshes));
   }
 
-  // 5. OSM 真实景名与湖心岛标识碑 + 钟楼台基遗址与花笑廊
+  // 5. OSM 真实景名与湖心岛标识碑 + 钟楼台基遗址与花笑廊 + 五大湖心古岛精装 + 核心画舫码头牌楼
   scene.add(buildOsmScenicSteles(solidMat, collider, snowMeshes));
   scene.add(buildOsmSpecialSites(solidMat, glowMat, collider, snowMeshes));
+  scene.add(buildLakeIslandLandscapes(solidMat, glowMat, collider, snowMeshes));
+  scene.add(buildFeaturedDocks(solidMat, glowMat, collider, snowMeshes));
 
   return {
     ferris,

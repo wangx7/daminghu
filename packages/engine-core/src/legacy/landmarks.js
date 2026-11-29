@@ -35,97 +35,168 @@ const C = {
   LEAF: 0x3f8f3a,
 };
 
-// ====== 1. 超然楼 2.0（精修外立面 + 东西双面御道阶梯 + 7 层室外可玩观景走廊）======
+// 超然楼各层各面牌匾配置表（仅填入有公开文献/实景依据的匾名，其余层位留待现场近景照片补全，绝不臆造）
+// 方位说明：east(+X) 朝东侧迎宾大广场（主打卡正面），west(-X) 朝大明湖主湖面，south(+Z) 南山面，north(-Z) 北山面
+const CHAORAN_PLAQUES = [
+  // 顶层（第 6 重正檐下，全楼最高主匾）
+  { face: 'east',  y: 44.2, offset: 9.16,  w: 6.8, h: 2.3, title: '超然楼' },
+  { face: 'west',  y: 44.2, offset: -8.16, w: 6.8, h: 2.3, title: '超然楼' },
+  // 中层（第 3 重正檐下，明湖新八景核心题名）
+  { face: 'east',  y: 25.2, offset: 11.16, w: 6.6, h: 2.2, title: '超然致远' },
+  { face: 'west',  y: 25.2, offset: -10.16, w: 6.6, h: 2.2, title: '湖光山色' },
+  // 底层前出抱厦正门檐下（迎宾主入口大匾）
+  { face: 'east',  y: 12.2, offset: 17.16, w: 7.4, h: 2.5, title: '超然楼' },
+  { face: 'west',  y: 12.2, offset: -16.16, w: 7.0, h: 2.4, title: '超然楼' },
+];
+
+// ====== 1. 超然楼 3.1（严格对齐东广场 +X 与西湖面 -X 正立面、南北向歇山正脊、东/西前出抱厦与多层牌匾规制）======
 function buildChaoranPavilion(solidMat, collider, snowMeshes) {
   const v = new Vox();
   const glow = new Vox();
 
-  // 1) 双层汉白玉须弥座台基（按 OSM 真实 43.8m 东西 × 31.6m 南北比例：y = 0..7）
-  v.box(-22, 0, -16, 22, 3, 16, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
-  v.box(-19, 4, -14, 19, 7, 14, C.MARBLE);
-  // 下层与上层台基汉白玉望柱栏杆（东西阶梯口留空畅通）
-  for (let x = -22; x <= 22; x += 2) {
-    v.set(x, 4, -16, C.MARBLE).set(x, 4, 16, C.MARBLE);
-    if (Math.abs(x) <= 19) v.set(x, 8, -14, C.MARBLE).set(x, 8, 14, C.MARBLE);
-  }
-  for (let z = -16; z <= 16; z += 2) {
+  // 1) 宽阔双层汉白玉须弥座高台基（南北长 Z: -22..22，东西深 X: -18..18，正对东侧迎宾大广场！）
+  v.box(-18, 0, -22, 18, 2, 22, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+  v.box(-16, 3, -20, 16, 6, 20, C.MARBLE);
+  // 台基四周汉白玉望柱栏杆（东西主阶梯与南北副阶梯口留空畅通）
+  for (let z = -22; z <= 22; z += 2) {
     if (Math.abs(z) > 6) {
-      v.set(-22, 4, z, C.MARBLE).set(22, 4, z, C.MARBLE);
+      v.set(-18, 3, z, C.MARBLE).set(18, 3, z, C.MARBLE);
+      if (Math.abs(z) <= 20) v.set(-16, 7, z, C.MARBLE).set(16, 7, z, C.MARBLE);
     }
-    if (Math.abs(z) <= 14 && Math.abs(z) > 5) {
-      v.set(-19, 8, z, C.MARBLE).set(19, 8, z, C.MARBLE);
+  }
+  for (let x = -18; x <= 18; x += 2) {
+    if (Math.abs(x) > 4) {
+      v.set(x, 3, -22, C.MARBLE).set(x, 3, 22, C.MARBLE);
+      if (Math.abs(x) <= 16) v.set(x, 7, -20, C.MARBLE).set(x, 7, 20, C.MARBLE);
+    }
+  }
+  // 台基边缘暖光洗墙地灯带
+  for (let z = -20; z <= 20; z += 4) {
+    glow.set(16, 6, z, C.GLOW_WARM).set(-16, 6, z, C.GLOW_WARM);
+  }
+
+  // 东面（+X 迎宾大广场）与西面（-X 朝大明湖）宽阔御道主石阶 + 南北两侧副石阶
+  for (let i = 0; i < 7; i++) {
+    const ex = 24 - i;  // 东面主广场大石阶
+    const wx = -24 + i; // 西面朝湖大石阶
+    for (const sx of [ex, wx]) {
+      v.box(sx, 0, -6, sx, i, 6, (x, y, z) => (y === i && Math.abs(z) <= 1) ? C.DANBI : C.MARBLE);
+      v.set(sx, i + 1, -6, C.MARBLE).set(sx, i + 1, 6, C.MARBLE);
+    }
+    const sz = 28 - i;
+    const nz = -28 + i;
+    for (const zz of [sz, nz]) {
+      v.box(-4, 0, zz, 4, i, zz, C.MARBLE);
+      v.set(-4, i + 1, zz, C.MARBLE).set(4, i + 1, zz, C.MARBLE);
     }
   }
 
-  // 东西双面宏伟汉白玉御道大石阶（西面朝大明湖，东面朝鹊华路与小东湖，带中轴丹陛石雕与扶手！）
-  for (let i = 0; i < 8; i++) {
-    const wx = -29 + i; // 西侧阶梯
-    const ex = 29 - i;  // 东侧阶梯
-    for (const sx of [wx, ex]) {
-      v.box(sx, 0, -5, sx, i, 5, (x, y, z) => (y === i && Math.abs(z) <= 1) ? C.DANBI : C.MARBLE);
-      v.set(sx, i + 1, -5, C.MARBLE).set(sx, i + 1, 5, C.MARBLE); // 阶梯汉白玉扶手
+  // 2) 一层宽大外延裙房 + 东西前出抱厦大厅（严格对照航拍 03:06-03:08：东广场侧与西湖侧伸出宽阔抱厦裙檐！）
+  {
+    const rx = 13, rz = 18;
+    const y0 = 7, yTop = 12;
+    v.box(-rx, y0, -rz, rx, y0, rz, (x, y, z) => ((x + z) & 1) ? C.WOOD : C.WOOD_L);
+    v.box(-rx + 2, y0 + 1, -rz + 3, rx - 2, yTop, rz - 3, (x, y, z) => {
+      const onWall = Math.abs(x) === rx - 2 || Math.abs(z) === rz - 3;
+      if (!onWall) return C.WOOD_D;
+      if (y === yTop) return C.GOLD;
+      if (y > y0 + 1 && y < yTop && ((x + z) % 2 === 0)) return C.WIN_DARK;
+      return C.RED;
+    });
+    // 东西中轴前出抱厦门厅（x: ±16, z: -9..9）
+    v.box(-16, y0, -9, 16, y0, 9, C.STONE);
+    for (const pz of [-9, -6, -3, 3, 6, 9]) {
+      v.box(16, y0 + 1, pz, 16, yTop, pz, C.RED);
+      v.box(-16, y0 + 1, pz, -16, yTop, pz, C.RED);
     }
+    // 一层外圈铜红廊柱与斗拱
+    for (let z = -rz; z <= rz; z += 3) {
+      if (Math.abs(z) > 3) {
+        v.box(-rx, y0 + 1, z, -rx, yTop, z, C.RED).box(rx, y0 + 1, z, rx, yTop, z, C.RED);
+        v.set(-rx - 1, yTop, z, C.GOLD).set(rx + 1, yTop, z, C.GOLD);
+      }
+    }
+    for (let x = -rx; x <= rx; x += 3) {
+      v.box(x, y0 + 1, -rz, x, yTop, -rz, C.RED).box(x, y0 + 1, rz, x, yTop, rz, C.RED);
+      v.set(x, yTop, -rz - 1, C.GOLD).set(x, yTop, rz + 1, C.GOLD);
+    }
+    for (let z = -rz + 4; z <= rz - 4; z += 2) {
+      glow.box(-rx + 2, y0 + 2, z, -rx + 2, yTop - 1, z, C.GLOW_WARM);
+      glow.box(rx - 2, y0 + 2, z, rx - 2, yTop - 1, z, C.GLOW_WARM);
+    }
+    // 一层宽大裙房重檐
+    for (let step = 0; step < 2; step++) {
+      const erx = rx + 3 - step * 2;
+      const erz = rz + 3 - step * 2;
+      const ry = yTop + 1 + step;
+      for (let x = -erx; x <= erx; x++) {
+        for (let z = -erz; z <= erz; z++) {
+          if (step === 0 && Math.abs(x) < erx - 2 && Math.abs(z) < erz - 2) continue;
+          const isCorner = Math.abs(x) >= erx - 1 && Math.abs(z) >= erz - 1;
+          const isTip = Math.abs(x) === erx && Math.abs(z) === erz;
+          const dy = isTip ? 2 : (isCorner ? 1 : 0);
+          v.set(x, ry + dy, z, isCorner ? C.ROOF_GOLD : C.ROOF_COPPER);
+          if (step === 0 && (Math.abs(x) === erx || Math.abs(z) === erz)) {
+            glow.set(x, ry + dy - 1, z, C.GLOW_GOLD);
+          }
+        }
+      }
+    }
+    // 东西前出抱厦铜瓦飞檐 + 璀璨金边灯带
+    v.box(13, yTop + 1, -10, 17, yTop + 1, 10, C.ROOF_COPPER);
+    v.box(13, yTop + 2, -9, 16, yTop + 2, 9, C.ROOF_GOLD);
+    v.box(-17, yTop + 1, -10, -13, yTop + 1, 10, C.ROOF_COPPER);
+    v.box(-16, yTop + 2, -9, -13, yTop + 2, 9, C.ROOF_GOLD);
+    glow.box(17, yTop, -10, 17, yTop, 10, C.GLOW_GOLD);
+    glow.box(-17, yTop, -10, -17, yTop, 10, C.GLOW_GOLD);
   }
 
-  // 2) 七层精修楼身（东西长、南北窄，贴合 OSM 真实长轴比例）：实心雕花核心 + 室外环绕观景走廊 + 斗拱飞檐
-  const floors = [
-    { y0: 8,  h: 6, rx: 16, rz: 12, eave: 4 },
-    { y0: 14, h: 6, rx: 14, rz: 10, eave: 4 },
-    { y0: 20, h: 5, rx: 13, rz: 9,  eave: 3 },
-    { y0: 25, h: 5, rx: 11, rz: 8,  eave: 3 },
-    { y0: 30, h: 5, rx: 10, rz: 7,  eave: 3 },
-    { y0: 35, h: 5, rx: 9,  rz: 6,  eave: 3 },
-    { y0: 40, h: 5, rx: 8,  rz: 6,  eave: 3 },
+  // 3) 上部五重檐挺拔主阁（南北长 rz、东西深 rx，外观明五暗七共六重飞檐，通体金黄灯带！）
+  const upperFloors = [
+    { y0: 15, h: 6, rx: 10, rz: 14, eave: 4 },
+    { y0: 21, h: 6, rx: 9,  rz: 13, eave: 4 },
+    { y0: 27, h: 6, rx: 9,  rz: 12, eave: 4 },
+    { y0: 33, h: 6, rx: 8,  rz: 11, eave: 4 },
+    { y0: 39, h: 6, rx: 8,  rz: 10, eave: 4 },
   ];
 
-  for (let fi = 0; fi < floors.length; fi++) {
-    const f = floors[fi];
+  for (let fi = 0; fi < upperFloors.length; fi++) {
+    const f = upperFloors[fi];
     const yTop = f.y0 + f.h - 1;
-    const crx = f.rx - 3; // 核心墙体向内缩 3 格 -> 留出宽 2.5~3 格的超大室外环绕观景走廊！
+    const crx = f.rx - 2;
     const crz = f.rz - 3;
 
-    // 整层观景走廊木地板
     v.box(-f.rx, f.y0, -f.rz, f.rx, f.y0, f.rz, (x, y, z) => ((x + z) & 1) ? C.WOOD : C.WOOD_L);
 
-    // 实心雕花楼体核心（外立面带朱红立柱、深木雕花格栅窗棂、金饰门楣）
     v.box(-crx, f.y0 + 1, -crz, crx, yTop, crz, (x, y, z) => {
       const onWall = Math.abs(x) === crx || Math.abs(z) === crz;
       if (!onWall) return C.WOOD_D;
-      if (y === yTop) return C.GOLD; // 额枋彩绘金边
+      if (y === yTop) return C.GOLD;
       if (y > f.y0 + 1 && y < yTop && (((x + z) % 2) === 0)) return C.WIN_DARK;
       return C.RED;
     });
 
-    // 外圈朱红廊柱 + 镂空安全护栏 + 层间斗拱（团团可在每层走廊 360° 自由漫步看风景！）
     for (let x = -f.rx; x <= f.rx; x++) {
       if ((x & 1) === 0 || Math.abs(x) === f.rx) {
-        v.set(x, f.y0 + 1, -f.rz, C.RED_D);
-        v.set(x, f.y0 + 1, f.rz, C.RED_D);
+        v.set(x, f.y0 + 1, -f.rz, C.RED_D).set(x, f.y0 + 1, f.rz, C.RED_D);
       }
       if (Math.abs(x) % 3 === 0 || Math.abs(x) === f.rx) {
         v.box(x, f.y0 + 1, -f.rz, x, yTop, -f.rz, C.RED);
         v.box(x, f.y0 + 1, f.rz, x, yTop, f.rz, C.RED);
-        // 斗拱托檐
         v.set(x, yTop, -f.rz - 1, C.GOLD).set(x, yTop, f.rz + 1, C.GOLD);
       }
     }
     for (let z = -f.rz; z <= f.rz; z++) {
-      // 1 层东西双面石阶入口不放护栏，畅通无阻走上走廊
-      const isGate = fi === 0 && Math.abs(z) <= 5;
-      if (!isGate && ((z & 1) === 0 || Math.abs(z) === f.rz)) {
-        v.set(-f.rx, f.y0 + 1, z, C.RED_D);
-        v.set(f.rx, f.y0 + 1, z, C.RED_D);
+      if ((z & 1) === 0 || Math.abs(z) === f.rz) {
+        v.set(-f.rx, f.y0 + 1, z, C.RED_D).set(f.rx, f.y0 + 1, z, C.RED_D);
       }
       if (Math.abs(z) % 3 === 0 || Math.abs(z) === f.rz) {
-        if (!(fi === 0 && Math.abs(z) <= 3)) {
-          v.box(-f.rx, f.y0 + 1, z, -f.rx, yTop, z, C.RED);
-          v.box(f.rx, f.y0 + 1, z, f.rx, yTop, z, C.RED);
-          v.set(-f.rx - 1, yTop, z, C.GOLD).set(f.rx + 1, yTop, z, C.GOLD);
-        }
+        v.box(-f.rx, f.y0 + 1, z, -f.rx, yTop, z, C.RED);
+        v.box(f.rx, f.y0 + 1, z, f.rx, yTop, z, C.RED);
+        v.set(-f.rx - 1, yTop, z, C.GOLD).set(f.rx + 1, yTop, z, C.GOLD);
       }
     }
 
-    // 窗户暖光灯带 + 四角宫灯
     for (let x = -crx + 1; x <= crx - 1; x += 2) {
       glow.box(x, f.y0 + 2, -crz, x, yTop - 1, -crz, C.GLOW_WARM);
       glow.box(x, f.y0 + 2, crz, x, yTop - 1, crz, C.GLOW_WARM);
@@ -134,13 +205,10 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
       glow.box(-crx, f.y0 + 2, z, -crx, yTop - 1, z, C.GLOW_WARM);
       glow.box(crx, f.y0 + 2, z, crx, yTop - 1, z, C.GLOW_WARM);
     }
-    if (fi % 2 === 0) {
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        glow.set(sx * (f.rx + 1), yTop - 1, sz * (f.rz + 1), C.LANTERN);
-      }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      glow.set(sx * (f.rx + 1), yTop - 1, sz * (f.rz + 1), C.LANTERN);
     }
 
-    // 舒展重檐歇山飞檐屋顶（四角双重上翘 + 金色垂脊）
     const erx = f.rx + f.eave;
     const erz = f.rz + f.eave;
     for (let step = 0; step < 2; step++) {
@@ -163,56 +231,84 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
     }
   }
 
-  // 3) 顶层东西向大歇山屋顶 + 金色吻兽正脊 + 宝顶（团团可飞落站稳！）
+  // 4) 顶层南北向长正脊大歇山屋顶（正脊沿 Z 轴舒展，山花朝南北，正立面朝东广场与西湖面，与视频 03:07 完全一致！）
   for (let step = 0; step < 6; step++) {
     const rx = 10 - step;
-    const rz = 8 - step;
-    if (rx < 2 || rz < 1) break;
+    const rz = 13 - step;
+    if (rx < 1 || rz < 3) break;
     v.box(-rx, 46 + step, -rz, rx, 46 + step, rz, step === 5 ? C.ROOF_GOLD : C.ROOF_COPPER);
     glow.set(-rx, 46 + step, -rz, C.GLOW_GOLD).set(rx, 46 + step, -rz, C.GLOW_GOLD);
     glow.set(-rx, 46 + step, rz, C.GLOW_GOLD).set(rx, 46 + step, rz, C.GLOW_GOLD);
   }
-  v.box(-5, 51, -1, 5, 51, 1, C.GOLD);
-  v.set(-5, 52, 0, C.GOLD).set(5, 52, 0, C.GOLD); // 正脊东西两端金色鸱吻吻兽
-  v.box(-1, 52, 0, 1, 54, 0, C.GOLD);
-  glow.box(-4, 52, 0, 4, 53, 0, C.GLOW_WARM);
-  glow.set(0, 55, 0, C.GLOW_WARM);
+  v.box(-1, 52, -7, 1, 52, 7, C.GOLD);
+  v.set(0, 53, -7, C.GOLD).set(0, 53, 7, C.GOLD); // 南北两端金色鸱吻吻兽
+  v.box(0, 53, -1, 0, 55, 1, C.GOLD);
+  glow.box(0, 53, -6, 0, 53, 6, C.GLOW_WARM);
+  glow.set(0, 56, 0, C.GLOW_WARM);
 
-  // 东西双面二层正檐下实木牌匾托枋（让「超然楼」巨匾严丝合缝贴附在楼体正立面，绝不悬空、不被檐口遮挡！）
-  v.box(-18, 17, -4, -17, 19, 4, C.RED_D);
-  v.box(17, 17, -4, 18, 19, 4, C.RED_D);
+  // 为配置表中的每块牌匾生成实木托枋
+  for (const p of CHAORAN_PLAQUES) {
+    const by = Math.round(p.y);
+    if (p.face === 'east') v.box(Math.floor(p.offset) - 1, by - 1, -3, Math.floor(p.offset) - 1, by, 3, C.RED_D);
+    else if (p.face === 'west') v.box(Math.ceil(p.offset), by - 1, -3, Math.ceil(p.offset), by, 3, C.RED_D);
+    else if (p.face === 'south') v.box(-3, by - 1, Math.floor(p.offset) - 1, 3, by, Math.floor(p.offset) - 1, C.RED_D);
+    else if (p.face === 'north') v.box(-3, by - 1, Math.ceil(p.offset), 3, by, Math.ceil(p.offset), C.RED_D);
+  }
 
   const group = new THREE.Group();
   group.add(v.mesh(solidMat, 0.025));
 
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.4,
+    roughness: 0.35,
     metalness: 0.1,
     emissive: new THREE.Color(0xffb433),
-    emissiveIntensity: 0.05,
+    emissiveIntensity: 0.08,
   });
   const glowMesh = glow.mesh(glowMat, 0.01);
   glowMesh.castShadow = false;
   group.add(glowMesh);
 
-  // 东西双面御赐蓝底鎏金书法巨匾「超然楼」（紧贴二层正檐托枋，昼夜清晰醒目！）
-  const signW = createSignboard({ title: '超然楼', width: 9.2, height: 3.1, bgColor: '#14264a', seal: '' });
-  signW.material.emissiveIntensity = 0.42;
-  signW.position.set(-18.16, 18.5, 0.5);
-  signW.rotation.y = -Math.PI / 2;
-  const signE = createSignboard({ title: '超然楼', width: 9.2, height: 3.1, bgColor: '#14264a', seal: '' });
-  signE.material.emissiveIntensity = 0.42;
-  signE.position.set(19.16, 18.5, 0.5);
-  signE.rotation.y = Math.PI / 2;
-  group.add(signW, signE);
+  // 按 CHAORAN_PLAQUES 配置表挂载多层匾额
+  for (const p of CHAORAN_PLAQUES) {
+    const board = createSignboard({
+      title: p.title,
+      width: p.w,
+      height: p.h,
+      bgColor: '#14264a',
+      seal: '',
+      emissiveIntensity: 0.48,
+    });
+    if (p.face === 'east') {
+      board.position.set(p.offset, p.y, 0.5);
+      board.rotation.y = Math.PI / 2;
+    } else if (p.face === 'west') {
+      board.position.set(p.offset, p.y, 0.5);
+      board.rotation.y = -Math.PI / 2;
+    } else if (p.face === 'south') {
+      board.position.set(0.5, p.y, p.offset);
+    } else {
+      board.position.set(0.5, p.y, p.offset);
+      board.rotation.y = Math.PI;
+    }
+    group.add(board);
+  }
+
+  // 东面（+X 迎宾大广场）主门两侧欧阳中石名联「寄兴超然物外 / 承天德化心中」
+  const crCoupletL = createSignboard({ title: '寄兴超然物外', width: 0.95, height: 4.4, vertical: true, bgColor: '#3a1410', seal: '', emissiveIntensity: 0.36 });
+  crCoupletL.position.set(16.16, 10.0, 3.6);
+  crCoupletL.rotation.y = Math.PI / 2;
+  const crCoupletR = createSignboard({ title: '承天德化心中', width: 0.95, height: 4.4, vertical: true, bgColor: '#3a1410', seal: '', emissiveIntensity: 0.36 });
+  crCoupletR.position.set(16.16, 10.0, -2.6);
+  crCoupletR.rotation.y = Math.PI / 2;
+  group.add(crCoupletL, crCoupletR);
 
   const snowMesh = buildSnowCap(v, 4);
   group.add(snowMesh);
   snowMeshes.push(snowMesh);
 
-  const light = new THREE.PointLight(0xffb84d, 0, 140, 1.4);
-  light.position.set(-22, 24, 0);
+  const light = new THREE.PointLight(0xffb84d, 0, 165, 1.35);
+  light.position.set(22, 28, 0);
   group.add(light);
 
   group.position.set(503, 3, -70);
@@ -345,13 +441,25 @@ function buildBridges(solidMat, collider, snowMeshes) {
     const len = Math.ceil(Math.hypot(dx, dz));
     const angle = Math.atan2(dz, dx);
     const v = new Vox();
-    const style = b.style || 'arch';
+    const rawStyle = b.style || 'arch';
+    // 按大明湖实景补图核对结果逐桥校准「七桥风月」与「玉带桥」真实孔数与方孔/拱孔形制：
+    // 鹊华桥(三孔拱)、秋柳桥(三孔拱)、玉带桥(三孔拱)、芙蓉桥(五孔方孔)、百花桥(三孔方孔)、水西/湖西/北池(单孔拱)
+    const isSquareMulti = b.name === '芙蓉桥' || b.name === '百花桥';
+    const style = b.name === '秋柳桥' || isSquareMulti ? 'multi_arch' : rawStyle;
     // 保证每座跨水桥至少 5m 宽（halfW >= 2），护栏外移至 ±halfW，留出至少 3m 净宽供行人顺畅通行！
     const halfW = Math.max(2, Math.floor(b.width / 2));
     const railOnly = new Vox();
 
-    // 多孔石桥孔数（鹊华桥真实五孔，其他长桥 3 孔，中桥 2 孔）
-    const numArches = style === 'multi_arch' ? (b.name === '鹊华桥' ? 5 : (len >= 34 ? 3 : 2)) : 1;
+    const numArches =
+      style === 'multi_arch'
+        ? b.name === '芙蓉桥'
+          ? 5
+          : b.name === '鹊华桥' || b.name === '秋柳桥' || b.name === '玉带桥' || b.name === '百花桥'
+            ? 3
+            : len >= 34
+              ? 3
+              : 2
+        : 1;
 
     for (let i = 0; i <= len; i++) {
       const t = i / (len || 1);
@@ -408,13 +516,18 @@ function buildBridges(solidMat, collider, snowMeshes) {
           railOnly.box(i - 1, -1, -halfW, i + 1, y - 1, halfW, 1);
         }
       } else if (style === 'multi_arch') {
-        // 宏伟多孔石拱桥（鹊华五孔桥、南丰桥、齐鲁桥、百花桥、玉带桥、芙蓉桥）
+        // 多孔石桥（鹊华三孔拱、秋柳三孔拱、玉带三孔拱、芙蓉五孔方孔、百花三孔方孔等）
         v.box(i, y, -halfW, i, y, halfW, (x) => (x & 1) ? C.STONE : C.STONE_D);
-        // 计算多孔连续拱券下缘，形成真实多孔石拱剪影！
         const archPhase = (t * numArches) % 1;
-        const archCut = Math.round(Math.sin(archPhase * Math.PI) * Math.min(3.0, Math.max(1.5, y - 0.5)));
-        const soffitY = Math.max(0, y - 1 - Math.max(0, 2 - archCut));
-        v.box(i, soffitY, -halfW, i, y - 1, halfW, C.STONE_D);
+        if (isSquareMulti) {
+          // 方孔石桥（芙蓉桥 / 百花桥）：平直简洁石梁底缘，孔洞呈规整方形
+          v.box(i, y - 1, -halfW, i, y - 1, halfW, C.STONE_D);
+        } else {
+          // 计算多孔连续拱券下缘，形成真实多孔石拱剪影！
+          const archCut = Math.round(Math.sin(archPhase * Math.PI) * Math.min(3.0, Math.max(1.5, y - 0.5)));
+          const soffitY = Math.max(0, y - 1 - Math.max(0, 2 - archCut));
+          v.box(i, soffitY, -halfW, i, y - 1, halfW, C.STONE_D);
+        }
         // 汉白玉雕花栏板与望柱石狮意象
         v.set(i, y + 1, -halfW, C.MARBLE).set(i, y + 1, halfW, C.MARBLE);
         railOnly.set(i, y + 1, -halfW, 1).set(i, y + 1, halfW, 1);
@@ -450,6 +563,35 @@ function buildBridges(solidMat, collider, snowMeshes) {
     const snow = buildSnowCap(v, 2);
     bg.add(snow);
     snowMeshes.push(snow);
+
+    // 七桥风月与玉带桥栏板中段双面汉白玉桥名刻石
+    const NAMED_BRIDGES = new Set(['鹊华桥', '芙蓉桥', '秋柳桥', '百花桥', '水西桥', '湖西桥', '北池桥', '玉带桥']);
+    if (NAMED_BRIDGES.has(b.name)) {
+      const midY = Math.round(2 + b.arch) + 1.5;
+      const plaqueA = createSignboard({
+        title: b.name,
+        width: 2.6,
+        height: 0.9,
+        bgColor: '#dfd9cc',
+        borderColor: '#9a9282',
+        textColor: '#2d241c',
+        seal: '',
+      });
+      plaqueA.position.set(len * 0.5, midY, halfW + 0.68);
+      const plaqueB = createSignboard({
+        title: b.name,
+        width: 2.6,
+        height: 0.9,
+        bgColor: '#dfd9cc',
+        borderColor: '#9a9282',
+        textColor: '#2d241c',
+        seal: '',
+      });
+      plaqueB.position.set(len * 0.5, midY, -halfW - 0.18);
+      plaqueB.rotation.y = Math.PI;
+      bg.add(plaqueA, plaqueB);
+    }
+
     bg.position.set(b.x1, 0, b.z1);
     bg.rotation.y = -angle;
     if (collider) collider.registerVox(railOnly, b.x1, 0, b.z1, -angle);

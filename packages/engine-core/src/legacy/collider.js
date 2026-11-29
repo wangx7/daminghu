@@ -375,6 +375,7 @@ export function createSignboard({
   textColor = '#ffea9f',
   vertical = false,
   seal = '明湖',
+  emissiveIntensity = 0.28,
 }) {
   // 分级分辨率：旗舰大匾/长楹联保留 1024px 高清，常规名亭/石碑降为 512px（显存直降 ~70% 且近看依然清晰！）
   const isHero = width >= 6.8 || height >= 4.5;
@@ -485,7 +486,7 @@ export function createSignboard({
     metalness: 0.12,
     emissive: new THREE.Color(textColor),
     emissiveMap: tex,
-    emissiveIntensity: 0.28,
+    emissiveIntensity,
   });
   // 左右上下 4 个窄侧面使用纯色大漆木框材质，避免侧面出现被压扁成竖线的畸形文字
   const edgeMat = new THREE.MeshStandardMaterial({

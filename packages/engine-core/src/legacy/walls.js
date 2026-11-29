@@ -554,15 +554,13 @@ function buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMe
     // 暖木原木色双面立体木牌（正反均可清晰阅读！）
     const boardF = createSignboard({
       title: ws.title, subtitle: ws.sub, width: 4.4, height: 1.85,
-      bgColor: '#e9c48c', borderColor: '#8c5828', textColor: '#3d2210', seal: '',
+      bgColor: '#e9c48c', borderColor: '#8c5828', textColor: '#3d2210', seal: '', emissiveIntensity: 0.08,
     });
-    boardF.material.emissiveIntensity = 0.08;
     boardF.position.set(0, 2.35, 0.16);
     const boardB = createSignboard({
       title: ws.title, subtitle: ws.sub, width: 4.4, height: 1.85,
-      bgColor: '#e9c48c', borderColor: '#8c5828', textColor: '#3d2210', seal: '',
+      bgColor: '#e9c48c', borderColor: '#8c5828', textColor: '#3d2210', seal: '', emissiveIntensity: 0.08,
     });
-    boardB.material.emissiveIntensity = 0.08;
     boardB.position.set(0, 2.35, -0.16);
     boardB.rotation.y = Math.PI;
     g.add(boardF, boardB);
