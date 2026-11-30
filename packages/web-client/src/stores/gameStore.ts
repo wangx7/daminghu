@@ -15,7 +15,7 @@ import {
   type WeaponId,
 } from '@daminghu/shared';
 
-export type GarageTab = 'skins' | 'weapons' | 'modes' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
+export type GarageTab = 'skins' | 'weapons' | 'modes' | 'poetry' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
 
 export interface ActiveQuizRequest {
   title: string;

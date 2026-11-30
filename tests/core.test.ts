@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   HEXAGRAMS_64,
+  POETRY_CATALOG,
+  POETRY_SHOW_MAP,
   SEASON_SKINS,
   SKIN_MAP,
   WEAPON_CATALOG,
@@ -688,4 +690,14 @@ test('divination: 64 hexagrams coverage and three classic algorithms', () => {
   assert.equal(bz.baziInfo?.flowYearPillar, '丙午');
   const sumEl = Object.values(bz.baziInfo!.elementCounts).reduce((a, b) => a + b, 0);
   assert.equal(sumEl, 8);
+});
+
+test('poetry theater: catalog integrity and playable RuMengLing subtitles', () => {
+  assert.ok(POETRY_CATALOG.length >= 4);
+  const rml = POETRY_SHOW_MAP['rumengling'];
+  assert.ok(rml);
+  assert.equal(rml.playable, true);
+  assert.equal(rml.author, '李清照');
+  assert.ok(rml.subtitles.length >= 4);
+  assert.ok(rml.subtitles.every((s) => s.endSec > s.startSec && s.line.length > 0));
 });

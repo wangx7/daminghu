@@ -5,12 +5,14 @@ import { WEAPON_CATALOG } from '@daminghu/shared';
 import GameHud from './components/GameHud.vue';
 import { getP2PNetworkOptions } from './netConfig';
 import { useGameStore } from './stores/gameStore';
+import { usePoetryStore } from './stores/poetryStore';
 
 const stageRef = ref<HTMLElement | null>(null);
 const game = shallowRef<DamingLakeGame | null>(null);
 const initState = ref<'loading' | 'ready' | 'error'>('loading');
 const initError = ref('');
 const store = useGameStore();
+const poetryStore = usePoetryStore();
 
 function mountGame() {
   if (!stageRef.value) return;
@@ -51,6 +53,7 @@ function mountGame() {
         onChatBubble: (evt) => store.pushChatBubble(evt),
         onMatchEnd: (res) => store.setMatchResult(res),
         onOpenDivination: () => store.openDivination(),
+        onPoetryStateChange: (state) => poetryStore.updatePlayback(state),
       },
       {
         playerName: store.playerNickname,

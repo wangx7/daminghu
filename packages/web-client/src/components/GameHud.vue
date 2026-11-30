@@ -15,11 +15,14 @@ import {
 } from '@daminghu/shared';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
+import { usePoetryStore } from '../stores/poetryStore';
 import MobileControls from './MobileControls.vue';
 
 const Showcase3D = defineAsyncComponent(() => import('./Showcase3D.vue'));
 const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
 const DivinationModal = defineAsyncComponent(() => import('./DivinationModal.vue'));
+const PoetryCatalogPanel = defineAsyncComponent(() => import('./PoetryCatalogPanel.vue'));
+const PoetrySubtitleBar = defineAsyncComponent(() => import('./PoetrySubtitleBar.vue'));
 const MultiplayerPanel = defineAsyncComponent(() => import('./MultiplayerPanel.vue'));
 const MatchResultModal = defineAsyncComponent(() => import('./MatchResultModal.vue'));
 
@@ -28,6 +31,7 @@ const props = defineProps<{
 }>();
 
 const store = useGameStore();
+const poetryStore = usePoetryStore();
 const minimapCanvas = ref<HTMLCanvasElement | null>(null);
 const bgmVol = ref(26);
 const aimSensitivity = ref(100);
@@ -290,7 +294,13 @@ function downloadPostcard() {
 </script>
 
 <template>
-  <div class="hud-layer" :class="{ 'in-dialogue': store.divinationOpen }">
+  <div
+    class="hud-layer"
+    :class="{
+      'in-dialogue': store.divinationOpen || (poetryStore.playback.active && poetryStore.playback.cameraMode === 'cinematic'),
+      'in-poetry-free': poetryStore.playback.active && poetryStore.playback.cameraMode === 'free',
+    }"
+  >
     <!-- 受击红边闪屏提示 -->
     <div v-if="store.playerHurtFlash" class="hurt-vignette" />
 
@@ -557,6 +567,7 @@ function downloadPostcard() {
           <div class="garage-tabs-bar">
             <div class="garage-tabs">
               <button :class="{ active: store.garageTab === 'modes' }" @click="store.garageTab = 'modes'">玩法载具</button>
+              <button :class="{ active: store.garageTab === 'poetry' }" @click="store.garageTab = 'poetry'">诗词歌赋</button>
               <button :class="{ active: store.garageTab === 'multiplayer' }" @click="store.garageTab = 'multiplayer'">联机开黑</button>
               <button :class="{ active: store.garageTab === 'skins' }" @click="store.garageTab = 'skins'">皮肤库</button>
               <button :class="{ active: store.garageTab === 'weapons' }" @click="store.garageTab = 'weapons'">武器库</button>
@@ -702,6 +713,10 @@ function downloadPostcard() {
           </div>
 
           <!-- Tab 3.5: WebRTC P2P 多人联机大厅 -->
+          <div v-else-if="store.garageTab === 'poetry'" class="garage-body">
+            <PoetryCatalogPanel :game="game" />
+          </div>
+
           <div v-else-if="store.garageTab === 'multiplayer'" class="garage-body">
             <MultiplayerPanel :game="game" />
           </div>
@@ -717,6 +732,9 @@ function downloadPostcard() {
               </button>
               <button class="guofeng-btn" :class="{ active: store.hud.minghuShowActive }" @click="game?.toggleMinghuShow(); store.garageOpen = false">
                 明湖秀水幕烟花
+              </button>
+              <button class="guofeng-btn" :class="{ active: store.hud.chaoranFireworksActive }" @click="game?.toggleChaoranFireworks(); store.garageOpen = false">
+                🎆 超然楼盛大烟花秀
               </button>
               <button class="guofeng-btn" :class="{ active: store.hud.directorActive }" @click="game?.toggleDirector(); store.garageOpen = false">
                 导演巡游
@@ -936,6 +954,7 @@ function downloadPostcard() {
     <!-- 明湖书院趣味出题弹窗（解锁皮肤/武器 & 防沉迷） -->
     <QuizModal />
     <DivinationModal :game="game" />
+    <PoetrySubtitleBar :game="game" />
 
     <!-- 多人联机对局结算弹窗 -->
     <MatchResultModal :game="game" />
@@ -956,9 +975,16 @@ function downloadPostcard() {
 </template>
 
 <style scoped>
-.hud-layer.in-dialogue > :not(.rpg-dialogue-layer) {
+.hud-layer.in-dialogue > :not(.rpg-dialogue-layer):not(.poetry-theater-overlay) {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;
+}
+
+/* 自由围观诗词演出时，隐藏会与顶部诗名和底部字幕重叠的常规角标与底栏提示 */
+.hud-layer.in-poetry-free > .hud-tl,
+.hud-layer.in-poetry-free > .hud-bc {
+  opacity: 0;
+  pointer-events: none;
 }
 </style>

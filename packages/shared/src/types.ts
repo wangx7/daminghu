@@ -81,6 +81,7 @@ export interface HudSnapshot {
   timeLabel: string;
   chaoranLit: boolean;
   minghuShowActive: boolean;
+  chaoranFireworksActive?: boolean;
   directorActive: boolean;
   bgmScene: BgmScene;
   bgmEnabled: boolean;

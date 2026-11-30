@@ -14,6 +14,8 @@ import {
   type LandmarkSummary,
   type MatchResultSummary,
   type P2PNetworkOptions,
+  type PoetryCameraMode,
+  type PoetryPlaybackState,
   type RoomConfig,
   type RoomSnapshot,
   type SeasonKey,
@@ -23,9 +25,11 @@ import {
 } from '@daminghu/shared';
 import { GuofengBgmEngine } from './bgmEngine';
 import { selectBestAimTarget, type AimCandidate } from './combatBallistics';
+import { ChaoranFireworksShow, CHAORAN_FIREWORKS_VIEW } from './chaoranFireworks';
 import { CombatSystem } from './combatSystem';
 import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
 import { FortuneTellerNpc } from './fortuneNpc';
+import { PoetryTheaterManager } from './poetry/PoetryTheaterManager';
 import { renderDamingMinimap } from './minimapRenderer';
 import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
@@ -58,6 +62,7 @@ export interface GameCallbacks {
   onChatBubble?: (event: ChatBubbleEvent) => void;
   onMatchEnd?: (result: MatchResultSummary) => void;
   onOpenDivination?: () => void;
+  onPoetryStateChange?: (state: PoetryPlaybackState) => void;
 }
 
 export interface DamingLakeGameOptions {
@@ -87,12 +92,14 @@ export class DamingLakeGame {
   private living: any;
   private fortuneNpc: FortuneTellerNpc;
   private daoistVoice: DaoistVoiceEngine;
+  private poetry: PoetryTheaterManager;
   private player: any;
   private sky: SkyAndLighting;
   private weather: any;
   private sound: SoundEngine;
   private bgm: GuofengBgmEngine;
   private minghuShow: any;
+  private chaoranFireworks: ChaoranFireworksShow;
   private director: DirectorMode;
   private combat: CombatSystem;
   private remotePlayers: RemotePlayerManager;
@@ -210,12 +217,41 @@ export class DamingLakeGame {
     this.sound = new SoundEngine();
     this.bgm = new GuofengBgmEngine(this.platform);
     this.minghuShow = new (MinghuShow as any)(this.scene, this.sound, voxelMat, this.collider);
+    this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
     this.director = new DirectorMode({
       camera: this.camera,
       world: this.world,
       sky: this.sky,
       onStateChange: () => this.emitHud(),
       onCaptionChange: (title: string, subtitle: string) => this.callbacks.onNotice?.(title, subtitle),
+    });
+
+    // 挂载零侵入「诗词歌赋」实景演绎调度器（自动树立地标诗碑、管理剧目插件生命周期）
+    this.poetry = new PoetryTheaterManager({
+      scene: this.scene,
+      solidMat: voxelMat,
+      collider: this.collider,
+      env: {
+        getSeason: () => SEASONS[this.seasonIdx],
+        setSeason: (s) => this.setSeason(s),
+        getTimeMode: () => this.sky.mode,
+        setTimeMode: (m) => {
+          this.sky.setMode(m);
+          this.emitHud();
+        },
+        getChaoranLit: () => !!this.sky.chaoranLit,
+        setChaoranLit: (lit) => {
+          this.sky.setChaoranLit(lit);
+          this.emitHud();
+        },
+        primeWorld: (x, z) => this.world.primeAround(x, z, 2),
+        teleportPlayer: (x, z, yaw) => this.player.teleport(x, z, yaw),
+        getPlayerPose: () => ({ x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw }),
+      },
+      onStateChange: (state) => {
+        this.callbacks.onPoetryStateChange?.(state);
+        this.emitHud();
+      },
     });
 
     // 挂载武器与默认皮肤（传入全局 3D 碰撞器，确保子弹与 AI 绝不穿墙/穿模）
@@ -743,6 +779,19 @@ export class DamingLakeGame {
     this.emitHud();
   }
 
+  setSeason(season: SeasonKey): SeasonKey {
+    const idx = SEASONS.indexOf(season);
+    if (idx < 0) return SEASONS[this.seasonIdx];
+    this.seasonIdx = idx;
+    this.world.setSeason(season, this.player.pos.x, this.player.pos.z);
+    this.weather.setSeason(season);
+    const isWinter = season === 'winter';
+    this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
+    for (const sm of this.snowMeshes) sm.visible = isWinter;
+    this.emitHud();
+    return season;
+  }
+
   cycleSeason(): SeasonKey {
     this.seasonIdx = (this.seasonIdx + 1) % SEASONS.length;
     const key = SEASONS[this.seasonIdx];
@@ -775,6 +824,30 @@ export class DamingLakeGame {
     this.callbacks.onNotice?.('超然楼', next ? '华灯初上，超然楼已点亮！' : '已关闭超然楼夜景灯光');
     this.emitHud();
     return next;
+  }
+
+  toggleChaoranFireworks(): boolean {
+    this.boundUnlockAudio();
+    const active = this.chaoranFireworks.toggle();
+    if (active) {
+      this.sky.setMode('night');
+      this.sky.setChaoranLit(true);
+      if (
+        Math.hypot(this.player.pos.x - CHAORAN_FIREWORKS_VIEW.x, this.player.pos.z - CHAORAN_FIREWORKS_VIEW.z) > 150
+      ) {
+        this.player.teleport(CHAORAN_FIREWORKS_VIEW.x, CHAORAN_FIREWORKS_VIEW.z, CHAORAN_FIREWORKS_VIEW.yaw);
+        this.world.primeAround(503, -70, 3);
+      }
+      // 自动微微仰视并略微拉远镜距，首帧即可把七层超然楼全貌、540无人机大字与高空烟花尽收眼底
+      this.player.camPitch = -0.34;
+      if (typeof this.player.camDist === 'number') {
+        this.player.camDist = Math.max(this.player.camDist, 14);
+      }
+      this.callbacks.onNotice?.('🎆 东风夜放花千树 · 大明湖烟花秀', '星夜华灯已点亮，更吹落、星如雨！（按 K 开关）');
+    }
+    this.syncBgmScene();
+    this.emitHud();
+    return active;
   }
 
   toggleMinghuShow(): boolean {
@@ -899,6 +972,12 @@ export class DamingLakeGame {
       this.emitHud();
       return;
     }
+    const nearStele = this.findNearbyPoetryStele();
+    if (nearStele) {
+      this.sound.playChime();
+      void this.startPoetryShow(nearStele.id);
+      return;
+    }
     const nearBus = !this.player.ridingBus && this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 15);
     if (nearBus) this.toggleBus();
     else this.player.triggerEAction();
@@ -1009,10 +1088,14 @@ export class DamingLakeGame {
     if (e.code === 'KeyT') this.cycleTime();
     if (e.code === 'KeyQ') this.cycleSeason();
     if (e.code === 'KeyM') this.toggleMinghuShow();
+    if (e.code === 'KeyK') this.toggleChaoranFireworks();
     if (e.code === 'KeyL') this.toggleChaoranLight();
     if (e.code === 'KeyH') this.feedFish();
     if (e.code === 'KeyV') this.toggleDirector();
-    if (e.code === 'Escape') this.director.stopTour();
+    if (e.code === 'Escape') {
+      this.director.stopTour();
+      if (this.poetry.active) this.stopPoetryShow();
+    }
     if (this.director.active && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
       this.director.stopTour();
     }
@@ -1080,6 +1163,56 @@ export class DamingLakeGame {
     }
   }
 
+  async startPoetryShow(showId: string): Promise<boolean> {
+    this.boundUnlockAudio();
+    this.director.stopTour();
+    return this.poetry.startShow(showId);
+  }
+
+  teleportToPoetryStele(showId: string) {
+    this.boundUnlockAudio();
+    this.director.stopTour();
+    const pos = this.poetry.getSteleApproachPose(showId);
+    if (!pos) return;
+    this.player.teleport(pos.x, pos.z, pos.yaw);
+    this.world.primeAround(pos.x, pos.z, 2);
+    this.bgm.playUiClick();
+    this.callbacks.onNotice?.(`前往诗碑 · ${pos.title}`, '走近石碑按 E 即可现场赏演！');
+    this.emitHud();
+  }
+
+  stopPoetryShow() {
+    this.poetry.stopShow(true);
+  }
+
+  replayPoetryShow() {
+    this.poetry.replayShow();
+  }
+
+  togglePoetryCameraMode(): PoetryCameraMode {
+    return this.poetry.toggleCameraMode();
+  }
+
+  togglePoetryVoiceMute(): boolean {
+    return this.poetry.toggleVoiceMute();
+  }
+
+  private findNearbyPoetryStele() {
+    if (
+      this.poetry.active ||
+      this.player.inCar ||
+      this.player.inHeli ||
+      this.player.parachuting ||
+      this.player.inBoat ||
+      this.player.ridingBus ||
+      this.player.ridingCruise ||
+      this.player.ridingFerrisCabin >= 0
+    ) {
+      return null;
+    }
+    return this.poetry.findNearbyStele(this.player.pos.x, this.player.pos.z, 7.5);
+  }
+
   private canInteractWithFortuneNpc(): boolean {
     if (
       this.player.inCar ||
@@ -1127,6 +1260,14 @@ export class DamingLakeGame {
       return {
         nearPrompt: '靠近青云道长 · 按 E 或点击此处对话问卦',
         actionLabel: '对话问卦',
+        actionCanAct: true,
+      };
+    }
+    const nearStele = this.findNearbyPoetryStele();
+    if (nearStele) {
+      return {
+        nearPrompt: `靠近诗韵石碑 · 按 E 或点击赏析《${nearStele.title.split('·')[0].trim()}》实景演绎`,
+        actionLabel: '赏诗演',
         actionCanAct: true,
       };
     }
@@ -1214,6 +1355,7 @@ export class DamingLakeGame {
       timeLabel: this.sky.getModeName?.() || '辰巳 · 清晨',
       chaoranLit: !!this.sky.chaoranLit,
       minghuShowActive: !!this.minghuShow.active,
+      chaoranFireworksActive: this.chaoranFireworks.active,
       directorActive: !!this.director.active,
       bgmScene: this.bgm.scene,
       bgmEnabled: this.bgm.bgmEnabled,
@@ -1318,6 +1460,9 @@ export class DamingLakeGame {
         normalLook.lerp(pose.lookAt, t);
         this.camera.lookAt(normalLook);
       }
+      // 诗词歌赋实景演绎更新（电影模式下自动接管相机，自由模式下玩家可漫游围观）
+      this.poetry.update(dt, this.elapsed, this.player.pos.x, this.player.pos.z, this.camera);
+
       // PC 端长按 J 键/左键 或 移动端长按开火键：冷却一好即刻连发
       if (!this.inputBlocked && this.combat.weaponId !== null && (this.keys['KeyJ'] || this.mouseAutoFire || this.virtualFire)) {
         this.fireWeapon();
@@ -1330,6 +1475,7 @@ export class DamingLakeGame {
     const focusPos = inDirector ? this.camera.position : this.player.pos;
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
     this.minghuShow.update(dt, this.elapsed);
+    this.chaoranFireworks.update(dt);
     this.sky.update(dt, focusPos);
     this.sound.update(this.player);
     this.combat.update(dt, this.elapsed, this.player.pos, this.camera);
@@ -1383,6 +1529,8 @@ export class DamingLakeGame {
     this.combat.dispose();
     this.fortuneNpc.dispose();
     this.daoistVoice.dispose();
+    this.poetry.dispose();
+    this.chaoranFireworks.dispose();
     this.sound.dispose?.();
     this.bgm.dispose();
     this.sky.dispose?.();
