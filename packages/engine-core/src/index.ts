@@ -1,4 +1,5 @@
 export { DamingLakeGame, type DamingLakeGameOptions, type GameCallbacks } from './DamingLakeGame';
+export { type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
 export { GuofengBgmEngine } from './bgmEngine';
 export { CombatSystem, buildWeaponMesh } from './combatSystem';
 export {

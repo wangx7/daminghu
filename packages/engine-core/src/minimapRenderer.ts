@@ -1,4 +1,5 @@
 import type { MinimapTargetDot } from '@daminghu/shared';
+import { FORTUNE_NPC_POS } from './fortuneNpc';
 import { ISLAND_POLYS, LANDMARKS, ROAD_LINES, WATER_POLYS, WORLD } from './legacy/map_data.js';
 
 export function renderDamingMinimap(
@@ -64,6 +65,24 @@ export function renderDamingMinimap(
     ctx.arc(toX(lm.x), toY(lm.z), visited ? 2.6 : 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  // 北极阁算卦道长标记（朱砂金圈）
+  const fx = toX(FORTUNE_NPC_POS.x);
+  const fy = toY(FORTUNE_NPC_POS.z);
+  ctx.save();
+  ctx.fillStyle = '#c81d25';
+  ctx.strokeStyle = '#fde68a';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(fx, fy, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fef9c3';
+  ctx.font = 'bold 7px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('卦', fx, fy + 0.4);
+  ctx.restore();
 
   // AI 靶子 / 红蓝队员点位
   for (const t of targets) {

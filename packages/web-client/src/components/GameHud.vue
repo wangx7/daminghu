@@ -19,6 +19,7 @@ import MobileControls from './MobileControls.vue';
 
 const Showcase3D = defineAsyncComponent(() => import('./Showcase3D.vue'));
 const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
+const DivinationModal = defineAsyncComponent(() => import('./DivinationModal.vue'));
 const MultiplayerPanel = defineAsyncComponent(() => import('./MultiplayerPanel.vue'));
 const MatchResultModal = defineAsyncComponent(() => import('./MatchResultModal.vue'));
 
@@ -289,7 +290,7 @@ function downloadPostcard() {
 </script>
 
 <template>
-  <div class="hud-layer">
+  <div class="hud-layer" :class="{ 'in-dialogue': store.divinationOpen }">
     <!-- 受击红边闪屏提示 -->
     <div v-if="store.playerHurtFlash" class="hurt-vignette" />
 
@@ -934,6 +935,7 @@ function downloadPostcard() {
 
     <!-- 明湖书院趣味出题弹窗（解锁皮肤/武器 & 防沉迷） -->
     <QuizModal />
+    <DivinationModal :game="game" />
 
     <!-- 多人联机对局结算弹窗 -->
     <MatchResultModal :game="game" />
@@ -952,3 +954,11 @@ function downloadPostcard() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.hud-layer.in-dialogue > :not(.rpg-dialogue-layer) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+</style>

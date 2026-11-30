@@ -50,6 +50,7 @@ function mountGame() {
         onRoomUpdate: (roomSnap) => store.updateRoom(roomSnap),
         onChatBubble: (evt) => store.pushChatBubble(evt),
         onMatchEnd: (res) => store.setMatchResult(res),
+        onOpenDivination: () => store.openDivination(),
       },
       {
         playerName: store.playerNickname,
@@ -96,12 +97,20 @@ watch(
     hasQuiz: !!store.activeQuiz,
     hasPostcard: !!store.postcard,
     hasResult: !!store.matchResult,
+    divinationOpen: store.divinationOpen,
   }),
   (state) => {
-    const anyModal = state.garageOpen || state.landmarksOpen || state.hasQuiz || state.hasPostcard || state.hasResult;
+    const anyModal =
+      state.garageOpen ||
+      state.landmarksOpen ||
+      state.hasQuiz ||
+      state.hasPostcard ||
+      state.hasResult ||
+      state.divinationOpen;
     const showcaseActive = state.garageOpen && (state.garageTab === 'skins' || state.garageTab === 'weapons');
     game.value?.setInputBlocked(anyModal);
     game.value?.setRenderPaused(showcaseActive);
+    game.value?.setDialogueCamera(state.divinationOpen);
   },
 );
 

@@ -24,6 +24,8 @@ import {
 import { GuofengBgmEngine } from './bgmEngine';
 import { selectBestAimTarget, type AimCandidate } from './combatBallistics';
 import { CombatSystem } from './combatSystem';
+import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
+import { FortuneTellerNpc } from './fortuneNpc';
 import { renderDamingMinimap } from './minimapRenderer';
 import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
@@ -55,6 +57,7 @@ export interface GameCallbacks {
   onRoomUpdate?: (snapshot: RoomSnapshot) => void;
   onChatBubble?: (event: ChatBubbleEvent) => void;
   onMatchEnd?: (result: MatchResultSummary) => void;
+  onOpenDivination?: () => void;
 }
 
 export interface DamingLakeGameOptions {
@@ -82,6 +85,8 @@ export class DamingLakeGame {
   private districts: any;
   private coreRefs: any;
   private living: any;
+  private fortuneNpc: FortuneTellerNpc;
+  private daoistVoice: DaoistVoiceEngine;
   private player: any;
   private sky: SkyAndLighting;
   private weather: any;
@@ -131,6 +136,8 @@ export class DamingLakeGame {
   private lastPointerType = 'mouse';
   private lastAimTargetId: string | null = null;
   private camShake = 0;
+  private dialogueActive = false;
+  private dialogueCamBlend = 0;
   private netHitSeq = 1;
   private _tmpCamDir = new THREE.Vector3();
   private _tmpAimTarget = new THREE.Vector3();
@@ -191,6 +198,8 @@ export class DamingLakeGame {
     this.coreRefs = this.districts.mountCore();
     this.water.setWaterPosts(this.coreRefs.waterPosts);
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
+    this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider);
+    this.daoistVoice = new DaoistVoiceEngine();
     this.player = new TuanPlayer(this.scene, voxelMat, this.collider);
     this.player.ferrisRef = this.coreRefs.ferris;
     this.player.cruiseRef = this.coreRefs.cruise;
@@ -884,6 +893,12 @@ export class DamingLakeGame {
       this.toggleBus();
       return;
     }
+    if (this.canInteractWithFortuneNpc()) {
+      this.sound.playChime();
+      this.callbacks.onOpenDivination?.();
+      this.emitHud();
+      return;
+    }
     const nearBus = !this.player.ridingBus && this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 15);
     if (nearBus) this.toggleBus();
     else this.player.triggerEAction();
@@ -1026,6 +1041,60 @@ export class DamingLakeGame {
     }
   }
 
+  playDivinationChime() {
+    this.boundUnlockAudio();
+    this.daoistVoice.playDaoistBell();
+    this.fortuneNpc.triggerCastGesture();
+  }
+
+  playDivinationSfx(kind: 'coin' | 'bell' | 'wood') {
+    this.boundUnlockAudio();
+    this.fortuneNpc.triggerCastGesture();
+    if (kind === 'coin') this.daoistVoice.playCoinToss();
+    else if (kind === 'wood') this.daoistVoice.playWoodTap();
+    else this.daoistVoice.playDaoistBell();
+  }
+
+  playDaoistDialogueCue(clipId: DaoistVoiceClipId) {
+    this.boundUnlockAudio();
+    this.daoistVoice.playDialogueCue(clipId);
+  }
+
+  stopDaoistVoice() {
+    this.daoistVoice.stopVoice();
+  }
+
+  setDaoistAudioMode(mode: DaoistAudioMode) {
+    this.daoistVoice.setMode(mode);
+  }
+
+  getDaoistAudioMode(): DaoistAudioMode {
+    return this.daoistVoice.getMode();
+  }
+
+  setDialogueCamera(active: boolean) {
+    this.dialogueActive = active;
+    if (active) {
+      document.exitPointerLock?.();
+      this.daoistVoice.playDaoistBell();
+    }
+  }
+
+  private canInteractWithFortuneNpc(): boolean {
+    if (
+      this.player.inCar ||
+      this.player.inHeli ||
+      this.player.parachuting ||
+      this.player.inBoat ||
+      this.player.ridingBus ||
+      this.player.ridingCruise ||
+      this.player.ridingFerrisCabin >= 0
+    ) {
+      return false;
+    }
+    return this.fortuneNpc.isPlayerNear(this.player.pos.x, this.player.pos.z, 7.5);
+  }
+
   private resolveActionInfo(): { nearPrompt: string; actionLabel: string; actionCanAct: boolean } {
     if (this.room.currentPassengerOf) {
       const isHeliHigh = this.room.currentPassengerVehicle === 'heli' && this.player.pos.y > 5.5;
@@ -1053,6 +1122,13 @@ export class DamingLakeGame {
           actionCanAct: true,
         };
       }
+    }
+    if (this.canInteractWithFortuneNpc()) {
+      return {
+        nearPrompt: '靠近青云道长 · 按 E 或点击此处对话问卦',
+        actionLabel: '对话问卦',
+        actionCanAct: true,
+      };
     }
     const nearBus = !this.player.ridingBus && this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 15);
     if (nearBus) {
@@ -1162,6 +1238,14 @@ export class DamingLakeGame {
     }
 
     this.living.update(dt, this.elapsed, this.player, !!this.world.palette.showLotus);
+    this.fortuneNpc.update(
+      this.elapsed,
+      dt,
+      this.player.pos.x,
+      this.player.pos.z,
+      this.sky.nightFactor ?? 0,
+      this.dialogueActive,
+    );
     const inDirector = this.director.update(dt);
     let remoteUpdatedThisFrame = false;
     if (!inDirector) {
@@ -1221,6 +1305,18 @@ export class DamingLakeGame {
         this.camShake = Math.max(0, this.camShake - dt * 1.4);
       } else {
         this.camShake = 0;
+      }
+
+      // RPG 对话特写镜头平滑过渡（与北极阁算卦道长对话时推近至案几前）
+      const targetBlend = this.dialogueActive ? 1 : 0;
+      this.dialogueCamBlend += (targetBlend - this.dialogueCamBlend) * Math.min(1, dt * 6.5);
+      if (this.dialogueCamBlend > 0.004) {
+        const pose = this.fortuneNpc.getDialogueCameraPose();
+        const t = this.dialogueCamBlend * this.dialogueCamBlend * (3 - 2 * this.dialogueCamBlend);
+        this.camera.position.lerp(pose.pos, t);
+        const normalLook = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.4, this.player.pos.z);
+        normalLook.lerp(pose.lookAt, t);
+        this.camera.lookAt(normalLook);
       }
       // PC 端长按 J 键/左键 或 移动端长按开火键：冷却一好即刻连发
       if (!this.inputBlocked && this.combat.weaponId !== null && (this.keys['KeyJ'] || this.mouseAutoFire || this.virtualFire)) {
@@ -1285,6 +1381,8 @@ export class DamingLakeGame {
     this.room.dispose();
     this.remotePlayers.dispose();
     this.combat.dispose();
+    this.fortuneNpc.dispose();
+    this.daoistVoice.dispose();
     this.sound.dispose?.();
     this.bgm.dispose();
     this.sky.dispose?.();

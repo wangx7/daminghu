@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import {
   DEFAULT_ROOM_CONFIG,
   type ChatBubbleEvent,
+  type DivinationResult,
   type HitFeedbackEvent,
   type HudSnapshot,
   type KillFeedItem,
@@ -25,6 +26,20 @@ export interface ActiveQuizRequest {
 }
 
 const STORAGE_KEY = 'daminghu_unlocks_v1';
+const DIVINATION_STORAGE_KEY = 'daminghu_divination_v1';
+
+function loadDivinationHistory(): DivinationResult[] {
+  try {
+    const raw = localStorage.getItem(DIVINATION_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.slice(0, 12);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
 
 function loadUnlocks(): { skins: SkinId[]; weapons: WeaponId[]; solved: number; visitedIds: string[] } {
   try {
@@ -115,6 +130,8 @@ export const useGameStore = defineStore('game', () => {
   const antiAddictionEnabled = ref(true);
   const antiAddictionMinutes = ref(15);
   const activeQuiz = ref<ActiveQuizRequest | null>(null);
+  const divinationOpen = ref(false);
+  const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
 
   // WebRTC P2P 多人联机状态
   const NICK_STORAGE_KEY = 'daminghu_nickname_v1';
@@ -231,6 +248,23 @@ export const useGameStore = defineStore('game', () => {
     activeQuiz.value = req;
   }
 
+  function openDivination() {
+    divinationOpen.value = true;
+  }
+
+  function closeDivination() {
+    divinationOpen.value = false;
+  }
+
+  function recordDivination(res: DivinationResult) {
+    divinationHistory.value = [res, ...divinationHistory.value].slice(0, 12);
+    try {
+      localStorage.setItem(DIVINATION_STORAGE_KEY, JSON.stringify(divinationHistory.value));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   function updateHud(snapshot: HudSnapshot) {
     hud.value = snapshot;
     if (snapshot.visitedIds.length > visitedLandmarks.value.length) {
@@ -273,6 +307,8 @@ export const useGameStore = defineStore('game', () => {
     antiAddictionEnabled,
     antiAddictionMinutes,
     activeQuiz,
+    divinationOpen,
+    divinationHistory,
     playerNickname,
     pendingInviteCode,
     chatBubbles,
@@ -287,6 +323,9 @@ export const useGameStore = defineStore('game', () => {
     unlockWeapon,
     unlockAllForDemo,
     requestQuiz,
+    openDivination,
+    closeDivination,
+    recordDivination,
     persistUnlocks,
     setPlayerNickname,
     updateRoom,
