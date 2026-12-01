@@ -227,7 +227,7 @@ export const LANDMARKS = [
   {
     id: 'quehua', name: '鹊华广场 · 鹊华桥', tag: '小东湖核心',
     x: 612, z: 94, spawnX: 612, spawnZ: 114, spawnYaw: Math.PI,
-    poem: '宏伟三孔鹊华桥与鹊华烟雨石坊，北望小东湖与超然楼东立面，感受“鹊华烟雨”意境。',
+    poem: '五孔联拱鹊华桥与南端石坊（南题“众泉汇流”、北题“鹊华烟雨”），北望小东湖与超然楼东立面。',
     built: true,
   },
   {
@@ -279,9 +279,9 @@ export const LANDMARKS = [
     built: true,
   },
   {
-    id: 'ferris', name: '大明湖游乐园', tag: '旋转摩天轮',
+    id: 'ferris', name: '大明湖游乐园', tag: '怀旧摩天轮',
     x: -757, z: -241, spawnX: -742, spawnZ: -241, spawnYaw: -Math.PI / 2,
-    poem: '西北岸大明湖游乐园与海底世界，旋转大摩天轮夜晚七彩点亮，成为明湖西岸独特天际线。',
+    poem: '西北岸海底世界与开放共享绿地畔的经典情怀地标，保留可乘旋转摩天轮俯瞰全湖晚照。',
     built: true,
   },
   {
@@ -335,7 +335,7 @@ export const LANDMARKS = [
   {
     id: 'qifeng', name: '七桥风月', tag: '新区水韵',
     x: 372, z: 66, spawnX: 372, spawnZ: 82, spawnYaw: Math.PI,
-    poem: '汇集凝雪桥、百花桥、芙蓉桥、鹊华桥等七座景观石桥，串联老区与小东湖水系。',
+    poem: '汇聚鹊华、百花、芙蓉、水西、湖西、北池、秋柳七座景观名桥，串联老区与小东湖水系。',
     built: true,
   },
 ];
@@ -381,94 +381,18 @@ export function getBridgeHeight(x, z) {
     const b = BRIDGES[i];
     const { dist, t, rawT } = distToSegment(x, z, b.x1, b.z1, b.x2, b.z2);
     if (rawT >= -0.02 && rawT <= 1.02 && dist <= Math.max(5.0, b.width) * 0.52) {
-      return 2.3 + Math.sin(t * Math.PI) * b.arch;
+      return 2.0 + Math.sin(t * Math.PI) * b.arch;
     }
   }
   return null;
 }
 
-// 多片区扩展地形注册表（供百花洲、曲水亭街、五龙潭、趵突泉、解放阁等后续片区无缝接入 1m OSM 地形）
-const EXTRA_TERRAINS = [];
-const LANDMARK_LISTENERS = [];
-
-export function registerDistrictTerrain(provider) {
-  // provider: { id, minX, maxX, minZ, maxZ, sample(x, z) }
-  if (!EXTRA_TERRAINS.some((p) => p.id === provider.id)) {
-    EXTRA_TERRAINS.push(provider);
-    WORLD.MIN_X = Math.min(WORLD.MIN_X, provider.minX);
-    WORLD.MAX_X = Math.max(WORLD.MAX_X, provider.maxX);
-    WORLD.MIN_Z = Math.min(WORLD.MIN_Z, provider.minZ);
-    WORLD.MAX_Z = Math.max(WORLD.MAX_Z, provider.maxZ);
-  }
-}
-
-export function registerDistrictLandmarks(districtId, districtName, list) {
-  let added = 0;
-  for (const lm of list) {
-    if (!LANDMARKS.some((e) => e.id === lm.id)) {
-      LANDMARKS.push({ ...lm, district: districtId, districtName, built: true });
-      added++;
-    }
-  }
-  if (added > 0) {
-    for (const fn of LANDMARK_LISTENERS) fn(LANDMARKS);
-  }
-}
-
-export function onLandmarksChanged(fn) {
-  LANDMARK_LISTENERS.push(fn);
-}
-
-export function sampleTerrain(x, z) {
-  const gx = Math.floor(x) - OSM_DATA.minX;
-  const gz = Math.floor(z) - OSM_DATA.minZ;
-  if (gx < 0 || gx >= W || gz < 0 || gz >= H) {
-    for (let i = 0; i < EXTRA_TERRAINS.length; i++) {
-      const ext = EXTRA_TERRAINS[i];
-      if (x >= ext.minX && x < ext.maxX && z >= ext.minZ && z < ext.maxZ) {
-        return ext.sample(x, z);
-      }
-    }
-    return { isWater: false, height: 2, type: TERRAIN.GRASS, edgeDist: 40 };
-  }
-  const type = GRID[gz * W + gx];
-  if (type === TERRAIN.WATER) {
-    return { isWater: true, height: -2, type: TERRAIN.WATER, edgeDist: 5 };
-  }
-  let effType = type;
-  let adjWater = false;
-  if (type === TERRAIN.STONE_BANK) {
-    const idx = gz * W + gx;
-    adjWater =
-      (gx > 0 && GRID[idx - 1] === TERRAIN.WATER) ||
-      (gx + 1 < W && GRID[idx + 1] === TERRAIN.WATER) ||
-      (gz > 0 && GRID[idx - W] === TERRAIN.WATER) ||
-      (gz + 1 < H && GRID[idx + W] === TERRAIN.WATER);
-    const adjIsland =
-      (gx > 0 && GRID[idx - 1] === TERRAIN.ISLAND) ||
-      (gx + 1 < W && GRID[idx + 1] === TERRAIN.ISLAND) ||
-      (gz > 0 && GRID[idx - W] === TERRAIN.ISLAND) ||
-      (gz + 1 < H && GRID[idx + W] === TERRAIN.ISLAND);
-    // 消除湖心岛内侧宽石滩造成的岛屿视觉缩水：仅紧邻水体的 1m 外缘保留亲水驳岸，内圈归还绿地岛面
-    if (!adjWater && adjIsland) effType = TERRAIN.ISLAND;
-  }
-  // 历下亭全岛（[-52..28, -44..36]）与超然楼核心台地统一抬升至 3，消除岛内高差断层与配殿悬空
-  const inLixiaIsland = x >= -52 && x <= 28 && z >= -44 && z <= 36;
-  const isChaoranCore = x >= 475 && x <= 532 && z >= -98 && z <= -42;
-  let h = 2;
-  if (inLixiaIsland && effType === TERRAIN.ISLAND) h = 3;
-  else if (inLixiaIsland && effType === TERRAIN.STONE_BANK) h = adjWater ? 1 : 2;
-  else if (isChaoranCore) h = 3;
-  else if (effType === TERRAIN.STONE_BANK) h = 1;
-  const edgeDist = effType === TERRAIN.STONE_BANK ? 1.5 : (effType === TERRAIN.WALKWAY ? 6 : (effType === TERRAIN.ROAD ? 12 : 25));
-  return { isWater: false, height: h, type: effType, edgeDist };
-}
-
-// ====== 全湖 2m 精度双向水岸有符号距离场（SHORE_SDF：4ms 预计算，同时驱动 GPU 拍岸白沫/透底浅滩与 CPU 零穿模水陆围栏！）======
+// ====== 全湖 2m 精度双向水岸有符号距离场与全量程陆地离水距离表（4ms 预计算）======
 const SDF_STEP = 2;
 const SDF_W = Math.ceil(W / SDF_STEP);
 const SDF_H = Math.ceil(H / SDF_STEP);
 const SHORE_SDF = new Uint8Array(SDF_W * SDF_H);
+const LAND_WATER_DIST = new Uint8Array(SDF_W * SDF_H); // 陆地格到最近真实水体的实际米数（0..255m）
 {
   const N = SDF_W * SDF_H;
   const INF = 30000;
@@ -520,15 +444,98 @@ const SHORE_SDF = new Uint8Array(SDF_W * SDF_H);
   chamfer2D(dWater);
   chamfer2D(dLand);
 
-  // 编码到 0..255（128 为水陆分界线，每米 4 个量化级，覆盖 ±31.75m 范围）
+  // 编码到 0..255（128 为水陆分界线，每米 4 个量化级，覆盖 ±31.75m 范围）并同步导出全量程陆地岸距
   const scale = (SDF_STEP / 3.0) * 4.0;
+  const meterPerUnit = SDF_STEP / 3.0;
   for (let i = 0; i < N; i++) {
     if (dWater[i] > 0) {
       SHORE_SDF[i] = Math.min(255, Math.round(128 + (dWater[i] - 1.5) * scale));
+      LAND_WATER_DIST[i] = 0;
     } else {
       SHORE_SDF[i] = Math.max(0, Math.round(128 - (dLand[i] - 1.5) * scale));
+      LAND_WATER_DIST[i] = Math.min(255, Math.max(1, Math.round((dLand[i] - 1.5) * meterPerUnit)));
     }
   }
+}
+
+// 多片区扩展地形注册表（供百花洲、曲水亭街、五龙潭、趵突泉、解放阁等后续片区无缝接入 1m OSM 地形）
+const EXTRA_TERRAINS = [];
+const LANDMARK_LISTENERS = [];
+
+export function registerDistrictTerrain(provider) {
+  // provider: { id, minX, maxX, minZ, maxZ, sample(x, z) }
+  if (!EXTRA_TERRAINS.some((p) => p.id === provider.id)) {
+    EXTRA_TERRAINS.push(provider);
+    WORLD.MIN_X = Math.min(WORLD.MIN_X, provider.minX);
+    WORLD.MAX_X = Math.max(WORLD.MAX_X, provider.maxX);
+    WORLD.MIN_Z = Math.min(WORLD.MIN_Z, provider.minZ);
+    WORLD.MAX_Z = Math.max(WORLD.MAX_Z, provider.maxZ);
+  }
+}
+
+export function registerDistrictLandmarks(districtId, districtName, list) {
+  let added = 0;
+  for (const lm of list) {
+    if (!LANDMARKS.some((e) => e.id === lm.id)) {
+      LANDMARKS.push({ ...lm, district: districtId, districtName, built: true });
+      added++;
+    }
+  }
+  if (added > 0) {
+    for (const fn of LANDMARK_LISTENERS) fn(LANDMARKS);
+  }
+}
+
+export function onLandmarksChanged(fn) {
+  LANDMARK_LISTENERS.push(fn);
+}
+
+export function sampleTerrain(x, z) {
+  const gx = Math.floor(x) - OSM_DATA.minX;
+  const gz = Math.floor(z) - OSM_DATA.minZ;
+  if (gx < 0 || gx >= W || gz < 0 || gz >= H) {
+    for (let i = 0; i < EXTRA_TERRAINS.length; i++) {
+      const ext = EXTRA_TERRAINS[i];
+      if (x >= ext.minX && x < ext.maxX && z >= ext.minZ && z < ext.maxZ) {
+        return ext.sample(x, z);
+      }
+    }
+    return { isWater: false, height: 2, type: TERRAIN.GRASS, edgeDist: 120 };
+  }
+  const type = GRID[gz * W + gx];
+  if (type === TERRAIN.WATER) {
+    return { isWater: true, height: -2, type: TERRAIN.WATER, edgeDist: 0 };
+  }
+  let effType = type;
+  let adjWater = false;
+  if (type === TERRAIN.STONE_BANK) {
+    const idx = gz * W + gx;
+    adjWater =
+      (gx > 0 && GRID[idx - 1] === TERRAIN.WATER) ||
+      (gx + 1 < W && GRID[idx + 1] === TERRAIN.WATER) ||
+      (gz > 0 && GRID[idx - W] === TERRAIN.WATER) ||
+      (gz + 1 < H && GRID[idx + W] === TERRAIN.WATER);
+    const adjIsland =
+      (gx > 0 && GRID[idx - 1] === TERRAIN.ISLAND) ||
+      (gx + 1 < W && GRID[idx + 1] === TERRAIN.ISLAND) ||
+      (gz > 0 && GRID[idx - W] === TERRAIN.ISLAND) ||
+      (gz + 1 < H && GRID[idx + W] === TERRAIN.ISLAND);
+    // 消除湖心岛内侧宽石滩造成的岛屿视觉缩水：仅紧邻水体的 1m 外缘保留亲水驳岸，内圈归还绿地岛面
+    if (!adjWater && adjIsland) effType = TERRAIN.ISLAND;
+  }
+  // 历下亭全岛（[-52..28, -44..36]）与超然楼核心台地统一抬升至 3，消除岛内高差断层与配殿悬空
+  const inLixiaIsland = x >= -52 && x <= 28 && z >= -44 && z <= 36;
+  const isChaoranCore = x >= 475 && x <= 532 && z >= -98 && z <= -42;
+  let h = 2;
+  if (inLixiaIsland && effType === TERRAIN.ISLAND) h = 3;
+  else if (inLixiaIsland && effType === TERRAIN.STONE_BANK) h = adjWater ? 1 : 2;
+  else if (isChaoranCore) h = 3;
+  else if (effType === TERRAIN.STONE_BANK) h = 1;
+  const sx = Math.min(SDF_W - 1, gx >> 1);
+  const sz = Math.min(SDF_H - 1, gz >> 1);
+  const realWaterDist = LAND_WATER_DIST[sz * SDF_W + sx];
+  const edgeDist = effType === TERRAIN.STONE_BANK ? Math.min(1.5, realWaterDist) : realWaterDist;
+  return { isWater: false, height: h, type: effType, edgeDist };
 }
 
 export const SHORE_SDF_INFO = {

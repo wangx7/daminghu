@@ -141,7 +141,7 @@ export class LivingWorld {
         mesh: grp,
         brakeMat,
         dist: frac * this.road.total,
-        currentSpeed: 15,
+        currentSpeed: 9.0,
         braking: false,
         x: 0, z: 0, yaw: 0,
         getSeatPose: () => ({
@@ -403,7 +403,7 @@ export class LivingWorld {
     }
 
     // 1. 观光车巡航 + 前方 18m 智能礼让刹停 + 陆路/桥面双重贴地保障
-    const cruiseSpeed = this.fastBus ? 32 : 16;
+    const cruiseSpeed = this.fastBus ? 18 : 9.5;
     for (const b of this.buses) {
       const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
       let blocked = false;

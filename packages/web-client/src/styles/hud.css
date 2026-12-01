@@ -458,10 +458,10 @@ body,
 }
 
 .qq-garage {
-  width: min(940px, 95vw);
+  width: min(980px, 95vw);
   height: min(560px, 88vh);
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 320px 1fr;
   border-radius: 20px;
   overflow: hidden;
   background: linear-gradient(155deg, rgba(16, 28, 41, 0.97), rgba(10, 18, 27, 0.98));
@@ -555,10 +555,10 @@ body,
 .garage-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex: 1;
   min-width: 0;
-  padding-right: 6px;
+  padding-right: 8px;
   overflow-x: auto;
   touch-action: pan-x;
   -webkit-overflow-scrolling: touch;
@@ -574,13 +574,13 @@ body,
 }
 
 .garage-tabs > button {
-  padding: 5px 9px;
+  padding: 5px 8px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -899,11 +899,12 @@ body,
 }
 
 .guofeng-modal.map-guide-modal {
-  width: min(760px, 94vw);
+  width: min(780px, 94vw);
+  padding: 14px 16px;
 }
 
 .full-map-wrap {
-  margin: 10px 0 12px;
+  margin: 8px 0 10px;
   padding: 6px;
   border-radius: 12px;
   background: rgba(10, 18, 28, 0.78);
@@ -913,7 +914,8 @@ body,
 .full-map-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  max-height: 33dvh;
+  object-fit: contain;
   aspect-ratio: 760 / 335;
   border-radius: 8px;
   cursor: pointer;
@@ -947,12 +949,12 @@ body,
 
 .landmark-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 6px;
 }
 
 .landmark-chip {
-  padding: 8px 10px;
+  padding: 6px 9px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.05);

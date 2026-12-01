@@ -502,8 +502,16 @@ export function createSignboard({
     });
   } else {
     const charLen = [...title].length;
-    const baseMain = subtitle ? 156 : (charLen <= 3 ? 198 : charLen === 4 ? 174 : Math.floor(760 / charLen));
+    let baseMain = subtitle
+      ? Math.min(156, Math.floor(840 / Math.max(1, charLen)))
+      : (charLen <= 3 ? 198 : charLen === 4 ? 174 : Math.floor(820 / charLen));
     ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
+    const maxTitleW = W - 128;
+    const measuredMain = typeof ctx.measureText === 'function' ? ctx.measureText(title).width : 0;
+    if (measuredMain > maxTitleW && measuredMain > 0) {
+      baseMain = Math.max(28, Math.floor(baseMain * (maxTitleW / measuredMain)));
+      ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
+    }
     if (isCloisonne) {
       // 锻铜立体金边描廓
       ctx.strokeStyle = '#6b4710';
@@ -513,7 +521,14 @@ export function createSignboard({
     ctx.fillText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
     if (subtitle) {
       ctx.shadowBlur = 6;
-      ctx.font = 'bold 52px WK, "KaiTi", sans-serif';
+      let subSize = 52;
+      ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
+      const maxSubW = seal ? W - 220 : W - 128;
+      const measuredSub = typeof ctx.measureText === 'function' ? ctx.measureText(subtitle).width : 0;
+      if (measuredSub > maxSubW && measuredSub > 0) {
+        subSize = Math.max(22, Math.floor(subSize * (maxSubW / measuredSub)));
+        ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
+      }
       ctx.fillStyle = 'rgba(255, 240, 194, 0.92)';
       ctx.fillText(subtitle, W / 2, H * 0.78);
     }

@@ -156,10 +156,14 @@ export class ChunkWorld {
     this.lastCZ = null;
     this.season = 'summer';
 
-    // 注册全湖木栈道码头的永久 3D 支撑碰撞盒（杜绝踏上码头掉水里！）
+    // 注册全湖木栈道码头的永久 3D 支撑碰撞盒（按岸线泊船朝向自适应长轴，湖西专用石木码头由西区模块独立注册）
     if (this.collider) {
       for (const dk of DOCKS) {
-        this.collider.addBoxVolume(dk.x - 3.2, -1.5, dk.z - 4.2, dk.x + 3.8, 2.0, dk.z + 4.8);
+        if (dk.id === 'huxi_dock') continue;
+        const ew = Math.abs(dk.boatX - dk.x) > Math.abs(dk.boatZ - dk.z);
+        const rx = ew ? 4 : 3;
+        const rz = ew ? 3 : 4;
+        this.collider.addBoxVolume(dk.x - rx - 0.2, -1.5, dk.z - rz - 0.2, dk.x + rx + 0.8, 2.0, dk.z + rz + 0.8);
       }
     }
 
@@ -580,13 +584,14 @@ export class ChunkWorld {
         }
         if (!blockedByLandmark) {
           const extraClear = [
-            [117, -15, 12], [-240, -60, 12], [-318, 146, 13], [-522, 52, 12], [399, 144, 12],
-            [130, -351, 12], [311, -38, 12], [516, -203, 12], [-619, 142, 12], [364, 147, 12],
-            [-506, -272, 12], [-486, -280, 14], [-344, 232, 12], [428, 137, 12], [-637, 171, 12], [-59, 344, 12],
-            [370, -342, 14], [165, 212, 16], [306, 23, 22], [458, 94, 15], [398, -10, 18],
-            [-320, 210, 16], [-400, 208, 16], [-368, 198, 28],
+            [117, -15, 12], [-240, -60, 12], [-322, 150, 14], [-522, 52, 12], [399, 144, 12],
+            [130, -351, 12], [130, -376, 16], [311, -38, 12], [516, -203, 12], [-619, 142, 12], [364, 147, 12],
+            [-508, -275, 13], [-545, -284, 12], [-496, -284, 12], [-344, 232, 12], [428, 137, 12], [-637, 171, 12], [-59, 344, 12],
+            [373, -340, 14], [165, 212, 16], [306, 23, 22], [458, 94, 15], [398, -10, 18],
+            [-320, 210, 16], [-400, 208, 16], [-368, 198, 28], [-836, 198, 14],
             [43, -376, 40], [142, 7, 24], [337, 111, 24], [99, 196, 18], [88, 224, 16], [327, 76, 12],
-            [-454, 176, 28], [355, -331, 16], [332, -290, 16], [351, -298, 14], [-778, -280, 16],
+            [-454, 176, 30], [355, -331, 16], [332, -290, 16], [351, -298, 14], [-778, -280, 16],
+            [151, -339, 8], [169, -340, 8], [503, -108, 22], [503, -32, 22],
           ];
           for (let ei = 0; ei < extraClear.length; ei++) {
             const [ex, ez, er] = extraClear[ei];
@@ -595,26 +600,47 @@ export class ChunkWorld {
         }
         if (blockedByLandmark) continue;
 
-        const isNearLake = t.edgeDist < 34;
-        const prob = isNearLake ? 0.56 : 0.34;
+        const isNearLake = t.edgeDist < 38;
+        const isParkInterior = t.edgeDist <= 95;
+        const prob = isNearLake ? 0.58 : (isParkInterior ? 0.37 : 0.29);
         const roll = hash(jx, jz, 3);
         if (roll > prob) continue;
 
         const baseY = t.height;
         if (roll < 0.08) {
-          // 景区 3D 可坐休息区：古风实木靠背长椅 或 汉白玉石桌石凳（团团按 E 即可坐下小憩！）
+          // 景区 3D 可坐休息区：按所在岸段自动面向湖心方向布置木长椅或汉白玉石桌石凳
           const sid = `chunk_seat_${jx}_${jz}`;
           if (hash(jx, jz, 17) < 0.58) {
-            addBox3D(b, jx - 1.2, baseY, jz - 0.3, 3.4, 0.55, 1.1, 0xa86f3d);   // 立体厚座板
-            addBox3D(b, jx - 1.2, baseY + 0.55, jz - 0.45, 3.4, 0.9, 0.28, 0x87542b); // 靠背
-            addBox3D(b, jx - 1.2, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24); // 左扶手腿
-            addBox3D(b, jx + 1.85, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);// 右扶手腿
-            if (this.collider) {
-              this.collider.addSeat({
-                id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',
-                x: jx + 0.5, y: baseY + 0.62, z: jz + 0.25, yaw: 0, interactRadius: 4.2,
-              });
-              seatIds.push(sid);
+            const toLakeX = 0 - jx, toLakeZ = -60 - jz;
+            const faceEW = Math.abs(toLakeX) > Math.abs(toLakeZ);
+            if (faceEW) {
+              const facePosX = toLakeX >= 0;
+              addBox3D(b, jx - 0.3, baseY, jz - 1.2, 1.1, 0.55, 3.4, 0xa86f3d);
+              addBox3D(b, facePosX ? jx - 0.45 : jx + 0.68, baseY + 0.55, jz - 1.2, 0.28, 0.9, 3.4, 0x87542b);
+              addBox3D(b, jx - 0.35, baseY, jz - 1.2, 1.15, 0.85, 0.35, 0x5e3c24);
+              addBox3D(b, jx - 0.35, baseY, jz + 1.85, 1.15, 0.85, 0.35, 0x5e3c24);
+              if (this.collider) {
+                this.collider.addSeat({
+                  id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',
+                  x: jx + (facePosX ? 0.25 : 0.25), y: baseY + 0.62, z: jz + 0.5,
+                  yaw: facePosX ? Math.PI / 2 : -Math.PI / 2, interactRadius: 4.2,
+                });
+                seatIds.push(sid);
+              }
+            } else {
+              const facePosZ = toLakeZ >= 0;
+              addBox3D(b, jx - 1.2, baseY, jz - 0.3, 3.4, 0.55, 1.1, 0xa86f3d);
+              addBox3D(b, jx - 1.2, baseY + 0.55, facePosZ ? jz - 0.45 : jz + 0.68, 3.4, 0.9, 0.28, 0x87542b);
+              addBox3D(b, jx - 1.2, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
+              addBox3D(b, jx + 1.85, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
+              if (this.collider) {
+                this.collider.addSeat({
+                  id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',
+                  x: jx + 0.5, y: baseY + 0.62, z: jz + 0.25,
+                  yaw: facePosZ ? 0 : Math.PI, interactRadius: 4.2,
+                });
+                seatIds.push(sid);
+              }
             }
           } else {
             addBox(jx, baseY, jz, jx, baseY + 1, jz, 0xd8d2c5);
@@ -655,22 +681,60 @@ export class ChunkWorld {
           continue;
         }
 
-        const trunkH = 5 + Math.floor(hash(jx, jz, 4) * 4);
-        addBox(jx, baseY, jz, jx, baseY + trunkH, jz, 0x6b4f35);
-        if (this.collider) {
-          this.collider.addPropColumn(jx, baseY, baseY + trunkH, jz);
-          propCoords.push([jx, jz]);
-        }
-        const crownY = baseY + trunkH;
-        const leafHex = P.willowLeaf[Math.floor(hash(jx, jz, 5) * P.willowLeaf.length)];
-        addBox(jx - 2, crownY, jz - 2, jx + 2, crownY + 2, jz + 2, leafHex);
-        addBox(jx - 1, crownY + 3, jz - 1, jx + 1, crownY + 3, jz + 1, leafHex);
-        const drop = 2 + Math.floor(hash(jx, jz, 6) * 4);
-        const dirs = [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2], [-3, 0], [3, 0], [0, -3], [0, 3]];
-        for (const [dx, dz] of dirs) {
-          if (hash(jx + dx, jz + dz, 8) < 0.72) {
-            const len = Math.max(1, drop - Math.floor(hash(jx + dx, jz + dz, 9) * 2));
-            addBox(jx + dx, crownY - len, jz + dz, jx + dx, crownY, jz + dz, P.willowLeaf[1]);
+        // 树木分化：近岸垂柳依水而生（冬日呈现疏朗枝干与覆雪意象），园内腹地混交塔形常绿雪松/桧柏（明湖楼、南丰祠、龙泉池周边尤显苍翠）
+        const nearConiferZone =
+          Math.hypot(jx - (-116), jz - (-355)) < 68 || // 明湖楼雪松林
+          Math.hypot(jx - 317, jz - (-316)) < 62 ||    // 南丰祠水杉/桧柏
+          Math.hypot(jx - (-835), jz - 108) < 55;      // 龙泉池松柏林
+        const isEvergreen = (!isNearLake && hash(jx, jz, 14) < 0.52) || (nearConiferZone && hash(jx, jz, 14) < 0.72);
+
+        if (isEvergreen) {
+          const tallH = nearConiferZone ? 9 + Math.floor(hash(jx, jz, 4) * 5) : 7 + Math.floor(hash(jx, jz, 4) * 4);
+          addBox(jx, baseY, jz, jx, baseY + tallH, jz, 0x563d28);
+          if (this.collider) {
+            this.collider.addPropColumn(jx, baseY, baseY + Math.min(8, tallH), jz);
+            propCoords.push([jx, jz]);
+          }
+          const pineDark = 0x26593b;
+          const pineMid = 0x2f6f48;
+          for (let tier = 0; tier < 4; tier++) {
+            const r = Math.max(1, 3 - Math.floor(tier * 0.75));
+            const ty = baseY + 4 + tier * Math.max(2, Math.floor((tallH - 3) / 4));
+            addBox(jx - r, ty, jz - r, jx + r, ty + 1, jz + r, tier % 2 === 0 ? pineDark : pineMid);
+            if (P.snow) addBox(jx - r + 1, ty + 2, jz - r + 1, jx + r - 1, ty + 2, jz + r - 1, 0xebf4fc);
+          }
+          addBox(jx, baseY + tallH + 1, jz, jx, baseY + tallH + 2, jz, P.snow ? 0xebf4fc : pineMid);
+        } else {
+          const trunkH = 5 + Math.floor(hash(jx, jz, 4) * 4);
+          addBox(jx, baseY, jz, jx, baseY + trunkH, jz, 0x6b4f35);
+          if (this.collider) {
+            this.collider.addPropColumn(jx, baseY, baseY + trunkH, jz);
+            propCoords.push([jx, jz]);
+          }
+          const crownY = baseY + trunkH;
+          if (P.snow) {
+            // 冬季落叶垂柳：疏朗枝丫骨架 + 枝头薄雪雾凇（告别冬夏同款实心绿冠！）
+            for (const [bx, bz] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, -1], [2, 1], [-1, 2], [1, -2]]) {
+              addBox(jx + bx, crownY, jz + bz, jx + bx, crownY + 1, jz + bz, 0x6b533b);
+              if (((bx + bz) & 1) === 0) addBox(jx + bx, crownY + 2, jz + bz, jx + bx, crownY + 2, jz + bz, 0xeaf4fc);
+            }
+            addBox(jx, crownY + 1, jz, jx, crownY + 2, jz, 0xeaf4fc);
+          } else {
+            // 春季柳芽嫩绿（仅局部桃李点缀粉花），夏秋垂柳依依
+            const isSpringBlossom = this.season === 'spring' && hash(jx, jz, 15) < 0.16;
+            const leafHex = isSpringBlossom ? 0xffb7cc : P.willowLeaf[Math.floor(hash(jx, jz, 5) * Math.min(2, P.willowLeaf.length))];
+            addBox(jx - 2, crownY, jz - 2, jx + 2, crownY + 2, jz + 2, leafHex);
+            addBox(jx - 1, crownY + 3, jz - 1, jx + 1, crownY + 3, jz + 1, leafHex);
+            if (!isSpringBlossom) {
+              const drop = 2 + Math.floor(hash(jx, jz, 6) * 4);
+              const dirs = [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2], [-3, 0], [3, 0], [0, -3], [0, 3]];
+              for (const [dx, dz] of dirs) {
+                if (hash(jx + dx, jz + dz, 8) < 0.72) {
+                  const len = Math.max(1, drop - Math.floor(hash(jx + dx, jz + dz, 9) * 2));
+                  addBox(jx + dx, crownY - len, jz + dz, jx + dx, crownY, jz + dz, P.willowLeaf[1]);
+                }
+              }
+            }
           }
         }
       }
@@ -765,12 +829,18 @@ export class ChunkWorld {
       }
     }
 
-    // 3. 码头木栈道（带入水圆木立柱与栓船桩，致敬参考海报木码头质感！）
+    // 3. 码头木栈道（按各码头实际登船岸向排布长轴与栓船桩，湖西专用石木码头跳过防重影）
     for (const dk of DOCKS) {
+      if (dk.id === 'huxi_dock') continue;
       if (dk.x < X0 || dk.x >= X0 + S || dk.z < Z0 || dk.z >= Z0 + S) continue;
-      addBox(dk.x - 3, 1, dk.z - 4, dk.x + 3, 1, dk.z + 4, 0x9c683e);
-      // 深入水底的圆木桥桩
-      for (const [px, pz] of [[-3, -4], [3, -4], [-3, 0], [3, 0], [-3, 4], [3, 4]]) {
+      const ew = Math.abs(dk.boatX - dk.x) > Math.abs(dk.boatZ - dk.z);
+      const rx = ew ? 4 : 3;
+      const rz = ew ? 3 : 4;
+      addBox(dk.x - rx, 1, dk.z - rz, dk.x + rx, 1, dk.z + rz, 0x9c683e);
+      const piles = ew
+        ? [[-4, -3], [4, -3], [0, -3], [-4, 3], [4, 3], [0, 3]]
+        : [[-3, -4], [3, -4], [-3, 0], [3, 0], [-3, 4], [3, 4]];
+      for (const [px, pz] of piles) {
         addBox(dk.x + px, -2, dk.z + pz, dk.x + px, 3, dk.z + pz, 0x5c3c24);
         addBox3D(b, dk.x + px + 0.1, 3.0, dk.z + pz + 0.1, 0.8, 0.25, 0.8, 0xd9a74a); // 桩帽铜箍
       }

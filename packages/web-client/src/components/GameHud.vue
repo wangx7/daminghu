@@ -869,7 +869,7 @@ function downloadPostcard() {
                 <ul class="guide-list">
                   <li><b>移动</b>：电脑端 <kbd>W A S D</kbd> + <kbd>Space</kbd> 三段跳；手机端使用左下角 360° 虚拟摇杆与右下角跳跃键。</li>
                   <li><b>视角</b>：单指/鼠标拖动旋转视角，手机双指捏合或鼠标滚轮缩放远近。</li>
-                  <li><b>快速传送</b>：点击右上角<b>导览小地图</b>，一键飞往 21 处大明湖实景地标并集齐印章。</li>
+                  <li><b>快速传送</b>：点击右上角<b>导览小地图</b>，一键飞往 {{ store.hud.totalLandmarks }} 处大明湖实景地标并集齐印章。</li>
                 </ul>
               </div>
 

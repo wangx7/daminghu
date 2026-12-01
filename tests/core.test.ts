@@ -735,12 +735,14 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
     assert.equal(sampleTerrain(dk.boatX, dk.boatZ).isWater, true, `Dock ${dk.id} boat spawn not in water`);
   }
 
-  // 3) 历下亭全岛高程一致性（名士轩、蔚蓝轩与西渡口区域无断层悬空）与 14 座湖心岛完整性
+  // 3) 历下亭全岛高程一致性（北侧名士轩、西侧蔚蓝轩、西南御碑亭、东南寿星柳与西渡口无断层悬空）与 14 座湖心岛完整性
   assert.equal(ISLAND_POLYS.length, 14);
   assert.equal(sampleTerrain(0, 0).height, 3);
-  assert.equal(sampleTerrain(16, 4).height, 3);   // 名士轩地基
-  assert.equal(sampleTerrain(0, -28).height, 3);  // 蔚蓝轩地基
-  assert.equal(sampleTerrain(-26, 10).height, 3); // 历下亭西侧出生点
+  assert.equal(sampleTerrain(0, -28).height, 3);    // 北侧名士轩地基（纠偏后）
+  assert.equal(sampleTerrain(-26, -14).height, 3);  // 西侧蔚蓝轩地基（纠偏后）
+  assert.equal(sampleTerrain(-12, 14).height, 3);   // 西南乾隆御碑亭地基
+  assert.equal(sampleTerrain(18, 15).height, 3);    // 东南古树寿星柳地基
+  assert.equal(sampleTerrain(-26, 10).height, 3);   // 历下亭西侧步道
 
   // 4) 构建真实 3D 地标场景，验证超然楼电梯落点零卡墙、全部 6 面铜匾与抱柱名联零遮挡/零穿模
   const prevDoc = (globalThis as any).document;
@@ -895,12 +897,41 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
   };
 
   try {
+    const renderedTexts: string[] = [];
+    (globalThis as any).document = {
+      createElement(tag: string) {
+        if (tag === 'canvas') {
+          return {
+            width: 256,
+            height: 256,
+            getContext: () => ({
+              scale: noop, clearRect: noop, roundRect: noop,
+              createLinearGradient: () => ({ addColorStop: noop }),
+              createRadialGradient: () => ({ addColorStop: noop }),
+              fillRect: noop, strokeRect: noop, beginPath: noop, closePath: noop,
+              moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
+              arc: noop, ellipse: noop, fill: noop, stroke: noop,
+              save: noop, restore: noop, translate: noop, rotate: noop,
+              fillText: (txt: string) => { renderedTexts.push(String(txt)); },
+              strokeText: noop,
+              measureText: () => ({ width: 40 }),
+            }),
+          };
+        }
+        return {};
+      },
+    };
+
     const scene = new THREE.Scene();
     const voxelMat = new THREE.MeshBasicMaterial();
     const collider = new WorldCollider();
     const snowMeshes: THREE.Object3D[] = [];
-    for (const dk of DOCKS as Array<{ x: number; z: number }>) {
-      collider.addBoxVolume(dk.x - 3.2, -1.5, dk.z - 4.2, dk.x + 3.8, 2.0, dk.z + 4.8);
+    for (const dk of DOCKS as Array<{ id: string; x: number; z: number; boatX: number; boatZ: number }>) {
+      if (dk.id === 'huxi_dock') continue;
+      const ew = Math.abs(dk.boatX - dk.x) > Math.abs(dk.boatZ - dk.z);
+      const rx = ew ? 4 : 3;
+      const rz = ew ? 3 : 4;
+      collider.addBoxVolume(dk.x - rx - 0.2, -1.5, dk.z - rz - 0.2, dk.x + rx + 0.8, 2.0, dk.z + rz + 0.8);
     }
     const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
     districts.mountCore();
@@ -979,6 +1010,44 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
       const approach = poetryMgr.getSteleApproachPose(pm.id);
       assert.ok(approach);
       assert.equal(sampleTerrain(approach.x, approach.z).isWater, false, `Poetry stele approach ${pm.id} in water`);
+    }
+
+    // 4E) 实景审查择善修订专项核验：
+    //   - 陆地 edgeDist 真实离水米数生效（近湖草地 < 38m，远郊街区 > 80m，彻底根除常数 25 导致满城种柳）
+    assert.ok(sampleTerrain(-210, 175).edgeDist < 38, 'Lakeside grass should have near-lake edgeDist < 38m');
+    assert.ok(sampleTerrain(-880, 340).edgeDist > 80, 'Outer urban block should have real edgeDist > 80m');
+
+    //   - 桥梁桥头碰撞标高与 2.0m 岸地面无缝平接（消除 0.7m 踏空），北池桥单孔中心无误生落底桥墩
+    const beichi = (BRIDGES as Array<any>).find((b) => b.name === '北池桥');
+    assert.ok(beichi);
+    assert.ok(Math.abs(getBridgeHeight(beichi.x1, beichi.z1)! - 2.0) < 0.05, 'Bridgehead height must align with 2.0m shore');
+    const bcMidX = (beichi.x1 + beichi.x2) * 0.5;
+    const bcMidZ = (beichi.z1 + beichi.z2) * 0.5;
+    assert.equal(collider.isSolid(bcMidX, 0.5, bcMidZ), false, 'Single-arch 北池桥 must not spawn mid-channel pier');
+
+    //   - 历下亭正北中轴 (0, -16) 御碑亭迁离后畅通无阻，名士轩前设汉白玉踏步 (z=-23) 且南门敞开，西南御碑亭与南游廊屋檐留有净空 (z=16)
+    assert.equal(collider.isSolid(0.5, 4.5, -16), false, 'Lixia north central axis should be unobstructed');
+    assert.equal(collider.isSolid(0.5, 3.5, -22.5), true, 'Mingshixuan front marble step should exist at z=-23');
+    assert.equal(collider.isSolid(0.5, 5.5, -26), false, 'Mingshixuan south doorway should be open');
+    assert.equal(collider.isSolid(-12, 9.5, 16.2), false, 'Yubeiting roof and South Corridor roof must not overlap');
+
+    //   - 明昌钟亭东檐 (x<=364) 与藕神祠西院墙 (x>=366) 留有退让净空，消除穿插闪烁
+    assert.equal(collider.isSolid(365.2, 8.5, -335), false, 'Mingchang Bell eave and Oushenci west wall must have clearance');
+
+    //   - 奎虚书藏 (-454, 2, 176) 呈真实「山」字形平面（东向中翼外墙 x=10 与南北双翼外墙 x=8 为实，双翼间凹院为空）
+    assert.equal(collider.isSolid(-454 + 10.5, 5.5, 176 + 2.5), true, 'Kuixu central east wing solid');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 - 15.5), true, 'Kuixu north east wing solid');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 + 15.5), true, 'Kuixu south east wing solid');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 - 7.5), false, 'Kuixu north courtyard recess open');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 + 8.5), false, 'Kuixu south courtyard recess open');
+
+    //   - 关键修订牌匾与名胜题刻均已真实渲染挂载（竖排石碑逐字 fillText，合并无分隔符复核）
+    const joinedText = renderedTexts.join('');
+    for (const expectedText of [
+      '众泉汇流', '鹊华烟雨', '汇波晚照', '湖心亭', '得月亭',
+      '寿星柳', '大眀湖', '济南战役国民党守军临时指挥部旧址', '乾隆御碑', '湖山佳境',
+    ]) {
+      assert.ok(joinedText.includes(expectedText), `Expected plaque/stele text "${expectedText}" to be rendered`);
     }
   } finally {
     (globalThis as any).document = prevDoc;

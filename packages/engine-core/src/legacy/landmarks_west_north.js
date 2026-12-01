@@ -42,13 +42,19 @@ function place(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes, minSnowY 
   return grp;
 }
 
-// 1. 西区 · 藕香榭 (-772, 174)：按 swgate_aerial_top 1:1 精修（翠绿琉璃瓦重檐水榭 + Z字曲桥连岸 + 侧畔木码头 + 荷塘木桩围堰）
+// 1. 西区 · 藕香榭 (-772, 174)：石舫船体轮廓（昂首船艏 + 抬升艉楼 + 汉白玉船舷栏板）+ 翠绿琉璃瓦重檐舫厅 + Z字曲桥连岸
 function buildOuxiangXie(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
-  // 临水石基挑台（船舫主体）
-  v.box(-8, 0, -5, 8, 1, 5, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+  // 石舫船身底座：东端 (x=9..12) 雕出尖削昂起的汉白玉船艏，西端 (x=-9..-7) 船艉甲板，俯视与近水侧一眼可辨石舫造型！
+  v.box(-8, -1, -5, 8, 1, 5, (x, y, z) => y === 1 ? C.MARBLE : (((x + z) & 1) ? C.STONE : C.STONE_D));
+  for (let px = 9; px <= 12; px++) {
+    const hw = Math.max(1, 5 - (px - 8));
+    v.box(px, -1, -hw, px, 1, hw, C.MARBLE);
+    v.set(px, 2, -hw, C.MARBLE).set(px, 2, hw, C.MARBLE);
+  }
+  v.set(13, 1, 0, C.MARBLE).set(13, 2, 0, C.GOLD); // 舫首望柱龙头意象
   for (let x = -8; x <= 8; x += 2) {
-    v.set(x, 2, -5, C.RED_D).set(x, 2, 5, C.RED_D);
+    v.set(x, 2, -5, C.MARBLE).set(x, 2, 5, C.MARBLE);
   }
   // 舫厅朱红立柱与花格木窗
   for (const px of [-7, -2, 2, 7]) {
@@ -170,27 +176,33 @@ function buildLongquanPool(solidMat, glowMat, collider, snowMeshes) {
 // 3. 西区 · 鸳鸯亭 (-798, -62) + 湖西码头 (-790, -48，西接陆岸 x=-795、东挑深水 x=-782)
 function buildYuanyangAndHuxiDock(solidMat, glowMat, collider, snowMeshes) {
   const root = new THREE.Group();
-  // A) 鸳鸯亭（标志性双体连檐凉亭）
+  // A) 鸳鸯亭（实景纠偏：两座方亭错位以**一角对角相接**，青石方柱、木梁、灰瓦攒尖顶 + 亭畔题名立石！）
   {
     const v = new Vox(), g = new Vox();
-    v.box(-7, 0, -4, 7, 1, 4, C.STONE);
-    // 左右两座相连亭身
-    for (const cx of [-3, 3]) {
+    // 两个对角相接的方亭台基：南西亭中心 (-2, -2)，北东亭中心 (2, 2)，在原点 (0, 0) 共用一角相交！
+    for (const [cx, cz] of [[-2, -2], [2, 2]]) {
+      v.box(cx - 3, 0, cz - 3, cx + 3, 1, cz + 3, C.STONE);
       for (const [dx, dz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) {
-        v.box(cx + dx, 2, dz, cx + dx, 6, dz, C.RED);
+        v.box(cx + dx, 2, cz + dz, cx + dx, 6, cz + dz, C.STONE_D); // 实景石柱
       }
-      v.box(cx - 3, 7, -3, cx + 3, 7, 3, C.ROOF);
-      v.box(cx - 2, 8, -2, cx + 2, 8, 2, C.ROOF);
-      v.box(cx - 1, 9, -1, cx + 1, 9, 1, C.ROOF);
-      v.set(cx, 10, 0, C.GOLD);
-      g.set(cx, 6, 0, C.LANTERN);
+      // 木额枋横梁
+      v.box(cx - 2, 6, cz - 2, cx + 2, 6, cz - 2, C.WOOD).box(cx - 2, 6, cz + 2, cx + 2, 6, cz + 2, C.WOOD);
+      v.box(cx - 2, 6, cz - 2, cx - 2, 6, cz + 2, C.WOOD).box(cx + 2, 6, cz - 2, cx + 2, 6, cz + 2, C.WOOD);
+      // 灰瓦四角攒尖顶（在 (0, 0) 一角搭接连檐）
+      v.box(cx - 3, 7, cz - 3, cx + 3, 7, cz + 3, C.ROOF);
+      v.box(cx - 2, 8, cz - 2, cx + 2, 8, cz + 2, C.ROOF);
+      v.box(cx - 1, 9, cz - 1, cx + 1, 9, cz + 1, C.ROOF);
+      v.set(cx, 10, cz, C.STONE);
+      g.set(cx, 6, cz, C.LANTERN);
     }
-    // 勾连脊瓦
-    v.box(-2, 7, -2, 2, 7, 2, C.ROOF_GREEN);
+    // 亭旁题名景石 (-5, 3)
+    v.box(-6, 0, 2, -5, 3, 3, C.ROCK);
     const yg = place(v, g, solidMat, glowMat, -798, 2, -62, collider, snowMeshes, 7, Math.PI / 2);
-    const sign = createSignboard({ title: '鸳鸯亭', width: 3.6, height: 1.35, bgColor: '#3a1410' });
-    sign.position.set(0.5, 6.05, 3.18);
-    yg.add(sign);
+    const sign = createSignboard({ title: '鸳鸯亭', width: 3.2, height: 1.25, bgColor: '#2f2d2a' });
+    sign.position.set(2.5, 6.05, 5.18);
+    const rockSign = createSignboard({ title: '鸳鸯亭', width: 1.0, height: 2.0, vertical: true, bgColor: '#5c5850', textColor: '#c92a2a', seal: '' });
+    rockSign.position.set(-5.0, 2.1, 4.18);
+    yg.add(sign, rockSign);
     root.add(yg);
   }
 
@@ -242,33 +254,25 @@ function buildShanmianPavilion(solidMat, glowMat, collider, snowMeshes) {
 function buildWestRockWalls(solidMat, glowMat, collider, snowMeshes) {
   const root = new THREE.Group();
 
-  // A) 铁公祠小沧浪月洞门长廊与对联石壁 (-486, -280)（与沧浪亭错落分布，彻底消除重叠遮挡！）
+  // A) 铁公祠东门垂花园门 (-496, -284)（实景东门为垂花门，名联已归位至小沧浪西廊圆洞门，消除东侧重门重联！）
   {
     const v = new Vox(), g = new Vox();
-    // 灰瓦红柱白墙月洞门长廊（中央留圆拱月洞门通行，两侧嵌壁对联）
-    v.box(-8, 0, -2, 8, 0, 2, C.STONE_D);
-    v.box(-8, 1, 0, 8, 6, 0, (x, y) => y <= 2 ? C.BRICK : C.WALL_W);
-    // 掏出中央圆拱月洞门 (半径 ~2.5 格)
-    for (let x = -2; x <= 2; x++) {
-      const maxY = Math.abs(x) === 2 ? 4 : 5;
-      for (let y = 1; y <= maxY; y++) v.del(x, y, 0);
+    v.box(-6, 0, -2, 6, 0, 2, C.STONE_D);
+    for (const px of [-5, -2, 2, 5]) {
+      v.box(px, 1, 0, px, 6, 0, C.RED);
     }
-    // 廊前朱红立柱与灰瓦双坡廊顶
-    for (const px of [-7, -3, 3, 7]) {
-      v.box(px, 1, 2, px, 6, 2, C.RED).box(px, 1, -2, px, 6, -2, C.RED);
-    }
-    v.box(-9, 7, -3, 9, 7, 3, C.ROOF);
-    v.box(-8, 8, -1, 8, 8, 1, C.ROOF);
-    g.set(0, 6, 1, C.LANTERN).set(-6, 6, 1, C.LANTERN).set(6, 6, 1, C.LANTERN);
+    // 垂花门莲瓣垂珠意象
+    v.set(-2, 5, 1, C.GOLD).set(2, 5, 1, C.GOLD);
+    v.box(-5, 1, 0, -3, 5, 0, C.WALL_W).box(3, 1, 0, 5, 5, 0, C.WALL_W);
+    v.box(-7, 7, -2, 7, 7, 2, C.ROOF);
+    v.box(-5, 8, -1, 5, 8, 1, C.ROOF);
+    v.box(-3, 9, 0, 3, 9, 0, C.GOLD);
+    g.set(-3, 6, 1, C.LANTERN).set(3, 6, 1, C.LANTERN);
 
-    const wg = place(v, g, solidMat, glowMat, -486, 2, -280, collider, snowMeshes, 7, -0.25);
-    const title = createSignboard({ title: '小沧浪', subtitle: '月洞门长廊', width: 3.6, height: 1.3, bgColor: '#2c2520' });
-    title.position.set(0.5, 6.05, 3.18);
-    const cUpper = createSignboard({ title: '四面荷花三面柳', width: 0.9, height: 4.2, vertical: true, bgColor: '#3a1410', textColor: '#f4ebd0' });
-    cUpper.position.set(5.2, 3.8, 1.16);
-    const cLower = createSignboard({ title: '一城山色半城湖', width: 0.9, height: 4.2, vertical: true, bgColor: '#3a1410', textColor: '#f4ebd0' });
-    cLower.position.set(-4.2, 3.8, 1.16);
-    wg.add(title, cUpper, cLower);
+    const wg = place(v, g, solidMat, glowMat, -496, 2, -284, collider, snowMeshes, 7, 0.35);
+    const title = createSignboard({ title: '铁公祠', subtitle: '东园垂花门', width: 3.6, height: 1.3, bgColor: '#2c2520' });
+    title.position.set(0.5, 6.05, 1.18);
+    wg.add(title);
     root.add(wg);
   }
 
@@ -309,6 +313,42 @@ function buildWestHistoricBuildings(solidMat, glowMat, collider, snowMeshes) {
     return grp;
   };
   root.add(buildCourtyardHall('王尽美旧居', '中共一大代表纪念地', -605, 118, 9, 6, 0));
+
+  // 西南门内迎门词碑影壁 (-842, 188)：宽约 10.2m、高 3.4m 黑色大理石毛泽东手书《采桑子·重阳》照壁，还原入园障景转折看湖体验！
+  {
+    const v = new Vox(), g = new Vox();
+    v.box(-6, 0, -1, 6, 0, 1, C.MARBLE);
+    v.box(-5, 1, 0, 5, 4, 0, 0x1e2228); // 11m 宽黑色大理石碑体（实景 10.2m × 3.4m）
+    v.box(-6, 4, 0, -6, 4, 0, C.MARBLE).box(6, 4, 0, 6, 4, 0, C.MARBLE);
+    v.box(-5, 5, 0, 5, 5, 0, C.STONE_D);
+    g.set(-5, 4, 1, C.LANTERN).set(5, 4, 1, C.LANTERN);
+    const sg = place(v, g, solidMat, glowMat, -842, 2, 188, collider, snowMeshes, 5, -0.35);
+    const frontPoem = createSignboard({
+      title: '人生易老天难老 岁岁重阳',
+      subtitle: '毛泽东手书《采桑子·重阳》词碑',
+      width: 8.6,
+      height: 2.5,
+      bgColor: '#16191e',
+      borderColor: '#b9994c',
+      textColor: '#f5d77f',
+      seal: '',
+    });
+    frontPoem.position.set(0.5, 2.85, 1.18);
+    const backPoem = createSignboard({
+      title: '胜似春光 寥廓江天万里霜',
+      subtitle: '湖光荷影 · 步移景异',
+      width: 8.6,
+      height: 2.5,
+      bgColor: '#16191e',
+      borderColor: '#b9994c',
+      textColor: '#f5d77f',
+      seal: '',
+    });
+    backPoem.position.set(0.5, 2.85, -0.18);
+    backPoem.rotation.y = Math.PI;
+    sg.add(frontPoem, backPoem);
+    root.add(sg);
+  }
   return root;
 }
 
@@ -378,40 +418,53 @@ function buildBeizhuAltarAndMural(solidMat, glowMat, collider, snowMeshes) {
 function buildNorthExtraLandmarks(solidMat, glowMat, collider, snowMeshes) {
   const root = new THREE.Group();
 
-  // A) 济南战役临时指挥部旧址 (161, -395)
+  // A) 济南战役国民党守军临时指挥部旧址 (130, -376)（归位至月下亭 (130, -351) 正北成仁祠北大厅及地下掩体轴线，并补全完整历史名称！）
   {
     const v = new Vox(), g = new Vox();
-    v.box(-11, 0, -6, 11, 1, 6, C.STONE);
-    v.box(-10, 2, -5, 10, 7, 5, (x, y, z) => (Math.abs(x) === 10 || Math.abs(z) === 5) ? C.BRICK : C.WALL_W);
-    for (let s = 0; s < 3; s++) v.box(-11 + s, 8 + s, -6 + s, 11 - s, 8 + s, 6 - s, C.ROOF);
-    g.set(-6, 6, 6, C.LANTERN).set(6, 6, 6, C.LANTERN);
-    const jg = place(v, g, solidMat, glowMat, 161, 2, -395, collider, snowMeshes, 8);
-    const sign = createSignboard({ title: '济南战役临时指挥部旧址', width: 6.8, height: 1.85, bgColor: '#5c1818' });
-    sign.position.set(0.5, 6.9, 6.18);
+    // 连接月下亭至北大厅的青石步道与地下指挥室下沉石阶入口
+    v.box(-2, 0, 7, 2, 0, 18, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+    v.box(-9, 0, -6, 9, 1, 6, C.STONE);
+    v.box(-8, 2, -5, 8, 7, 5, (x, y, z) => (Math.abs(x) === 8 || Math.abs(z) === 5) ? C.BRICK : C.WALL_W);
+    // 南侧偏东下沉式青砖地下掩体入口意象
+    v.box(3, 0, 6, 7, 3, 9, C.BRICK_D);
+    v.box(4, 1, 7, 6, 2, 9, C.ROCK_D);
+    for (let s = 0; s < 3; s++) v.box(-9 + s, 8 + s, -6 + s, 9 - s, 8 + s, 6 - s, C.ROOF);
+    g.set(-5, 6, 6, C.LANTERN).set(5, 6, 6, C.LANTERN);
+    const jg = place(v, g, solidMat, glowMat, 130, 2, -376, collider, snowMeshes, 8);
+    const sign = createSignboard({ title: '济南战役国民党守军临时指挥部旧址', subtitle: '成仁祠北大厅地下室', width: 8.6, height: 2.05, bgColor: '#5c1818' });
+    sign.position.set(0.5, 6.85, 6.18);
     jg.add(sign);
     root.add(jg);
   }
 
-  // B) 南丰戏楼 (332, -290)（清光绪二十年双层木质古戏楼，退让南丰祠正南门轴线与雨荷厅，零重叠！）
+  // B) 南丰戏楼 (332, -290)（方形平面古戏楼：南侧主戏台向北敞演、东西两侧设双层木质看台与栏杆！）
   {
     const v = new Vox(), g = new Vox();
-    v.box(-8, 0, -6, 8, 2, 6, C.STONE);
-    // 一层戏台挑檐与朱红立柱
-    for (const px of [-7, -3, 3, 7]) {
-      v.box(px, 3, -5, px, 7, -5, C.RED).box(px, 3, 5, px, 7, 5, C.RED);
+    v.box(-7, 0, -7, 7, 1, 7, C.STONE);
+    // 南侧主戏台（z=2..6 抬高台口朝北正对南丰祠院）
+    v.box(-5, 2, 2, 5, 3, 6, C.WOOD);
+    v.box(-6, 2, 6, 6, 7, 6, (x) => (Math.abs(x) === 6) ? C.RED : C.WALL_W);
+    // 东西两侧双层看台与木栏
+    for (const sx of [-1, 1]) {
+      const x0 = sx < 0 ? -6 : 4, x1 = sx < 0 ? -4 : 6;
+      v.box(x0, 2, -6, x1, 2, 2, C.WOOD_L);
+      v.box(x0, 6, -6, x1, 6, 2, C.WOOD_L);
+      const railX = sx < 0 ? -4 : 4;
+      for (let z = -5; z <= 1; z += 2) v.set(railX, 3, z, C.RED).set(railX, 7, z, C.RED);
+      v.box(sx * 6, 2, -6, sx * 6, 11, 6, (x, y, z) => (Math.abs(z) === 6 || y === 6) ? C.RED : C.WALL_W);
     }
-    v.box(-7, 3, -5, 7, 7, -5, C.WOOD);
-    v.box(-9, 8, -6, 9, 8, 6, C.ROOF);
-    // 二层重檐戏楼
-    v.box(-6, 9, -4, 6, 13, 4, (x, y, z) => (Math.abs(x) === 6 || Math.abs(z) === 4) ? C.RED : C.WALL_W);
-    for (let s = 0; s < 3; s++) v.box(-8 + s, 14 + s, -6 + s, 8 - s, 14 + s, 6 - s, C.ROOF);
-    v.box(-4, 17, 0, 4, 17, 0, C.GOLD);
-    g.set(-7, 7, 6, C.LANTERN).set(7, 7, 6, C.LANTERN);
-    g.set(-5, 13, 5, C.LANTERN).set(5, 13, 5, C.LANTERN);
+    for (const px of [-6, -3, 3, 6]) v.box(px, 2, -6, px, 11, -6, C.RED);
+    v.box(-8, 8, -8, 8, 8, 8, C.ROOF);
+    for (let s = 0; s < 3; s++) v.box(-7 + s, 12 + s, -7 + s, 7 - s, 12 + s, 7 - s, C.ROOF);
+    v.box(-3, 15, 0, 3, 15, 0, C.GOLD);
+    g.set(-6, 7, -7, C.LANTERN).set(6, 7, -7, C.LANTERN);
     const ng = place(v, g, solidMat, glowMat, 332, 2, -290, collider, snowMeshes, 8);
-    const sign = createSignboard({ title: '南丰戏楼', subtitle: '清光绪古戏台', width: 4.8, height: 1.75, bgColor: '#3a1410' });
-    sign.position.set(0.5, 12.6, 5.18);
-    ng.add(sign);
+    const signN = createSignboard({ title: '南丰戏楼', subtitle: '清光绪方形古戏台', width: 4.8, height: 1.75, bgColor: '#3a1410' });
+    signN.position.set(0.5, 10.6, -6.18);
+    signN.rotation.y = Math.PI;
+    const signS = createSignboard({ title: '南丰戏楼', width: 4.4, height: 1.55, bgColor: '#3a1410' });
+    signS.position.set(0.5, 10.6, 7.18);
+    ng.add(signN, signS);
     root.add(ng);
   }
 

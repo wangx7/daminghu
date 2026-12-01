@@ -189,9 +189,17 @@ function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
     v.box(ox0 + 1, 10, -1, ox1 - 1, 10, 1, C.GLAZE_YD);
     v.box(ox0 + 2, 11, 0, ox1 - 2, 11, 0, C.GOLD);
   }
-  // 牌坊前台阶与青石铺地
+  // 牌坊前台阶与青石铺地 + 两侧传统灰瓦门房耳房（呼应南门整组门房形制）
   v.box(-18, 0, -4, 18, 0, 4, C.STONE);
-  // 西侧清代《大明湖》古石碑（青石碑身 + 墨绿大字，按实拍 02_southgate_stele_paifang）
+  for (const side of [-1, 1]) {
+    const mx0 = side < 0 ? -25 : 20;
+    const mx1 = side < 0 ? -20 : 25;
+    v.box(mx0, 0, -3, mx1, 0, 2, C.STONE_D);
+    v.box(mx0, 1, -2, mx1, 4, 1, (x, y, z) => (x === mx0 || x === mx1 || z === 1) ? C.BRICK : C.WALL_W);
+    v.box(mx0 - 1, 5, -3, mx1 + 1, 5, 2, C.ROOF);
+    v.box(mx0, 6, -2, mx1, 6, 1, C.ROOF);
+  }
+  // 西侧清嘉庆十六年于书佃题《大眀湖》古石碑（还原“明字多一横”目+月异体字名胜典故！）
   v.box(-20, 0, 4, -18, 1, 6, C.STONE_D);
   v.box(-19, 2, 5, -19, 6, 5, C.MARBLE);
   v.set(-19, 7, 5, C.STONE);
@@ -206,7 +214,7 @@ function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   const signNorth = createSignboard({ title: gate.backSign || gate.sign, width: 7.0, height: 2.0, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
   signNorth.position.set(0.5, 12.0, -1.18);
   signNorth.rotation.y = Math.PI;
-  const steleSign = createSignboard({ title: '大明湖', width: 1.05, height: 3.5, vertical: true, bgColor: '#dcd7ca', borderColor: '#8f8a7d', textColor: '#145230', seal: '' });
+  const steleSign = createSignboard({ title: '大眀湖', width: 1.05, height: 3.5, vertical: true, bgColor: '#dcd7ca', borderColor: '#8f8a7d', textColor: '#145230', seal: '' });
   steleSign.position.set(-18.5, 4.4, 6.18);
   g.add(signSouth, signNorth, steleSign);
 
