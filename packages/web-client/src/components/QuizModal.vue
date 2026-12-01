@@ -8,7 +8,13 @@ const emit = defineEmits<{
 }>();
 
 const store = useGameStore();
-const question = ref<QuizQuestion>(pickQuizQuestion(store.quizCategory));
+const recentIds = ref<string[]>([]);
+function drawNextQuestion(): QuizQuestion {
+  const q = pickQuizQuestion(store.quizCategory, recentIds.value);
+  recentIds.value = [...recentIds.value.slice(-5), q.id];
+  return q;
+}
+const question = ref<QuizQuestion>(drawNextQuestion());
 const selectedIdx = ref<number | null>(null);
 const solvedCount = ref(0);
 
@@ -22,7 +28,7 @@ watch(
     if (next) {
       solvedCount.value = 0;
       selectedIdx.value = null;
-      question.value = pickQuizQuestion(store.quizCategory);
+      question.value = drawNextQuestion();
     }
   },
 );
@@ -47,7 +53,7 @@ function nextStep() {
     return;
   }
   selectedIdx.value = null;
-  question.value = pickQuizQuestion(store.quizCategory);
+  question.value = drawNextQuestion();
 }
 
 function closeIfAllowed() {
@@ -57,7 +63,7 @@ function closeIfAllowed() {
 </script>
 
 <template>
-  <div v-if="quiz" class="modal-backdrop quiz-backdrop" @click.self="closeIfAllowed">
+  <div v-if="quiz" class="modal-backdrop quiz-backdrop" role="dialog" aria-modal="true" @click.self="closeIfAllowed">
     <div class="quiz-card">
       <div class="quiz-top">
         <span class="quiz-seal">书院</span>

@@ -422,6 +422,24 @@ export class RemotePlayerManager {
     const h = a.labelCanvas.height;
     ctx.clearRect(0, 0, w, h);
 
+    const drawRoundRect = (x: number, y: number, rw: number, rh: number, r: number) => {
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, rw, rh, r);
+        return;
+      }
+      const rr = Math.min(r, rw * 0.5, rh * 0.5);
+      ctx.moveTo(x + rr, y);
+      ctx.lineTo(x + rw - rr, y);
+      ctx.quadraticCurveTo(x + rw, y, x + rw, y + rr);
+      ctx.lineTo(x + rw, y + rh - rr);
+      ctx.quadraticCurveTo(x + rw, y + rh, x + rw - rr, y + rh);
+      ctx.lineTo(x + rr, y + rh);
+      ctx.quadraticCurveTo(x, y + rh, x, y + rh - rr);
+      ctx.lineTo(x, y + rr);
+      ctx.quadraticCurveTo(x, y, x + rr, y);
+      ctx.closePath();
+    };
+
     // 快捷聊天气泡（在名牌上方）
     if (a.chatText) {
       ctx.font = 'bold 20px "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -431,7 +449,7 @@ export class RemotePlayerManager {
       ctx.strokeStyle = '#c89b45';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(bx, 6, tw, 36, 12);
+      drawRoundRect(bx, 6, tw, 36, 12);
       ctx.fill();
       ctx.stroke();
 
@@ -455,7 +473,7 @@ export class RemotePlayerManager {
     ctx.strokeStyle = borderColor;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(nx, 48, nw, 34, 12);
+    drawRoundRect(nx, 48, nw, 34, 12);
     ctx.fill();
     ctx.stroke();
 

@@ -5,14 +5,12 @@ import { WEAPON_CATALOG } from '@daminghu/shared';
 import GameHud from './components/GameHud.vue';
 import { getP2PNetworkOptions } from './netConfig';
 import { useGameStore } from './stores/gameStore';
-import { usePoetryStore } from './stores/poetryStore';
 
 const stageRef = ref<HTMLElement | null>(null);
 const game = shallowRef<DamingLakeGame | null>(null);
 const initState = ref<'loading' | 'ready' | 'error'>('loading');
 const initError = ref('');
 const store = useGameStore();
-const poetryStore = usePoetryStore();
 
 function mountGame() {
   if (!stageRef.value) return;
@@ -53,7 +51,6 @@ function mountGame() {
         onChatBubble: (evt) => store.pushChatBubble(evt),
         onMatchEnd: (res) => store.setMatchResult(res),
         onOpenDivination: () => store.openDivination(),
-        onPoetryStateChange: (state) => poetryStore.updatePlayback(state),
       },
       {
         playerName: store.playerNickname,
@@ -110,7 +107,8 @@ watch(
       state.hasPostcard ||
       state.hasResult ||
       state.divinationOpen;
-    const showcaseActive = state.garageOpen && (state.garageTab === 'skins' || state.garageTab === 'weapons');
+    // 玩法大厅全标签均挂载左侧 3D 展台，打开车库即暂停主场景渲染避免双 WebGL 争抢帧率
+    const showcaseActive = state.garageOpen;
     game.value?.setInputBlocked(anyModal);
     game.value?.setRenderPaused(showcaseActive);
     game.value?.setDialogueCamera(state.divinationOpen);

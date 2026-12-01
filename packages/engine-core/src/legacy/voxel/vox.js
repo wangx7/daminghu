@@ -17,26 +17,57 @@ export const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) /
 
 export class Builder {
   constructor() { this.pos = []; this.nor = []; this.col = []; this.idx = []; this.n = 0; }
-  // 体素 (x,y,z) 在 a 轴（0=x 1=y 2=z）s 方向（±1）上的一个面；solid(x,y,z) 用来算遮蔽
+  // 体素 (x,y,z) 在 a 轴（0=x 1=y 2=z）s 方向（±1）上的一个面；solid(x,y,z) 用来算遮蔽（零临时数组分配）
   face(x, y, z, a, s, r, g, b, solid) {
-    const u = (a + 1) % 3, v = (a + 2) % 3, q = [x, y, z]; q[a] += s;
-    const ao = [0, 0, 0, 0], base = this.n, nrm = [0, 0, 0]; nrm[a] = s;
+    const base = this.n;
+    const nrx = a === 0 ? s : 0;
+    const nry = a === 1 ? s : 0;
+    const nrz = a === 2 ? s : 0;
+    const qx = x + nrx;
+    const qy = y + nry;
+    const qz = z + nrz;
+    const offA = s > 0 ? 1 : 0;
+    let ao0 = 0, ao1 = 0, ao2 = 0, ao3 = 0;
+
     for (let i = 0; i < 4; i++) {
-      const cu = CORNERS[i][0], cv = CORNERS[i][1], du = cu * 2 - 1, dv = cv * 2 - 1;
-      const p = [x, y, z]; if (s > 0) p[a] += 1; p[u] += cu; p[v] += cv;
-      const n1 = [q[0], q[1], q[2]]; n1[u] += du;
-      const n2 = [q[0], q[1], q[2]]; n2[v] += dv;
-      const n3 = [q[0], q[1], q[2]]; n3[u] += du; n3[v] += dv;
-      const s1 = solid(n1[0], n1[1], n1[2]) ? 1 : 0, s2 = solid(n2[0], n2[1], n2[2]) ? 1 : 0, s3 = solid(n3[0], n3[1], n3[2]) ? 1 : 0;
-      const k = (s1 && s2) ? 0 : 3 - (s1 + s2 + s3); ao[i] = k;
+      const cu = CORNERS[i][0], cv = CORNERS[i][1];
+      const du = cu * 2 - 1, dv = cv * 2 - 1;
+      let px, py, pz, s1, s2, s3;
+      if (a === 0) {
+        px = x + offA; py = y + cu; pz = z + cv;
+        s1 = solid(qx, qy + du, qz) ? 1 : 0;
+        s2 = solid(qx, qy, qz + dv) ? 1 : 0;
+        s3 = solid(qx, qy + du, qz + dv) ? 1 : 0;
+      } else if (a === 1) {
+        px = x + cv; py = y + offA; pz = z + cu;
+        s1 = solid(qx, qy, qz + du) ? 1 : 0;
+        s2 = solid(qx + dv, qy, qz) ? 1 : 0;
+        s3 = solid(qx + dv, qy, qz + du) ? 1 : 0;
+      } else {
+        px = x + cu; py = y + cv; pz = z + offA;
+        s1 = solid(qx + du, qy, qz) ? 1 : 0;
+        s2 = solid(qx, qy + dv, qz) ? 1 : 0;
+        s3 = solid(qx + du, qy + dv, qz) ? 1 : 0;
+      }
+      const k = (s1 && s2) ? 0 : 3 - (s1 + s2 + s3);
+      if (i === 0) ao0 = k;
+      else if (i === 1) ao1 = k;
+      else if (i === 2) ao2 = k;
+      else ao3 = k;
       const m = AO[k];
-      this.pos.push(p[0], p[1], p[2]); this.nor.push(nrm[0], nrm[1], nrm[2]);
-      this.col.push(r * m, g * (m * .97 + .03), b * (m * .9 + .1));  // 暗处略偏蓝
+      this.pos.push(px, py, pz);
+      this.nor.push(nrx, nry, nrz);
+      this.col.push(r * m, g * (m * .97 + .03), b * (m * .9 + .1)); // 暗处略偏蓝
     }
     this.n += 4;
-    const t = (ao[0] + ao[2] < ao[1] + ao[3]) ? [1, 2, 3, 1, 3, 0] : [0, 1, 2, 0, 2, 3];
-    if (s > 0) for (let i = 0; i < 6; i++) this.idx.push(base + t[i]);
-    else for (let i = 5; i >= 0; i--) this.idx.push(base + t[i]);
+    const flip = (ao0 + ao2) < (ao1 + ao3);
+    if (s > 0) {
+      if (flip) this.idx.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
+      else this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    } else {
+      if (flip) this.idx.push(base, base + 3, base + 1, base + 3, base + 2, base + 1);
+      else this.idx.push(base + 3, base + 2, base, base + 2, base + 1, base);
+    }
   }
   geometry() {
     const g = new THREE.BufferGeometry();
@@ -49,15 +80,39 @@ export class Builder {
   }
 }
 
-const K = (x, y, z) => (x + 512) + (y + 512) * 1024 + (z + 512) * 1048576;
+// 14-bit 坐标键（支持 [-8192, 8191] 三维范围，彻底消除长围墙/跨片区 10-bit ±512 溢出回绕）
+const VOX_SHIFT = 8192;
+const VOX_STRIDE = 16384;
+const VOX_STRIDE2 = VOX_STRIDE * VOX_STRIDE;
+const K = (x, y, z) => (x + VOX_SHIFT) + (y + VOX_SHIFT) * VOX_STRIDE + (z + VOX_SHIFT) * VOX_STRIDE2;
 // 一个体素模型：set / box 往里放方块，mesh() 生成网格
 export class Vox {
   constructor() { this.m = new Map(); }
   set(x, y, z, c) { this.m.set(K(x, y, z), c); return this; }
   del(x, y, z) { this.m.delete(K(x, y, z)); return this; }
   has(x, y, z) { return this.m.has(K(x, y, z)); }
-  box(x0, y0, z0, x1, y1, z1, c) { for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) this.set(x, y, z, typeof c === 'function' ? c(x, y, z) : c); return this; }
-  each(fn) { for (const [k, c] of this.m) { const x = k % 1024 - 512, y = Math.floor(k / 1024) % 1024 - 512, z = Math.floor(k / 1048576) - 512; fn(x, y, z, c); } }
+  box(x0, y0, z0, x1, y1, z1, c) {
+    const xa = x0 <= x1 ? x0 : x1, xb = x0 <= x1 ? x1 : x0;
+    const ya = y0 <= y1 ? y0 : y1, yb = y0 <= y1 ? y1 : y0;
+    const za = z0 <= z1 ? z0 : z1, zb = z0 <= z1 ? z1 : z0;
+    const isFn = typeof c === 'function';
+    for (let x = xa; x <= xb; x++) {
+      for (let y = ya; y <= yb; y++) {
+        for (let z = za; z <= zb; z++) {
+          this.set(x, y, z, isFn ? c(x, y, z) : c);
+        }
+      }
+    }
+    return this;
+  }
+  each(fn) {
+    for (const [k, c] of this.m) {
+      const x = (k % VOX_STRIDE) - VOX_SHIFT;
+      const y = (Math.floor(k / VOX_STRIDE) % VOX_STRIDE) - VOX_SHIFT;
+      const z = Math.floor(k / VOX_STRIDE2) - VOX_SHIFT;
+      fn(x, y, z, c);
+    }
+  }
   // 露在上面的方块上积雪（prob 是积雪的比例）
   snow(c = 0xf4f8ff, prob = 1, seed = 0) { const add = []; this.each((x, y, z) => { if (!this.has(x, y + 1, z) && hash(x, z, seed + y) < prob) add.push([x, y + 1, z]); }); for (const p of add) this.set(p[0], p[1], p[2], c); return this; }
   geometry(jitter = .035) {
@@ -80,6 +135,8 @@ export class Vox {
 // 角色专用材质：在场景灯光之外给自己补一点光，逆光或帽檐阴影下脸也不会发黑
 export function charMaterial(fill = .2) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0 });
+  const key = `charFill_${fill.toFixed(3)}`;
+  m.customProgramCacheKey = () => key;
   m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * ${fill.toFixed(3)};`); };
   return m;
 }
@@ -106,9 +163,10 @@ export function heightfield({ X0, X1, Z0, Z1, height, color, maxDrop = 60 }) {
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler();
 export class Bits {
   constructor(n) {
-    this.n = n; this.i = 0;
+    this.n = n; this.i = 0; this._lastCount = -1;
     this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }), n);
     this.mesh.frustumCulled = false; this.mesh.setColorAt(0, _c.set(0xffffff));
+    this.mesh.count = 0;
   }
   begin() { this.i = 0; }
   // gain > 1 会发亮（配合泛光）；sy 不给就是正方块
@@ -118,8 +176,12 @@ export class Bits {
     this.mesh.setMatrixAt(this.i, _m); _c.set(color).multiplyScalar(gain); this.mesh.setColorAt(this.i, _c); this.i++;
   }
   end() {
-    _s.set(0, 0, 0); _m.compose(_p.set(0, -999, 0), _q.identity(), _s);
-    for (let k = this.i; k < this.n; k++) this.mesh.setMatrixAt(k, _m);
-    this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor.needsUpdate = true;
+    this.mesh.count = this.i;
+    if (this.i === 0 && this._lastCount === 0) return;
+    this._lastCount = this.i;
+    if (this.i > 0) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    }
   }
 }

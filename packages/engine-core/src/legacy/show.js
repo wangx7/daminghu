@@ -68,6 +68,12 @@ export class MinghuShow {
     this.audioCtx = null;
     this.nextNoteTime = 0;
     this.noteIdx = 0;
+    // 预分配复用颜色缓存，消除演出每帧 ~32 次 new THREE.Color() 垃圾回收压力
+    this._colL = new THREE.Color();
+    this._colC = new THREE.Color();
+    this._colR = new THREE.Color();
+    this._colArch = new THREE.Color();
+    this._colFinale = new THREE.Color(0xffd166);
   }
 
   // 1. 北岸奇石馆前「明湖秀」阶梯观演看台（坐北朝南，可真实走上观演）
@@ -500,15 +506,24 @@ export class MinghuShow {
     }
   }
 
-  // 6. 扇形高压水雾喷泉投影（无矩形边框！光打在向上喷涌的半透明扇形水雾上浮现影像）
+  // 6. 扇形高压水雾喷泉投影（无矩形边框！主幕播高清 5 幕水幕动画，副幕播对称光影装饰，斜交雾层纯做 3D 体积雾不重影）
   //    同时预留真实视频槽位：若存在 assets/minghushow.mp4 则自动切换 VideoTexture 投射
   _buildWaterScreen() {
+    // 主幕高清画布（768×384）
     this.screenCanvas = document.createElement('canvas');
-    this.screenCanvas.width = 512;
-    this.screenCanvas.height = 256;
+    this.screenCanvas.width = 768;
+    this.screenCanvas.height = 384;
     this.screenCtx = this.screenCanvas.getContext('2d');
     this.screenTex = new THREE.CanvasTexture(this.screenCanvas);
     this.screenTex.colorSpace = THREE.SRGBColorSpace;
+
+    // 左右副幕专属装饰动画画布（384×256），绝不机械重复主幕内容
+    this.sideCanvas = document.createElement('canvas');
+    this.sideCanvas.width = 384;
+    this.sideCanvas.height = 256;
+    this.sideCtx = this.sideCanvas.getContext('2d');
+    this.sideTex = new THREE.CanvasTexture(this.sideCanvas);
+    this.sideTex.colorSpace = THREE.SRGBColorSpace;
 
     this.videoEl = null;
     this.videoReady = false;
@@ -520,7 +535,7 @@ export class MinghuShow {
       uTint: { value: new THREE.Color(0xffbe55) },
     };
 
-    const createMistMat = (uniforms) =>
+    const createMistMat = (uniforms, mistStrength = 0.62) =>
       new THREE.ShaderMaterial({
         uniforms,
         transparent: true,
@@ -560,24 +575,24 @@ export class MinghuShow {
             // 1. 真实半圆形高压雾化水幕穹顶轮廓（还原实景三座半圆水雾扇）
             vec2 p = vec2((vUv.x - 0.5) * 2.0, vUv.y);
             float r = length(vec2(p.x * 0.96, p.y * 1.02));
-            float fanMask = (1.0 - smoothstep(0.62, 1.0, r)) * smoothstep(0.0, 0.12, vUv.y);
+            float fanMask = (1.0 - smoothstep(0.64, 1.0, r)) * smoothstep(0.0, 0.1, vUv.y);
 
             // 2. 高压雾化水幕翻涌扩散的丝缕质感
             float ang = atan(p.x, max(0.02, p.y));
             float sprayStreaks = vnoise(vec2(ang * 20.0, r * 12.0 - uTime * 4.8));
             float mistFlow = vnoise(vec2(vUv.x * 8.0, vUv.y * 6.0 - uTime * 2.2));
-            float waterCurtain = (0.45 + 0.35 * sprayStreaks + 0.28 * mistFlow) * fanMask;
+            float waterCurtain = (0.42 + 0.32 * sprayStreaks + 0.26 * mistFlow) * fanMask;
 
-            // 3. 激光投影影像采样 + 随乐章动态变色的水雾底光
-            vec2 distortUv = vUv + vec2((mistFlow - 0.5) * 0.012, (sprayStreaks - 0.5) * 0.01);
+            // 3. 激光投影动画采样 + 柔和不抢戏的水雾底光（避免泛白过曝）
+            vec2 distortUv = vUv + vec2((mistFlow - 0.5) * 0.008, (sprayStreaks - 0.5) * 0.007);
             vec3 proj = texture2D(uMap, clamp(distortUv, 0.0, 1.0)).rgb;
 
-            float domeGlow = (0.28 + 0.34 * exp(-vUv.y * 2.6)) * waterCurtain;
-            vec3 mistCol = uTint * domeGlow * 1.15;
+            float domeGlow = (0.18 + 0.24 * exp(-vUv.y * 2.8)) * waterCurtain;
+            vec3 mistCol = uTint * domeGlow * ${mistStrength.toFixed(2)};
 
             float luma = dot(proj, vec3(0.299, 0.587, 0.114));
-            vec3 col = mistCol + proj * (0.72 + 0.62 * waterCurtain);
-            float alpha = clamp((smoothstep(0.03, 0.24, luma) * 0.9 + domeGlow * 0.95) * fanMask * uOpacity, 0.0, 1.0);
+            vec3 col = mistCol + proj * (0.84 + 0.42 * waterCurtain);
+            float alpha = clamp((smoothstep(0.025, 0.2, luma) * 0.95 + domeGlow * 0.72) * fanMask * uOpacity, 0.0, 1.0);
 
             if (alpha < 0.01) discard;
             gl_FragColor = vec4(col, alpha);
@@ -585,44 +600,95 @@ export class MinghuShow {
         `,
       });
 
-    // 中央主水幕穹顶（96m × 44m + 立体交叉水雾层，侧面/直升机高空视角同样立体饱满！）
-    const centerMat = createMistMat(this.waterScreenUniforms);
+    // 纯体积雾层材质（无投影画面，用于斜交雾幕，确保高空/侧视立体饱满且绝不产生画面重影）
+    const createPureMistVeilMat = (timeUniform, tintUniform, opacityVal) =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: timeUniform,
+          uTint: tintUniform,
+          uOpacity: { value: opacityVal },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        vertexShader: /* glsl */`
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */`
+          uniform float uTime;
+          uniform vec3 uTint;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          float hash21(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
+          float vnoise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+              mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+              f.y
+            );
+          }
+          void main() {
+            vec2 p = vec2((vUv.x - 0.5) * 2.0, vUv.y);
+            float r = length(vec2(p.x * 0.96, p.y * 1.02));
+            float fanMask = (1.0 - smoothstep(0.58, 1.0, r)) * smoothstep(0.0, 0.14, vUv.y);
+            float n1 = vnoise(vec2(vUv.x * 9.0, vUv.y * 7.0 - uTime * 2.8));
+            float n2 = vnoise(vec2(vUv.x * 16.0, vUv.y * 12.0 - uTime * 4.5));
+            float mist = (0.35 + 0.4 * n1 + 0.25 * n2) * fanMask * exp(-vUv.y * 1.6);
+            float alpha = mist * uOpacity;
+            if (alpha < 0.01) discard;
+            gl_FragColor = vec4(uTint * 0.85, alpha);
+          }
+        `,
+      });
+
+    // 中央主水幕穹顶（96m × 44m 正面高清动画 + 纯水雾立体斜交层）
+    const centerMat = createMistMat(this.waterScreenUniforms, 0.56);
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(96, 44), centerMat);
     plane.position.set(0, 21.5, -26);
     plane.rotation.y = Math.PI;
     this.group.add(plane);
     this.screenMesh = plane;
 
-    // 中央立体斜交雾幕（消除侧面纸片感，让高空/侧视看到翻涌 3D 彩色水雾团）
-    const crossMat = createMistMat({
-      uMap: this.waterScreenUniforms.uMap,
-      uTime: this.waterScreenUniforms.uTime,
-      uOpacity: { value: 0.45 },
-      uTint: this.waterScreenUniforms.uTint,
-    });
+    const centerVeilMat = createPureMistVeilMat(
+      this.waterScreenUniforms.uTime,
+      this.waterScreenUniforms.uTint,
+      0.26,
+    );
     for (const ang of [-0.62, 0.62]) {
-      const veil = new THREE.Mesh(new THREE.PlaneGeometry(78, 38), crossMat);
+      const veil = new THREE.Mesh(new THREE.PlaneGeometry(78, 38), centerVeilMat);
       veil.position.set(0, 18.5, -26);
       veil.rotation.y = Math.PI + ang;
       this.group.add(veil);
     }
 
-    // 左右两座副雾化水幕穹顶（各配正面 + 立体斜交水雾层，共 160 米宽立体三幕！）
+    // 左右两座副雾化水幕穹顶（使用独立装饰动画画布 + 纯水雾立体斜交层，共 160 米宽立体三幕！）
     this.sideScreenUniforms = [];
     for (const side of [-1, 1]) {
       const u = {
-        uMap: { value: this.screenTex },
+        uMap: { value: this.sideTex },
         uTime: { value: 0 },
-        uOpacity: { value: 0.78 },
+        uOpacity: { value: 0.82 },
         uTint: { value: new THREE.Color(side < 0 ? 0xe855c8 : 0x38bdf8) },
       };
-      const sideMat = createMistMat(u);
+      const sideMat = createMistMat(u, 0.62);
       const sidePlane = new THREE.Mesh(new THREE.PlaneGeometry(66, 34), sideMat);
       sidePlane.position.set(side * 54, 16.5, -21);
       sidePlane.rotation.y = Math.PI - side * 0.18;
       this.group.add(sidePlane);
 
-      const sideVeil = new THREE.Mesh(new THREE.PlaneGeometry(54, 30), sideMat);
+      const sideVeilMat = createPureMistVeilMat(u.uTime, u.uTint, 0.24);
+      const sideVeil = new THREE.Mesh(new THREE.PlaneGeometry(54, 30), sideVeilMat);
       sideVeil.position.set(side * 54, 15.0, -21);
       sideVeil.rotation.y = Math.PI + side * 0.75;
       this.group.add(sideVeil);
@@ -846,207 +912,679 @@ export class MinghuShow {
     return { idx: 4, localT: loopT - 144, cL: 0xffcf56, cC: 0xfff0a8, cR: 0xffbe55, arch: 0x38bdf8 };
   }
 
-  // 实时绘制与真实明湖秀 5 幕精准同频的光影画卷
+  // 实时绘制与真实明湖秀 5 幕精准同频的高清水幕动画（纯视觉光影动画，告别干巴巴文字）
   _drawScreens(t) {
     if (this.videoReady) return;
     const ch = this._getChapter(t);
     const actIdx = ch.idx;
     const localT = ch.localT;
 
-    // ====== A. 扇形喷泉水雾激光投影（512×256，纯黑底 -> Shader 自动透明化暗部）======
+    // ====== A. 中央主水幕高清光影动画（768×384，纯黑底 -> Shader 自动透明化暗部）======
     const ctx = this.screenCtx;
-    const W = 512, H = 256;
+    const W = 768, H = 384;
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
 
-    if (actIdx === 0) {
-      // 第一幕（0~26s）：齐鲁名士 · 名士之城（粉紫暖金霞光 + 随实景旁白浮现济南名士鎏金字！）
-      const glow = ctx.createRadialGradient(W * 0.5, H * 0.68, 12, W * 0.5, H * 0.68, 210);
-      glow.addColorStop(0, 'rgba(255, 224, 140, 0.92)');
-      glow.addColorStop(0.5, 'rgba(232, 85, 200, 0.42)');
-      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, W, H);
-
-      // 随真实旁白节奏依次浮现名士剪影与鎏金书法
-      let title = '济南 · 名士之城';
-      let sub = '齐鲁文化重镇 · 湖山水土';
-      if (localT >= 8 && localT < 14) {
-        title = '大舜 · 管仲 · 孔丘 · 孙武';
-        sub = '海右此亭古 · 齐鲁文脉长';
-      } else if (localT >= 14 && localT < 20) {
-        title = '李清照 · 蒲松龄 · 老舍 · 季羡林';
-        sub = '世代文化 · 群星璀璨';
-      } else if (localT >= 20) {
-        title = '人物风雅 · 安得不盛';
-        sub = '泉城夜宴 · 明湖秀';
-      }
+    // 辅助：绘制流光祥云带
+    const drawCloudRibbon = (yBase, amp, speed, color, width, phase) => {
       ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(255, 190, 85, 0.9)';
-      ctx.shadowBlur = 18;
-      ctx.fillStyle = '#fff5d1';
-      ctx.font = 'bold 34px "LXGW WenKai", "Kaiti SC", serif';
-      ctx.fillText(title, W * 0.5, H * 0.48 + Math.sin(t * 1.4) * 3);
-      ctx.fillStyle = 'rgba(255, 214, 138, 0.88)';
-      ctx.font = '20px "LXGW WenKai", "Kaiti SC", serif';
-      ctx.fillText(sub, W * 0.5, H * 0.66);
-      ctx.restore();
-    } else if (actIdx === 1) {
-      // 第二幕：荷韵明湖（巨型粉金光影莲花层叠绽放 + 游动发光锦鲤群）
-      const cx = W * 0.5, cy = H * 0.62;
-      const bloom = 0.75 + 0.25 * Math.sin(localT * 1.1);
-      // 柔和金粉光晕底
-      const glow = ctx.createRadialGradient(cx, cy - 10, 8, cx, cy - 10, 145);
-      glow.addColorStop(0, 'rgba(255, 220, 120, 0.85)');
-      glow.addColorStop(0.45, 'rgba(255, 95, 165, 0.45)');
-      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, W, H);
-
-      // 外层与内层发光莲花瓣
-      for (let layer = 0; layer < 2; layer++) {
-        const n = layer === 0 ? 9 : 7;
-        for (let k = 0; k < n; k++) {
-          const ang = -Math.PI + (k + 0.5) * (Math.PI / n) + Math.sin(t * 1.6 + k) * 0.04;
-          const dist = (layer === 0 ? 58 : 34) * bloom;
-          const rx = layer === 0 ? 22 : 16;
-          const ry = (layer === 0 ? 54 : 38) * bloom;
-          ctx.fillStyle = layer === 0 ? 'rgba(255, 110, 175, 0.82)' : 'rgba(255, 215, 130, 0.9)';
-          ctx.beginPath();
-          ctx.ellipse(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.72, rx, ry, ang + Math.PI / 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      // 4 条发光流光锦鲤绕莲游动
-      for (let f = 0; f < 4; f++) {
-        const a = t * (0.9 + f * 0.15) + f * 1.57;
-        const fx = cx + Math.cos(a) * (125 + f * 12);
-        const fy = cy + Math.sin(a) * 48 - 18;
-        ctx.save();
-        ctx.translate(fx, fy);
-        ctx.rotate(a + Math.PI / 2);
-        ctx.fillStyle = f % 2 === 0 ? '#ff6b35' : '#ffd166';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 18, 6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(-16, 0);
-        ctx.lineTo(-28, -9 + Math.sin(t * 10 + f) * 4);
-        ctx.lineTo(-28, 9 + Math.sin(t * 10 + f) * 4);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-    } else if (actIdx === 2) {
-      // 第三幕：鹊华烟雨（青绿鎏金光影山峦 + 升起明月 + 鸥鹭齐飞）
-      // 鎏金明月
-      const mx = W * 0.5, my = 86 + Math.sin(t * 0.8) * 6;
-      const mGlow = ctx.createRadialGradient(mx, my, 12, mx, my, 92);
-      mGlow.addColorStop(0, 'rgba(255, 248, 210, 1.0)');
-      mGlow.addColorStop(0.38, 'rgba(255, 200, 95, 0.65)');
-      mGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = mGlow;
-      ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = '#fff6cc';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(mx, my, 26, 0, Math.PI * 2);
-      ctx.fill();
+      for (let x = 48; x <= W - 48; x += 14) {
+        const y = yBase + Math.sin(x * 0.015 + t * speed + phase) * amp
+                        + Math.cos(x * 0.032 - t * speed * 0.6 + phase) * (amp * 0.4);
+        if (x === 48) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
 
-      // 两层青绿流光山峦（鹊山、华山双峰意象）
-      const drawMountain = (color, stroke, yBase, peaks) => {
-        ctx.fillStyle = color;
+    // 辅助：绘制多节摆尾流光锦鲤
+    const drawAnimatedKoi = (cx, cy, ang, scale, bodyCol, finCol, phase) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(ang);
+      ctx.scale(scale, scale);
+      const wag = Math.sin(t * 8.5 + phase);
+      // 柔和背光
+      ctx.shadowColor = bodyCol;
+      ctx.shadowBlur = 14;
+      // 胸鳍
+      ctx.fillStyle = finCol;
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(4, s * 10, 11, 4.5, s * (0.55 + wag * 0.14), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // 灵动弯曲鱼身（3 段渐变椭圆）
+      ctx.fillStyle = bodyCol;
+      ctx.beginPath();
+      ctx.ellipse(6, 0, 18, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(-10, wag * 3.5, 13, 6.2, wag * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(-22, wag * 7.5, 9, 4.0, wag * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      // 飘逸纱尾
+      ctx.fillStyle = finCol;
+      ctx.beginPath();
+      ctx.moveTo(-26, wag * 8);
+      ctx.quadraticCurveTo(-40, wag * 12 - 14, -50, wag * 15 - 10);
+      ctx.quadraticCurveTo(-38, wag * 10, -50, wag * 15 + 10);
+      ctx.quadraticCurveTo(-40, wag * 12 + 14, -26, wag * 8);
+      ctx.fill();
+      // 金色头冠斑点
+      ctx.fillStyle = '#fff5cc';
+      ctx.beginPath();
+      ctx.arc(14, 0, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    if (actIdx === 0) {
+      // 第一幕（0~26s）：《金凤起舞 · 齐鲁画卷》—— 流动金色山岚 + 振翅金凤飞跃水幕 + 漫天孔明灯
+      const bgGlow = ctx.createRadialGradient(W * 0.5, H * 0.65, 20, W * 0.5, H * 0.65, 310);
+      bgGlow.addColorStop(0, 'rgba(255, 195, 95, 0.42)');
+      bgGlow.addColorStop(0.55, 'rgba(232, 85, 200, 0.24)');
+      bgGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = bgGlow;
+      ctx.fillRect(0, 0, W, H);
+
+      // 缓缓升起的水墨鎏金远山（齐鲁泰岳剪影）
+      const rise = Math.min(1, localT / 3.5);
+      const yShift = (1 - rise) * 70;
+      const drawPeak = (fill, stroke, pts) => {
+        ctx.save();
+        ctx.fillStyle = fill;
         ctx.strokeStyle = stroke;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(40, yBase);
-        for (const [px, py] of peaks) ctx.lineTo(px, py);
-        ctx.lineTo(W - 40, yBase);
+        ctx.moveTo(55, H - 18 + yShift);
+        for (const [px, py] of pts) ctx.lineTo(px, py + yShift);
+        ctx.lineTo(W - 55, H - 18 + yShift);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
       };
-      drawMountain('rgba(32, 130, 145, 0.45)', 'rgba(110, 240, 230, 0.9)', H - 28, [[145, 132], [220, 168], [330, 108], [415, 166]]);
-      drawMountain('rgba(20, 95, 125, 0.55)', 'rgba(255, 214, 110, 0.85)', H - 18, [[110, 164], [195, 142], [275, 178], [365, 138], [435, 175]]);
+      drawPeak('rgba(165, 48, 140, 0.36)', 'rgba(255, 210, 125, 0.85)', [[175, 245], [295, 192], [415, 232], [530, 178], [645, 250]]);
+      drawPeak('rgba(95, 32, 110, 0.48)', 'rgba(255, 165, 225, 0.78)', [[130, 275], [240, 236], [384, 212], [510, 248], [625, 226]]);
 
-      // 6 只发光鸥鹭展翅飞过
-      ctx.strokeStyle = '#fff5d6';
-      ctx.lineWidth = 2.8;
-      for (let b = 0; b < 6; b++) {
-        const bx = ((t * 42 + b * 76) % (W - 120)) + 60;
-        const by = 68 + (b % 3) * 24 + Math.sin(t * 4 + b) * 6;
-        const flap = Math.sin(t * 9 + b * 1.4) * 7;
+      // 流光祥云丝带
+      drawCloudRibbon(275, 14, 1.5, 'rgba(255, 212, 120, 0.58)', 4, 0);
+      drawCloudRibbon(306, 11, 1.1, 'rgba(244, 114, 182, 0.52)', 3, 1.8);
+
+      // 10 盏缓缓上升的暖金孔明灯
+      for (let i = 0; i < 10; i++) {
+        const lx = 115 + ((i * 67 + Math.sin(t * 0.7 + i) * 26) % (W - 230));
+        const ly = H - 30 - ((t * (18 + (i % 3) * 6) + i * 39) % (H - 70));
+        const sc = 0.7 + (i % 3) * 0.22;
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.scale(sc, sc);
+        const lg = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+        lg.addColorStop(0, 'rgba(255, 244, 190, 0.95)');
+        lg.addColorStop(0.5, 'rgba(255, 160, 60, 0.45)');
+        lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = lg;
         ctx.beginPath();
-        ctx.moveTo(bx - 12, by + flap);
-        ctx.quadraticCurveTo(bx - 5, by - 6, bx, by);
-        ctx.quadraticCurveTo(bx + 5, by - 6, bx + 12, by + flap);
-        ctx.stroke();
+        ctx.arc(0, 0, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffe599';
+        ctx.beginPath();
+        ctx.roundRect(-7, -10, 14, 17, 4);
+        ctx.fill();
+        ctx.restore();
       }
-    } else {
-      // 第四幕：流金泉城（超然楼激光金色重檐剪影 + 礼花光环）
-      const cx = W * 0.5;
-      // 背后绽放的礼花光束
-      for (let k = 0; k < 24; k++) {
-        const ang = (k / 24) * Math.PI * 2 + t * 0.25;
-        const len = 85 + Math.sin(t * 4 + k) * 28;
-        ctx.strokeStyle = k % 2 === 0 ? 'rgba(255, 210, 90, 0.72)' : 'rgba(90, 230, 255, 0.62)';
+
+      // 主角动画：流光金凤沿优雅 8 字轨迹振翅飞舞 + 五彩凤尾流光丝带
+      const pT = t * 0.72;
+      const fx = W * 0.5 + Math.sin(pT) * 215;
+      const fy = 158 + Math.sin(pT * 2) * 44;
+      const vx = Math.cos(pT) * 215 * 0.72;
+      const vy = Math.cos(pT * 2) * 44 * 1.44;
+      const heading = Math.atan2(vy, vx);
+
+      // 3 条飘逸凤尾流光尾迹
+      for (let s = 0; s < 3; s++) {
+        ctx.save();
+        ctx.strokeStyle = s === 0 ? 'rgba(255, 232, 130, 0.92)' : s === 1 ? 'rgba(255, 130, 195, 0.8)' : 'rgba(110, 235, 255, 0.72)';
+        ctx.lineWidth = s === 0 ? 5.5 : 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let k = 0; k <= 22; k++) {
+          const bt = pT - k * 0.055;
+          const bx = W * 0.5 + Math.sin(bt) * 215 + Math.sin(t * 7 + k * 0.5 + s * 2) * (k * 0.75);
+          const by = 158 + Math.sin(bt * 2) * 44 + (s - 1) * k * 0.85 + Math.cos(t * 6 + k * 0.4) * (k * 0.5);
+          if (k === 0) ctx.moveTo(bx, by);
+          else ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 凤尾星尘火花
+      for (let k = 1; k <= 14; k++) {
+        const bt = pT - k * 0.07;
+        const sx = W * 0.5 + Math.sin(bt) * 215 + Math.sin(k * 9.3 + t * 5) * 14;
+        const sy = 158 + Math.sin(bt * 2) * 44 + Math.cos(k * 7.1 + t * 4) * 12;
+        ctx.fillStyle = k % 2 === 0 ? '#fff3b0' : '#ff99cc';
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(1.2, 4.2 - k * 0.22), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 振翅金凤主体
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(heading);
+      ctx.shadowColor = '#ffd166';
+      ctx.shadowBlur = 22;
+      const flap = Math.sin(t * 7.5);
+      // 双翼分层翎羽
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = 'rgba(255, 214, 102, 0.92)';
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.quadraticCurveTo(-8, side * (36 + flap * 24), -44, side * (56 + flap * 34));
+        ctx.quadraticCurveTo(-24, side * (22 + flap * 12), -20, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 130, 195, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(-14, side * (24 + flap * 18), -36, side * (38 + flap * 22));
+        ctx.quadraticCurveTo(-18, side * (12 + flap * 6), -16, 0);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // 凤身与修长凤颈
+      ctx.fillStyle = '#fff5cc';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 22, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(16, 0);
+      ctx.quadraticCurveTo(32, -8, 38, -2);
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#ffe58f';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(38, -2, 6, 0, Math.PI * 2);
+      ctx.fill();
+      // 凤冠
+      ctx.strokeStyle = '#ff85c0';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(36, -6);
+      ctx.quadraticCurveTo(28, -20, 20, -16);
+      ctx.stroke();
+      ctx.restore();
+    } else if (actIdx === 1) {
+      // 第二幕（26~78s）：《泉涌荷韵 · 锦鲤戏莲》—— 趵突三股泉涌 + 层叠绽放荷花 + 6 尾摆尾锦鲤
+      const cx = W * 0.5, cy = H * 0.64;
+      const bloom = 0.78 + 0.22 * Math.sin(localT * 1.15);
+
+      const glow = ctx.createRadialGradient(cx, cy - 16, 12, cx, cy - 16, 220);
+      glow.addColorStop(0, 'rgba(255, 226, 140, 0.62)');
+      glow.addColorStop(0.45, 'rgba(255, 100, 175, 0.34)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
+
+      // 底层三股泉涌水柱（趵突泉意象，两侧和中央向上翻涌水花）
+      for (const sx of [cx - 190, cx, cx + 190]) {
+        const surge = 0.72 + 0.28 * Math.sin(t * 4.2 + sx * 0.02);
+        const sh = (sx === cx ? 135 : 95) * surge;
+        const sg = ctx.createLinearGradient(sx, H - 15, sx, H - 15 - sh);
+        sg.addColorStop(0, 'rgba(56, 189, 248, 0.78)');
+        sg.addColorStop(0.6, 'rgba(186, 244, 255, 0.55)');
+        sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.ellipse(sx, H - 15 - sh * 0.45, 24, sh * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 泉口飞溅晶莹水珠弧线
+        for (let d = 0; d < 8; d++) {
+          const u = ((t * 1.3 + d * 0.125 + sx * 0.003) % 1);
+          const dir = d % 2 === 0 ? 1 : -1;
+          const dx = sx + dir * u * (44 + (d % 3) * 16);
+          const dy = (H - 25) - (4 * u * (1 - u)) * (sh + 22);
+          ctx.fillStyle = `rgba(195, 248, 255, ${(1 - u) * 0.85})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 2.5 + (1 - u) * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 扩散的金色水波涟漪环
+      for (let r = 0; r < 3; r++) {
+        const prog = ((t * 0.42 + r * 0.33) % 1);
+        ctx.strokeStyle = `rgba(120, 235, 255, ${(1 - prog) * 0.55})`;
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.moveTo(cx, 132);
-        ctx.lineTo(cx + Math.cos(ang) * len, 132 + Math.sin(ang) * len * 0.72);
+        ctx.ellipse(cx, cy + 48, 60 + prog * 230, 16 + prog * 42, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      // 激光金色勾勒七层超然楼剪影
-      ctx.strokeStyle = '#ffdf73';
-      ctx.fillStyle = 'rgba(255, 180, 45, 0.28)';
-      ctx.lineWidth = 3;
+
+      // 三层绽放立体发光荷花
+      for (let layer = 0; layer < 3; layer++) {
+        const n = layer === 0 ? 11 : layer === 1 ? 9 : 7;
+        for (let k = 0; k < n; k++) {
+          const ang = -Math.PI + (k + 0.5) * (Math.PI / n) + Math.sin(t * 1.6 + k + layer) * 0.04;
+          const dist = (layer === 0 ? 86 : layer === 1 ? 58 : 34) * bloom;
+          const rx = layer === 0 ? 28 : layer === 1 ? 22 : 15;
+          const ry = (layer === 0 ? 74 : layer === 1 ? 56 : 36) * bloom;
+          ctx.save();
+          ctx.translate(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.68);
+          ctx.rotate(ang + Math.PI / 2);
+          const pg = ctx.createLinearGradient(0, -ry, 0, ry);
+          if (layer === 0) {
+            pg.addColorStop(0, 'rgba(255, 185, 220, 0.92)');
+            pg.addColorStop(1, 'rgba(232, 65, 145, 0.65)');
+          } else if (layer === 1) {
+            pg.addColorStop(0, 'rgba(255, 228, 170, 0.94)');
+            pg.addColorStop(1, 'rgba(255, 115, 175, 0.72)');
+          } else {
+            pg.addColorStop(0, 'rgba(255, 250, 210, 0.98)');
+            pg.addColorStop(1, 'rgba(255, 195, 85, 0.8)');
+          }
+          ctx.fillStyle = pg;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // 6 条多节摆尾流光锦鲤绕莲畅游
       for (let f = 0; f < 6; f++) {
-        const w = 136 - f * 16;
-        const y = H - 36 - f * 24;
-        ctx.fillRect(cx - w * 0.38, y - 16, w * 0.76, 16);
-        ctx.strokeRect(cx - w * 0.38, y - 16, w * 0.76, 16);
+        const speed = 0.68 + (f % 3) * 0.14;
+        const a = t * speed + f * (Math.PI / 3);
+        const rx = 185 + (f % 2) * 62;
+        const ry = 76 + (f % 3) * 18;
+        const fx = cx + Math.cos(a) * rx;
+        const fy = cy - 36 + Math.sin(a) * ry;
+        const heading = Math.atan2(Math.cos(a) * ry, -Math.sin(a) * rx);
+        const isGold = f % 2 === 0;
+        drawAnimatedKoi(
+          fx,
+          fy,
+          heading,
+          0.95 + (f % 3) * 0.12,
+          isGold ? '#ffb703' : '#ff5d47',
+          isGold ? 'rgba(255, 238, 155, 0.85)' : 'rgba(255, 175, 145, 0.85)',
+          f * 1.4,
+        );
+      }
+    } else if (actIdx === 2) {
+      // 第三幕（78~102s）：《鹊华烟雨 · 泛舟明月》—— 明月升起 + 鹊华双峰 + 摇橹乌篷舟 + 鸥鹭齐飞
+      const mx = W * 0.5, my = 122 + Math.sin(t * 0.8) * 9;
+      const mGlow = ctx.createRadialGradient(mx, my, 18, mx, my, 145);
+      mGlow.addColorStop(0, 'rgba(255, 250, 218, 0.96)');
+      mGlow.addColorStop(0.36, 'rgba(255, 205, 105, 0.55)');
+      mGlow.addColorStop(0.7, 'rgba(129, 140, 248, 0.22)');
+      mGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = mGlow;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#fff8d6';
+      ctx.beginPath();
+      ctx.arc(mx, my, 40, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 月下轻纱流云
+      drawCloudRibbon(142, 9, 0.7, 'rgba(220, 238, 255, 0.45)', 5, 0.6);
+
+      // 两层青绿鎏金「鹊山 · 华山」双峰
+      const drawMountain = (color, stroke, yBase, peaks) => {
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(50, yBase);
+        for (const [px, py] of peaks) ctx.lineTo(px, py);
+        ctx.lineTo(W - 50, yBase);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawMountain('rgba(36, 138, 165, 0.44)', 'rgba(115, 242, 235, 0.92)', H - 56, [[195, 198], [320, 245], [495, 152], [635, 242]]);
+      drawMountain('rgba(24, 96, 145, 0.58)', 'rgba(255, 215, 118, 0.88)', H - 40, [[155, 240], [285, 205], [410, 258], [545, 198], [665, 255]]);
+
+      // 月光湖面碎金波纹
+      for (let row = 0; row < 5; row++) {
+        const wy = H - 38 + row * 7;
+        const span = 120 - row * 14 + Math.sin(t * 3 + row) * 14;
+        ctx.strokeStyle = `rgba(255, 224, 130, ${0.72 - row * 0.1})`;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(mx - span, wy);
+        ctx.lineTo(mx + span, wy);
+        ctx.stroke();
+      }
+
+      // 动画摇橹乌篷小舟（缓缓横渡湖面 + 船头摇曳红灯笼）
+      const boatX = ((localT * 34 + 140) % (W - 220)) + 110;
+      const boatY = H - 50 + Math.sin(t * 2.4) * 4;
+      ctx.save();
+      ctx.translate(boatX, boatY);
+      ctx.rotate(Math.sin(t * 2.4) * 0.035);
+      // 船身金边
+      ctx.fillStyle = 'rgba(255, 210, 120, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(-42, 0);
+      ctx.quadraticCurveTo(0, 16, 46, -2);
+      ctx.lineTo(32, -8);
+      ctx.lineTo(-32, -6);
+      ctx.closePath();
+      ctx.fill();
+      // 乌篷船舱
+      ctx.strokeStyle = '#93c5fd';
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(-2, -6, 18, Math.PI, 0);
+      ctx.fill();
+      ctx.stroke();
+      // 船尾摇橹
+      const oarAng = Math.sin(t * 3.8) * 0.35;
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-30, -8);
+      ctx.lineTo(-44 + Math.sin(oarAng) * 10, 14);
+      ctx.stroke();
+      // 船头暖光小灯笼
+      const lanSwing = Math.sin(t * 3.2) * 4;
+      ctx.strokeStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.moveTo(36, -6);
+      ctx.lineTo(44, -22);
+      ctx.lineTo(44 + lanSwing, -13);
+      ctx.stroke();
+      ctx.fillStyle = '#ff6b6b';
+      ctx.shadowColor = '#ff8866';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(44 + lanSwing, -10, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 7 只发光白鹭振翅掠过明月
+      ctx.strokeStyle = '#fff6d8';
+      ctx.lineWidth = 3;
+      for (let b = 0; b < 7; b++) {
+        const bx = ((t * 54 + b * 96) % (W - 140)) + 70;
+        const by = 88 + (b % 3) * 32 + Math.sin(t * 3.5 + b) * 8;
+        const flap = Math.sin(t * 9.5 + b * 1.3) * 10;
+        ctx.beginPath();
+        ctx.moveTo(bx - 16, by + flap);
+        ctx.quadraticCurveTo(bx - 7, by - 8, bx, by);
+        ctx.quadraticCurveTo(bx + 7, by - 8, bx + 16, by + flap);
+        ctx.stroke();
+      }
+    } else if (actIdx === 3) {
+      // 第四幕（102~144s）：《游龙绕楼 · 璀璨超然》—— 超然楼逐层点亮 + 金色游龙盘旋 + 礼花齐放
+      const cx = W * 0.5;
+
+      // 背后绽放的礼花光环
+      for (let f = 0; f < 3; f++) {
+        const fx = cx + (f - 1) * 210;
+        const fy = 125 + (f % 2) * 35;
+        const prog = ((t * 0.55 + f * 0.34) % 1);
+        const rad = 25 + prog * 115;
+        const alpha = (1 - prog) * 0.85;
+        for (let k = 0; k < 18; k++) {
+          const ang = (k / 18) * Math.PI * 2 + f * 0.3;
+          ctx.strokeStyle = k % 2 === 0 ? `rgba(255, 215, 95, ${alpha})` : `rgba(255, 110, 95, ${alpha})`;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(fx + Math.cos(ang) * (rad * 0.45), fy + Math.sin(ang) * (rad * 0.45));
+          ctx.lineTo(fx + Math.cos(ang) * rad, fy + Math.sin(ang) * rad);
+          ctx.stroke();
+        }
+      }
+
+      // 超然楼七层飞檐剪影（自下而上逐层点亮金光！）
+      const litFloors = Math.min(7, 1 + Math.floor((localT % 14) * 1.1));
+      ctx.save();
+      ctx.shadowColor = '#ffb703';
+      ctx.shadowBlur = 16;
+      for (let f = 0; f < 6; f++) {
+        const isLit = f < litFloors;
+        const w = 196 - f * 22;
+        const y = H - 46 - f * 36;
+        ctx.strokeStyle = isLit ? '#ffe066' : 'rgba(255, 180, 90, 0.35)';
+        ctx.fillStyle = isLit ? 'rgba(255, 165, 45, 0.34)' : 'rgba(180, 70, 30, 0.14)';
+        ctx.lineWidth = 3.2;
+        ctx.fillRect(cx - w * 0.36, y - 24, w * 0.72, 24);
+        ctx.strokeRect(cx - w * 0.36, y - 24, w * 0.72, 24);
+        // 暖光灯窗
+        if (isLit) {
+          ctx.fillStyle = '#fff5bd';
+          for (let win = -2; win <= 2; win++) {
+            ctx.fillRect(cx + win * (w * 0.13) - 4, y - 17, 8, 10);
+          }
+        }
         // 飞檐翘角
         ctx.beginPath();
-        ctx.moveTo(cx - w * 0.54, y - 14);
-        ctx.lineTo(cx - w * 0.35, y - 22);
-        ctx.lineTo(cx + w * 0.35, y - 22);
-        ctx.lineTo(cx + w * 0.54, y - 14);
+        ctx.moveTo(cx - w * 0.56, y - 20);
+        ctx.quadraticCurveTo(cx - w * 0.42, y - 24, cx - w * 0.34, y - 34);
+        ctx.lineTo(cx + w * 0.34, y - 34);
+        ctx.quadraticCurveTo(cx + w * 0.42, y - 24, cx + w * 0.56, y - 20);
         ctx.stroke();
       }
-      // 宝顶
+      // 宝顶攒尖
+      ctx.strokeStyle = '#ffea80';
       ctx.beginPath();
-      ctx.moveTo(cx - 28, H - 178);
-      ctx.lineTo(cx, H - 208);
-      ctx.lineTo(cx + 28, H - 178);
+      ctx.moveTo(cx - 42, H - 260);
+      ctx.lineTo(cx, H - 308);
+      ctx.lineTo(cx + 42, H - 260);
       ctx.stroke();
+      ctx.restore();
+
+      // 绕超然楼盘旋飞舞的流光金龙（28 节光鳞龙身 + 龙头龙须）
+      ctx.save();
+      ctx.shadowColor = '#ff7b00';
+      ctx.shadowBlur = 18;
+      const segs = 28;
+      let headX = cx, headY = 150, headAng = 0;
+      for (let i = segs; i >= 0; i--) {
+        const dtSeg = t * 1.75 - i * 0.085;
+        const dx = cx + Math.sin(dtSeg) * 230;
+        const dy = 195 + Math.cos(dtSeg * 1.5) * 95 - i * 1.1;
+        const r = Math.max(3.5, 14 - i * 0.36);
+        ctx.fillStyle = i % 2 === 0 ? '#ffd166' : '#ff6b35';
+        ctx.beginPath();
+        ctx.arc(dx, dy, r, 0, Math.PI * 2);
+        ctx.fill();
+        if (i === 0) {
+          const dtPrev = t * 1.75 - 0.085;
+          const px = cx + Math.sin(dtPrev) * 230;
+          const py = 195 + Math.cos(dtPrev * 1.5) * 95 - 1.1;
+          headX = dx;
+          headY = dy;
+          headAng = Math.atan2(dy - py, dx - px);
+        }
+      }
+      // 威武龙头与飘逸龙须
+      ctx.translate(headX, headY);
+      ctx.rotate(headAng);
+      ctx.fillStyle = '#fff3b0';
+      ctx.beginPath();
+      ctx.ellipse(6, 0, 17, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffea80';
+      ctx.lineWidth = 2.5;
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(14, s * 5);
+        ctx.quadraticCurveTo(28, s * (16 + Math.sin(t * 9) * 5), 38, s * 10);
+        ctx.stroke();
+        // 龙角
+        ctx.beginPath();
+        ctx.moveTo(-2, s * 8);
+        ctx.lineTo(-14, s * 20);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else {
+      // 第五幕终幕（144~158s）：《金雀开屏 · 泉城夜宴》—— 19 翎金色孔雀华丽开屏 + 流星光环
+      const cx = W * 0.5, cy = H * 0.78;
+      const spread = 0.65 + 0.35 * Math.min(1, localT / 3.0);
+
+      // 中心暖金光晕
+      const g = ctx.createRadialGradient(cx, cy - 30, 18, cx, cy - 30, 290);
+      g.addColorStop(0, 'rgba(255, 248, 195, 0.85)');
+      g.addColorStop(0.5, 'rgba(255, 190, 60, 0.38)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      // 19 根孔雀尾羽扇形盛放（自带翡翠金瞳孔雀眼）
+      const feathers = 19;
+      for (let i = 0; i < feathers; i++) {
+        const u = (i / (feathers - 1)) * 2 - 1; // -1 .. 1
+        const ang = -Math.PI * 0.5 + u * (Math.PI * 0.46 * spread) + Math.sin(t * 2.5 + i * 0.4) * 0.025;
+        const len = (245 - Math.abs(u) * 52) * (0.85 + 0.15 * Math.sin(t * 4.5 - Math.abs(u) * 3));
+        const ex = cx + Math.cos(ang) * len;
+        const ey = cy + Math.sin(ang) * len;
+
+        // 鎏金羽轴与流光羽丝
+        const fg = ctx.createLinearGradient(cx, cy, ex, ey);
+        fg.addColorStop(0, 'rgba(255, 232, 130, 0.92)');
+        fg.addColorStop(0.7, 'rgba(255, 190, 65, 0.78)');
+        fg.addColorStop(1, 'rgba(56, 220, 200, 0.9)');
+        ctx.strokeStyle = fg;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // 孔雀眼（外金 + 中翠 + 亮白星心）
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(ang + Math.PI * 0.5);
+        ctx.fillStyle = 'rgba(255, 215, 90, 0.92)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 12, 18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#2dd4bf';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 7.5, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fffbe6';
+        ctx.beginPath();
+        ctx.arc(0, 4, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 孔雀优雅金身与凤冠
+      ctx.save();
+      ctx.shadowColor = '#ffe566';
+      ctx.shadowBlur = 20;
+      ctx.fillStyle = '#fff5cc';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - 18, 22, 42, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, cy - 68, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      for (const a of [-0.35, 0, 0.35]) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 78);
+        ctx.lineTo(cx + Math.sin(a) * 18, cy - 96);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    // 通用上升光影粒子点缀（增强光打在水雾上的灵动感）
-    for (let i = 0; i < 28; i++) {
-      const px = ((i * 73.7 + Math.sin(t + i) * 24) % (W - 80)) + 40;
-      const py = H - ((t * 36 + i * 29) % (H - 30));
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 232, 145, 0.85)' : 'rgba(120, 240, 255, 0.85)';
+    // 通用上升光影星点（增强光打在高压水雾上的灵动质感）
+    for (let i = 0; i < 36; i++) {
+      const px = ((i * 89.3 + Math.sin(t * 1.1 + i) * 32) % (W - 100)) + 50;
+      const py = H - ((t * 48 + i * 37) % (H - 36));
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 236, 155, 0.82)' : 'rgba(130, 240, 255, 0.8)';
       ctx.beginPath();
       ctx.arc(px, py, 2 + (i % 3), 0, Math.PI * 2);
       ctx.fill();
     }
     this.screenTex.needsUpdate = true;
 
+    // ====== A2. 左右两座副水幕专属伴舞光影动画（384×256，与主幕色彩同频但不重复主体）======
+    const sctx = this.sideCtx;
+    const SW = 384, SH = 256;
+    sctx.fillStyle = '#000000';
+    sctx.fillRect(0, 0, SW, SH);
+
+    const palettes = [
+      ['#e855c8', '#ffbe55', '#fde047'],
+      ['#38bdf8', '#67e8f9', '#fb7185'],
+      ['#6366f1', '#c084fc', '#fde047'],
+      ['#ff5a36', '#ffb703', '#fef08a'],
+      ['#f59e0b', '#fde047', '#38bdf8'],
+    ];
+    const [c1, c2, c3] = palettes[actIdx % palettes.length];
+
+    // 副幕对称绽放光环与丝带波浪
+    const scx = SW * 0.5, scy = SH * 0.62;
+    for (let r = 0; r < 3; r++) {
+      const prog = ((t * 0.5 + r * 0.33) % 1);
+      sctx.strokeStyle = r % 2 === 0 ? c2 : c3;
+      sctx.globalAlpha = (1 - prog) * 0.72;
+      sctx.lineWidth = 3;
+      sctx.beginPath();
+      sctx.arc(scx, scy, 18 + prog * 135, Math.PI, Math.PI * 2);
+      sctx.stroke();
+    }
+    sctx.globalAlpha = 1;
+
+    // 副幕旋转发光莲瓣 / 羽扇纹样
+    for (let k = 0; k < 7; k++) {
+      const a = -Math.PI + (k + 0.5) * (Math.PI / 7) + Math.sin(t * 1.8 + k) * 0.08;
+      const len = 68 + Math.sin(t * 3 + k) * 18;
+      sctx.strokeStyle = k % 2 === 0 ? c1 : c3;
+      sctx.lineWidth = 4;
+      sctx.beginPath();
+      sctx.moveTo(scx, scy + 24);
+      sctx.quadraticCurveTo(
+        scx + Math.cos(a) * (len * 0.6) + Math.sin(t * 2 + k) * 16,
+        scy + Math.sin(a) * (len * 0.6),
+        scx + Math.cos(a) * len,
+        scy + Math.sin(a) * len,
+      );
+      sctx.stroke();
+    }
+
+    // 副幕上升流光星雨
+    for (let i = 0; i < 20; i++) {
+      const sx = ((i * 53 + Math.sin(t + i) * 20) % (SW - 60)) + 30;
+      const sy = SH - ((t * 42 + i * 27) % (SH - 24));
+      sctx.fillStyle = i % 2 === 0 ? c3 : c2;
+      sctx.beginPath();
+      sctx.arc(sx, sy, 2 + (i % 3), 0, Math.PI * 2);
+      sctx.fill();
+    }
+    this.sideTex.needsUpdate = true;
+
     // ====== B. 演艺主大船船身纯视觉投影光影（波浪金光 + 荷影 + 流光线条）======
     const bctx = this.boatCtx;
     const BW = 512, BH = 160;
     bctx.fillStyle = '#000000';
     bctx.fillRect(0, 0, BW, BH);
-
-    const palettes = [
-      ['#e855c8', '#ffbe55', '#fde047'],
-      ['#0ea5e9', '#67e8f9', '#fb7185'],
-      ['#6366f1', '#c084fc', '#fde047'],
-      ['#ef4444', '#fb923c', '#fef08a'],
-      ['#f59e0b', '#fde047', '#fffbeb'],
-    ];
-    const [c1, c2, c3] = palettes[actIdx % palettes.length];
 
     // 船身流动光影波浪
     for (let row = 0; row < 5; row++) {
@@ -1137,19 +1675,24 @@ export class MinghuShow {
     const isFinale = ch.idx === 4;
     this.liftProgress = Math.min(1, this.liftProgress + dt * 0.45);
 
-    // 三座水雾穹顶 + 湖面倒影随实景乐章丝滑变色
+    // 三座水雾穹顶 + 湖面倒影随实景乐章丝滑变色（复用预分配颜色对象，零 GC！）
     const lerpRate = Math.min(1, dt * 2.4);
+    this._colL.set(ch.cL);
+    this._colC.set(ch.cC);
+    this._colR.set(ch.cR);
+    this._colArch.set(ch.arch);
+
     this.waterScreenUniforms.uTime.value = this.time;
-    this.waterScreenUniforms.uTint.value.lerp(new THREE.Color(ch.cC), lerpRate);
+    this.waterScreenUniforms.uTint.value.lerp(this._colC, lerpRate);
     this.sideScreenUniforms[0].uTime.value = this.time;
-    this.sideScreenUniforms[0].uTint.value.lerp(new THREE.Color(ch.cL), lerpRate);
+    this.sideScreenUniforms[0].uTint.value.lerp(this._colL, lerpRate);
     this.sideScreenUniforms[1].uTime.value = this.time;
-    this.sideScreenUniforms[1].uTint.value.lerp(new THREE.Color(ch.cR), lerpRate);
+    this.sideScreenUniforms[1].uTint.value.lerp(this._colR, lerpRate);
 
     this.reflUniforms.uTime.value = this.time;
-    this.reflUniforms.uColorL.value.lerp(new THREE.Color(ch.cL), lerpRate);
-    this.reflUniforms.uColorC.value.lerp(new THREE.Color(ch.cC), lerpRate);
-    this.reflUniforms.uColorR.value.lerp(new THREE.Color(ch.cR), lerpRate);
+    this.reflUniforms.uColorL.value.lerp(this._colL, lerpRate);
+    this.reflUniforms.uColorC.value.lerp(this._colC, lerpRate);
+    this.reflUniforms.uColorR.value.lerp(this._colR, lerpRate);
     this.boatUniforms.uTime.value = this.time;
 
     // 1. 演艺大船投影幕渐亮与流光灯带
@@ -1165,7 +1708,6 @@ export class MinghuShow {
 
     // 3. 21 组羽化流光喷泉矩阵 + 终幕「金色孔雀开屏」巨型扇形喷泉！
     const mode = Math.floor(this.time / 5.5) % 3;
-    const finaleColor = new THREE.Color(0xffd166);
     for (const f of this.fountains) {
       let h;
       f.mat.uniforms.uTime.value = this.time;
@@ -1175,7 +1717,7 @@ export class MinghuShow {
         const pulse = 0.88 + 0.12 * Math.sin(this.time * 6.5 - Math.abs(f.norm) * 0.45);
         h = (18 + fanShape * 72) * pulse;
         f.mesh.rotation.z = -f.norm * 0.045;
-        f.mat.uniforms.uColor.value.lerp(finaleColor, Math.min(1, dt * 4));
+        f.mat.uniforms.uColor.value.lerp(this._colFinale, Math.min(1, dt * 4));
       } else {
         f.mesh.rotation.z *= 0.9;
         if (f.isHero) {
@@ -1189,29 +1731,26 @@ export class MinghuShow {
         } else {
           h = 5 + (0.5 + 0.5 * Math.cos(this.time * 3.6 - Math.abs(f.norm) * 0.65)) * 30;
         }
-        const targetCol = new THREE.Color(f.norm < -3 ? ch.cL : f.norm > 3 ? ch.cR : ch.cC);
+        const targetCol = f.norm < -3 ? this._colL : f.norm > 3 ? this._colR : this._colC;
         f.mat.uniforms.uColor.value.lerp(targetCol, lerpRate);
       }
       f.mesh.scale.y = h;
     }
 
     // 3B. 前景 36 柱细密律动水阵（随音轨波浪起舞）
-    const fgColorA = new THREE.Color(ch.cL);
-    const fgColorB = new THREE.Color(ch.cR);
     for (const jet of this.fgJets) {
       const wave = 0.5 + 0.5 * Math.sin(this.time * (isFinale ? 7.0 : 4.8) - Math.abs(jet.norm) * 6.5);
       jet.mesh.scale.y = (isFinale ? 5.5 : 3.2) + wave * (isFinale ? 11.5 : 8.5);
       jet.mat.uniforms.uTime.value = this.time;
-      jet.mat.uniforms.uColor.value.copy(jet.i % 2 === 0 ? fgColorA : fgColorB);
+      jet.mat.uniforms.uColor.value.copy(jet.i % 2 === 0 ? this._colL : this._colR);
       jet.mat.uniforms.uAlpha.value = 0.55 + wave * 0.4;
     }
 
     // 3C. 左右对称抛物线水拱门（流光水珠 Shader，终幕亮起标志性冰蓝电光！）
-    const archCol = new THREE.Color(ch.arch);
     for (const ar of this.flankArches) {
       const shimmer = 0.65 + 0.35 * Math.sin(this.time * 5.2 + ar.k * 1.1);
       ar.mat.uniforms.uTime.value = this.time;
-      ar.mat.uniforms.uColor.value.lerp(archCol, lerpRate);
+      ar.mat.uniforms.uColor.value.lerp(this._colArch, lerpRate);
       ar.mat.uniforms.uOpacity.value = shimmer * (isFinale ? 0.95 : 0.78);
       ar.mesh.scale.y = 0.88 + shimmer * 0.22;
     }
@@ -1224,15 +1763,14 @@ export class MinghuShow {
     }
 
     // 5. 8 道羽化激光摇曳（随乐章主色联动）
-    const laserCol = new THREE.Color(ch.cC);
     for (const l of this.lasers) {
       l.beam.rotation.z = Math.sin(this.time * 1.4 + l.i * 0.95) * 0.52;
       l.beam.rotation.x = Math.cos(this.time * 1.1 + l.i * 0.8) * 0.34;
-      l.mat.uniforms.uColor.value.lerp(laserCol, lerpRate);
+      l.mat.uniforms.uColor.value.lerp(this._colC, lerpRate);
     }
 
-    // 6. 水幕与大船投影屏实时绘制（15fps 兼顾丝滑与低开销）
-    if (Math.floor(this.time * 15) !== Math.floor((this.time - dt) * 15)) {
+    // 6. 水幕与大船投影屏实时绘制（24fps 丝滑动画）
+    if (Math.floor(this.time * 24) !== Math.floor((this.time - dt) * 24)) {
       this._drawScreens(this.time);
     }
 
@@ -1266,5 +1804,58 @@ export class MinghuShow {
       }
     }
     this.fwBits.end();
+  }
+
+  dispose() {
+    this.active = false;
+    if (this.showAudio) {
+      try {
+        this.showAudio.pause();
+        this.showAudio.src = '';
+        this.showAudio.load?.();
+      } catch (_) {}
+      this.showAudio = null;
+    }
+    if (this.videoEl) {
+      try {
+        this.videoEl.pause();
+        this.videoEl.src = '';
+        this.videoEl.load?.();
+      } catch (_) {}
+      this.videoEl = null;
+    }
+    if (this.audioCtx) {
+      this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
+    this.boatTex?.dispose?.();
+    this.waterTex?.dispose?.();
+    this.sideTex?.dispose?.();
+    this.videoTex?.dispose?.();
+    this.scene.remove(this.group);
+    this.scene.remove(this.permanentGroup);
+    if (this.fwBits?.mesh) {
+      this.scene.remove(this.fwBits.mesh);
+      this.fwBits.mesh.geometry?.dispose?.();
+      this.fwBits.mesh.material?.dispose?.();
+    }
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    for (const root of [this.group, this.permanentGroup]) {
+      root.traverse((obj) => {
+        if (obj.isMesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
+          disposedGeos.add(obj.geometry);
+          obj.geometry.dispose();
+        }
+        if (obj.isMesh && obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!m || m === this.solidMat || m.userData?.keepAlive || disposedMats.has(m)) continue;
+            disposedMats.add(m);
+            m.dispose();
+          }
+        }
+      });
+    }
   }
 }

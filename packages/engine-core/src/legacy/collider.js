@@ -302,15 +302,52 @@ export class WorldCollider {
     return maxDist;
   }
 
-  // 检测团团 AABB（底面中心 x, y, z，水平半径 r，高度 h）是否与实体重叠
+  // 查询 (wx, wy, wz) 是否命中实体 Vox 建筑或实心 AABB 盒（供小木船/载具碰撞检测桥墩与亲水建筑）
+  isSolidInStaticStructures(wx, wy, wz) {
+    const ck = cellKey(Math.floor(wx / GRID_CELL), Math.floor(wz / GRID_CELL));
+    const bBucket = this.boxGrid.get(ck);
+    if (bBucket) {
+      for (let i = 0; i < bBucket.length; i++) {
+        const b = bBucket[i];
+        if (wx >= b.minX && wx <= b.maxX && wy >= b.minY && wy <= b.maxY && wz >= b.minZ && wz <= b.maxZ) {
+          return true;
+        }
+      }
+    }
+    const vBucket = this.volGrid.get(ck);
+    if (vBucket) {
+      for (let i = 0; i < vBucket.length; i++) {
+        const v = vBucket[i];
+        if (wx < v.minX || wx > v.maxX || wy < v.minY || wy > v.maxY || wz < v.minZ || wz > v.maxZ) continue;
+        let lx = wx - v.ox;
+        const ly = wy - v.oy;
+        let lz = wz - v.oz;
+        if (v.rotY !== 0) {
+          const rx = lx * v.cos - lz * v.sin;
+          const rz = lx * v.sin + lz * v.cos;
+          lx = rx;
+          lz = rz;
+        }
+        if (v.vox.has(Math.floor(lx), Math.floor(ly), Math.floor(lz))) return true;
+      }
+    }
+    return false;
+  }
+
+  // 检测团团 / 载具 AABB（底面中心 x, y, z，水平半径 r，高度 h）是否与实体重叠
+  // 当 r > 0.45（跑车/直升机）时补充中心与四边中点探测，彻底杜绝宽载具从正中穿过 1m 树干、灯杆或薄墙！
   collidesBox(x, y, z, r = 0.42, h = 1.45) {
-    const ys = [y + 0.002, y + h * 0.5, y + h];
-    const xs = [x - r, x + r];
-    const zs = [z - r, z + r];
-    for (const cy of ys) {
-      for (const cx of xs) {
-        for (const cz of zs) {
-          if (this.isSolid(cx, cy, cz)) return true;
+    const ys = h > 1.65
+      ? [y + 0.002, y + h * 0.34, y + h * 0.67, y + h]
+      : [y + 0.002, y + h * 0.5, y + h];
+    const xs = r > 0.45 ? [x - r, x, x + r] : [x - r, x + r];
+    const zs = r > 0.45 ? [z - r, z, z + r] : [z - r, z + r];
+    for (let yi = 0; yi < ys.length; yi++) {
+      const cy = ys[yi];
+      for (let xi = 0; xi < xs.length; xi++) {
+        const cx = xs[xi];
+        for (let zi = 0; zi < zs.length; zi++) {
+          if (this.isSolid(cx, cy, zs[zi])) return true;
         }
       }
     }
@@ -348,6 +385,7 @@ const SNOW_MAT = new THREE.MeshStandardMaterial({
   roughness: 0.92,
   metalness: 0.02,
 });
+SNOW_MAT.userData.keepAlive = true;
 
 export function buildSnowCap(vox, minY = 2) {
   const snow = new Vox();
@@ -362,6 +400,58 @@ export function buildSnowCap(vox, minY = 2) {
   mesh.receiveShadow = true;
   mesh.visible = false; // 平时隐藏，切换冬季时统一显示
   return mesh;
+}
+
+// 共享牌匾边框材质缓存 & 相同文字牌匾纹理/材质去重缓存（砍掉 ~900 DrawCall 与 ~65% 显存！）
+const SIGN_EDGE_MAT_CACHE = new Map();
+const SIGN_FACE_MAT_CACHE = new Map();
+const SIGN_FONT_REDRAW_LIST = [];
+let signFontRefreshScheduled = false;
+
+function getSharedSignEdgeMat(isCloisonne, bgColor) {
+  const key = `${isCloisonne ? 'cl' : 'lc'}_${bgColor}`;
+  let mat = SIGN_EDGE_MAT_CACHE.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(isCloisonne ? '#5c4218' : bgColor),
+      roughness: isCloisonne ? 0.38 : 0.55,
+      metalness: isCloisonne ? 0.55 : 0.15,
+    });
+    mat.userData.keepAlive = true;
+    SIGN_EDGE_MAT_CACHE.set(key, mat);
+  }
+  return mat;
+}
+
+// 将 BoxGeometry 6 个面重排为 2 个材质组：Group 0 = 五个边框/背面 (30 indices -> edgeMat)，Group 1 = 正面 +Z (6 indices -> faceMat)
+// 保持 geometry.type === 'BoxGeometry' 与 Array.isArray(material)，同时单块牌匾 DrawCall 由 6 降至 2！
+function buildTwoGroupSignBox(width, height, depth, tilt) {
+  const geo = new THREE.BoxGeometry(width, height, depth);
+  if (tilt !== 0) geo.rotateX(tilt);
+  const src = geo.index ? geo.index.array : null;
+  if (src && src.length === 36) {
+    const reordered = new Uint16Array(36);
+    // 顺序：0(+X), 1(-X), 2(+Y), 3(-Y), 5(-Z背面) 合并至前 30 个索引；4(+Z正面) 置末尾 6 个索引
+    reordered.set(src.subarray(0, 24), 0);
+    reordered.set(src.subarray(30, 36), 24);
+    reordered.set(src.subarray(24, 30), 30);
+    geo.setIndex(new THREE.BufferAttribute(reordered, 1));
+    geo.clearGroups();
+    geo.addGroup(0, 30, 0);
+    geo.addGroup(30, 6, 1);
+  }
+  return geo;
+}
+
+export function refreshSignboardsOnFontsReady() {
+  if (signFontRefreshScheduled || typeof document === 'undefined' || !document.fonts?.ready) return;
+  signFontRefreshScheduled = true;
+  document.fonts.ready.then(() => {
+    for (const item of SIGN_FONT_REDRAW_LIST) {
+      item.draw();
+      item.tex.needsUpdate = true;
+    }
+  }).catch(() => {});
 }
 
 // ====== 2K 级高清矢量程序化书法牌匾 / 楹联生成器（实木大漆暗纹 + 双层回字纹鎏金雕框 + 浮雕金字 + 朱砂篆印）======
@@ -379,199 +469,204 @@ export function createSignboard({
   craft = 'lacquer', // 'lacquer' 传统大漆雕金木匾 | 'cloisonne' 超然楼掐丝景泰蓝锻铜金匾
   tilt = 0,          // 古建陡匾前倾俯角（弧度，正值表示上沿前探，地面仰视零遮挡）
 }) {
-  // 分级分辨率：旗舰大匾/长楹联保留 1024px 高清，常规名亭/石碑降为 512px（显存直降 ~70% 且近看依然清晰！）
-  const isHero = width >= 6.4 || height >= 4.4 || craft === 'cloisonne';
-  const scale = isHero ? 1.0 : 0.5;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round((vertical ? 256 : 1024) * scale);
-  canvas.height = Math.round((vertical ? 1024 : 384) * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
-  const W = vertical ? 256 : 1024;
-  const H = vertical ? 1024 : 384;
-
-  // 1. 细腻实木大漆 / 掐丝景泰蓝青金石 / 汉白玉青石碑刻渐变底色 + 微纹理
+  // 分级分辨率：旗舰大匾/长楹联保留 1024px 高清，常规名亭/石碑降为 0.42x（显著降低移动端显存并保持近看清晰）
   const isCloisonne = craft === 'cloisonne';
-  const bgThree = new THREE.Color(bgColor);
-  const isLightStone = !isCloisonne && (bgThree.r * 0.299 + bgThree.g * 0.587 + bgThree.b * 0.114) > 0.42;
-  const grad = ctx.createLinearGradient(0, 0, W, H);
-  if (isCloisonne) {
-    grad.addColorStop(0, '#163a70');
-    grad.addColorStop(0.5, bgColor || '#0f2952');
-    grad.addColorStop(1, '#091936');
-  } else if (isLightStone) {
-    // 浅色石碑 / 桥名汉白玉刻石 / 原木水牌：保持温润石木原色渐变，绝不底部发黑！
-    const darkerStone = '#' + bgThree.clone().multiplyScalar(0.84).getHexString();
-    grad.addColorStop(0, bgColor);
-    grad.addColorStop(0.65, bgColor);
-    grad.addColorStop(1, darkerStone);
-  } else {
-    grad.addColorStop(0, bgColor);
-    grad.addColorStop(0.5, bgColor);
-    grad.addColorStop(1, '#120b09');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, H);
+  const isHero = width >= 6.4 || height >= 4.4 || isCloisonne;
+  const scale = isHero ? 1.0 : 0.42;
+  const cacheKey = `${title}|${subtitle}|${bgColor}|${borderColor}|${textColor}|${vertical ? 1 : 0}|${seal}|${craft}|${isHero ? 1 : 0}|${emissiveIntensity}`;
 
-  if (isCloisonne) {
-    // 掐丝景泰蓝铜丝如意云水暗纹（复刻超然楼真实景泰蓝铜匾工艺）
-    ctx.strokeStyle = 'rgba(110, 185, 255, 0.13)';
-    ctx.lineWidth = 2.2;
-    for (let y = 44; y < H - 40; y += 36) {
-      for (let x = 48; x < W - 40; x += 64) {
+  const edgeMat = getSharedSignEdgeMat(isCloisonne, bgColor);
+  const canCacheSign = typeof window !== 'undefined' && typeof HTMLCanvasElement !== 'undefined';
+  let faceMat = canCacheSign ? SIGN_FACE_MAT_CACHE.get(cacheKey) : null;
+
+  if (!faceMat) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round((vertical ? 256 : 1024) * scale);
+    canvas.height = Math.round((vertical ? 1024 : 384) * scale);
+    const W = vertical ? 256 : 1024;
+    const H = vertical ? 1024 : 384;
+    const bgThree = new THREE.Color(bgColor);
+    const isLightStone = !isCloisonne && (bgThree.r * 0.299 + bgThree.g * 0.587 + bgThree.b * 0.114) > 0.42;
+
+    const drawCanvas = () => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.save();
+      if (typeof ctx.setTransform === 'function') ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      else ctx.scale(scale, scale);
+
+      // 1. 细腻实木大漆 / 掐丝景泰蓝青金石 / 汉白玉青石碑刻渐变底色 + 微纹理
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      if (isCloisonne) {
+        grad.addColorStop(0, '#163a70');
+        grad.addColorStop(0.5, bgColor || '#0f2952');
+        grad.addColorStop(1, '#091936');
+      } else if (isLightStone) {
+        const darkerStone = '#' + bgThree.clone().multiplyScalar(0.84).getHexString();
+        grad.addColorStop(0, bgColor);
+        grad.addColorStop(0.65, bgColor);
+        grad.addColorStop(1, darkerStone);
+      } else {
+        grad.addColorStop(0, bgColor);
+        grad.addColorStop(0.5, bgColor);
+        grad.addColorStop(1, '#120b09');
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      if (isCloisonne) {
+        ctx.strokeStyle = 'rgba(110, 185, 255, 0.13)';
+        ctx.lineWidth = 2.2;
+        for (let y = 44; y < H - 40; y += 36) {
+          for (let x = 48; x < W - 40; x += 64) {
+            ctx.beginPath();
+            ctx.arc(x + ((y % 72 === 0) ? 16 : 0), y, 18, Math.PI * 0.15, Math.PI * 0.85);
+            ctx.stroke();
+          }
+        }
+        ctx.strokeStyle = 'rgba(245, 202, 92, 0.14)';
+        ctx.lineWidth = 1.5;
+        for (let x = 56; x < W - 50; x += 80) {
+          ctx.beginPath();
+          ctx.arc(x, H * 0.5, 26, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = 'rgba(255, 224, 150, 0.035)';
+        for (let y = 0; y < H; y += 6) {
+          ctx.fillRect(0, y, W, 2);
+        }
+      }
+
+      // 2. 双层鎏金/锻铜雕花边框 + 四角传统回字云纹与铜钉装饰
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = isCloisonne ? 18 : 14;
+      ctx.strokeRect(12, 12, W - 24, H - 24);
+      ctx.lineWidth = isCloisonne ? 5 : 4;
+      ctx.strokeStyle = isCloisonne ? 'rgba(255, 222, 122, 0.9)' : 'rgba(255, 234, 159, 0.72)';
+      ctx.strokeRect(32, 32, W - 64, H - 64);
+      if (isCloisonne && !vertical) {
+        ctx.fillStyle = '#ffe596';
+        for (let x = 80; x <= W - 80; x += 110) {
+          ctx.beginPath(); ctx.arc(x, 21, 3.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(x, H - 21, 3.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      const drawCorner = (cx, cy, sx, sy) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(sx, sy);
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.arc(x + ((y % 72 === 0) ? 16 : 0), y, 18, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.moveTo(0, 0); ctx.lineTo(32, 0); ctx.lineTo(32, 18); ctx.lineTo(14, 18); ctx.lineTo(14, 32); ctx.lineTo(0, 32);
         ctx.stroke();
+        ctx.restore();
+      };
+      drawCorner(36, 36, 1, 1);
+      drawCorner(W - 36, 36, -1, 1);
+      drawCorner(36, H - 36, 1, -1);
+      drawCorner(W - 36, H - 36, -1, -1);
+
+      // 3. 浮雕鎏金书法大字 / 阴刻墨绿石碑大字
+      const textGrad = ctx.createLinearGradient(0, 40, 0, H - 40);
+      if (isLightStone) {
+        textGrad.addColorStop(0, textColor);
+        textGrad.addColorStop(1, textColor);
+      } else {
+        textGrad.addColorStop(0, '#fff7cc');
+        textGrad.addColorStop(0.55, textColor);
+        textGrad.addColorStop(1, '#cfa03c');
       }
-    }
-    ctx.strokeStyle = 'rgba(245, 202, 92, 0.14)';
-    ctx.lineWidth = 1.5;
-    for (let x = 56; x < W - 50; x += 80) {
-      ctx.beginPath();
-      ctx.arc(x, H * 0.5, 26, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  } else {
-    // 细腻漆面丝光暗纹
-    ctx.fillStyle = 'rgba(255, 224, 150, 0.035)';
-    for (let y = 0; y < H; y += 6) {
-      ctx.fillRect(0, y, W, 2);
-    }
-  }
 
-  // 2. 双层鎏金/锻铜雕花边框 + 四角传统回字云纹与铜钉装饰
-  ctx.strokeStyle = borderColor;
-  ctx.lineWidth = isCloisonne ? 18 : 14;
-  ctx.strokeRect(12, 12, W - 24, H - 24);
-  ctx.lineWidth = isCloisonne ? 5 : 4;
-  ctx.strokeStyle = isCloisonne ? 'rgba(255, 222, 122, 0.9)' : 'rgba(255, 234, 159, 0.72)';
-  ctx.strokeRect(32, 32, W - 64, H - 64);
-  if (isCloisonne && !vertical) {
-    // 外框锻铜包边铆钉点缀
-    ctx.fillStyle = '#ffe596';
-    for (let x = 80; x <= W - 80; x += 110) {
-      ctx.beginPath(); ctx.arc(x, 21, 3.5, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(x, H - 21, 3.5, 0, Math.PI * 2); ctx.fill();
-    }
-  }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = isLightStone ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = isLightStone ? 2 : 10;
+      ctx.shadowOffsetX = isLightStone ? 1 : 3;
+      ctx.shadowOffsetY = isLightStone ? 1.5 : 4;
+      ctx.fillStyle = textGrad;
 
-  // 四角回字纹角花
-  const drawCorner = (cx, cy, sx, sy) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(sx, sy);
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(0, 0); ctx.lineTo(32, 0); ctx.lineTo(32, 18); ctx.lineTo(14, 18); ctx.lineTo(14, 32); ctx.lineTo(0, 32);
-    ctx.stroke();
-    ctx.restore();
-  };
-  drawCorner(36, 36, 1, 1);
-  drawCorner(W - 36, 36, -1, 1);
-  drawCorner(36, H - 36, 1, -1);
-  drawCorner(W - 36, H - 36, -1, -1);
+      if (vertical) {
+        const chars = [...title];
+        const padY = 92;
+        const step = (H - padY * 2) / Math.max(1, chars.length);
+        const fontSize = Math.min(104, Math.floor(step * 0.82));
+        ctx.font = `bold ${fontSize}px WK, "KaiTi", "STKaiti", serif`;
+        chars.forEach((ch, idx) => {
+          ctx.fillText(ch, W / 2, padY + step * (idx + 0.5));
+        });
+      } else {
+        const charLen = [...title].length;
+        let baseMain = subtitle
+          ? Math.min(156, Math.floor(840 / Math.max(1, charLen)))
+          : (charLen <= 3 ? 198 : charLen === 4 ? 174 : Math.floor(820 / charLen));
+        ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
+        const maxTitleW = W - 128;
+        const measuredMain = typeof ctx.measureText === 'function' ? ctx.measureText(title).width : 0;
+        if (measuredMain > maxTitleW && measuredMain > 0) {
+          baseMain = Math.max(28, Math.floor(baseMain * (maxTitleW / measuredMain)));
+          ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
+        }
+        if (isCloisonne) {
+          ctx.strokeStyle = '#6b4710';
+          ctx.lineWidth = 8;
+          ctx.strokeText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
+        }
+        ctx.fillText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
+        if (subtitle) {
+          ctx.shadowBlur = 6;
+          let subSize = 52;
+          ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
+          const maxSubW = seal ? W - 220 : W - 128;
+          const measuredSub = typeof ctx.measureText === 'function' ? ctx.measureText(subtitle).width : 0;
+          if (measuredSub > maxSubW && measuredSub > 0) {
+            subSize = Math.max(22, Math.floor(subSize * (maxSubW / measuredSub)));
+            ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
+          }
+          ctx.fillStyle = 'rgba(255, 240, 194, 0.92)';
+          ctx.fillText(subtitle, W / 2, H * 0.78);
+        }
+        if (seal) {
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
+          const sx = W - 108, sy = H - 104, sw = 52, sh = 52;
+          ctx.fillStyle = '#b92b27';
+          ctx.fillRect(sx, sy, sw, sh);
+          ctx.strokeStyle = '#ffdfd9';
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(sx + 4, sy + 4, sw - 8, sh - 8);
+          ctx.fillStyle = '#fff3ee';
+          ctx.font = 'bold 20px WK, serif';
+          ctx.fillText(seal.slice(0, 2), sx + sw / 2, sy + sh / 2 + 1);
+        }
+      }
+      ctx.restore();
+    };
 
-  // 3. 浮雕鎏金书法大字 / 阴刻墨绿石碑大字（阴影 + 渐变填充）
-  const textGrad = ctx.createLinearGradient(0, 40, 0, H - 40);
-  if (isLightStone) {
-    textGrad.addColorStop(0, textColor);
-    textGrad.addColorStop(1, textColor);
-  } else {
-    textGrad.addColorStop(0, '#fff7cc');
-    textGrad.addColorStop(0.55, textColor);
-    textGrad.addColorStop(1, '#cfa03c');
-  }
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = isLightStone ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = isLightStone ? 2 : 10;
-  ctx.shadowOffsetX = isLightStone ? 1 : 3;
-  ctx.shadowOffsetY = isLightStone ? 1.5 : 4;
-  ctx.fillStyle = textGrad;
-
-  if (vertical) {
-    const chars = [...title];
-    const padY = 92;
-    const step = (H - padY * 2) / Math.max(1, chars.length);
-    const fontSize = Math.min(104, Math.floor(step * 0.82));
-    ctx.font = `bold ${fontSize}px WK, "KaiTi", "STKaiti", serif`;
-    chars.forEach((ch, idx) => {
-      ctx.fillText(ch, W / 2, padY + step * (idx + 0.5));
+    drawCanvas();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const useEmissiveMap = !isLightStone && isHero;
+    faceMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      roughness: isLightStone ? 0.78 : 0.42,
+      metalness: isLightStone ? 0.04 : 0.12,
+      emissive: new THREE.Color(isLightStone ? '#000000' : (useEmissiveMap ? textColor : '#3a2b14')),
+      emissiveMap: useEmissiveMap ? tex : null,
+      emissiveIntensity: isLightStone ? 0 : (useEmissiveMap ? emissiveIntensity : emissiveIntensity * 0.45),
     });
-  } else {
-    const charLen = [...title].length;
-    let baseMain = subtitle
-      ? Math.min(156, Math.floor(840 / Math.max(1, charLen)))
-      : (charLen <= 3 ? 198 : charLen === 4 ? 174 : Math.floor(820 / charLen));
-    ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
-    const maxTitleW = W - 128;
-    const measuredMain = typeof ctx.measureText === 'function' ? ctx.measureText(title).width : 0;
-    if (measuredMain > maxTitleW && measuredMain > 0) {
-      baseMain = Math.max(28, Math.floor(baseMain * (maxTitleW / measuredMain)));
-      ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
-    }
-    if (isCloisonne) {
-      // 锻铜立体金边描廓
-      ctx.strokeStyle = '#6b4710';
-      ctx.lineWidth = 8;
-      ctx.strokeText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
-    }
-    ctx.fillText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
-    if (subtitle) {
-      ctx.shadowBlur = 6;
-      let subSize = 52;
-      ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
-      const maxSubW = seal ? W - 220 : W - 128;
-      const measuredSub = typeof ctx.measureText === 'function' ? ctx.measureText(subtitle).width : 0;
-      if (measuredSub > maxSubW && measuredSub > 0) {
-        subSize = Math.max(22, Math.floor(subSize * (maxSubW / measuredSub)));
-        ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
-      }
-      ctx.fillStyle = 'rgba(255, 240, 194, 0.92)';
-      ctx.fillText(subtitle, W / 2, H * 0.78);
-    }
-    // 右下角朱砂红印章落款
-    if (seal) {
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
-      const sx = W - 108, sy = H - 104, sw = 52, sh = 52;
-      ctx.fillStyle = '#b92b27';
-      ctx.fillRect(sx, sy, sw, sh);
-      ctx.strokeStyle = '#ffdfd9';
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(sx + 4, sy + 4, sw - 8, sh - 8);
-      ctx.fillStyle = '#fff3ee';
-      ctx.font = 'bold 20px WK, serif';
-      ctx.fillText(seal.slice(0, 2), sx + sw / 2, sy + sh / 2 + 1);
+    faceMat.userData.keepAlive = canCacheSign;
+    if (canCacheSign) {
+      SIGN_FACE_MAT_CACHE.set(cacheKey, faceMat);
+      SIGN_FONT_REDRAW_LIST.push({ draw: drawCanvas, tex });
+      refreshSignboardsOnFontsReady();
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  const faceMat = new THREE.MeshStandardMaterial({
-    map: tex,
-    roughness: isLightStone ? 0.78 : 0.42,
-    metalness: isLightStone ? 0.04 : 0.12,
-    emissive: new THREE.Color(isLightStone ? '#000000' : textColor),
-    emissiveMap: isLightStone ? null : tex,
-    emissiveIntensity: isLightStone ? 0 : emissiveIntensity,
-  });
-  // 左右上下与背面采用纯色大漆/古铜框材质，避免窄侧面变形及薄墙背面透字
-  const edgeMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(isCloisonne ? '#5c4218' : bgColor),
-    roughness: isCloisonne ? 0.38 : 0.55,
-    metalness: isCloisonne ? 0.55 : 0.15,
-  });
-  const geo = new THREE.BoxGeometry(width, height, isCloisonne ? 0.32 : 0.26);
-  if (tilt !== 0) {
-    geo.rotateX(tilt);
-  }
-  return new THREE.Mesh(
-    geo,
-    [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, edgeMat],
-  );
+  const geo = buildTwoGroupSignBox(width, height, isCloisonne ? 0.32 : 0.26, tilt);
+  return new THREE.Mesh(geo, [edgeMat, faceMat]);
 }

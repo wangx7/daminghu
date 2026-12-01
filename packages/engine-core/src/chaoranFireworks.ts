@@ -41,6 +41,16 @@ const TRAIL_SAMPLES = 22; // 每颗星保留 22 个采样点 = 21 段连续长�
 const SEGMENTS_PER_STAR = TRAIL_SAMPLES - 1;
 const TOTAL_LINE_VERTS = MAX_STARS * SEGMENTS_PER_STAR * 2;
 
+// 预计算轨迹衰减与生命周期渐变查找表，消除每帧 ~180,000 次 Math.pow() 热点开销！
+const TRAIL_SEG_FADE_LUT = Float32Array.from({ length: TRAIL_SAMPLES }, (_, seg) =>
+  Math.pow(Math.max(0, 1 - seg / SEGMENTS_PER_STAR), 1.35),
+);
+const PROG_LUT_SIZE = 256;
+const PROG_COOL_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(i / PROG_LUT_SIZE, 0.85));
+const PROG_HEAD_ALPHA_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.3));
+const PROG_TRAIL_INT_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.15));
+const PROG_SPARK_ALPHA_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.4));
+
 /**
  * 炽亮星头 + 漫天微星雨粒子池（AdditiveBlending）
  */
@@ -337,6 +347,8 @@ export class ChaoranFireworksShow {
   private audioCtx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private lastCrackleAudioAt = 0;
+  private _tmpColorA = new THREE.Color();
+  private _tmpColorB = new THREE.Color();
 
   constructor(scene: THREE.Scene, sound: any = null) {
     this.scene = scene;
@@ -351,8 +363,13 @@ export class ChaoranFireworksShow {
     this.linePositions = new Float32Array(TOTAL_LINE_VERTS * 3);
     this.lineColors = new Float32Array(TOTAL_LINE_VERTS * 3);
     this.lineGeo = new THREE.BufferGeometry();
-    this.lineGeo.setAttribute('position', new THREE.BufferAttribute(this.linePositions, 3));
-    this.lineGeo.setAttribute('color', new THREE.BufferAttribute(this.lineColors, 3));
+    const linePosAttr = new THREE.BufferAttribute(this.linePositions, 3);
+    linePosAttr.setUsage(THREE.DynamicDrawUsage);
+    const lineColAttr = new THREE.BufferAttribute(this.lineColors, 3);
+    lineColAttr.setUsage(THREE.DynamicDrawUsage);
+    this.lineGeo.setAttribute('position', linePosAttr);
+    this.lineGeo.setAttribute('color', lineColAttr);
+    this.lineGeo.setDrawRange(0, 0);
     this.lineMat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
@@ -371,9 +388,16 @@ export class ChaoranFireworksShow {
     this.ptsSizes = new Float32Array(totalPoints);
 
     this.ptsGeo = new THREE.BufferGeometry();
-    this.ptsGeo.setAttribute('position', new THREE.BufferAttribute(this.ptsPositions, 3));
-    this.ptsGeo.setAttribute('aColor', new THREE.BufferAttribute(this.ptsColors, 3));
-    this.ptsGeo.setAttribute('aSize', new THREE.BufferAttribute(this.ptsSizes, 1));
+    const ptsPosAttr = new THREE.BufferAttribute(this.ptsPositions, 3);
+    ptsPosAttr.setUsage(THREE.DynamicDrawUsage);
+    const ptsColAttr = new THREE.BufferAttribute(this.ptsColors, 3);
+    ptsColAttr.setUsage(THREE.DynamicDrawUsage);
+    const ptsSizeAttr = new THREE.BufferAttribute(this.ptsSizes, 1);
+    ptsSizeAttr.setUsage(THREE.DynamicDrawUsage);
+    this.ptsGeo.setAttribute('position', ptsPosAttr);
+    this.ptsGeo.setAttribute('aColor', ptsColAttr);
+    this.ptsGeo.setAttribute('aSize', ptsSizeAttr);
+    this.ptsGeo.setDrawRange(0, 0);
 
     const sparkTex = createPinpointSparkTexture();
     this.ptsMat = new THREE.ShaderMaterial({
@@ -412,7 +436,7 @@ export class ChaoranFireworksShow {
     pts.frustumCulled = false;
     this.group.add(pts);
 
-    // ---- 3. 三点暖光映照超然楼与大明湖面 ----
+    // ---- 3. 三点暖光映照超然楼与大明湖面（常驻 scene 且未激活时 intensity=0，彻底避免切换 K 键触发全场景 Shader 重编译卡顿！） ----
     const lightOffsets: Array<[number, number, number]> = [
       [CHAORAN_FIREWORKS_CENTER.x - 10, 88, CHAORAN_FIREWORKS_CENTER.z - 60],
       [CHAORAN_FIREWORKS_CENTER.x - 5, 96, CHAORAN_FIREWORKS_CENTER.z],
@@ -421,7 +445,7 @@ export class ChaoranFireworksShow {
     for (const [lx, ly, lz] of lightOffsets) {
       const pl = new THREE.PointLight(0xffd28a, 0, 280, 1.4);
       pl.position.set(lx, ly, lz);
-      this.group.add(pl);
+      this.scene.add(pl);
       this.flashLights.push(pl);
     }
 
@@ -686,8 +710,8 @@ export class ChaoranFireworksShow {
       );
     }
 
-    const tmpA = new THREE.Color();
-    const tmpB = new THREE.Color();
+    const tmpA = this._tmpColorA;
+    const tmpB = this._tmpColorB;
 
     if (sh.style === 'kamuro') {
       // 锦冠垂柳（Kamuro）：宏大穹顶爆开 -> 空气阻力迅速刹停水平速度 -> 化作漫天垂落金丝瀑布！
@@ -1118,6 +1142,8 @@ export class ChaoranFireworksShow {
     }
 
     // 3. 更新主星体 + 写入连续丝绒拖尾（LineSegments）+ 写入星头点（Points 前 MAX_STARS 位）
+    let maxActiveLineVert = 0;
+    let maxActivePt = 0;
     for (let i = 0; i < MAX_STARS; i++) {
       const s = this.stars[i];
       const baseVert = i * SEGMENTS_PER_STAR * 2;
@@ -1126,7 +1152,6 @@ export class ChaoranFireworksShow {
 
       if (!s.alive) {
         this.ptsSizes[ptIdx] = 0;
-        // 清空该星体的线段亮度（仅首段非零时才清零，避免多余写入）
         if (this.lineColors[baseVert * 3] !== 0 || this.lineColors[baseVert * 3 + 1] !== 0) {
           const end = (baseVert + SEGMENTS_PER_STAR * 2) * 3;
           this.lineColors.fill(0, baseVert * 3, end);
@@ -1151,7 +1176,8 @@ export class ChaoranFireworksShow {
       s.y += s.vy * safeDt;
       s.z += s.vz * safeDt;
 
-      const prog = s.age / s.life;
+      const prog = Math.min(1, s.age / s.life);
+      const lutIdx = Math.min(PROG_LUT_SIZE, Math.max(0, (prog * PROG_LUT_SIZE) | 0));
 
       // 历史轨迹采样：每次移动头部位置，按采样间隔推入新节点
       s.sampleAcc += safeDt;
@@ -1169,8 +1195,8 @@ export class ChaoranFireworksShow {
       s.histY[0] = s.y;
       s.histZ[0] = s.z;
 
-      // 黑体降温变色：从炽白主色过渡到温暖琥珀/余烬色
-      const cool = Math.pow(prog, 0.85);
+      // 黑体降温变色（查表零 Math.pow 开销）
+      const cool = PROG_COOL_LUT[lutIdx];
       const cr = s.r0 + (s.r1 - s.r0) * cool;
       const cg = s.g0 + (s.g1 - s.g0) * cool;
       const cb = s.b0 + (s.b1 - s.b0) * cool;
@@ -1206,7 +1232,7 @@ export class ChaoranFireworksShow {
         this.triggerCrackle(s);
       }
 
-      let headAlpha = Math.pow(1 - prog, 1.3);
+      let headAlpha = PROG_HEAD_ALPHA_LUT[lutIdx];
       if (s.twinkle && prog > 0.38) {
         headAlpha *= 0.35 + 0.65 * Math.abs(Math.sin(s.age * 20 + s.phase));
       }
@@ -1219,10 +1245,14 @@ export class ChaoranFireworksShow {
       this.ptsColors[ptIdx3 + 1] = cg * headAlpha * 1.15;
       this.ptsColors[ptIdx3 + 2] = cb * headAlpha * 1.15;
       this.ptsSizes[ptIdx] = s.size * (0.45 + 0.55 * headAlpha);
+      maxActivePt = ptIdx + 1;
 
-      // 写入连续丝绒拖尾 LineSegments（头亮尾渐隐）
+      // 写入连续丝绒拖尾 LineSegments（查表零 Math.pow，头亮尾渐隐）
       const activeSegs = Math.max(0, s.histCount - 1);
-      const trailIntensity = Math.pow(1 - prog, 1.15);
+      if (activeSegs > 0) {
+        maxActiveLineVert = baseVert + activeSegs * 2;
+      }
+      const trailIntensity = PROG_TRAIL_INT_LUT[lutIdx];
       for (let seg = 0; seg < SEGMENTS_PER_STAR; seg++) {
         const v0 = (baseVert + seg * 2) * 3;
         const v1 = v0 + 3;
@@ -1234,10 +1264,8 @@ export class ChaoranFireworksShow {
           this.linePositions[v1 + 1] = s.histY[seg + 1];
           this.linePositions[v1 + 2] = s.histZ[seg + 1];
 
-          const t0 = 1 - seg / SEGMENTS_PER_STAR;
-          const t1 = 1 - (seg + 1) / SEGMENTS_PER_STAR;
-          const a0 = Math.pow(t0, 1.35) * trailIntensity;
-          const a1 = Math.pow(t1, 1.35) * trailIntensity;
+          const a0 = TRAIL_SEG_FADE_LUT[seg] * trailIntensity;
+          const a1 = TRAIL_SEG_FADE_LUT[seg + 1] * trailIntensity;
 
           this.lineColors[v0] = cr * a0;
           this.lineColors[v0 + 1] = cg * a0;
@@ -1256,7 +1284,9 @@ export class ChaoranFireworksShow {
       }
     }
 
-    // 4. 更新漫天星雨微粒（写入 Points 后 MAX_SPARKS 位）
+    // 4. 更新漫天星雨微粒（写入 Points 后 MAX_SPARKS 位，缓存常用阻尼并查表消除每帧上万次 Math.pow）
+    const drag94 = Math.pow(0.94, dragPow);
+    const drag95 = Math.pow(0.95, dragPow);
     for (let i = 0; i < MAX_SPARKS; i++) {
       const p = this.sparks[i];
       const ptIdx = MAX_STARS + i;
@@ -1272,7 +1302,7 @@ export class ChaoranFireworksShow {
         continue;
       }
 
-      const d = Math.pow(p.drag, dragPow);
+      const d = p.drag === 0.94 ? drag94 : p.drag === 0.95 ? drag95 : Math.pow(p.drag, dragPow);
       p.vx = p.vx * d + windX * p.windFactor * safeDt;
       p.vy = p.vy * d - p.gravity * safeDt;
       p.vz = p.vz * d + windZ * p.windFactor * safeDt;
@@ -1280,8 +1310,9 @@ export class ChaoranFireworksShow {
       p.y += p.vy * safeDt;
       p.z += p.vz * safeDt;
 
-      const prog = p.age / p.life;
-      let alpha = Math.pow(1 - prog, 1.4);
+      const prog = Math.min(1, p.age / p.life);
+      const lutIdx = Math.min(PROG_LUT_SIZE, Math.max(0, (prog * PROG_LUT_SIZE) | 0));
+      let alpha = PROG_SPARK_ALPHA_LUT[lutIdx];
       if (p.twinkle && prog > 0.22) {
         alpha *= 0.25 + 0.75 * Math.abs(Math.sin(p.age * 22 + p.phase));
       }
@@ -1294,8 +1325,11 @@ export class ChaoranFireworksShow {
       this.ptsColors[ptIdx3 + 1] = p.g * alpha;
       this.ptsColors[ptIdx3 + 2] = p.b * alpha;
       this.ptsSizes[ptIdx] = p.size * (0.4 + 0.6 * alpha);
+      maxActivePt = ptIdx + 1;
     }
 
+    this.lineGeo.setDrawRange(0, maxActiveLineVert);
+    this.ptsGeo.setDrawRange(0, maxActivePt);
     (this.lineGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (this.lineGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
     (this.ptsGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
@@ -1303,9 +1337,10 @@ export class ChaoranFireworksShow {
     (this.ptsGeo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
 
     // 5. 三点高空暖光衰减
+    const lightDecay = Math.pow(0.87, dragPow);
     for (let i = 0; i < this.flashLights.length; i++) {
       if (this.flashIntensities[i] > 0.04) {
-        this.flashIntensities[i] *= Math.pow(0.87, dragPow);
+        this.flashIntensities[i] *= lightDecay;
         this.flashLights[i].intensity = this.flashIntensities[i];
       } else {
         this.flashIntensities[i] = 0;
@@ -1316,6 +1351,10 @@ export class ChaoranFireworksShow {
 
   dispose() {
     this.group.parent?.remove(this.group);
+    for (const fl of this.flashLights) {
+      fl.parent?.remove(fl);
+    }
+    this.flashLights.length = 0;
     this.lineGeo.dispose();
     this.lineMat.dispose();
     this.ptsGeo.dispose();

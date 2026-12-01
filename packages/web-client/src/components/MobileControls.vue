@@ -97,6 +97,13 @@ function setHold(code: string, down: boolean, e?: PointerEvent) {
   if (e) {
     e.stopPropagation();
     e.preventDefault();
+    if (down) {
+      try {
+        (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore pointer capture failures on synthetic events
+      }
+    }
   }
   held[code] = down;
   props.game?.setVirtualKey(code, down);
@@ -105,6 +112,11 @@ function setHold(code: string, down: boolean, e?: PointerEvent) {
 function onPrimaryDown(e: PointerEvent) {
   e.stopPropagation();
   e.preventDefault();
+  try {
+    (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
+  } catch {
+    // ignore
+  }
   if (isParachute.value) {
     props.game?.toggleHeli();
     return;
@@ -216,8 +228,8 @@ onBeforeUnmount(() => {
 
       <!-- 右下角：手游多点触控动作区 -->
       <div class="m-action-zone">
-        <!-- 快捷载具栏（飞机/跳伞、跑车、观光车） -->
-        <div class="m-vehicle-strip">
+        <!-- 快捷载具栏（飞机/跳伞、跑车、观光车；乘客同乘时隐藏避免误触） -->
+        <div v-if="!store.hud.isPassenger" class="m-vehicle-strip">
           <button
             class="m-chip-btn"
             :class="{ active: isHeli || isParachute }"
@@ -273,6 +285,7 @@ onBeforeUnmount(() => {
             @pointerdown="(e) => setHold('KeyC', true, e)"
             @pointerup="(e) => setHold('KeyC', false, e)"
             @pointercancel="(e) => setHold('KeyC', false, e)"
+            @lostpointercapture="(e) => setHold('KeyC', false, e)"
             @pointerleave="(e) => setHold('KeyC', false, e)"
           >
             <svg class="m-ico" viewBox="0 0 24 24">
@@ -288,6 +301,7 @@ onBeforeUnmount(() => {
             @pointerdown="onPrimaryDown"
             @pointerup="onPrimaryUp"
             @pointercancel="onPrimaryUp"
+            @lostpointercapture="onPrimaryUp"
             @pointerleave="onPrimaryUp"
           >
             <span>{{ primaryLabel }}</span>
@@ -321,6 +335,7 @@ onBeforeUnmount(() => {
           @pointerdown="(e) => setHold('CarLeft', true, e)"
           @pointerup="(e) => setHold('CarLeft', false, e)"
           @pointercancel="(e) => setHold('CarLeft', false, e)"
+          @lostpointercapture="(e) => setHold('CarLeft', false, e)"
           @pointerleave="(e) => setHold('CarLeft', false, e)"
         >
           <svg class="m-ico-lg" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></svg>
@@ -332,6 +347,7 @@ onBeforeUnmount(() => {
           @pointerdown="(e) => setHold('CarRight', true, e)"
           @pointerup="(e) => setHold('CarRight', false, e)"
           @pointercancel="(e) => setHold('CarRight', false, e)"
+          @lostpointercapture="(e) => setHold('CarRight', false, e)"
           @pointerleave="(e) => setHold('CarRight', false, e)"
         >
           <svg class="m-ico-lg" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></svg>
@@ -353,6 +369,7 @@ onBeforeUnmount(() => {
             @pointerdown="(e) => setHold('CarDrift', true, e)"
             @pointerup="(e) => setHold('CarDrift', false, e)"
             @pointercancel="(e) => setHold('CarDrift', false, e)"
+            @lostpointercapture="(e) => setHold('CarDrift', false, e)"
             @pointerleave="(e) => setHold('CarDrift', false, e)"
           >
             漂移
@@ -372,6 +389,7 @@ onBeforeUnmount(() => {
             @pointerdown="(e) => setHold('CarBrake', true, e)"
             @pointerup="(e) => setHold('CarBrake', false, e)"
             @pointercancel="(e) => setHold('CarBrake', false, e)"
+            @lostpointercapture="(e) => setHold('CarBrake', false, e)"
             @pointerleave="(e) => setHold('CarBrake', false, e)"
           >
             后退
@@ -382,6 +400,7 @@ onBeforeUnmount(() => {
             @pointerdown="(e) => setHold('CarBoost', true, e)"
             @pointerup="(e) => setHold('CarBoost', false, e)"
             @pointercancel="(e) => setHold('CarBoost', false, e)"
+            @lostpointercapture="(e) => setHold('CarBoost', false, e)"
             @pointerleave="(e) => setHold('CarBoost', false, e)"
           >
             加速
@@ -392,6 +411,7 @@ onBeforeUnmount(() => {
             @pointerdown="(e) => setHold('CarGas', true, e)"
             @pointerup="(e) => setHold('CarGas', false, e)"
             @pointercancel="(e) => setHold('CarGas', false, e)"
+            @lostpointercapture="(e) => setHold('CarGas', false, e)"
             @pointerleave="(e) => setHold('CarGas', false, e)"
           >
             前进

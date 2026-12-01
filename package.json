@@ -8,7 +8,7 @@
     "dev:host": "pnpm --filter @daminghu/web-client dev -- --host",
     "build": "pnpm --filter @daminghu/web-client build",
     "preview": "pnpm --filter @daminghu/web-client preview",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.tests.json",
     "test": "node scripts/run-tests.mjs"
   },
   "devDependencies": {

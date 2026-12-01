@@ -1,4 +1,4 @@
-const CACHE_NAME = 'daminghu-static-v8';
+const CACHE_NAME = 'daminghu-static-v9';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,18 @@ const CORE_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
 ];
+
+function isCacheableResponse(res) {
+  return !!res && res.status === 200 && res.type === 'basic';
+}
+
+function offlineFallback() {
+  return new Response('Offline', {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -38,29 +50,39 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          if (res.ok) {
+          if (isCacheableResponse(res)) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => {}),
+            );
           }
           return res;
         })
-        .catch(() => caches.match('./index.html')),
+        .catch(() => caches.match('./index.html').then((hit) => hit || offlineFallback())),
     );
     return;
   }
 
-  // 静态资源（JS/CSS/字体/图标）采用 Stale-While-Revalidate
+  // 静态资源（JS/CSS/字体/图标）采用 Stale-While-Revalidate，跳过 206 Partial Content（如音频 Range 请求）
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((res) => {
-          if (res.ok) {
+          if (isCacheableResponse(res)) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => {}),
+            );
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached || offlineFallback());
       return cached || networkFetch;
     }),
   );

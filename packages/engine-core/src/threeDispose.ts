@@ -21,12 +21,22 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined, options
       for (const mat of mats) {
         if (!mat || seenMats.has(mat)) continue;
         seenMats.add(mat);
+        if ((mat.userData as { keepAlive?: boolean } | undefined)?.keepAlive) continue;
         if (disposeTextures) {
           const anyMat = mat as unknown as Record<string, unknown>;
           for (const key of ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap']) {
             const tex = anyMat[key];
             if (tex instanceof THREE.Texture) {
               tex.dispose();
+            }
+          }
+          // 同时释放 ShaderMaterial.uniforms 中的 DataTexture / CanvasTexture（防热销毁泄漏！）
+          const uniforms = anyMat.uniforms as Record<string, { value?: unknown }> | undefined;
+          if (uniforms && typeof uniforms === 'object') {
+            for (const u of Object.values(uniforms)) {
+              if (u && u.value instanceof THREE.Texture) {
+                u.value.dispose();
+              }
             }
           }
         }

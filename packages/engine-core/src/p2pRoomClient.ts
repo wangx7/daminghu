@@ -27,7 +27,7 @@ import {
   type BallisticTarget,
 } from './combatBallistics';
 import type { WorldCollider } from './legacy/collider.js';
-import { sampleTerrain } from './legacy/map_data.js';
+import { sampleTerrain, WORLD } from './legacy/map_data.js';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 
 export interface LocalPlayerNetState {
@@ -120,6 +120,10 @@ interface HostEntity extends NetEntitySnapshot {
   respawnTimer: number;
   respawnAt: number;
   lastFireAt: number;
+  lastSeenAt: number;
+  lastChatAt: number;
+  vehicleDamagedRatio: number;
+  vehicleDamagedAt: number;
   botHomeX: number;
   botHomeZ: number;
   botPhase: number;
@@ -186,14 +190,20 @@ function generateRoomCode(): string {
   return out;
 }
 
-function getSafeSpawnPoint(team: TeamId, slotIdx: number, collider?: WorldCollider | null): { x: number; z: number; yaw: number } {
-  // 大明湖正南门广场（红队/自由）与南岸西侧广场（蓝队）开阔陆地出生点
+const VALID_TEAMS = new Set<TeamId>(['red', 'blue', 'none']);
+const VALID_VEHICLES = new Set<VehicleMode>(['foot', 'car', 'heli', 'parachute', 'boat', 'bus', 'ferris', 'cruise', 'swim']);
+const GUEST_INACTIVITY_TIMEOUT_MS = 25000;
+const CHAT_MIN_INTERVAL_MS = 800;
+const VEHICLE_REPAIR_COOLDOWN_MS = 15000;
+
+function getSafeSpawnPoint(team: TeamId, slotIdx: number, collider?: WorldCollider | null): { x: number; y: number; z: number; yaw: number } {
+  // 大明湖正南门广场（红队）、南岸北广场（蓝队）与正南门内空旷广场（自由，避开南门牌坊 z=294！）
   const base =
     team === 'red'
       ? { x: -217, z: 298, yaw: Math.PI }
       : team === 'blue'
-        ? { x: -217, z: 252, yaw: 0 }
-        : { x: -217, z: 276, yaw: Math.PI };
+        ? { x: -217, z: 248, yaw: 0 }
+        : { x: -217, z: 264, yaw: Math.PI };
   const angle = (slotIdx / 8) * Math.PI * 2;
   const radius = 6 + (slotIdx % 3) * 4;
   for (let r = radius; r <= 28; r += 3) {
@@ -201,10 +211,11 @@ function getSafeSpawnPoint(team: TeamId, slotIdx: number, collider?: WorldCollid
     const nz = base.z + Math.sin(angle) * r;
     const terr = sampleTerrain(nx, nz);
     if (!terr.isWater && (!collider || !collider.collidesBox(nx, terr.height + 0.05, nz, 0.55, 1.8))) {
-      return { x: nx, z: nz, yaw: base.yaw };
+      return { x: nx, y: Math.max(2, terr.height), z: nz, yaw: base.yaw };
     }
   }
-  return base;
+  const baseTerr = sampleTerrain(base.x, base.z);
+  return { ...base, y: Math.max(2, baseTerr?.height ?? 2) };
 }
 
 export class P2PRoomClient {
@@ -332,6 +343,20 @@ export class P2PRoomClient {
   get localTeam(): TeamId {
     if (this.isHost) return this.hostEntities.get(this.localPlayerId)?.team ?? 'none';
     return this.guestMembers.find((m) => m.id === this.localPlayerId)?.team ?? 'none';
+  }
+
+  setPlayerName(name: string) {
+    const clean = name.trim().slice(0, 16);
+    if (!clean) return;
+    this.localPlayerName = clean;
+    if (this.isHost) {
+      const me = this.hostEntities.get(this.localPlayerId);
+      if (me) {
+        me.name = clean;
+        this.broadcastRoomSync();
+        this.emitRoom();
+      }
+    }
   }
 
   getSnapshot(): RoomSnapshot {
@@ -515,6 +540,10 @@ export class P2PRoomClient {
         respawnTimer: 0,
         respawnAt: 0,
         lastFireAt: 0,
+        lastSeenAt: this.platform.now(),
+        lastChatAt: 0,
+        vehicleDamagedRatio: 1,
+        vehicleDamagedAt: 0,
         botHomeX: localState.x,
         botHomeZ: localState.z,
         botPhase: 0,
@@ -798,7 +827,7 @@ export class P2PRoomClient {
   }
 
   switchTeam(team: TeamId) {
-    if (this.status !== 'connected') return;
+    if (this.status !== 'connected' || this.phase === 'playing' || !VALID_TEAMS.has(team)) return;
     if (this.isHost) {
       const me = this.hostEntities.get(this.localPlayerId);
       if (me) {
@@ -836,9 +865,10 @@ export class P2PRoomClient {
       for (const e of this.hostEntities.values()) e.team = 'none';
     }
 
-    // 重置血量、战绩并分发出生点
+    // 重置血量、战绩、同乘状态并分发出生点
     let idx = 0;
     for (const e of this.hostEntities.values()) {
+      const wasPassenger = e.passengerOf !== null;
       e.hp = 100;
       e.maxHp = 100;
       e.alive = true;
@@ -846,15 +876,27 @@ export class P2PRoomClient {
       e.deaths = 0;
       e.respawnTimer = 0;
       e.respawnAt = 0;
+      e.vehicleDamagedRatio = 1;
+      e.vehicleDamagedAt = 0;
       if (this.config.mode !== 'coop_roam') {
+        if (wasPassenger) {
+          e.passengerOf = null;
+          e.seatIndex = -1;
+          this.emitPassengerSync(e.id, null, -1, null, false);
+        }
+        e.vehicle = 'foot';
+        e.vehicleHp = 0;
+        e.vehicleMaxHp = 0;
         const sp = getSafeSpawnPoint(e.team, idx++, this.collider);
         e.x = sp.x;
         e.z = sp.z;
-        e.y = 2;
+        e.y = sp.y;
         e.yaw = sp.yaw;
         e.botHomeX = sp.x;
         e.botHomeZ = sp.z;
         if (e.id === this.localPlayerId) {
+          this.localVehicleHp = 0;
+          this.localVehicleMaxHp = 0;
           this.callbacks.onLocalRespawn?.(sp.x, sp.z, sp.yaw);
         } else if (!e.isBot) {
           const conn = this.guestConns.get(e.id);
@@ -942,7 +984,7 @@ export class P2PRoomClient {
       isBot: true,
       team,
       x: sp.x,
-      y: 2,
+      y: sp.y,
       z: sp.z,
       yaw: sp.yaw,
       vehicle: 'foot',
@@ -960,6 +1002,10 @@ export class P2PRoomClient {
       respawnTimer: 0,
       respawnAt: 0,
       lastFireAt: 0,
+      lastSeenAt: this.platform.now(),
+      lastChatAt: 0,
+      vehicleDamagedRatio: 1,
+      vehicleDamagedAt: 0,
       botHomeX: sp.x,
       botHomeZ: sp.z,
       botPhase: idx * 1.1,
@@ -1042,6 +1088,9 @@ export class P2PRoomClient {
     const driver = this.hostEntities.get(driverId);
     if (!passenger || !driver || !passenger.alive || !driver.alive) return;
     if (passengerId === driverId) return;
+    // 校验物理邻近距离（<= 16m）并禁止正在驾驶载具者瞬移上他人车
+    if (getVehicleMaxPassengers(passenger.vehicle) > 0) return;
+    if (Math.hypot(passenger.x - driver.x, passenger.y - driver.y, passenger.z - driver.z) > 16) return;
 
     const maxSeats = getVehicleMaxPassengers(driver.vehicle);
     if (maxSeats <= 0) return;
@@ -1153,7 +1202,9 @@ export class P2PRoomClient {
       }
 
       const sp = getSafeSpawnPoint(assignedTeam, this.hostEntities.size, this.collider);
-      const memberName = msg.name.trim() || `游侠${this.hostEntities.size}`;
+      const rawName = typeof msg.name === 'string' ? msg.name.trim().slice(0, 16) : '';
+      const memberName = rawName || `游侠${this.hostEntities.size}`;
+      const nowMs = this.platform.now();
       this.hostEntities.set(guestId, {
         id: guestId,
         name: memberName,
@@ -1161,7 +1212,7 @@ export class P2PRoomClient {
         isBot: false,
         team: assignedTeam,
         x: sp.x,
-        y: 2,
+        y: sp.y,
         z: sp.z,
         yaw: sp.yaw,
         vehicle: 'foot',
@@ -1179,6 +1230,10 @@ export class P2PRoomClient {
         respawnTimer: 0,
         respawnAt: 0,
         lastFireAt: 0,
+        lastSeenAt: nowMs,
+        lastChatAt: 0,
+        vehicleDamagedRatio: 1,
+        vehicleDamagedAt: 0,
         botHomeX: sp.x,
         botHomeZ: sp.z,
         botPhase: 0,
@@ -1203,41 +1258,60 @@ export class P2PRoomClient {
 
     const entity = this.hostEntities.get(guestId);
     if (!entity) return;
+    const nowMs = this.platform.now();
+    entity.lastSeenAt = nowMs;
 
     if (msg.type === 'state') {
       if (entity.alive) {
-        entity.x = msg.x;
-        entity.y = msg.y;
-        entity.z = msg.z;
-        entity.yaw = msg.yaw;
-        entity.vx = typeof msg.vx === 'number' && Number.isFinite(msg.vx) ? msg.vx : 0;
-        entity.vy = typeof msg.vy === 'number' && Number.isFinite(msg.vy) ? msg.vy : 0;
-        entity.vz = typeof msg.vz === 'number' && Number.isFinite(msg.vz) ? msg.vz : 0;
+        if (Number.isFinite(msg.x)) entity.x = Math.max(WORLD.MIN_X, Math.min(WORLD.MAX_X, msg.x));
+        if (Number.isFinite(msg.y)) entity.y = Math.max(-3, Math.min(200, msg.y));
+        if (Number.isFinite(msg.z)) entity.z = Math.max(WORLD.MIN_Z, Math.min(WORLD.MAX_Z, msg.z));
+        if (Number.isFinite(msg.yaw)) entity.yaw = msg.yaw;
+        entity.vx = typeof msg.vx === 'number' && Number.isFinite(msg.vx) ? Math.max(-100, Math.min(100, msg.vx)) : 0;
+        entity.vy = typeof msg.vy === 'number' && Number.isFinite(msg.vy) ? Math.max(-60, Math.min(60, msg.vy)) : 0;
+        entity.vz = typeof msg.vz === 'number' && Number.isFinite(msg.vz) ? Math.max(-100, Math.min(100, msg.vz)) : 0;
       }
+      const nextVehicle = VALID_VEHICLES.has(msg.vehicle) ? msg.vehicle : entity.vehicle;
       const prevVehicle = entity.vehicle;
-      entity.vehicle = msg.vehicle;
-      if (prevVehicle !== msg.vehicle) {
-        const newMax = getVehicleMaxHp(msg.vehicle);
+      entity.vehicle = nextVehicle;
+      if (prevVehicle !== nextVehicle) {
+        // 防止通过反复开关载具瞬间回满车血：若上一次载具受损未满 15 秒，再上车沿用受损血量比例！
+        if (entity.vehicleMaxHp > 0 && entity.vehicleHp < entity.vehicleMaxHp) {
+          entity.vehicleDamagedRatio = Math.max(0.15, entity.vehicleHp / entity.vehicleMaxHp);
+          entity.vehicleDamagedAt = nowMs;
+        }
+        const newMax = getVehicleMaxHp(nextVehicle);
         entity.vehicleMaxHp = newMax;
-        entity.vehicleHp = newMax;
-        if (getVehicleMaxPassengers(prevVehicle) > 0 && getVehicleMaxPassengers(msg.vehicle) === 0) {
+        const stillCooling = this.phase === 'playing' && nowMs - entity.vehicleDamagedAt < VEHICLE_REPAIR_COOLDOWN_MS;
+        entity.vehicleHp = newMax > 0 ? Math.round(newMax * (stillCooling ? entity.vehicleDamagedRatio : 1)) : 0;
+        if (getVehicleMaxPassengers(prevVehicle) > 0 && getVehicleMaxPassengers(nextVehicle) === 0) {
           this.ejectPassengersOf(guestId, prevVehicle === 'heli' && entity.y > 5.5, '司机已离开载具');
         }
       }
       entity.skinId = msg.skinId;
       entity.weaponId = msg.weaponId;
     } else if (msg.type === 'fire') {
-      if (entity.alive) {
-        this.processAuthoritativeFire(guestId, msg.x, msg.y, msg.z, msg.yaw, msg.weaponId, msg.pitch ?? 0);
+      if (entity.alive && Number.isFinite(msg.yaw)) {
+        const safePitch = typeof msg.pitch === 'number' && Number.isFinite(msg.pitch) ? msg.pitch : 0;
+        // 房主权威：忽略客端上报坐标，强制以服务端记录的实体坐标开火，杜绝坐标欺骗隔空秒杀！
+        this.processAuthoritativeFire(guestId, entity.x, entity.y, entity.z, msg.yaw, msg.weaponId, safePitch);
       }
     } else if (msg.type === 'switch_team') {
-      entity.team = msg.team;
-      this.broadcastRoomSync();
-      this.emitRoom();
+      if (this.phase !== 'playing' && VALID_TEAMS.has(msg.team)) {
+        entity.team = msg.team;
+        this.broadcastRoomSync();
+        this.emitRoom();
+      }
     } else if (msg.type === 'chat') {
-      this.broadcastChat(guestId, entity.name, msg.text.slice(0, 24), entity.team);
+      if (typeof msg.text === 'string' && nowMs - entity.lastChatAt >= CHAT_MIN_INTERVAL_MS) {
+        const cleanText = msg.text.trim().slice(0, 24);
+        if (cleanText) {
+          entity.lastChatAt = nowMs;
+          this.broadcastChat(guestId, entity.name, cleanText, entity.team);
+        }
+      }
     } else if (msg.type === 'board_vehicle') {
-      this.processBoardVehicle(guestId, msg.driverId);
+      if (typeof msg.driverId === 'string') this.processBoardVehicle(guestId, msg.driverId);
     } else if (msg.type === 'leave_vehicle') {
       this.processLeaveVehicle(guestId, !!msg.wantParachute);
     }
@@ -1328,7 +1402,7 @@ export class P2PRoomClient {
       }
     } else if (msg.type === 'kill_feed') {
       this.callbacks.onKillFeed?.({
-        id: this.msgSeq++,
+        id: 500000 + this.msgSeq++,
         text: msg.text,
         team: msg.team,
         timestamp: Date.now(),
@@ -1357,15 +1431,28 @@ export class P2PRoomClient {
   // ===== 6. Host 权威命中与 AI 驱动 =====
   private processAuthoritativeFire(
     shooterId: string,
-    x: number,
-    y: number,
-    z: number,
+    _x: number,
+    _y: number,
+    _z: number,
     yaw: number,
     weaponId: WeaponId,
     pitch = 0,
   ) {
     const shooter = this.hostEntities.get(shooterId);
-    if (!shooter || !shooter.alive) return;
+    if (!shooter || !shooter.alive || !Number.isFinite(yaw)) return;
+    // 房主权威校验：对战模式下主驾司机不可开火，仅副驾/乘客可自由开火！
+    if (
+      this.phase === 'playing' &&
+      this.config.mode !== 'coop_roam' &&
+      !shooter.passengerOf &&
+      getVehicleMaxPassengers(shooter.vehicle) > 0
+    ) {
+      return;
+    }
+    const x = shooter.x;
+    const y = shooter.y;
+    const z = shooter.z;
+    const safePitch = Number.isFinite(pitch) ? pitch : 0;
 
     const weapon = WEAPON_MAP[weaponId] || WEAPON_MAP.spring_blaster;
     // 服务端冷却校验（留 20% 网络抖动容差，防止异常高频刷弹）
@@ -1377,14 +1464,14 @@ export class P2PRoomClient {
     shooter.lastFireAt = now;
 
     // 广播视觉弹道给其他玩家
-    this.broadcastToGuests({ type: 'projectile_fx', shooterId, x, y, z, yaw, pitch, weaponId });
+    this.broadcastToGuests({ type: 'projectile_fx', shooterId, x, y, z, yaw, pitch: safePitch, weaponId });
     if (shooterId !== this.localPlayerId) {
-      this.callbacks.onProjectileFx?.(shooterId, x, y, z, yaw, weaponId, pitch);
+      this.callbacks.onProjectileFx?.(shooterId, x, y, z, yaw, weaponId, safePitch);
     }
 
     if (this.phase !== 'playing' || this.config.mode === 'coop_roam') return;
 
-    const clampedPitch = Math.max(-1.15, Math.min(1.15, pitch));
+    const clampedPitch = Math.max(-1.15, Math.min(1.15, safePitch));
     const cosP = Math.cos(clampedPitch);
     const fx = Math.sin(yaw) * cosP;
     const fy = Math.sin(clampedPitch);
@@ -1497,6 +1584,18 @@ export class P2PRoomClient {
               const tz = tgt.splashZ ?? tgt.z;
               const dist = Math.hypot(tx - seg.impactX, ty - seg.impactY, tz - seg.impactZ);
               if (tgt.id === seg.targetId || dist <= weapon.splashRadius) {
+                if (tgt.id !== seg.targetId && this.collider && dist > 0.8) {
+                  const wallBlocked = this.collider.raycastSolid(
+                    seg.impactX,
+                    seg.impactY + 0.35,
+                    seg.impactZ,
+                    tx,
+                    ty + 1.1,
+                    tz,
+                    0.5,
+                  );
+                  if (wallBlocked) continue;
+                }
                 const falloff = tgt.id === seg.targetId ? 1 : computeSplashFalloff(dist, weapon.splashRadius);
                 const entity = this.hostEntities.get(tgt.id);
                 if (entity?.alive) {
@@ -1534,8 +1633,10 @@ export class P2PRoomClient {
         const vName = getVehicleCnName(target.vehicle);
         const autoPara = target.vehicle === 'heli' && target.y > 5.5;
         const feedText = `🔥 ${shooter.name} 用 ${weapon.name} 击毁了 ${target.name} 的${vName}！`;
-        this.callbacks.onKillFeed?.({ id: this.msgSeq++, text: feedText, team: shooter.team, timestamp: Date.now() });
+        this.callbacks.onKillFeed?.({ id: 500000 + this.msgSeq++, text: feedText, team: shooter.team, timestamp: Date.now() });
         this.broadcastToGuests({ type: 'kill_feed', text: feedText, team: shooter.team });
+        target.vehicleDamagedRatio = 0.25;
+        target.vehicleDamagedAt = this.platform.now();
         this.ejectPassengersOf(target.id, autoPara, `${vName}被击毁，已安全弹出！`);
         target.vehicle = autoPara ? 'parachute' : 'foot';
         target.vehicleMaxHp = 0;
@@ -1593,8 +1694,23 @@ export class P2PRoomClient {
       target.respawnAt = this.platform.now() + 3000;
       shooter.kills++;
 
+      // 淘汰时同步弹出车内乘客并清除自身乘客状态，避免幽灵座位卡死！
+      if (getVehicleMaxPassengers(target.vehicle) > 0) {
+        this.ejectPassengersOf(target.id, target.vehicle === 'heli' && target.y > 5.5, '司机已被淘汰');
+        target.vehicle = 'foot';
+        target.vehicleHp = 0;
+        target.vehicleMaxHp = 0;
+      }
+      if (target.passengerOf) {
+        target.passengerOf = null;
+        target.seatIndex = -1;
+        this.emitPassengerSync(target.id, null, -1, null, false);
+      }
+
       if (target.id === this.localPlayerId) {
         this.localAlive = false;
+        this.localVehicleHp = 0;
+        this.localVehicleMaxHp = 0;
         this.callbacks.onNotice?.('已被淘汰', `被「${shooter.name}」的${weaponName}命中，3 秒后自动复活`);
       }
 
@@ -1607,7 +1723,7 @@ export class P2PRoomClient {
 
       const text = `${shooter.name} [${weaponName}] 淘汰了 ${target.name}`;
       this.callbacks.onKillFeed?.({
-        id: this.msgSeq++,
+        id: 500000 + this.msgSeq++,
         text,
         team: shooter.team,
         timestamp: Date.now(),
@@ -1696,6 +1812,7 @@ export class P2PRoomClient {
         if (canBotStand(bot.x + stepX, bot.z)) bot.x += stepX;
         if (canBotStand(bot.x, bot.z + stepZ)) bot.z += stepZ;
       }
+      bot.y = Math.max(1.2, sampleTerrain(bot.x, bot.z)?.height ?? 2);
     }
   }
 
@@ -1769,11 +1886,17 @@ export class P2PRoomClient {
         const prevVehicle = hostEntity.vehicle;
         hostEntity.vehicle = localState.vehicle;
         if (prevVehicle !== localState.vehicle) {
+          const nowMs = this.platform.now();
+          if (hostEntity.vehicleMaxHp > 0 && hostEntity.vehicleHp < hostEntity.vehicleMaxHp) {
+            hostEntity.vehicleDamagedRatio = Math.max(0.15, hostEntity.vehicleHp / hostEntity.vehicleMaxHp);
+            hostEntity.vehicleDamagedAt = nowMs;
+          }
           const newMax = getVehicleMaxHp(localState.vehicle);
           hostEntity.vehicleMaxHp = newMax;
-          hostEntity.vehicleHp = newMax;
+          const stillCooling = this.phase === 'playing' && nowMs - hostEntity.vehicleDamagedAt < VEHICLE_REPAIR_COOLDOWN_MS;
+          hostEntity.vehicleHp = newMax > 0 ? Math.round(newMax * (stillCooling ? hostEntity.vehicleDamagedRatio : 1)) : 0;
           this.localVehicleMaxHp = newMax;
-          this.localVehicleHp = newMax;
+          this.localVehicleHp = hostEntity.vehicleHp;
           if (getVehicleMaxPassengers(prevVehicle) > 0 && getVehicleMaxPassengers(localState.vehicle) === 0) {
             this.ejectPassengersOf(this.localPlayerId, prevVehicle === 'heli' && hostEntity.y > 5.5, '房主已离开载具');
           }
@@ -1843,7 +1966,7 @@ export class P2PRoomClient {
               e.alive = true;
               e.respawnAt = 0;
               e.x = sp.x;
-              e.y = 2;
+              e.y = sp.y;
               e.z = sp.z;
               e.yaw = sp.yaw;
               if (e.id === this.localPlayerId) {
@@ -1867,6 +1990,25 @@ export class P2PRoomClient {
       this.syncAcc += dt;
       if (this.syncAcc >= SYNC_INTERVAL) {
         this.syncAcc = 0;
+        // 清理超过 25s 无心跳的幽灵离线客端
+        const nowCheck = this.platform.now();
+        for (const [gid, ent] of Array.from(this.hostEntities.entries())) {
+          if (ent.isHost || ent.isBot) continue;
+          if (ent.lastSeenAt > 0 && nowCheck - ent.lastSeenAt > GUEST_INACTIVITY_TIMEOUT_MS) {
+            const staleConn = this.guestConns.get(gid);
+            this.guestConns.delete(gid);
+            this.ejectPassengersOf(gid, ent.vehicle === 'heli' && ent.y > 5.5, '司机已断线');
+            this.hostEntities.delete(gid);
+            try {
+              staleConn?.close();
+            } catch {
+              // ignore
+            }
+            this.callbacks.onNotice?.('好友掉线', `「${ent.name}」长时间无响应已自动移出房间`);
+            this.broadcastRoomSync();
+            this.emitRoom();
+          }
+        }
         this.broadcastWorldSnapshot();
       }
     } else {

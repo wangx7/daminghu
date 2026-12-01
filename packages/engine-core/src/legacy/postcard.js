@@ -11,6 +11,24 @@ function findNearestLandmark(x, z) {
   return { lm: best, dist: bestD };
 }
 
+function safeRoundRect(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const rr = Math.min(r, w * 0.5, h * 0.5);
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
 export function capturePostcard({ renderer, renderScene, player, sky, sound, createCanvas }) {
   // 立即渲染最新一帧，确保 WebGL 画布非黑屏（无需常驻开启 preserveDrawingBuffer）
   renderScene();
@@ -82,16 +100,16 @@ export function capturePostcard({ renderer, renderScene, player, sky, sound, cre
   const tagText = lm.tag || '泉城名胜';
   const tagW = ctx.measureText(tagText).width + 22;
   ctx.beginPath();
-  ctx.roundRect(44 + titleW + 16, 710, tagW, 32, 16);
+  safeRoundRect(ctx, 44 + titleW + 16, 710, tagW, 32, 16);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#a82c24';
   ctx.fillText(tagText, 44 + titleW + 27, 732);
 
-  // 诗词副文
+  // 诗词副文（限制最大宽度防与右侧日期/印章重叠）
   ctx.fillStyle = '#5c4d3a';
   ctx.font = '21px WK, "PingFang SC", serif';
-  ctx.fillText(lm.poem || '四面荷花三面柳，一城山色半城湖。', 44, 782);
+  ctx.fillText(lm.poem || '四面荷花三面柳，一城山色半城湖。', 44, 782, W - 460);
 
   // 右侧落款日期与时辰
   ctx.textAlign = 'right';
@@ -106,7 +124,7 @@ export function capturePostcard({ renderer, renderScene, player, sky, sound, cre
   const sealX = W - 106, sealY = 716, sealS = 64;
   ctx.fillStyle = '#b92c24';
   ctx.beginPath();
-  ctx.roundRect(sealX, sealY, sealS, sealS, 6);
+  safeRoundRect(ctx, sealX, sealY, sealS, sealS, 6);
   ctx.fill();
   ctx.strokeStyle = '#f8e6d8';
   ctx.lineWidth = 2;

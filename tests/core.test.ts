@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   HEXAGRAMS_64,
-  POETRY_CATALOG,
-  POETRY_SHOW_MAP,
   SEASON_SKINS,
   SKIN_MAP,
   WEAPON_CATALOG,
@@ -33,12 +31,23 @@ import {
 import { computeSeatWorldPos, computeVehicleSeatOffset, sampleMotionBuffer } from '../packages/engine-core/src/remotePlayerManager.ts';
 import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
 import { Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
-import { BRIDGES, DOCKS, ISLAND_POLYS, LANDMARKS, RING_ROAD, getBridgeHeight, sampleTerrain } from '../packages/engine-core/src/legacy/map_data.js';
+import {
+  BRIDGES,
+  CRUISE_EAST_PATH,
+  CRUISE_MAIN_PATH,
+  DOCKS,
+  ISLAND_POLYS,
+  LANDMARKS,
+  RING_ROAD,
+  getBridgeHeight,
+  getWaterSignedDist,
+  sampleTerrain,
+} from '../packages/engine-core/src/legacy/map_data.js';
 import { HERO_LOTUS_SPOTS } from '../packages/engine-core/src/legacy/world.js';
+import { ANCIENT_TREES, VegetationSystem } from '../packages/engine-core/src/legacy/vegetation.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
 import { MinghuShow } from '../packages/engine-core/src/legacy/show.js';
 import { FortuneTellerNpc } from '../packages/engine-core/src/fortuneNpc.ts';
-import { PoetryTheaterManager } from '../packages/engine-core/src/poetry/PoetryTheaterManager.ts';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
 import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
 import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
@@ -333,8 +342,13 @@ function createFakePlatform(startMs = 10000): { platform: PlatformAdapter; advan
     cancelAnimationFrame: () => {},
     setTimeout: () => 0,
     clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
     getDevicePixelRatio: () => 1,
     isMobileViewport: () => false,
+    isHidden: () => false,
+    onVisibilityChange: () => () => {},
+    createAudioContext: () => null,
     createCanvas: () => {
       throw new Error('not needed in headless test');
     },
@@ -703,16 +717,6 @@ test('divination: 64 hexagrams coverage and three classic algorithms', () => {
   assert.equal(sumEl, 8);
 });
 
-test('poetry theater: catalog integrity and playable RuMengLing subtitles', () => {
-  assert.ok(POETRY_CATALOG.length >= 4);
-  const rml = POETRY_SHOW_MAP['rumengling'];
-  assert.ok(rml);
-  assert.equal(rml.playable, true);
-  assert.equal(rml.author, '李清照');
-  assert.ok(rml.subtitles.length >= 4);
-  assert.ok(rml.subtitles.every((s) => s.endSec > s.startSec && s.line.length > 0));
-});
-
 test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque sightlines & uniform minimap', () => {
   // 1) 1:1 等比小地图映射：无论画布比例如何，东西 100m 与南北 100m 像素长度严格相等（零水平拉伸挤压）
   for (const [cw, ch] of [[254, 112], [220, 118], [760, 335]]) {
@@ -821,7 +825,7 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
   }
 });
 
-test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, water bridges, 200+ plaques & poetry steles', () => {
+test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, water bridges, 200+ plaques', () => {
   // 1) WorldCollider 旋转体素逆变换必须与 Three.js Object3D.rotation.y 严格一致（杜绝 ±2*rotY 镜像错位）
   for (const rotY of [0.58, -0.42, Math.PI / 2, -Math.PI / 2]) {
     const col = new WorldCollider();
@@ -870,31 +874,9 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     assert.ok(waterSamples >= 2, `Bridge ${b.name || 'unnamed'} (${b.x1},${b.z1}) has no water underneath`);
   }
 
-  // 4) 挂载完整大明湖片区（含城墙景墙、名泉、西区北区古建、明湖秀、青云道长、诗词剧场）全量几何核验
+  // 4) 挂载完整大明湖片区（含城墙景墙、名泉、西区北区古建、明湖秀、青云道长）全量几何核验
   const prevDoc = (globalThis as any).document;
   const noop = () => {};
-  (globalThis as any).document = {
-    createElement(tag: string) {
-      if (tag === 'canvas') {
-        return {
-          width: 256,
-          height: 256,
-          getContext: () => ({
-            scale: noop, clearRect: noop, roundRect: noop,
-            createLinearGradient: () => ({ addColorStop: noop }),
-            createRadialGradient: () => ({ addColorStop: noop }),
-            fillRect: noop, strokeRect: noop, beginPath: noop, closePath: noop,
-            moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
-            arc: noop, ellipse: noop, fill: noop, stroke: noop,
-            save: noop, restore: noop, translate: noop, rotate: noop,
-            fillText: noop, strokeText: noop,
-            measureText: () => ({ width: 40 }),
-          }),
-        };
-      }
-      return {};
-    },
-  };
 
   try {
     const renderedTexts: string[] = [];
@@ -937,22 +919,6 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     districts.mountCore();
     new (MinghuShow as any)(scene, null, voxelMat, collider);
     new FortuneTellerNpc(scene, voxelMat, collider);
-    const poetryMgr = new PoetryTheaterManager({
-      scene,
-      solidMat: voxelMat,
-      collider,
-      env: {
-        getSeason: () => 'summer',
-        setSeason: noop,
-        getTimeMode: () => 'afternoon',
-        setTimeMode: noop,
-        getChaoranLit: () => false,
-        setChaoranLit: noop,
-        primeWorld: noop,
-        teleportPlayer: noop,
-        getPlayerPose: () => ({ x: 0, z: 0, yaw: 0 }),
-      },
-    });
     scene.updateMatrixWorld(true);
 
     // 4A) 全部地标与大门出生点零碰撞卡墙、中心不落水、朝向正对主体
@@ -1000,16 +966,9 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     });
     assert.ok(signboardTotal >= 195, `Expected >=195 signboards, got ${signboardTotal}`);
 
-    // 4D) 全部可坐交互点（历下亭石凳、15 名亭、湖畔茶座）零卡模，全部剧目诗碑及驻足点位于陆地
+    // 4D) 全部可坐交互点（历下亭石凳、15 名亭、湖畔茶座）零卡模
     for (const [sid, seat] of (collider as any).seats.entries()) {
       assert.equal(collider.collidesBox(seat.x, seat.y + 0.55, seat.z, 0.3, 1.0), false, `Seat ${sid} collides with solid geometry`);
-    }
-    for (const pm of POETRY_CATALOG) {
-      assert.equal(sampleTerrain(pm.stele.x, pm.stele.z).isWater, false, `Poetry stele ${pm.id} in water`);
-      assert.equal(sampleTerrain(pm.viewerPos.x, pm.viewerPos.z).isWater, false, `Poetry viewerPos ${pm.id} in water`);
-      const approach = poetryMgr.getSteleApproachPose(pm.id);
-      assert.ok(approach);
-      assert.equal(sampleTerrain(approach.x, approach.z).isWater, false, `Poetry stele approach ${pm.id} in water`);
     }
 
     // 4E) 实景审查择善修订专项核验：
@@ -1052,4 +1011,252 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
   } finally {
     (globalThis as any).document = prevDoc;
   }
+});
+
+test('Vox 14-bit K() large coordinates & reversed Vox.box() normalization', () => {
+  const v = new Vox();
+  const coords = [-1500, -900, -512, 0, 512, 900, 1500];
+  for (const x of coords) {
+    v.set(x, 4, -x, 0x336699);
+  }
+  let matched = 0;
+  v.each((x: number, y: number, z: number) => {
+    if (y === 4 && x === -z) matched++;
+  });
+  assert.equal(matched, coords.length, '14-bit voxel key should round-trip ±1500 coordinates without wrap-around');
+
+  // 反向 box 参数（x0 > x1 等）应自动归一化，不漏写体素
+  const rev = new Vox();
+  rev.box(4, 3, 2, 2, 1, 0, 0xabcdef);
+  let count = 0;
+  rev.each(() => { count++; });
+  assert.equal(count, 27, 'Reversed Vox.box(4,3,2 -> 2,1,0) should write 3x3x3 = 27 voxels');
+});
+
+test('WorldCollider: wide vehicle center-pillar probe, static-only boat check, and wall-blocked mortar splash', () => {
+  const collider = new WorldCollider();
+  collider.beginScope('pillar_wall');
+  // 一根 1m 细柱（x: 0..1, y: 0..8, z: 0..1）
+  collider.addBoxVolume(0, 0, 0, 1, 8, 1);
+  // 岸边树干 prop（x=10, y=0..6, z=0）
+  collider.addPropColumn(10, 0, 6, 0);
+  collider.endScope();
+
+  // 宽体跑车/直升机 (r=1.35) 居中压过细柱时，中心探针必须命中碰撞
+  assert.equal(collider.collidesBox(0.5, 2.0, 0.5, 1.35, 2.2), true, 'Wide vehicle collidesBox must detect thin center pillar');
+
+  // 静态结构判定应命中建筑/桥墩，但忽略树干 prop
+  assert.equal(collider.isSolidInStaticStructures(0.5, 2.5, 0.5), true);
+  assert.equal(collider.isSolidInStaticStructures(10.5, 2.5, 0.5), false);
+
+  // 荷花水炮隔墙溅射测试：一堵 10m 宽实心高墙在 z=20 处隔开落点与墙后目标
+  const wallCollider = new WorldCollider();
+  wallCollider.beginScope('splash_wall');
+  wallCollider.addBoxVolume(-10, 0, 19.5, 10, 12, 20.5);
+  wallCollider.endScope();
+  const mortar = WEAPON_MAP.lotus_mortar;
+  const targets: BallisticTarget[] = [
+    { id: 'front_target', x: 2.5, y: 2.2, z: 17.5, hitRadius: 1.5, splashX: 2.5, splashY: 2.2, splashZ: 17.5 },
+    { id: 'behind_wall', x: 0, y: 2.2, z: 22.0, hitRadius: 1.5, splashX: 0, splashY: 2.2, splashZ: 22.0 },
+  ];
+  const trace = traceAuthoritativeBallistic({
+    originX: 0,
+    originY: 3.0,
+    originZ: 0,
+    dirX: 0,
+    dirY: 0.1,
+    dirZ: 1,
+    weapon: mortar,
+    targets,
+    collider: wallCollider,
+    getGroundHeight: () => 2.0,
+  });
+  assert.equal(trace.hitType, 'wall');
+  const splashedIds = trace.splashHits.map((h) => h.targetId);
+  assert.ok(splashedIds.includes('front_target'), 'Target on same side of wall should take splash damage');
+  assert.equal(splashedIds.includes('behind_wall'), false, 'Target behind solid wall must be shielded from splash');
+});
+
+test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cruise clearance, Beijige steps, 2-slot signboards', () => {
+  // 1) 25 处地标 & 七桥风月完整名录
+  assert.equal(LANDMARKS.length, 25);
+  for (const name of ['鹊华桥', '百花桥', '芙蓉桥', '水西桥', '湖西桥', '北池桥', '秋柳桥']) {
+    assert.ok((BRIDGES as Array<{ name: string }>).some((b) => b.name === name), `Missing 七桥风月 bridge: ${name}`);
+  }
+
+  // 2) 主湖 & 小东湖画舫航线全程岸距 >= 11m，且贴靠目标码头 <= 22m
+  for (const [label, path, dockIds] of [
+    ['MAIN', CRUISE_MAIN_PATH as number[][], ['south_dock', 'sijia_dock', 'lixia_dock']],
+    ['EAST', CRUISE_EAST_PATH as number[][], ['chaoran_dock', 'east_dock']],
+  ] as const) {
+    for (let i = 0; i < path.length; i++) {
+      const p0 = path[i];
+      const p1 = path[(i + 1) % path.length];
+      for (let s = 0; s < 8; s++) {
+        const t = s / 8;
+        const x = p0[0] + (p1[0] - p0[0]) * t;
+        const z = p0[1] + (p1[1] - p0[1]) * t;
+        assert.ok(getWaterSignedDist(x, z) >= 11.0, `Cruise ${label} too close to shore at (${x.toFixed(1)},${z.toFixed(1)})`);
+      }
+    }
+    for (const did of dockIds) {
+      const dk = (DOCKS as Array<{ id: string; x: number; z: number }>).find((d) => d.id === did)!;
+      let minDist = Infinity;
+      for (const [x, z] of path) minDist = Math.min(minDist, Math.hypot(x - dk.x, z - dk.z));
+      assert.ok(minDist <= 22.0, `Cruise ${label} misses dock ${did} (minDist=${minDist.toFixed(1)}m)`);
+    }
+  }
+
+  // 3) 挂载全场景：零建筑重叠（wy >= 2）、北极阁 36 级石阶碰撞连续、牌匾双材质组优化
+  const prevDoc = (globalThis as any).document;
+  const noop = () => {};
+  (globalThis as any).document = {
+    createElement(tag: string) {
+      if (tag === 'canvas') {
+        return {
+          width: 256,
+          height: 256,
+          getContext: () => ({
+            scale: noop, clearRect: noop, roundRect: noop,
+            createLinearGradient: () => ({ addColorStop: noop }),
+            createRadialGradient: () => ({ addColorStop: noop }),
+            fillRect: noop, strokeRect: noop, beginPath: noop, closePath: noop,
+            moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
+            arc: noop, ellipse: noop, fill: noop, stroke: noop,
+            save: noop, restore: noop, translate: noop, rotate: noop,
+            fillText: noop, strokeText: noop,
+            measureText: () => ({ width: 40 }),
+          }),
+        };
+      }
+      return {};
+    },
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    const registered: Array<{
+      ox: number; oy: number; oz: number; count: number;
+      minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number;
+      cells: Set<string>;
+    }> = [];
+    const origRegister = (collider as any).registerVox.bind(collider);
+    (collider as any).registerVox = (vox: any, ox: number, oy: number, oz: number, rotY = 0) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      let count = 0;
+      const cells = new Set<string>();
+      const c = Math.cos(rotY), s = Math.sin(rotY);
+      vox.each((vx: number, vy: number, vz: number) => {
+        const lx = vx + 0.5, ly = vy + 0.5, lz = vz + 0.5;
+        const wx = Math.floor(ox + lx * c + lz * s);
+        const wy = Math.floor(oy + ly);
+        const wz = Math.floor(oz - lx * s + lz * c);
+        if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+        if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+        if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+        count++;
+        if (wy >= 2) cells.add(`${wx},${wy},${wz}`);
+      });
+      registered.push({ ox, oy, oz, count, minX, maxX, minY, maxY, minZ, maxZ, cells });
+      return origRegister(vox, ox, oy, oz, rotY);
+    };
+
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    districts.mountCore();
+    new (MinghuShow as any)(scene, null, voxelMat, collider);
+
+    // 成对体素重叠核验（wy >= 2）
+    let overlapPairs = 0;
+    for (let i = 0; i < registered.length; i++) {
+      const a = registered[i];
+      if (a.count < 15) continue;
+      for (let j = i + 1; j < registered.length; j++) {
+        const b = registered[j];
+        if (b.count < 15) continue;
+        if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY || a.maxZ < b.minZ || b.maxZ < a.minZ) continue;
+        const small = a.cells.size < b.cells.size ? a.cells : b.cells;
+        const big = a.cells.size < b.cells.size ? b.cells : a.cells;
+        for (const k of small) {
+          if (big.has(k)) { overlapPairs++; break; }
+        }
+      }
+    }
+    assert.equal(overlapPairs, 0, `Expected 0 overlapping building pairs, found ${overlapPairs}`);
+
+    // 北极阁 36 级石阶碰撞连续性
+    for (let z = -340; z <= -331; z += 1.0) {
+      assert.ok(collider.findGroundBelow(161.5, z, 11) >= 2.0, `Beijige staircase missing support at z=${z}`);
+    }
+
+    // 牌匾材质槽位 <= 2（DrawCall 降 67%）
+    scene.traverse((obj: any) => {
+      if (obj.isMesh && obj.geometry?.type === 'BoxGeometry' && Array.isArray(obj.material)) {
+        assert.ok(obj.material.length <= 2, `Signboard should use <=2 material groups, got ${obj.material.length}`);
+      }
+    });
+
+    // 生态植被与 18 株古树 + 43 株岛屿垂柳系统核验
+    const veg = new VegetationSystem(scene, collider);
+    const stats = veg.getStats();
+    assert.equal(stats.ancientTrees, ANCIENT_TREES.length, 'All 18 ANCIENT_TREES must be placed');
+    assert.equal(stats.islandWillows, 43, 'All 43 island willows (6 Lixia + 37 other islands) must be placed');
+    assert.ok(stats.totalTrees >= 1200, `Expected >=1200 ecological trees, got ${stats.totalTrees}`);
+    assert.ok(stats.drawCalls <= 24, `Expected <=24 vegetation draw calls, got ${stats.drawCalls}`);
+
+    for (const at of ANCIENT_TREES) {
+      const st = sampleTerrain(at.x, at.z);
+      assert.equal(st.isWater, false, `Ancient tree ${at.id} (${at.name}) fell in water`);
+      assert.equal(collider.isSolidInStaticStructures(at.x, st.height + 2.5, at.z), false, `Ancient tree ${at.id} embedded in solid building`);
+    }
+
+    // 四季切换与清理无异常
+    for (const s of ['spring', 'summer', 'autumn', 'winter']) {
+      veg.setSeason(s);
+    }
+    veg.dispose();
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('divination & quiz fixes: moving-line topicAdvice consistency, BaZi date clamp/Lichun/strong-self scoring, quiz exclusion', () => {
+  // 1) 铜钱六爻 >=3 动爻按变卦定吉凶时，topicAdvice 必须与变卦吉凶一致（乾为天上上签 -> 天地否下签转运）
+  const lyPromoted = castLiuYao('career', [
+    { coins: [1, 1, 1], sum: 9, isYang: true, isMoving: true, label: '老阳' },
+    { coins: [1, 1, 1], sum: 9, isYang: true, isMoving: true, label: '老阳' },
+    { coins: [1, 1, 1], sum: 9, isYang: true, isMoving: true, label: '老阳' },
+    { coins: [1, 0, 0], sum: 7, isYang: true, isMoving: false, label: '少阳' },
+    { coins: [1, 0, 0], sum: 7, isYang: true, isMoving: false, label: '少阳' },
+    { coins: [1, 0, 0], sum: 7, isYang: true, isMoving: false, label: '少阳' },
+  ]);
+  assert.equal(lyPromoted.primaryName, '乾为天');
+  assert.equal(lyPromoted.changedName, '天地否');
+  assert.equal(lyPromoted.fortune, '下签转运');
+  assert.ok(lyPromoted.topicAdvice.includes('守成'), 'Promoted 下签转运 should emit cautious topicAdvice');
+
+  // 2) 四柱八字：2023-02-31 应自动钳位到 2023-02-28，与直接传入 2023-02-28 日柱完全一致
+  const bzClamped = castBaZi({ year: 2023, month: 2, day: 31, shichenIndex: 7, gender: 'male' }, new Date('2026-06-01'));
+  const bzExact = castBaZi({ year: 2023, month: 2, day: 28, shichenIndex: 7, gender: 'male' }, new Date('2026-06-01'));
+  assert.equal(bzClamped.baziInfo?.dayPillar, bzExact.baziInfo?.dayPillar);
+
+  // 3) 流年立春边界：2026-01-20（立春前）仍属 2025 乙巳流年，2026-02-05（立春后）为 2026 丙午流年
+  const bzBeforeLichun = castBaZi({ year: 2000, month: 1, day: 1, shichenIndex: 7, gender: 'male' }, new Date('2026-01-20T12:00:00'));
+  const bzAfterLichun = castBaZi({ year: 2000, month: 1, day: 1, shichenIndex: 7, gender: 'male' }, new Date('2026-02-05T12:00:00'));
+  assert.equal(bzBeforeLichun.baziInfo?.flowYearPillar, '乙巳');
+  assert.equal(bzAfterLichun.baziInfo?.flowYearPillar, '丙午');
+
+  // 4) 身旺（偏旺）逢喜用神流年应断「上上签」而非负面评分
+  // 2000-01-01 午时：己卯/丙子/戊午/戊午 -> 戊土日主，火2+土3=5 偏旺，喜用「金」；2030 庚戌年（天干庚属金）应为上上签！
+  const bzStrongFavorable = castBaZi({ year: 2000, month: 1, day: 1, shichenIndex: 7, gender: 'male' }, new Date('2030-06-01T12:00:00'));
+  assert.equal(bzStrongFavorable.baziInfo?.strength, '偏旺');
+  assert.equal(bzStrongFavorable.luckyElement, '金');
+  assert.equal(bzStrongFavorable.fortune, '上上签');
+
+  // 5) 古诗出题支持排除最近已出题 ID，避免连续抽到同一题
+  const exclude = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'];
+  const picked = pickQuizQuestion('poetry', exclude);
+  assert.equal(picked.id, 'p12');
 });

@@ -150,72 +150,66 @@ export const GATES = [
   },
 ];
 
-// 1) 正南门黄色琉璃瓦五间六柱七楼大牌坊（按实拍 01/02_southgate_paifang 1:1 精修）
+// 1) 正南门黄色琉璃瓦五间六柱七楼大牌坊（按实物 14.7m 宽 × 8.38m 高 1:1 比例重排，告别旧版 2.2× 超巨化！）
 function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
-  // 六根朱红主柱 + 汉白玉抱鼓石座 + 前后红色戗柱斜撑
-  for (const cx of [-16, -10, -4, 4, 10, 16]) {
-    v.box(cx - 1, 0, -2, cx + 1, 2, 2, C.MARBLE);
-    v.set(cx, 3, -2, C.MARBLE).set(cx, 3, 2, C.MARBLE);
-    const h = Math.abs(cx) === 4 ? 14 : (Math.abs(cx) === 10 ? 11 : 9);
-    v.box(cx, 3, 0, cx, h, 0, C.RED);
+  // 六根朱红主柱（柱距跨度 16m，中开间净宽 3m 畅通）+ 汉白玉抱鼓石座 + 前后红色戗柱斜撑
+  for (const cx of [-8, -5, -2, 2, 5, 8]) {
+    v.box(cx, 0, -1, cx, 1, 1, C.MARBLE);
+    const h = Math.abs(cx) === 2 ? 8 : (Math.abs(cx) === 5 ? 6 : 5);
+    v.box(cx, 2, 0, cx, h, 0, C.RED);
     // 前后红色斜撑戗柱意象
-    v.box(cx, 3, 2, cx, 4, 2, C.RED).box(cx, 5, 1, cx, Math.min(8, h - 2), 1, C.RED);
-    v.box(cx, 3, -2, cx, 4, -2, C.RED).box(cx, 5, -1, cx, Math.min(8, h - 2), -1, C.RED);
-    v.set(cx, h + 1, 0, C.GOLD);
+    v.set(cx, 2, 1, C.RED).set(cx, 2, -1, C.RED);
+    v.set(cx, Math.min(4, h - 1), 1, C.RED_D).set(cx, Math.min(4, h - 1), -1, C.RED_D);
   }
   // 额枋与绿彩斗拱
-  v.box(-16, 7, 0, 16, 8, 0, C.RED_D);
-  v.box(-16, 8, -1, 16, 8, 1, (x) => (x & 1) ? C.ROOF_GREEN : C.CYAN);
-  v.box(-10, 9, 0, 10, 10, 0, C.RED_D);
-  v.box(-10, 10, -1, 10, 10, 1, (x) => (x & 1) ? C.ROOF_GREEN : C.CYAN);
-  v.box(-4, 11, -1, 4, 12, 1, C.RED_D);
-  v.box(-4, 13, -1, 4, 13, 1, (x) => (x & 1) ? C.ROOF_GREEN : C.GOLD);
-  // 中央主楼黄琉璃瓦顶
-  v.box(-6, 14, -3, 6, 14, 3, C.GLAZE_Y);
-  v.box(-5, 15, -2, 5, 15, 2, C.GLAZE_YD);
-  v.box(-4, 16, 0, 4, 16, 0, C.GOLD);
-  v.set(-6, 15, -3, C.GOLD).set(6, 15, -3, C.GOLD).set(-6, 15, 3, C.GOLD).set(6, 15, 3, C.GOLD);
+  v.box(-8, 4, 0, 8, 4, 0, C.RED_D);
+  v.box(-8, 5, 0, 8, 5, 0, (x) => (x & 1) ? C.ROOF_GREEN : C.CYAN);
+  v.box(-5, 6, 0, 5, 6, 0, C.RED_D);
+  v.box(-2, 7, 0, 2, 8, 0, (x, y) => y === 8 ? C.ROOF_GREEN : C.RED_D);
+  // 中央主楼黄琉璃瓦顶（正脊通高约 10m，贴合实景 8.38m 人视尺度！）
+  v.box(-3, 9, -2, 3, 9, 2, C.GLAZE_Y);
+  v.box(-2, 10, -1, 2, 10, 1, C.GLAZE_YD);
+  v.box(-2, 10, 0, 2, 10, 0, C.GOLD);
+  v.set(-3, 10, -2, C.GOLD).set(3, 10, -2, C.GOLD).set(-3, 10, 2, C.GOLD).set(3, 10, 2, C.GOLD);
   // 东西次间与梢间黄琉璃瓦四楼
   for (const s of [-1, 1]) {
-    const x0 = s === -1 ? -11 : 5;
-    const x1 = s === -1 ? -5 : 11;
-    v.box(x0, 11, -2, x1, 11, 2, C.GLAZE_Y);
-    v.box(x0 + 1, 12, -1, x1 - 1, 12, 1, C.GLAZE_YD);
-    v.box(x0 + 2, 13, 0, x1 - 2, 13, 0, C.GOLD);
-    const ox0 = s === -1 ? -17 : 12;
-    const ox1 = s === -1 ? -12 : 17;
-    v.box(ox0, 9, -2, ox1, 9, 2, C.GLAZE_Y);
-    v.box(ox0 + 1, 10, -1, ox1 - 1, 10, 1, C.GLAZE_YD);
-    v.box(ox0 + 2, 11, 0, ox1 - 2, 11, 0, C.GOLD);
+    const x0 = s === -1 ? -6 : 3;
+    const x1 = s === -1 ? -3 : 6;
+    v.box(x0, 7, -1, x1, 7, 1, C.GLAZE_Y);
+    v.box(x0 + 1, 8, 0, x1 - 1, 8, 0, C.GOLD);
+    const ox0 = s === -1 ? -9 : 6;
+    const ox1 = s === -1 ? -6 : 9;
+    v.box(ox0, 6, -1, ox1, 6, 1, C.GLAZE_Y);
+    v.box(ox0 + 1, 7, 0, ox1 - 1, 7, 0, C.GOLD);
   }
-  // 牌坊前台阶与青石铺地 + 两侧传统灰瓦门房耳房（呼应南门整组门房形制）
-  v.box(-18, 0, -4, 18, 0, 4, C.STONE);
+  // 牌坊青石铺地 + 两侧传统灰瓦门房耳房（整体宽 31m 稳居 openingRadius 24m 内）
+  v.box(-10, 0, -3, 10, 0, 3, C.STONE);
   for (const side of [-1, 1]) {
-    const mx0 = side < 0 ? -25 : 20;
-    const mx1 = side < 0 ? -20 : 25;
-    v.box(mx0, 0, -3, mx1, 0, 2, C.STONE_D);
-    v.box(mx0, 1, -2, mx1, 4, 1, (x, y, z) => (x === mx0 || x === mx1 || z === 1) ? C.BRICK : C.WALL_W);
-    v.box(mx0 - 1, 5, -3, mx1 + 1, 5, 2, C.ROOF);
-    v.box(mx0, 6, -2, mx1, 6, 1, C.ROOF);
+    const mx0 = side < 0 ? -15 : 11;
+    const mx1 = side < 0 ? -11 : 15;
+    v.box(mx0, 0, -2, mx1, 0, 2, C.STONE_D);
+    v.box(mx0, 1, -2, mx1, 3, 1, (x, y, z) => (x === mx0 || x === mx1 || z === 1) ? C.BRICK : C.WALL_W);
+    v.box(mx0 - 1, 4, -3, mx1 + 1, 4, 2, C.ROOF);
+    v.box(mx0, 5, -2, mx1, 5, 1, C.ROOF);
   }
   // 西侧清嘉庆十六年于书佃题《大眀湖》古石碑（还原“明字多一横”目+月异体字名胜典故！）
-  v.box(-20, 0, 4, -18, 1, 6, C.STONE_D);
-  v.box(-19, 2, 5, -19, 6, 5, C.MARBLE);
-  v.set(-19, 7, 5, C.STONE);
-  glow.set(-7, 9, 1, C.LANTERN).set(7, 9, 1, C.LANTERN);
-  glow.set(-7, 9, -1, C.LANTERN).set(7, 9, -1, C.LANTERN);
+  v.box(-12, 0, 4, -10, 1, 6, C.STONE_D);
+  v.box(-11, 2, 5, -11, 5, 5, C.MARBLE);
+  v.set(-11, 6, 5, C.STONE);
+  glow.set(-4, 5, 1, C.LANTERN).set(4, 5, 1, C.LANTERN);
+  glow.set(-4, 5, -1, C.LANTERN).set(4, 5, -1, C.LANTERN);
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03), glow.mesh(glowMat, 0.01));
-  // 实景南门牌坊为红底金字「大明湖」，外贴于 z=-1..1 额枋 ([-1.0, 2.0]) 前后外侧，彻底高于且前出于 y=10 绿彩斗拱梁，仰视 0 遮挡！
-  const signSouth = createSignboard({ title: gate.sign, width: 7.0, height: 2.0, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
-  signSouth.position.set(0.5, 12.0, 2.18);
-  const signNorth = createSignboard({ title: gate.backSign || gate.sign, width: 7.0, height: 2.0, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
-  signNorth.position.set(0.5, 12.0, -1.18);
+  // 实景南门牌坊为红底金字「大明湖」，外贴于中开间额枋前外侧，仰视 0 遮挡！
+  const signSouth = createSignboard({ title: gate.sign, width: 4.6, height: 1.45, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
+  signSouth.position.set(0.5, 7.65, 1.38);
+  const signNorth = createSignboard({ title: gate.backSign || gate.sign, width: 4.6, height: 1.45, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
+  signNorth.position.set(0.5, 7.65, -0.38);
   signNorth.rotation.y = Math.PI;
-  const steleSign = createSignboard({ title: '大眀湖', width: 1.05, height: 3.5, vertical: true, bgColor: '#dcd7ca', borderColor: '#8f8a7d', textColor: '#145230', seal: '' });
-  steleSign.position.set(-18.5, 4.4, 6.18);
+  const steleSign = createSignboard({ title: '大眀湖', width: 0.95, height: 3.1, vertical: true, bgColor: '#dcd7ca', borderColor: '#8f8a7d', textColor: '#145230', seal: '' });
+  steleSign.position.set(-10.5, 4.0, 6.18);
   g.add(signSouth, signNorth, steleSign);
 
   const snow = buildSnowCap(v, 3);

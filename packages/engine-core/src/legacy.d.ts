@@ -15,6 +15,7 @@ declare module './legacy/collider.js' {
     addPropColumn(ix: number, y0: number, y1: number, iz: number): void;
     removePropColumn(ix: number, iz: number): void;
     isSolid(wx: number, wy: number, wz: number, ignoreProps?: boolean): boolean;
+    isSolidInStaticStructures(wx: number, wy: number, wz: number): boolean;
     collidesBox(cx: number, cy: number, cz: number, r: number, h: number): boolean;
     findGroundBelow(wx: number, wz: number, maxY?: number): number;
     raycastSolid(
@@ -37,6 +38,8 @@ declare module './legacy/collider.js' {
       minDist?: number,
     ): number;
   }
+
+  export function refreshSignboardsOnFontsReady(): void;
 }
 
 declare module './legacy/world.js' {
@@ -61,6 +64,32 @@ declare module './legacy/world.js' {
     primeAround(px: number, pz: number, radius?: number): void;
     updateHeroLotuses(elapsed: number, dt: number, player: unknown): void;
     setNightFactor(nightFactor: number): void;
+    dispose(): void;
+  }
+}
+
+declare module './legacy/vegetation.js' {
+  import type * as THREE from 'three';
+  import type { WorldCollider } from './legacy/collider.js';
+
+  export interface AncientTreeRecord {
+    id: string;
+    name: string;
+    species: string;
+    x: number;
+    z: number;
+    height: number;
+    yaw: number;
+  }
+
+  export const ANCIENT_TREES: AncientTreeRecord[];
+
+  export class VegetationSystem {
+    constructor(scene: THREE.Scene, collider?: WorldCollider | null);
+    setSeason(seasonKey: string): void;
+    update(elapsed: number): void;
+    getStats(): { totalTrees: number; ancientTrees: number; islandWillows: number; drawCalls: number };
+    dispose(): void;
   }
 }
 
@@ -187,8 +216,10 @@ declare module './legacy/map_data.js' {
   export const ROAD_LINES: number[][][];
   export const BUILDING_POLYS: number[][][];
   export const BRIDGES: RawBridge[];
+  export const XIAODONGHU_BOARDWALKS: Array<[number, number, number, number]>;
   export const WORLD: { MIN_X: number; MAX_X: number; MIN_Z: number; MAX_Z: number; CHUNK_SIZE: number };
   export function sampleTerrain(x: number, z: number): TerrainSample;
+  export function getWaterSignedDist(x: number, z: number): number;
 }
 
 declare module './legacy/*.js' {

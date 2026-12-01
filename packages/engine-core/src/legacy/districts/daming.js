@@ -1,5 +1,6 @@
 // 大明湖核心片区标准模块（js/districts/daming.js）
 // 遵循统一片区协议：{ id, mount(ctx) -> { update, unmount, refs } }
+import * as THREE from 'three';
 import { buildAllLandmarks } from '../landmarks.js';
 import { buildExtraLandmarks } from '../landmarks_extra.js';
 import { buildFullLakeBuildings } from '../landmarks_full.js';
@@ -10,13 +11,17 @@ import { buildSprings } from '../springs.js';
 export const DISTRICT_ID = 'daming';
 
 export function mount({ scene, voxelMat, collider, snowMeshes }) {
+  const districtGroup = new THREE.Group();
+  districtGroup.name = 'district_daming';
+  scene.add(districtGroup);
+
   collider.beginScope?.(DISTRICT_ID);
-  const landmarks = buildAllLandmarks(scene, voxelMat, collider, snowMeshes);
-  const extraLandmarks = buildExtraLandmarks(scene, voxelMat, collider, snowMeshes);
-  const fullBuildings = buildFullLakeBuildings(scene, voxelMat, collider, snowMeshes);
-  const westNorth = buildWestNorthLandmarks(scene, voxelMat, collider, snowMeshes);
-  const wallsAndScenery = buildLakeWallsAndScenery(scene, voxelMat, collider, snowMeshes);
-  const springs = buildSprings(scene, voxelMat, collider, snowMeshes);
+  const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes);
+  const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes);
+  const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes);
+  const westNorth = buildWestNorthLandmarks(districtGroup, voxelMat, collider, snowMeshes);
+  const wallsAndScenery = buildLakeWallsAndScenery(districtGroup, voxelMat, collider, snowMeshes);
+  const springs = buildSprings(districtGroup, voxelMat, collider, snowMeshes);
   collider.endScope?.();
 
   return {
@@ -26,6 +31,7 @@ export function mount({ scene, voxelMat, collider, snowMeshes }) {
       cruises: landmarks.cruises,
       ferris: fullBuildings.ferris,
       waterPosts: wallsAndScenery.waterPosts,
+      districtGroup,
     },
     update(_dt, elapsed, nightFactor) {
       landmarks.update(elapsed, nightFactor);
@@ -36,7 +42,7 @@ export function mount({ scene, voxelMat, collider, snowMeshes }) {
       springs.update(elapsed);
     },
     unmount() {
-      // 大明湖为核心常驻片区，默认不卸载；保留标准接口以便测试
+      scene.remove(districtGroup);
       collider.clearScope?.(DISTRICT_ID);
     },
   };

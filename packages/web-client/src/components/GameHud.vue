@@ -15,14 +15,11 @@ import {
 } from '@daminghu/shared';
 import { getMinimapTransform, type DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
-import { usePoetryStore } from '../stores/poetryStore';
 import MobileControls from './MobileControls.vue';
 
 const Showcase3D = defineAsyncComponent(() => import('./Showcase3D.vue'));
 const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
 const DivinationModal = defineAsyncComponent(() => import('./DivinationModal.vue'));
-const PoetryCatalogPanel = defineAsyncComponent(() => import('./PoetryCatalogPanel.vue'));
-const PoetrySubtitleBar = defineAsyncComponent(() => import('./PoetrySubtitleBar.vue'));
 const MultiplayerPanel = defineAsyncComponent(() => import('./MultiplayerPanel.vue'));
 const MatchResultModal = defineAsyncComponent(() => import('./MatchResultModal.vue'));
 
@@ -31,11 +28,19 @@ const props = defineProps<{
 }>();
 
 const store = useGameStore();
-const poetryStore = usePoetryStore();
 const minimapCanvas = ref<HTMLCanvasElement | null>(null);
 const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
 const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
 const bgmVol = ref(26);
+try {
+  const savedVol = Number(localStorage.getItem('daminghu.bgmVol'));
+  if (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 100) bgmVol.value = savedVol;
+} catch {
+  // ignore
+}
+watch(() => [props.game, bgmVol.value] as const, ([game, vol]) => {
+  game?.setBgmVolume(vol / 100);
+}, { immediate: true });
 const aimSensitivity = ref(100);
 try {
   const saved = Number(localStorage.getItem('daminghu.aimSensitivity'));
@@ -54,6 +59,7 @@ function saveAimSensitivity() {
   }
 }
 const quickChatOpen = ref(false);
+const portraitDismissed = ref(false);
 
 // QQ 飞车车库左侧 3D 展台预览状态（可先 3D 预览再决定解锁/穿戴）
 const previewSkinId = ref<SkinId>(store.hud.skinId);
@@ -142,12 +148,30 @@ const matchTimerText = computed(() => {
   return `${mm}:${ss}`;
 });
 
+function clearRoomQueryParam() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('room')) {
+      url.searchParams.delete('room');
+      window.history.replaceState(null, '', url.toString());
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function acceptPendingInvite() {
   const code = store.pendingInviteCode;
   if (!code) return;
   store.pendingInviteCode = '';
+  clearRoomQueryParam();
   props.game?.joinMultiplayerRoom(code, store.playerNickname);
   openGarage('multiplayer');
+}
+
+function dismissPendingInvite() {
+  store.pendingInviteCode = '';
+  clearRoomQueryParam();
 }
 
 function sendPhrase(phrase: string) {
@@ -164,7 +188,27 @@ function redrawMaps() {
     props.game.renderMinimap(minimapCanvas.value, false);
   }
   if (store.landmarksOpen && fullMapCanvas.value && props.game) {
-    props.game.renderMinimap(fullMapCanvas.value, true);
+    props.game.renderMinimap(fullMapCanvas.value, true, hoveredMapLandmark.value?.id ?? null);
+  }
+}
+
+function handleGlobalEsc(e: KeyboardEvent) {
+  if (e.code !== 'Escape' || e.isComposing) return;
+  if (store.divinationOpen || store.activeQuiz) return;
+  if (store.matchResult) {
+    store.setMatchResult(null);
+    return;
+  }
+  if (store.postcard) {
+    store.postcard = null;
+    return;
+  }
+  if (store.landmarksOpen) {
+    store.landmarksOpen = false;
+    return;
+  }
+  if (store.garageOpen) {
+    store.garageOpen = false;
   }
 }
 
@@ -173,8 +217,9 @@ onMounted(() => {
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
   window.addEventListener('resize', redrawMaps, { passive: true });
   window.addEventListener('orientationchange', redrawMaps, { passive: true });
+  window.addEventListener('keydown', handleGlobalEsc);
   guardianTimer = window.setInterval(() => {
-    if (!store.antiAddictionEnabled || store.activeQuiz) return;
+    if (document.hidden || !store.antiAddictionEnabled || store.activeQuiz) return;
     playSeconds++;
     if (playSeconds >= store.antiAddictionMinutes * 60) {
       playSeconds = 0;
@@ -194,6 +239,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
   window.removeEventListener('resize', redrawMaps);
   window.removeEventListener('orientationchange', redrawMaps);
+  window.removeEventListener('keydown', handleGlobalEsc);
   stopDesktopFire();
   if (guardianTimer !== null) window.clearInterval(guardianTimer);
 });
@@ -241,6 +287,15 @@ function resolveLandmarkAtMapEvent(ev: MouseEvent): { id: string; name: string }
   }
   return best;
 }
+
+watch(
+  () => hoveredMapLandmark.value?.id ?? null,
+  () => {
+    if (store.landmarksOpen && fullMapCanvas.value && props.game) {
+      props.game.renderMinimap(fullMapCanvas.value, true, hoveredMapLandmark.value?.id ?? null);
+    }
+  },
+);
 
 function handleFullMapMove(ev: MouseEvent) {
   hoveredMapLandmark.value = resolveLandmarkAtMapEvent(ev);
@@ -307,6 +362,10 @@ function handleWeaponAction(id: EquippedWeaponId) {
 }
 
 function selectMode(mode: GameMode) {
+  if (isOnlineRoom.value && mode !== 'roam') {
+    props.game?.leaveMultiplayerRoom();
+    store.showNotice('已退出联机房间', '正在进入单机挑战模式');
+  }
   if (mode !== 'roam' && store.unlockedWeapons.length === 0) {
     store.unlockWeapon('spring_blaster');
   }
@@ -338,6 +397,11 @@ function selectQuality(level: GraphicsQuality) {
 
 function onVolumeChange() {
   props.game?.setBgmVolume(bgmVol.value / 100);
+  try {
+    localStorage.setItem('daminghu.bgmVol', String(bgmVol.value));
+  } catch {
+    // ignore
+  }
 }
 
 function takePostcard() {
@@ -359,8 +423,7 @@ function downloadPostcard() {
   <div
     class="hud-layer"
     :class="{
-      'in-dialogue': store.divinationOpen || (poetryStore.playback.active && poetryStore.playback.cameraMode === 'cinematic'),
-      'in-poetry-free': poetryStore.playback.active && poetryStore.playback.cameraMode === 'free',
+      'in-dialogue': store.divinationOpen,
     }"
   >
     <!-- 受击红边闪屏提示 -->
@@ -468,7 +531,7 @@ function downloadPostcard() {
       <div v-if="store.pendingInviteCode && !isOnlineRoom" class="invite-banner interactive">
         <span>好友邀你进房 <b>{{ store.pendingInviteCode }}</b></span>
         <button class="primary-btn" @click="acceptPendingInvite">一键加入</button>
-        <button class="unequip-btn" @click="store.pendingInviteCode = ''">忽略</button>
+        <button class="unequip-btn" @click="dismissPendingInvite">忽略</button>
       </div>
 
       <div v-if="store.killFeed.length" class="kill-feed">
@@ -492,7 +555,7 @@ function downloadPostcard() {
 
     <!-- 右上角：紧凑小地图 + 唯一统一「玩法」入口（联机中附带快捷聊天键） -->
     <div class="hud-tr">
-      <div class="minimap-card interactive" title="点击展开大明湖 1:1 全景导览与传送" @click="store.landmarksOpen = true">
+      <div class="minimap-card interactive" title="点击展开大明湖景点导览与传送" @click="store.landmarksOpen = true">
         <canvas ref="minimapCanvas" class="minimap-canvas" width="352" height="150" />
       </div>
       <div class="tr-btn-row">
@@ -596,7 +659,7 @@ function downloadPostcard() {
     <MobileControls :game="game" />
 
     <!-- ===== 统一「玩法」大厅（左 3D 展台常显 + 右配置） ===== -->
-    <div v-if="store.garageOpen" class="modal-backdrop" @click.self="store.garageOpen = false">
+    <div v-if="store.garageOpen" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="store.garageOpen = false">
       <div class="qq-garage">
         <!-- 左侧：3D 旋转展示台（全端全标签常显） -->
         <div class="garage-left">
@@ -629,7 +692,6 @@ function downloadPostcard() {
           <div class="garage-tabs-bar">
             <div class="garage-tabs">
               <button :class="{ active: store.garageTab === 'modes' }" @click="store.garageTab = 'modes'">玩法载具</button>
-              <button :class="{ active: store.garageTab === 'poetry' }" @click="store.garageTab = 'poetry'">诗词歌赋</button>
               <button :class="{ active: store.garageTab === 'multiplayer' }" @click="store.garageTab = 'multiplayer'">联机开黑</button>
               <button :class="{ active: store.garageTab === 'skins' }" @click="store.garageTab = 'skins'">皮肤库</button>
               <button :class="{ active: store.garageTab === 'weapons' }" @click="store.garageTab = 'weapons'">武器库</button>
@@ -748,7 +810,7 @@ function downloadPostcard() {
               </div>
               <div class="item-card" :class="{ equipped: store.hud.scoreboard.mode === 'practice_solo' }">
                 <strong>单排试炼（AI 靶场）</strong>
-                <span class="card-desc">6 名移动游侠靶练习枪法，备战 Stage 2 局域网单排。</span>
+                <span class="card-desc">6 名移动游侠靶练习枪法，随时切换「联机开黑」体验好友实战。</span>
                 <button class="guofeng-btn" @click="selectMode('practice_solo')">进入单排试炼</button>
               </div>
               <div class="item-card" :class="{ equipped: store.hud.scoreboard.mode === 'practice_team' }">
@@ -775,10 +837,6 @@ function downloadPostcard() {
           </div>
 
           <!-- Tab 3.5: WebRTC P2P 多人联机大厅 -->
-          <div v-else-if="store.garageTab === 'poetry'" class="garage-body">
-            <PoetryCatalogPanel :game="game" />
-          </div>
-
           <div v-else-if="store.garageTab === 'multiplayer'" class="garage-body">
             <MultiplayerPanel :game="game" />
           </div>
@@ -930,7 +988,7 @@ function downloadPostcard() {
                 </div>
                 <ul class="guide-list">
                   <li><b>打鸟抓鱼</b>：持武器在湖畔射击盘旋白鹭/翠鸟与水中大锦鲤，触发水花特效并累计战绩。</li>
-                  <li><b>对战练习</b>：支持单排 AI 靶场与 4v4 红蓝对抗演练（Stage 2 将开放局域网扫码联机）。</li>
+                  <li><b>对战练习</b>：支持单排 AI 靶场、4v4 红蓝对抗演练，以及「联机开黑」WebRTC P2P 扫码联机对战。</li>
                   <li><b>古诗/数学出题</b>：答对 1 题免费解锁皮肤与武器，并可开启定时护眼防沉迷测验。</li>
                 </ul>
                 <div class="btn-wrap" style="margin-top: 4px">
@@ -977,13 +1035,13 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 1:1 实景全景导览大地图与快速传送弹窗（点击右上小地图打开） -->
-    <div v-if="store.landmarksOpen" class="modal-backdrop" @click.self="store.landmarksOpen = false">
+    <!-- 大明湖景点导览与快速传送弹窗（点击右上小地图打开） -->
+    <div v-if="store.landmarksOpen" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="store.landmarksOpen = false">
       <div class="guofeng-modal map-guide-modal">
         <div class="modal-header map-guide-header">
           <div class="map-guide-title-group">
-            <h3>大明湖 1:1 全景导览舆图</h3>
-            <span class="skin-pill">印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
+            <h3>大明湖景点导览</h3>
+            <span class="skin-pill">已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
           </div>
           <button class="close-btn" aria-label="关闭导览图" @click="store.landmarksOpen = false">✕</button>
         </div>
@@ -995,15 +1053,15 @@ function downloadPostcard() {
               :class="{ 'hovering-target': !!hoveredMapLandmark }"
               width="780"
               height="333"
-              :title="hoveredMapLandmark ? `点击传送至：${hoveredMapLandmark.name}` : '点击地图上的景点圆点即可直接传送'"
+              :title="hoveredMapLandmark ? `点击传送至：${hoveredMapLandmark.name}` : '点击地图上的景点即可直接传送'"
               @mousemove="handleFullMapMove"
               @mouseleave="hoveredMapLandmark = null"
               @click="handleFullMapClick"
             />
             <div class="full-map-legend">
-              <span><i class="lg-swatch island" />14 座湖心洲岛</span>
-              <span><i class="lg-swatch bridge" />39 座跨水古桥</span>
-              <span><i class="lg-swatch visited" />点地图圆点或名录直达</span>
+              <span><i class="lg-swatch island" />湖心洲岛</span>
+              <span><i class="lg-swatch bridge" />跨水古桥</span>
+              <span><i class="lg-swatch visited" />点击地图或下方景点直达</span>
             </div>
           </div>
           <div class="landmark-grid">
@@ -1012,6 +1070,8 @@ function downloadPostcard() {
               :key="lm.id"
               class="landmark-chip"
               :class="{ visited: store.hud.visitedIds.includes(lm.id), hovered: hoveredMapLandmark?.id === lm.id }"
+              @mouseenter="hoveredMapLandmark = { id: lm.id, name: lm.name }"
+              @mouseleave="hoveredMapLandmark = null"
               @click="game?.teleportTo(lm.id); store.landmarksOpen = false"
             >
               {{ store.hud.visitedIds.includes(lm.id) ? '★ ' : '' }}{{ lm.name }}
@@ -1022,7 +1082,7 @@ function downloadPostcard() {
     </div>
 
     <!-- 宣纸明信片预览与下载弹窗 -->
-    <div v-if="store.postcard" class="modal-backdrop" @click.self="store.postcard = null">
+    <div v-if="store.postcard" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="store.postcard = null">
       <div class="guofeng-modal">
         <div class="modal-header">
           <h3>大明湖宣纸游记明信片</h3>
@@ -1036,16 +1096,15 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 明湖书院趣味出题弹窗（解锁皮肤/武器 & 防沉迷） -->
-    <QuizModal />
-    <DivinationModal :game="game" />
-    <PoetrySubtitleBar :game="game" />
+    <!-- 明湖书院趣味出题弹窗（按需懒加载：解锁皮肤/武器 & 防沉迷） -->
+    <QuizModal v-if="store.activeQuiz" />
+    <DivinationModal v-if="store.divinationOpen" :game="game" />
 
-    <!-- 多人联机对局结算弹窗 -->
-    <MatchResultModal :game="game" />
+    <!-- 多人联机对局结算弹窗（按需懒加载） -->
+    <MatchResultModal v-if="store.matchResult" :game="game" />
 
-    <!-- 手机竖屏强制横屏引导蒙层（仅触控设备竖屏时显示，支持安卓一键全屏锁横屏） -->
-    <div class="portrait-lock-overlay interactive">
+    <!-- 手机竖屏横屏引导蒙层（支持安卓一键全屏锁横屏，亦可跳过继续竖屏浏览） -->
+    <div v-if="!portraitDismissed" class="portrait-lock-overlay interactive">
       <svg class="rotate-phone-ico" viewBox="0 0 24 24">
         <rect x="5" y="2" width="14" height="20" rx="2.5" />
         <path d="M12 18h.01" />
@@ -1055,21 +1114,17 @@ function downloadPostcard() {
       <button class="primary-btn portrait-lock-btn" @click="toggleFullscreenLandscape">
         一键全屏横屏（安卓支持）
       </button>
+      <button class="guofeng-btn" style="margin-top: 2px; font-size: 12px;" @click="portraitDismissed = true">
+        仍要竖屏浏览
+      </button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.hud-layer.in-dialogue > :not(.rpg-dialogue-layer):not(.poetry-theater-overlay) {
+.hud-layer.in-dialogue > :not(.rpg-dialogue-layer) {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;
-}
-
-/* 自由围观诗词演出时，隐藏会与顶部诗名和底部字幕重叠的常规角标与底栏提示 */
-.hud-layer.in-poetry-free > .hud-tl,
-.hud-layer.in-poetry-free > .hud-bc {
-  opacity: 0;
-  pointer-events: none;
 }
 </style>

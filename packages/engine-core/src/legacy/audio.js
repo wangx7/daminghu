@@ -188,17 +188,17 @@ export class SoundEngine {
   }
 
   dispose() {
-    try {
-      this.noiseSource?.stop();
-      this.engineOsc?.stop();
-      this.heliOsc?.stop();
-      this.heliLfo?.stop();
-      this.master?.disconnect();
-      if (this.ownsCtx && this.ctx) {
-        this.ctx.close().catch(() => {});
-      }
-    } catch (_) {}
+    const safe = (fn) => { try { fn(); } catch (_) {} };
+    safe(() => this.noiseSource?.stop());
+    safe(() => this.engineOsc?.stop());
+    safe(() => this.heliOsc?.stop());
+    safe(() => this.heliLfo?.stop());
+    safe(() => this.master?.disconnect());
+    if (this.ownsCtx && this.ctx) {
+      safe(() => this.ctx.close().catch(() => {}));
+    }
     this.started = false;
     this.ctx = null;
+    this.master = null;
   }
 }

@@ -209,11 +209,14 @@ export function generateMathQuestion(): QuizQuestion {
   };
 }
 
-export function pickQuizQuestion(category: QuizCategory = 'mixed'): QuizQuestion {
+export function pickQuizQuestion(category: QuizCategory = 'mixed', excludeIds?: readonly string[]): QuizQuestion {
   const actual: 'poetry' | 'math' =
     category === 'mixed' ? (Math.random() < 0.55 ? 'poetry' : 'math') : category;
   if (actual === 'math') return generateMathQuestion();
-  const base = POETRY_BANK[Math.floor(Math.random() * POETRY_BANK.length)];
+  const excluded = excludeIds && excludeIds.length > 0 ? new Set(excludeIds) : null;
+  const pool = excluded ? POETRY_BANK.filter((q) => !excluded.has(q.id)) : POETRY_BANK;
+  const candidates = pool.length > 0 ? pool : POETRY_BANK;
+  const base = candidates[Math.floor(Math.random() * candidates.length)];
   const correctText = base.options[base.answerIndex];
   const shuffled = shuffle(base.options);
   return {

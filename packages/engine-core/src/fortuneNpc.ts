@@ -55,7 +55,7 @@ function createBannerTexture(): THREE.CanvasTexture {
 
   // 竖排书法主字：周易问卜
   ctx.fillStyle = '#1e293b';
-  ctx.font = 'bold 58px "LXGW WenKai", "Kaiti SC", "STKaiti", serif';
+  ctx.font = 'bold 58px WK, "Kaiti SC", "STKaiti", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const mainChars = ['周', '易', '问', '卜'];
@@ -65,7 +65,7 @@ function createBannerTexture(): THREE.CanvasTexture {
 
   // 左侧小字：青云道长
   ctx.fillStyle = '#991b1b';
-  ctx.font = 'bold 28px "LXGW WenKai", "Kaiti SC", "STKaiti", serif';
+  ctx.font = 'bold 28px WK, "Kaiti SC", "STKaiti", serif';
   const subChars = ['青', '云', '道', '长'];
   subChars.forEach((ch, idx) => {
     ctx.fillText(ch, 78, 188 + idx * 52);
@@ -92,7 +92,11 @@ function createNameplateSprite(): THREE.Sprite {
   ctx.clearRect(0, 0, 512, 128);
   ctx.fillStyle = 'rgba(20, 28, 38, 0.82)';
   ctx.beginPath();
-  ctx.roundRect(18, 22, 476, 84, 42);
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(18, 22, 476, 84, 42);
+  } else {
+    ctx.rect(18, 22, 476, 84);
+  }
   ctx.fill();
 
   ctx.strokeStyle = 'rgba(245, 208, 118, 0.88)';
@@ -100,7 +104,7 @@ function createNameplateSprite(): THREE.Sprite {
   ctx.stroke();
 
   ctx.fillStyle = '#fde68a';
-  ctx.font = 'bold 40px "LXGW WenKai", "PingFang SC", sans-serif';
+  ctx.font = 'bold 40px WK, "PingFang SC", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('☯ 青云道长 · 卜算问卦', 256, 66);
@@ -468,12 +472,15 @@ export class FortuneTellerNpc {
     this.castPulse = 1;
   }
 
-  /** 返回 RPG 对话特写镜头的位置与注视点（世界坐标，偏右留白适配手机横屏右侧玉简） */
+  private _camPos = new THREE.Vector3();
+  private _camLookAt = new THREE.Vector3();
+
+  /** 返回 RPG 对话特写镜头的位置与注视点（世界坐标，复用缓存向量零 GC！） */
   getDialogueCameraPose(): { pos: THREE.Vector3; lookAt: THREE.Vector3 } {
     this.root.updateMatrixWorld(true);
-    const pos = new THREE.Vector3(-0.35, 2.38, 3.85).applyMatrix4(this.root.matrixWorld);
-    const lookAt = new THREE.Vector3(0.55, 1.88, -0.85).applyMatrix4(this.root.matrixWorld);
-    return { pos, lookAt };
+    this._camPos.set(-0.35, 2.38, 3.85).applyMatrix4(this.root.matrixWorld);
+    this._camLookAt.set(0.55, 1.88, -0.85).applyMatrix4(this.root.matrixWorld);
+    return { pos: this._camPos, lookAt: this._camLookAt };
   }
 
   update(elapsed: number, dt: number, playerX: number, playerZ: number, nightFactor: number, inDialogue = false) {
@@ -539,6 +546,6 @@ export class FortuneTellerNpc {
 
   dispose() {
     this.root.parent?.remove(this.root);
-    disposeObject3D(this.root);
+    disposeObject3D(this.root, { disposeTextures: true });
   }
 }

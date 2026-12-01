@@ -10,6 +10,7 @@ const props = defineProps<{
 }>();
 
 const hostRef = ref<HTMLElement | null>(null);
+const fallbackMsg = ref('');
 
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
@@ -20,7 +21,11 @@ let resizeObserver: ResizeObserver | null = null;
 let rafId = 0;
 let rotY = 0.45;
 let dragging = false;
+let dragPointerId: number | null = null;
 let lastX = 0;
+let contextLost = false;
+let onContextLost: ((e: Event) => void) | null = null;
+let onContextRestored: (() => void) | null = null;
 
 function rebuildAvatar() {
   if (!avatarGroup) return;
@@ -58,11 +63,29 @@ onMounted(() => {
   camera.position.set(0, 1.85, 5.2);
   camera.lookAt(0, 1.05, 0);
 
-  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  } catch {
+    fallbackMsg.value = '3D 展台暂不可用（WebGL 上下文受限），不影响主界面切换皮肤与武器。';
+    scene = null;
+    camera = null;
+    return;
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
   hostRef.value.appendChild(renderer.domElement);
+
+  const dom = renderer.domElement;
+  onContextLost = (e: Event) => {
+    e.preventDefault();
+    contextLost = true;
+  };
+  onContextRestored = () => {
+    contextLost = false;
+  };
+  dom.addEventListener('webglcontextlost', onContextLost, false);
+  dom.addEventListener('webglcontextrestored', onContextRestored, false);
 
   // QQ 飞车车库展台三点打光
   scene.add(new THREE.AmbientLight(0xdbeafe, 0.95));
@@ -94,8 +117,8 @@ onMounted(() => {
   rebuildAvatar();
   resize();
 
-  const dom = renderer.domElement;
   dom.addEventListener('pointerdown', onDown);
+  dom.addEventListener('lostpointercapture', onUp);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
@@ -106,10 +129,14 @@ onMounted(() => {
   }
 
   const start = performance.now();
-  const tick = () => {
+  let lastNow = start;
+  const tick = (now: number) => {
     rafId = requestAnimationFrame(tick);
-    const t = (performance.now() - start) * 0.001;
-    if (!dragging) rotY += 0.009;
+    if (contextLost || !renderer || !scene || !camera) return;
+    const dt = Math.min(0.1, Math.max(0, (now - lastNow) * 0.001));
+    lastNow = now;
+    const t = (now - start) * 0.001;
+    if (!dragging) rotY += dt * 0.55;
     if (avatarGroup) {
       avatarGroup.rotation.y = rotY;
       avatarGroup.position.y = Math.sin(t * 2.4) * 0.05;
@@ -117,29 +144,44 @@ onMounted(() => {
     if (ringMesh) {
       ringMesh.rotation.z = t * 0.4;
     }
-    renderer?.render(scene!, camera!);
+    renderer.render(scene, camera);
   };
-  tick();
+  rafId = requestAnimationFrame(tick);
 });
 
 function onDown(e: PointerEvent) {
   dragging = true;
+  dragPointerId = e.pointerId;
   lastX = e.clientX;
+  try {
+    renderer?.domElement.setPointerCapture?.(e.pointerId);
+  } catch {
+    // ignore
+  }
 }
 function onMove(e: PointerEvent) {
-  if (!dragging) return;
+  if (!dragging || (dragPointerId !== null && e.pointerId !== dragPointerId)) return;
   rotY += (e.clientX - lastX) * 0.015;
   lastX = e.clientX;
 }
-function onUp() {
+function onUp(e?: PointerEvent) {
+  if (e && dragPointerId !== null && e.pointerId !== dragPointerId) return;
   dragging = false;
+  dragPointerId = null;
 }
 
 watch(() => [props.skinId, props.weaponId], rebuildAvatar);
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId);
-  renderer?.domElement.removeEventListener('pointerdown', onDown);
+  rafId = 0;
+  const dom = renderer?.domElement;
+  if (dom) {
+    dom.removeEventListener('pointerdown', onDown);
+    dom.removeEventListener('lostpointercapture', onUp);
+    if (onContextLost) dom.removeEventListener('webglcontextlost', onContextLost, false);
+    if (onContextRestored) dom.removeEventListener('webglcontextrestored', onContextRestored, false);
+  }
   window.removeEventListener('pointermove', onMove);
   window.removeEventListener('pointerup', onUp);
   window.removeEventListener('pointercancel', onUp);
@@ -148,13 +190,30 @@ onBeforeUnmount(() => {
   resizeObserver = null;
   if (scene) disposeObject3D(scene, { disposeTextures: true });
   renderer?.dispose();
+  try {
+    renderer?.forceContextLoss?.();
+  } catch {
+    // ignore
+  }
   renderer?.domElement.remove();
+  renderer = null;
+  scene = null;
+  camera = null;
+  avatarGroup = null;
+  ringMesh = null;
+  onContextLost = null;
+  onContextRestored = null;
+  contextLost = false;
 });
 </script>
 
 <template>
   <div class="showcase-wrap">
-    <div ref="hostRef" class="showcase-canvas" />
+    <div ref="hostRef" class="showcase-canvas">
+      <div v-if="fallbackMsg" style="padding: 16px; font-size: 12px; opacity: 0.78; text-align: center;">
+        {{ fallbackMsg }}
+      </div>
+    </div>
     <div class="showcase-tip">左右拖动 360° 赏析上手效果</div>
   </div>
 </template>

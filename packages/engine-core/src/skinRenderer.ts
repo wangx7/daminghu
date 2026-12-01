@@ -144,15 +144,22 @@ export function applySkinToPlayer(player: any, skin: SkinConfig) {
   if (player.tuanMesh) {
     player.root.remove(player.tuanMesh);
     player.tuanMesh.geometry?.dispose?.();
+    if (Array.isArray(player.tuanMesh.material)) {
+      for (const m of player.tuanMesh.material) m?.dispose?.();
+    } else {
+      player.tuanMesh.material?.dispose?.();
+    }
   }
   const nextMesh = buildSeasonalTuanMesh(skin);
   player.tuanMesh = nextMesh;
   player.root.add(nextMesh);
 
-  // 同步跑车车身微调色调（利用材质染色，零几何体重建开销）
+  // 同步跑车车身微调色调（复用已克隆材质或回收旧材质，杜绝换肤内存泄漏！）
   const carBody = player.car?.group?.children?.[0] as THREE.Mesh | undefined;
   if (carBody && carBody.material && !Array.isArray(carBody.material)) {
-    const mat = (carBody.material as THREE.MeshStandardMaterial).clone();
+    const oldMat = carBody.material as THREE.MeshStandardMaterial;
+    const mat = oldMat.userData?.skinCloned ? oldMat : oldMat.clone();
+    mat.userData.skinCloned = true;
     mat.color.setHex(skin.palette.carPrimary).lerp(new THREE.Color(0xffffff), 0.35);
     carBody.material = mat;
   }

@@ -6,7 +6,6 @@
 // - 小木船吃水线翻滚白浪圈 + 双画舫宽阔 V 字尾浪 + 锦鲤跃水/喂鱼实时扩散水波纹阵列
 import * as THREE from 'three';
 import { SHORE_SDF_INFO } from './map_data.js';
-import { hash } from './voxel/vox.js';
 
 const MAX_POSTS = 16;
 const MAX_RIPPLES = 8;
@@ -16,9 +15,8 @@ export function createLakeWater(scene) {
   const { data: sdfRaw, w: sdfW, h: sdfH, minX, maxX, minZ, maxZ } = SHORE_SDF_INFO;
   const rgba = new Uint8Array(sdfW * sdfH * 4);
   for (let i = 0; i < sdfW * sdfH; i++) {
-    const sx = i % sdfW, sz = Math.floor(i / sdfW);
     rgba[i * 4 + 0] = sdfRaw[i];
-    rgba[i * 4 + 1] = Math.floor(hash(sx * 0.7, sz * 0.7, 13) * 255);
+    rgba[i * 4 + 1] = 255;
     rgba[i * 4 + 2] = 255;
     rgba[i * 4 + 3] = 255;
   }
@@ -97,6 +95,7 @@ export function createLakeWater(scene) {
       varying vec3 vWorldPos;
 
       float hash21(vec2 p) {
+        p = mod(p, 256.0);
         p = fract(p * vec2(123.34, 456.21));
         p += dot(p, p + 45.32);
         return fract(p.x * p.y);
@@ -118,8 +117,12 @@ export function createLakeWater(scene) {
         // 1. 采样全湖双向水岸距离场（waterDist > 0 表示水内离岸米数，< 0 表示陆地内部）
         vec2 sdfUv = (xz - uSdfBounds.xy) / uSdfBounds.zw;
         float sdfRaw = texture2D(uShoreTex, clamp(sdfUv, 0.0, 1.0)).r;
-        float waterDist = (sdfRaw - 0.50196) * 64.0;
+        float waterDist = (sdfRaw - 0.50196) * 63.75;
         if (waterDist < -0.65) discard;
+
+        vec3 toCam = cameraPosition - vWorldPos;
+        float camDist = length(toCam);
+        vec3 viewDir = toCam / max(0.001, camDist);
 
         // 2. 高通透三阶水色渐变：近岸薄荷翡翠青 → 中景清亮宝石蓝 → 湖心深蔚蓝（饱满通透不发灰！）
         float shallowMask = 1.0 - smoothstep(0.5, 15.0, waterDist);
@@ -138,17 +141,30 @@ export function createLakeWater(scene) {
         baseCol = mix(baseCol, mix(mintShallow, vec3(0.86, 0.99, 1.0), 0.55), ribbon * 0.34);
         baseCol = mix(baseCol, vec3(0.94, 1.0, 1.0), thinStreak * 0.32);
 
-        // 4. 近岸浅水阳光焦散光网（Caustics：清澈浅滩水底游走的晶莹光斑！）
-        if (waterDist > 0.0 && waterDist < 16.0) {
+        // 4. 近岸浅水阳光焦散光网（Caustics：近景 130m 内清澈浅滩水底游走的晶莹光斑！）
+        if (camDist < 130.0 && waterDist > 0.0 && waterDist < 16.0) {
           vec2 cUv1 = floor(xz * 2.0) * 0.35 + vec2(uTime * 0.45, -uTime * 0.32);
           vec2 cUv2 = floor(xz * 2.0) * 0.38 + vec2(-uTime * 0.36, uTime * 0.41);
           float cNet = abs(sin(cUv1.x + sin(cUv1.y * 1.3)) + cos(cUv2.y + cos(cUv2.x * 1.2)));
-          float caustic = smoothstep(1.38, 1.88, cNet) * (1.0 - smoothstep(3.0, 16.0, waterDist));
+          float caustic = smoothstep(1.38, 1.88, cNet) * (1.0 - smoothstep(3.0, 16.0, waterDist)) * (1.0 - smoothstep(95.0, 130.0, camDist));
           baseCol += uSunColor * caustic * 0.26;
         }
 
+        // 4.5 明湖八景「佛山倒影」：北岸南望主湖面时浮现远山千佛山青黛水波倒影！
+        if (waterDist > 8.0 && viewDir.z < -0.18 && uIceFactor < 0.5) {
+          float lookSouth = smoothstep(-0.18, -0.58, viewDir.z);
+          float lakeZone = smoothstep(-680.0, -560.0, xz.x) * (1.0 - smoothstep(80.0, 220.0, xz.x))
+                         * smoothstep(-255.0, -200.0, xz.y) * (1.0 - smoothstep(55.0, 140.0, xz.y));
+          float ridgeWave = 0.55
+            + 0.28 * sin((xz.x + 280.0) * 0.0085 + (w1 - 0.5) * 0.35)
+            + 0.17 * cos((xz.x - 110.0) * 0.017 + sin(uTime * 0.8) * 0.08);
+          float southNorm = clamp((xz.y + 230.0) / 290.0, 0.0, 1.0);
+          float mtnMask = smoothstep(ridgeWave - 0.18, ridgeWave + 0.06, southNorm) * (1.0 - smoothstep(0.88, 1.0, southNorm));
+          vec3 foshanTint = mix(vec3(0.08, 0.25, 0.34), vec3(0.14, 0.36, 0.42), w2);
+          baseCol = mix(baseCol, foshanTint, mtnMask * lookSouth * lakeZone * 0.38 * (1.0 - uIceFactor));
+        }
+
         // 5. 适度菲涅尔反射（抑制低视角泛白发灰，保留饱满翡翠青与宝石蓝本色！）
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
         vec3 normal = normalize(vec3(
           (w1 - 0.5) * 0.18 + sin(xz.x * 0.42 + uTime * 1.7) * 0.05,
           1.0,
@@ -177,20 +193,22 @@ export function createLakeWater(scene) {
           foamMask = max(foamMask, edgeFoam * 0.92 + shoreRing * 0.58);
         }
 
-        // 7. 水中双木桩导览牌根部：2~3 圈晶莹纯白同心涟漪环（1:1 复刻参考海报水中木牌！）
-        for (int i = 0; i < ${MAX_POSTS}; i++) {
-          if (i >= uPostCount) break;
-          float pd = length(xz - uPosts[i]);
-          if (pd < 2.35) {
-            float postCollar = 1.0 - smoothstep(0.20, 0.46, pd);
-            float postRings = smoothstep(0.72, 0.95, sin(pd * 8.2 - uTime * 3.1))
-                            * smoothstep(0.24, 0.45, pd) * (1.0 - pd / 2.35);
-            foamMask = max(foamMask, postCollar * 0.92 + postRings * 0.78);
+        // 7. 水中双木桩导览牌根部涟漪环（仅近中景 <135m 逐像素计算，大幅节省远景片元算力！）
+        if (camDist < 135.0) {
+          for (int i = 0; i < ${MAX_POSTS}; i++) {
+            if (i >= uPostCount) break;
+            float pd = length(xz - uPosts[i]);
+            if (pd < 2.35) {
+              float postCollar = 1.0 - smoothstep(0.20, 0.46, pd);
+              float postRings = smoothstep(0.72, 0.95, sin(pd * 8.2 - uTime * 3.1))
+                              * smoothstep(0.24, 0.45, pd) * (1.0 - pd / 2.35);
+              foamMask = max(foamMask, postCollar * 0.92 + postRings * 0.78);
+            }
           }
         }
 
         // 8. 团团小木船 / 畅游：船身吃水线翻滚纯白像素浪花 + 船尾 V 字劈波尾迹！
-        if (uBoatActive > 0.5) {
+        if (uBoatActive > 0.5 && camDist < 150.0) {
           vec2 rel = xz - uBoatPos.xz;
           float bDist = length(rel);
           if (bDist < 14.0) {
@@ -215,37 +233,41 @@ export function createLakeWater(scene) {
         }
 
         // 9. 双画舫（主湖明湖画舫 + 小东湖鹊华画舫）巡航船身水线与宽阔船尾白浪！
-        for (int ci = 0; ci < 2; ci++) {
-          vec4 cr = uCruises[ci];
-          vec2 crel = xz - cr.xy;
-          float cDist = length(crel);
-          if (cDist < 28.0 && cr.w > 0.1) {
-            vec2 cDir = vec2(cos(-cr.z), sin(-cr.z));
-            float cAlong = dot(crel, cDir);
-            float cPerp = abs(dot(crel, vec2(-cDir.y, cDir.x)));
-            float cHull = length(vec2(cAlong / (10.5 * cr.w), cPerp / (4.0 * cr.w)));
-            float cCollar = smoothstep(0.82, 0.98, cHull) * (1.0 - smoothstep(1.0, 1.24, cHull));
-            foamMask = max(foamMask, cCollar * 0.75);
-            if (cAlong < -4.0 * cr.w) {
-              float tl = -cAlong - 4.0 * cr.w;
-              float vw = 3.2 * cr.w + tl * 0.36;
-              float inWake = (1.0 - smoothstep(vw * 0.45, vw, cPerp)) * (1.0 - smoothstep(2.0, 22.0, tl));
-              float wakeRip = 0.55 + 0.45 * sin(cPerp * 1.8 - tl * 0.9 + uTime * 5.0);
-              foamMask = max(foamMask, inWake * wakeRip * 0.52);
+        if (camDist < 220.0) {
+          for (int ci = 0; ci < 2; ci++) {
+            vec4 cr = uCruises[ci];
+            vec2 crel = xz - cr.xy;
+            float cDist = length(crel);
+            if (cDist < 28.0 && cr.w > 0.1) {
+              vec2 cDir = vec2(cos(-cr.z), sin(-cr.z));
+              float cAlong = dot(crel, cDir);
+              float cPerp = abs(dot(crel, vec2(-cDir.y, cDir.x)));
+              float cHull = length(vec2(cAlong / (10.5 * cr.w), cPerp / (4.0 * cr.w)));
+              float cCollar = smoothstep(0.82, 0.98, cHull) * (1.0 - smoothstep(1.0, 1.24, cHull));
+              foamMask = max(foamMask, cCollar * 0.75);
+              if (cAlong < -4.0 * cr.w) {
+                float tl = -cAlong - 4.0 * cr.w;
+                float vw = 3.2 * cr.w + tl * 0.36;
+                float inWake = (1.0 - smoothstep(vw * 0.45, vw, cPerp)) * (1.0 - smoothstep(2.0, 22.0, tl));
+                float wakeRip = 0.55 + 0.45 * sin(cPerp * 1.8 - tl * 0.9 + uTime * 5.0);
+                foamMask = max(foamMask, inWake * wakeRip * 0.52);
+              }
             }
           }
         }
 
-        // 10. 实时生态水波纹事件阵列（锦鲤跃水、投喂鱼食、泉眼涌动扩散白圈！）
-        for (int ri = 0; ri < ${MAX_RIPPLES}; ri++) {
-          vec4 rp = uRipples[ri];
-          if (rp.w <= 0.01) continue;
-          float rd = length(xz - rp.xy);
-          float maxR = 1.2 + rp.z * 3.8;
-          if (rd < maxR + 1.2) {
-            float ring = 1.0 - smoothstep(0.0, 0.55, abs(rd - maxR));
-            float ring2 = (rp.z > 0.35) ? (1.0 - smoothstep(0.0, 0.45, abs(rd - maxR * 0.62))) * 0.65 : 0.0;
-            foamMask = max(foamMask, (ring + ring2) * rp.w * 0.82);
+        // 10. 实时生态水波纹事件阵列（仅近景 <130m 评估）
+        if (camDist < 130.0) {
+          for (int ri = 0; ri < ${MAX_RIPPLES}; ri++) {
+            vec4 rp = uRipples[ri];
+            if (rp.w <= 0.01) continue;
+            float rd = length(xz - rp.xy);
+            float maxR = 1.2 + rp.z * 3.8;
+            if (rd < maxR + 1.2) {
+              float ring = 1.0 - smoothstep(0.0, 0.55, abs(rd - maxR));
+              float ring2 = (rp.z > 0.35) ? (1.0 - smoothstep(0.0, 0.45, abs(rd - maxR * 0.62))) * 0.65 : 0.0;
+              foamMask = max(foamMask, (ring + ring2) * rp.w * 0.82);
+            }
           }
         }
 
@@ -270,7 +292,6 @@ export function createLakeWater(scene) {
         }
 
         // 13. 远景大气融合雾（推远雾起点，确保主湖中景碧蓝通透不泛白）
-        float camDist = length(cameraPosition - vWorldPos);
         float fogFactor = smoothstep(235.0, 500.0, camDist);
         col = mix(col, uSkyColor, fogFactor * 0.82);
 

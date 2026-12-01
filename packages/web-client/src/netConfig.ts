@@ -24,10 +24,12 @@ export function getP2PNetworkOptions(): P2PNetworkOptions {
   if (peerHost) {
     const rawPort = env.VITE_PEER_PORT?.trim();
     const portNum = rawPort ? Number(rawPort) : undefined;
+    const validPort =
+      portNum !== undefined && Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : undefined;
     const rawSecure = env.VITE_PEER_SECURE?.trim().toLowerCase();
     options.peerServer = {
       host: peerHost,
-      port: portNum !== undefined && Number.isFinite(portNum) ? portNum : undefined,
+      port: validPort,
       path: env.VITE_PEER_PATH?.trim() || undefined,
       secure: rawSecure === 'true' ? true : rawSecure === 'false' ? false : undefined,
     };

@@ -56,8 +56,8 @@ export const SEASON_SKINS: readonly SkinConfig[] = [
     name: '夏 · 荷风映日',
     season: 'summer',
     subtitle: '粉荷碧叶点缀草帽，尽享四面荷花三面柳',
-    tag: '盛夏典藏',
-    priceYuan: 6,
+    tag: '初始免费',
+    priceYuan: 0,
     previewGradient: 'linear-gradient(135deg, #ff758f, #2ec4b6)',
     palette: {
       body: 0xfff8f2,

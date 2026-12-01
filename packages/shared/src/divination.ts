@@ -460,6 +460,7 @@ export function castLiuYao(
 
   const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0];
   const luckyTri = changed ? getTrigramByIndex(changed.upper) : upperTri;
+  const fortune: FortuneLevel = changed && movingLines.length >= 3 ? changed.fortune : primary.fortune;
 
   return {
     id: `ly_${Date.now()}_${Math.floor(rng() * 10000)}`,
@@ -471,11 +472,11 @@ export function castLiuYao(
     question: question?.trim() || undefined,
     title: changed ? `${primary.name} → ${changed.name}` : primary.name,
     subtitle: `第 ${primary.number} 卦 · ${upperTri.symbol}${lowerTri.symbol} ${hasChange ? `动爻 ${movingLines.join('、')}` : '六爻皆静'}`,
-    fortune: changed && movingLines.length >= 3 ? changed.fortune : primary.fortune,
+    fortune,
     poem: primary.guaCi,
     summary: primary.summary,
     analysis,
-    topicAdvice: buildTopicAdvice(topic, primary.fortune, luckyTri.element),
+    topicAdvice: buildTopicAdvice(topic, fortune, luckyTri.element),
     yi: [...primary.yi],
     ji: [...primary.ji],
     luckyElement: luckyTri.element,
@@ -856,10 +857,10 @@ const CEZI_LEXICON: Record<string, CeZiLexiconEntry> = {
 };
 
 const ELEMENT_BY_CHAR_HINT: Array<[RegExp, FiveElement, string]> = [
-  [/[水江河海湖清流源游润冰雨雪泽溪波泉深润沈涵]/, '水', '字带水势，主灵动变通、暗流蓄力'],
-  [/[木林森松柏柳竹花草春芽荣青东仁梦松果茶]/, '木', '字含木气，主生发向上、仁和条达'],
+  [/[水江河海湖清流源游润冰雨雪泽溪波泉深沈涵]/, '水', '字带水势，主灵动变通、暗流蓄力'],
+  [/[木林森松柏柳竹花草春芽荣青东仁梦果茶]/, '木', '字含木气，主生发向上、仁和条达'],
   [/[火日明阳暖光炎热照星灿夏南心恋情志烈]/, '火', '字蕴火象，主光明炽盛、礼智通达'],
-  [/[金玉银钱财锐锋剑钟铭秋西刚成决信义]/, '金', '字具金质，主刚毅果断、收敛成器'],
+  [/[金玉银钱财锐锋剑钟铭秋西刚成决义]/, '金', '字具金质，主刚毅果断、收敛成器'],
   [/[土山石田地安稳城坤垣中厚信定基峰岳]/, '土', '字呈土德，主厚重笃实、承载万物'],
 ];
 
@@ -1028,7 +1029,8 @@ export const SHICHEN_OPTIONS: Array<{ index: number; label: string }> = [
 export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationResult {
   const year = Math.max(1920, Math.min(2099, Math.floor(input.year)));
   const month = Math.max(1, Math.min(12, Math.floor(input.month)));
-  const day = Math.max(1, Math.min(31, Math.floor(input.day)));
+  const maxDay = new Date(year, month, 0).getDate();
+  const day = Math.max(1, Math.min(maxDay, Math.floor(input.day)));
   const shichenIdx0 = (((Math.floor(input.shichenIndex) - 1) % 12) + 12) % 12;
 
   // 1. 年柱（立春约 2/4 换年）
@@ -1092,19 +1094,45 @@ export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationRe
     luckyElement = sorted[0];
   }
 
-  // 今年流年干支与日主生克
-  const curYear = now.getFullYear();
+  // 今年流年干支（按立春 2/4 换年）与日主生克（结合身旺/身弱喜用神综合断吉凶）
+  const nowMonth = now.getMonth() + 1;
+  const nowDay = now.getDate();
+  const curYear = nowMonth < 2 || (nowMonth === 2 && nowDay < 4) ? now.getFullYear() - 1 : now.getFullYear();
   const flowStemIdx = (((curYear - 4) % 10) + 10) % 10;
   const flowBranchIdx = (((curYear - 4) % 12) + 12) % 12;
   const flowYearPillar = `${HEAVENLY_STEMS[flowStemIdx]}${EARTHLY_BRANCHES[flowBranchIdx]}`;
   const flowEl = STEM_ELEMENTS[flowStemIdx];
   const flowEval = evaluateTiYong(dayMasterElement, flowEl);
 
+  let flowScore = flowEval.score;
+  let flowVerdict = flowEval.verdict;
+  if (strength === '偏旺') {
+    if (flowEl === luckyElement) {
+      flowScore = 3;
+      flowVerdict = '流年正合喜用神泄秀，才思畅达、大吉得助';
+    } else if (OVERCOMES[dayMasterElement] === flowEl) {
+      flowScore = 2;
+      flowVerdict = '流年财气耗旺，顺势进取、回报丰厚';
+    } else if (OVERCOMES[flowEl] === dayMasterElement) {
+      flowScore = 1;
+      flowVerdict = '流年官杀制衡身旺，虽有压力反成格局';
+    } else if (flowEl === dayMasterElement) {
+      flowScore = 0;
+      flowVerdict = '流年比劫助旺，宜谦和协力、忌刚愎自用';
+    } else {
+      flowScore = -2;
+      flowVerdict = '身旺复逢印星生扶，易显满盈滞塞，宜以退为进、静心蓄势';
+    }
+  } else if (strength === '中和' && flowEl === luckyElement) {
+    flowScore = Math.max(flowEval.score, 2);
+    flowVerdict = `流年正补命盘所缺「${luckyElement}」气，调候得宜，顺遂增福`;
+  }
+
   let fortune: FortuneLevel;
-  if (flowEval.score >= 3) fortune = '上上签';
-  else if (flowEval.score >= 2) fortune = '上吉';
-  else if (flowEval.score >= 1) fortune = '中吉';
-  else if (flowEval.score >= -1) fortune = '中平';
+  if (flowScore >= 3) fortune = '上上签';
+  else if (flowScore >= 2) fortune = '上吉';
+  else if (flowScore >= 1) fortune = '中吉';
+  else if (flowScore >= -1) fortune = '中平';
   else fortune = '下签转运';
 
   const dirInfo = ELEMENT_DIRECTION[luckyElement];
@@ -1125,7 +1153,7 @@ export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationRe
     analysis:
       `四柱排得：${yearPillar}年、${monthPillar}月、${dayPillar}日、${hourPillar}时。` +
       `命局日主${strength}，五行金${elementCounts.金}木${elementCounts.木}水${elementCounts.水}火${elementCounts.火}土${elementCounts.土}，喜用「${luckyElement}」。` +
-      `逢${curYear}「${flowYearPillar}」流年（主${flowEl}），与日主呈「${flowEval.relation}」之势：${flowEval.verdict}。`,
+      `逢${curYear}「${flowYearPillar}」流年（主${flowEl}），与日主呈「${flowEval.relation}」之势：${flowVerdict}。`,
     topicAdvice: `今年流年重点在顺应「${luckyElement}」气，往${dirInfo.direction}方向发展或结交喜${luckyElement}之贵人，行事更易得心应手。`,
     yi: [`补益${luckyElement}气`, `${dirInfo.direction}谋事`],
     ji: ['逆势硬拗', '透支心神'],

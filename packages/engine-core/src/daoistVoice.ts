@@ -29,9 +29,30 @@ export type DaoistVoiceClipId =
  */
 export class DaoistVoiceEngine {
   private mode: DaoistAudioMode = 'neural_voice';
+  private globalMuted = false;
   private audioCtx: AudioContext | null = null;
+  private ownsCtx = false;
   private activeAudio: HTMLAudioElement | null = null;
   private audioCache = new Map<DaoistVoiceClipId, HTMLAudioElement>();
+
+  /** 复用主引擎共享 AudioContext，避免多实例与移动端后台音频冲突 */
+  unlock(sharedCtx?: AudioContext | null) {
+    if (sharedCtx && !this.audioCtx) {
+      this.audioCtx = sharedCtx;
+      this.ownsCtx = false;
+    }
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+  }
+
+  /** 联动主界面全局音效静音开关 */
+  setGlobalMuted(muted: boolean) {
+    this.globalMuted = muted;
+    if (muted) {
+      this.stopVoice();
+    }
+  }
 
   private ensureAudioCtx(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -41,6 +62,7 @@ export class DaoistVoiceEngine {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
       this.audioCtx = new AC();
+      this.ownsCtx = true;
     }
     if (this.audioCtx.state === 'suspended') {
       this.audioCtx.resume().catch(() => {});
@@ -61,7 +83,7 @@ export class DaoistVoiceEngine {
 
   /** 对话台词发声：neural_voice 播预录高拟真 MP3，guqin_only 拨一段清雅古琴五声泛音 */
   playDialogueCue(clipId: DaoistVoiceClipId) {
-    if (this.mode === 'muted') return;
+    if (this.globalMuted || this.mode === 'muted') return;
     if (this.mode === 'guqin_only') {
       this.playGuqinPhrase(clipId);
       return;
@@ -110,7 +132,7 @@ export class DaoistVoiceEngine {
 
   /** 纯 Web Audio 五声古琴清雅泛音短句（宫商角徵羽：D4 E4 F#4 A4 B4 D5） */
   playGuqinPhrase(seed = 'default') {
-    if (this.mode === 'muted') return;
+    if (this.globalMuted || this.mode === 'muted') return;
     const ctx = this.ensureAudioCtx();
     if (!ctx) return;
 
@@ -157,7 +179,7 @@ export class DaoistVoiceEngine {
 
   /** 法器音效 1：三枚铜钱叮当落盘声 */
   playCoinToss() {
-    if (this.mode === 'muted') return;
+    if (this.globalMuted || this.mode === 'muted') return;
     const ctx = this.ensureAudioCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -186,7 +208,7 @@ export class DaoistVoiceEngine {
 
   /** 法器音效 2：道观清磬 / 古琴泛音（入场与成卦） */
   playDaoistBell() {
-    if (this.mode === 'muted') return;
+    if (this.globalMuted || this.mode === 'muted') return;
     const ctx = this.ensureAudioCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -213,7 +235,7 @@ export class DaoistVoiceEngine {
 
   /** 法器音效 3：清脆木鱼 / 掐指轻响 */
   playWoodTap() {
-    if (this.mode === 'muted') return;
+    if (this.globalMuted || this.mode === 'muted') return;
     const ctx = this.ensureAudioCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -233,10 +255,19 @@ export class DaoistVoiceEngine {
 
   dispose() {
     this.stopVoice();
-    this.audioCache.clear();
-    if (this.audioCtx) {
-      this.audioCtx.close().catch(() => {});
-      this.audioCtx = null;
+    for (const el of this.audioCache.values()) {
+      try {
+        el.pause();
+        el.src = '';
+      } catch {
+        // ignore
+      }
     }
+    this.audioCache.clear();
+    if (this.ownsCtx && this.audioCtx) {
+      this.audioCtx.close().catch(() => {});
+    }
+    this.audioCtx = null;
+    this.ownsCtx = false;
   }
 }

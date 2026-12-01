@@ -143,33 +143,34 @@ function buildBeijige(solidMat, glowMat, collider, snowMeshes) {
     v.set(sx, 15, 11, C.GOLD);
   }
 
-  // 阶前东西两侧 1984 年移栽的古银杏对植（规划表 BO-0453 高 14.5m、BO-0452 高 18.5m，避开东侧青云道长）
-  const ginkgoLeaf = 0xd9a828; // 苍劲金秋银杏黄绿华盖
-  for (const [gx, gz, gh] of [[-10, 16, 14], [8, 15, 18]]) {
-    v.box(gx, 0, gz, gx, Math.floor(gh * 0.55), gz, C.WOOD);
-    for (let ly = Math.floor(gh * 0.45); ly <= gh; ly++) {
-      const r = Math.max(1, Math.round(3.2 * (1 - (ly - gh * 0.45) / (gh * 0.62))));
-      for (let dx = -r; dx <= r; dx++) {
-        for (let dz = -r; dz <= r; dz++) {
-          if (dx * dx + dz * dz <= r * r + 1) v.set(gx + dx, ly, gz + dz, ((dx + ly + dz) & 1) ? ginkgoLeaf : 0xc49520);
-        }
-      }
-    }
-  }
+  // 阶前东西两侧 1984 年移栽的古银杏对植（BO-0453 14.5m / BO-0452 18.5m）已迁至四季联动 InstancedMesh 植被系统（vegetation.js），
+  // 外移避开钟鼓亭屋檐与东侧青云道长，实现春夏翠绿、金秋满树灿黄、冬日疏枝覆雪的真实季相！
 
   const grp = finalizeBuilding(v, g, solidMat, glowMat, 161, 2, -355, collider, snowMeshes, 7);
 
-  // 细分 36 级青石踏步 + 两条高出阶面连续不断裂的光滑斜坡青石滑道（「打出溜滑」实景特征！）
+  // 细分 36 级青石踏步（合并为单个 InstancedMesh，36 DrawCall -> 1 DrawCall！）+ 两条光滑斜坡青石滑道 + 精准匹配踏面高度的连续碰撞体！
   const stepMat = new THREE.MeshStandardMaterial({ color: 0xcfc9bc, roughness: 0.72 });
   const slideMat = new THREE.MeshStandardMaterial({ color: 0xe8e5dc, roughness: 0.22, metalness: 0.1 });
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xd5d0c4, roughness: 0.55 });
   const stepGeo = new THREE.BoxGeometry(9.0, 0.34, 0.48);
+  const stepsInst = new THREE.InstancedMesh(stepGeo, stepMat, 36);
+  const _stepM = new THREE.Matrix4();
   for (let s = 0; s < 36; s++) {
     const frac = s / 35;
-    const sm = new THREE.Mesh(stepGeo, stepMat);
-    sm.position.set(0.5, 7.83 - frac * 7.66, 15.30 + frac * 8.60);
-    grp.add(sm);
+    const sy = 7.83 - frac * 7.66;
+    const sz = 15.30 + frac * 8.60;
+    _stepM.makeTranslation(0.5, sy, sz);
+    stepsInst.setMatrixAt(s, _stepM);
+    // 每 2 级注册一个对齐视觉踏面顶缘的碰撞块（彻底消除玩家登阶下沉 0.8~1.5m！）
+    if (s % 2 === 0 || s === 35) {
+      const topWorldY = 2.0 + sy + 0.17;
+      collider.addBoxVolume(161 - 4.0, 2.0, -355 + sz - 0.32, 161 + 5.0, topWorldY, -355 + sz + 0.32);
+    }
   }
+  stepsInst.instanceMatrix.needsUpdate = true;
+  stepsInst.receiveShadow = true;
+  stepsInst.castShadow = true;
+  grp.add(stepsInst);
   const slopePitch = Math.atan2(7.66, 8.60);
   const slopeLen = Math.hypot(8.90, 7.93);
   const slideGeo = new THREE.BoxGeometry(0.96, 0.48, slopeLen);
@@ -312,40 +313,73 @@ function buildTiegongci(solidMat, glowMat, collider, snowMeshes) {
   return grp;
 }
 
-// 3. 稼轩祠（按 OSM 45×51m 格局扩容为标准三合院：正殿 + 东西厢房 + 垂花门 + 翠竹）
+// 3. 稼轩祠（三进轴线实景升级：一进北门影壁竹庭 -> 二进卷棚顶正厅（敞门见辛弃疾彩塑+两侧回廊书作碑刻）-> 三进两层临湖楼阁！）
 function buildJiaxuan(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   addCourtyard(v, g, -20, -20, 20, 16, 'north');
-  // 正殿（坐南朝北）
-  v.box(-13, 0, 2, 13, 1, 13, C.STONE);
-  v.box(-11, 2, 4, 11, 8, 11, (x, y, z) => (Math.abs(x) === 11 || z === 4) ? C.RED : C.WALL_W);
-  for (let s = 0; s < 5; s++) v.box(-13 + s, 9 + s, 2 + s, 13 - s, 9 + s, 13 - s, C.ROOF);
-  v.box(-6, 14, 7, 6, 14, 7, C.GOLD);
-  // 东西配殿厢房
-  for (const sx of [-1, 1]) {
-    const x0 = sx < 0 ? -18 : 13, x1 = sx < 0 ? -13 : 18;
-    v.box(x0, 0, -11, x1, 1, 2, C.STONE);
-    v.box(x0 + 1, 2, -10, x1 - 1, 6, 1, C.WALL_W);
-    for (let s = 0; s < 3; s++) v.box(x0 + s, 7 + s, -11 + s, x1 - s, 7 + s, 2 - s, C.ROOF);
+  // 一进院内孤峰太湖石假山与翠竹
+  v.box(-2, 0, -14, 2, 1, -12, C.STONE_D);
+  v.box(-1, 2, -13, 1, 3, -13, C.STONE).set(0, 4, -13, C.STONE);
+  for (const bx of [-15, -14, 14, 15]) v.box(bx, 1, -15, bx, 6 + (bx & 1), -15, C.BAMBOO);
+
+  // 二进卷棚顶纪念正厅 (z = -7..0，北向抱厦敞门可见殿内辛弃疾塑像，东西回廊嵌书作石刻！)
+  v.box(-12, 0, -7, 12, 1, 0, C.STONE);
+  for (let x = -10; x <= 10; x++) {
+    for (let z = -6; z <= -1; z++) {
+      const onWall = Math.abs(x) === 10 || z === -6 || z === -1;
+      if (!onWall) continue;
+      if ((z === -6 || z === -1) && Math.abs(x) <= 2) {
+        v.set(x, 6, z, C.RED);
+        continue;
+      }
+      for (let y = 2; y <= 6; y++) {
+        v.set(x, y, z, (Math.abs(x) === 10 || Math.abs(x) === 4) ? C.RED : C.WALL_W);
+      }
+    }
   }
-  g.set(-10, 8, 3, C.LANTERN).set(10, 8, 3, C.LANTERN);
-  // 进门院内孤峰太湖石假山（置于中庭深处且高度克制，透过大门框景不遮挡门额匾！）
-  v.box(-2, 0, -8, 2, 1, -6, C.STONE_D);
-  v.box(-1, 2, -7, 1, 3, -7, C.STONE).set(0, 4, -7, C.STONE);
-  for (const bx of [-15, -14, 14, 15]) v.box(bx, 1, -14, bx, 6 + (bx & 1), -14, C.BAMBOO);
+  // 殿内辛弃疾塑像（青铜古装词人立像 + 石座）
+  v.box(-1, 2, -3, 1, 2, -3, C.MARBLE);
+  v.box(0, 3, -3, 0, 5, -3, C.BRONZE).set(0, 6, -3, C.GOLD);
+  // 卷棚青瓦双脊屋顶
+  v.box(-12, 7, -8, 12, 7, 1, C.ROOF);
+  v.box(-11, 8, -6, 11, 8, -1, C.ROOF);
+  v.box(-10, 9, -5, 10, 9, -2, C.ROOF);
+  g.set(-9, 6, -7, C.LANTERN).set(9, 6, -7, C.LANTERN);
+
+  // 东西两侧碑刻回廊（嵌书作刻石意象）
+  for (const sx of [-1, 1]) {
+    const x0 = sx < 0 ? -18 : 13, x1 = sx < 0 ? -14 : 18;
+    v.box(x0, 0, -10, x1, 1, 5, C.STONE);
+    const outerX = sx < 0 ? x0 : x1;
+    const innerX = sx < 0 ? x1 : x0;
+    for (let z = -9; z <= 4; z++) {
+      v.box(outerX, 2, z, outerX, 5, z, (z % 2 === 0) ? C.ROCK : C.WALL_W); // 嵌壁书作石刻
+      if (z % 3 === 0) v.box(innerX, 2, z, innerX, 5, z, C.RED);
+    }
+    v.box(x0 - 1, 6, -10, x1 + 1, 6, 5, C.ROOF);
+  }
+
+  // 三进两层临湖楼阁 (z = 5..14)
+  v.box(-11, 0, 5, 11, 1, 14, C.STONE);
+  v.box(-9, 2, 6, 9, 6, 13, (x, y, z) => (Math.abs(x) === 9 || z === 6 || z === 13) ? C.RED : C.WALL_W);
+  v.box(-11, 7, 4, 11, 7, 15, C.ROOF);
+  v.box(-8, 8, 7, 8, 11, 12, (x, y, z) => (Math.abs(x) === 8 || z === 7 || z === 12) ? C.RED_D : C.WALL_W);
+  for (let s = 0; s < 4; s++) v.box(-10 + s, 12 + s, 5 + s, 10 - s, 12 + s, 14 - s, C.ROOF);
+  v.box(-5, 16, 9, 5, 16, 9, C.GOLD);
+  g.set(-9, 7, 5, C.LANTERN).set(9, 7, 5, C.LANTERN);
 
   const grp = finalizeBuilding(v, g, solidMat, glowMat, -525, 2, 106, collider, snowMeshes, 7);
-  // 按实拍 01_jiaxuanci_gate：主匾「辛稼轩纪念祠」高悬于北大门门额上方，院内正殿另悬「稼轩祠」
+  // 按实拍 01_jiaxuanci_gate：主匾「辛稼轩纪念祠」高悬于北大门门额上方，二进正厅悬「稼轩祠」与名联
   const gateSign = createSignboard({ title: '辛稼轩纪念祠', width: 6.8, height: 1.9, bgColor: '#1b1a18' });
-  gateSign.position.set(0, 6.4, -21.2);
+  gateSign.position.set(0.5, 6.4, -21.2);
   gateSign.rotation.y = Math.PI;
-  const sign = createSignboard({ title: '稼轩祠', width: 4.8, height: 1.8, bgColor: '#1b1a18' });
-  sign.position.set(0, 8.2, 3.2);
+  const sign = createSignboard({ title: '稼轩祠', width: 4.6, height: 1.65, bgColor: '#1b1a18' });
+  sign.position.set(0.5, 6.15, -7.18);
   sign.rotation.y = Math.PI;
-  const cL = createSignboard({ title: '铁板铜琶继东坡高唱大江东去', width: 0.95, height: 5.4, vertical: true, bgColor: '#3a1410' });
-  cL.position.set(-5.2, 5.2, 3.2); cL.rotation.y = Math.PI;
-  const cR = createSignboard({ title: '美芹悲黍冀南宋莫随鸿雁南飞', width: 0.95, height: 5.4, vertical: true, bgColor: '#3a1410' });
-  cR.position.set(5.2, 5.2, 3.2); cR.rotation.y = Math.PI;
+  const cL = createSignboard({ title: '铁板铜琶继东坡高唱大江东去', width: 0.88, height: 4.6, vertical: true, bgColor: '#3a1410' });
+  cL.position.set(-4.5, 4.3, -6.18); cL.rotation.y = Math.PI;
+  const cR = createSignboard({ title: '美芹悲黍冀南宋莫随鸿雁南飞', width: 0.88, height: 4.6, vertical: true, bgColor: '#3a1410' });
+  cR.position.set(4.5, 4.3, -6.18); cR.rotation.y = Math.PI;
   grp.add(gateSign, sign, cL, cR);
   return grp;
 }
@@ -354,12 +388,25 @@ function buildJiaxuan(solidMat, glowMat, collider, snowMeshes) {
 function buildNanfengci(solidMat, glowMat, collider, snowMeshes) {
   const pair = new THREE.Group();
 
-  // 4A) 南丰祠（曾巩祠）
+  // 4A) 南丰祠（曾巩祠，正殿敞门可见曾巩彩塑像）
   {
     const v = new Vox(), g = new Vox();
     addCourtyard(v, g, -19, -16, 19, 15, 'south');
     v.box(-12, 0, -11, 12, 1, 2, C.STONE);
-    v.box(-10, 2, -9, 10, 7, 0, (x, y, z) => (Math.abs(x) === 10 || z === 0) ? C.RED : C.WALL_W);
+    for (let x = -10; x <= 10; x++) {
+      for (let z = -9; z <= 0; z++) {
+        const onWall = Math.abs(x) === 10 || z === -9 || z === 0;
+        if (!onWall) continue;
+        if (z === 0 && Math.abs(x) <= 2) {
+          v.set(x, 7, z, C.RED);
+          continue;
+        }
+        for (let y = 2; y <= 7; y++) v.set(x, y, z, (Math.abs(x) === 10 || z === 0) ? C.RED : C.WALL_W);
+      }
+    }
+    // 殿内北宋文豪曾巩塑像意象
+    v.box(-1, 2, -6, 1, 2, -5, C.MARBLE);
+    v.box(0, 3, -6, 0, 5, -6, C.BRONZE).set(0, 6, -6, C.GOLD);
     for (let s = 0; s < 4; s++) v.box(-12 + s, 8 + s, -11 + s, 12 - s, 8 + s, 2 - s, C.ROOF);
     // 东西厢房
     for (const sx of [-1, 1]) {
@@ -747,9 +794,9 @@ function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     root.add(kGrp);
   }
 
-  // 7C) 严格按 OSM 真实折线围合的「东长廊」（北端直连浩然亭 (-318,146)，东门 z=189..195 留无障碍穿行口）、「西长廊」与南侧联廊
+  // 7C) 严格按 OSM 真实折线围合的「东长廊」（北端于 z=162 退让浩然亭假山零重叠，东门 z=189..195 留无障碍穿行口）、「西长廊」与南侧联廊
   buildPolylineCorridor([
-    [-318, 151], [-318, 173], [-316, 222], [-322, 224], [-323, 240], [-316, 252],
+    [-318, 162], [-318, 173], [-316, 222], [-322, 224], [-323, 240], [-316, 252],
   ], { title: '东长廊', x: -319.3, z: 192, rotY: -Math.PI / 2 }, [189, 195]);
   buildPolylineCorridor([
     [-422, 168], [-420, 181], [-398, 181], [-398, 240], [-378, 240],

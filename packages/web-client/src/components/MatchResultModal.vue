@@ -29,7 +29,7 @@ function closeModal() {
 </script>
 
 <template>
-  <div v-if="store.matchResult" class="modal-backdrop" @click.self="closeModal">
+  <div v-if="store.matchResult" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="closeModal">
     <div class="guofeng-modal match-result-modal">
       <div class="modal-header">
         <h3>{{ titleText }}</h3>

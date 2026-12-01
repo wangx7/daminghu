@@ -24,16 +24,18 @@ function buildClosedPathSampler(points) {
     total,
     sample(dist) {
       const d = ((dist % total) + total) % total;
-      for (const s of segs) {
-        if (d <= s.start + s.len) {
-          const t = (d - s.start) / (s.len + 1e-9);
-          const x = s.a[0] + (s.b[0] - s.a[0]) * t;
-          const z = s.a[1] + (s.b[1] - s.a[1]) * t;
-          const yaw = Math.atan2(s.b[0] - s.a[0], s.b[1] - s.a[1]);
-          return { x, z, yaw };
-        }
+      let lo = 0, hi = segs.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (segs[mid].start + segs[mid].len < d) lo = mid + 1;
+        else hi = mid;
       }
-      return { x: points[0][0], z: points[0][1], yaw: 0 };
+      const s = segs[lo];
+      const t = (d - s.start) / (s.len + 1e-9);
+      const x = s.a[0] + (s.b[0] - s.a[0]) * t;
+      const z = s.a[1] + (s.b[1] - s.a[1]) * t;
+      const yaw = Math.atan2(s.b[0] - s.a[0], s.b[1] - s.a[1]);
+      return { x, z, yaw };
     },
   };
 }
@@ -108,9 +110,9 @@ function buildVoxelKoiGeo(mainHex, accentHex, finHex) {
   v.box(-1, 0, -2, 1, 2, 2, (x, y, z) => ((z >= 0 && y === 2) ? accentHex : mainHex));
   v.box(-1, 0, 3, 1, 1, 3, mainHex); // 鱼吻
   v.set(-1, 1, 3, EYE).set(1, 1, 3, EYE);
-  // 背鳍与左右展开胸鳍
+  // 背鳍与左右展开胸鳍（规范 min <= max 确保左胸鳍正常生成！）
   v.box(0, 3, -1, 0, 3, 1, finHex);
-  v.box(-2, 0, 0, -3, 0, 1, finHex).box(2, 0, 0, 3, 0, 1, finHex);
+  v.box(-3, 0, 0, -2, 0, 1, finHex).box(2, 0, 0, 3, 0, 1, finHex);
   // 渐细尾柄与优雅分叉尾鳍
   v.box(0, 1, -4, 0, 1, -3, mainHex);
   v.set(0, 2, -5, finHex).set(0, 0, -5, finHex).set(-1, 1, -5, finHex).set(1, 1, -5, finHex);
@@ -402,8 +404,8 @@ export class LivingWorld {
       if (this.rippleEvents[i].age >= this.rippleEvents[i].life) this.rippleEvents.splice(i, 1);
     }
 
-    // 1. 观光车巡航 + 前方 18m 智能礼让刹停 + 陆路/桥面双重贴地保障
-    const cruiseSpeed = this.fastBus ? 18 : 9.5;
+    // 1. 观光车巡航（舒适景区游览车速 6.5 m/s ≈ 23 km/h，加速档 12 m/s ≈ 43 km/h）+ 智能礼让刹停
+    const cruiseSpeed = this.fastBus ? 12 : 6.5;
     for (const b of this.buses) {
       const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
       let blocked = false;

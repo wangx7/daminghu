@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import QRCode from 'qrcode';
 import type { RoomMode, TeamId, TeamSize } from '@daminghu/shared';
 import type { DamingLakeGame } from '@daminghu/engine-core';
@@ -14,6 +14,7 @@ const nicknameInput = ref(store.playerNickname);
 const joinCodeInput = ref(store.pendingInviteCode || '');
 const qrDataUrl = ref('');
 const copiedTip = ref(false);
+let copiedTimer: number | null = null;
 
 const TEAM_SIZES: TeamSize[] = [1, 2, 3, 4, 5];
 
@@ -59,15 +60,30 @@ watch(
   },
 );
 
+function clearRoomQueryParam() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('room')) {
+      url.searchParams.delete('room');
+      window.history.replaceState(null, '', url.toString());
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function handleCreateRoom() {
   store.setPlayerNickname(nicknameInput.value);
   props.game?.createMultiplayerRoom(store.playerNickname);
 }
 
 function handleJoinRoom() {
+  const code = joinCodeInput.value.trim();
+  if (isBusy.value || code.length < 4) return;
   store.setPlayerNickname(nicknameInput.value);
   store.pendingInviteCode = '';
-  props.game?.joinMultiplayerRoom(joinCodeInput.value, store.playerNickname);
+  clearRoomQueryParam();
+  props.game?.joinMultiplayerRoom(code, store.playerNickname);
 }
 
 function handleLeaveRoom() {
@@ -102,7 +118,9 @@ async function copyInviteLink() {
     await navigator.clipboard.writeText(inviteUrl.value);
     copiedTip.value = true;
     store.showNotice('已复制邀请链接', '直接发给微信好友，点开就能秒进房间！');
-    window.setTimeout(() => {
+    if (copiedTimer !== null) window.clearTimeout(copiedTimer);
+    copiedTimer = window.setTimeout(() => {
+      copiedTimer = null;
       copiedTip.value = false;
     }, 2000);
   } catch {
@@ -114,6 +132,13 @@ function teleportToFriend(id: string) {
   props.game?.teleportToPlayer(id);
   store.garageOpen = false;
 }
+
+onBeforeUnmount(() => {
+  if (copiedTimer !== null) {
+    window.clearTimeout(copiedTimer);
+    copiedTimer = null;
+  }
+});
 </script>
 
 <template>

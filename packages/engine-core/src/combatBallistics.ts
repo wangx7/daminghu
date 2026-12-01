@@ -240,12 +240,13 @@ export function traceAuthoritativeBallistic(params: {
   let impactZ = originZ;
   let travelDistance = 0;
 
-  // 无重力武器直接单段精确判定（快且无步进误差）
+  // 无重力武器直接单段精确判定（含地面高度校验，快且无步进误差）
   if (weapon.gravity <= 0) {
     const endX = originX + ndx * weapon.maxRange;
     const endY = originY + ndy * weapon.maxRange;
     const endZ = originZ + ndz * weapon.maxRange;
-    const seg = resolveBallisticSegment(originX, originY, originZ, endX, endY, endZ, targets, collider);
+    const groundY = getGroundHeight ? Math.max(0.4, getGroundHeight(endX, endZ)) : undefined;
+    const seg = resolveBallisticSegment(originX, originY, originZ, endX, endY, endZ, targets, collider, groundY);
     hitType = seg.hitType;
     directTargetId = seg.targetId;
     impactX = seg.impactX;
@@ -302,6 +303,19 @@ export function traceAuthoritativeBallistic(params: {
       const dz = tz - impactZ;
       const dist = Math.hypot(dx, dy, dz);
       if (tgt.id === directTargetId || dist <= weapon.splashRadius) {
+        // 非直接命中目标检查实体墙体视线阻挡，防止溅射穿墙伤人
+        if (tgt.id !== directTargetId && collider && dist > 0.8) {
+          const wallBlocked = collider.raycastSolid(
+            impactX,
+            impactY + 0.35,
+            impactZ,
+            tx,
+            ty + 1.1,
+            tz,
+            0.5,
+          );
+          if (wallBlocked) continue;
+        }
         const falloff = tgt.id === directTargetId ? 1 : computeSplashFalloff(dist, weapon.splashRadius);
         const dirScale = dist > 0.01 ? 1 / dist : 0;
         splashHits.push({

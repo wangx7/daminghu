@@ -7,8 +7,23 @@ import * as THREE from 'three';
 import { Vox, Builder, hash, linc } from './voxel/vox.js';
 import { lotusPad, lotusFlower } from './voxel/props.js';
 import {
-  WORLD, TERRAIN, sampleTerrain, LOTUS_ZONES, DOCKS, LANDMARKS, getWaterSignedDist,
+  WORLD, TERRAIN, sampleTerrain, LOTUS_ZONES, DOCKS, LANDMARKS, getWaterSignedDist, getWaterPushDir,
 } from './map_data.js';
+
+// 模块级常驻建筑退让表（避免每个 Chunk 循环重复分配数组，并与全部校准后地标坐标严格对齐）
+const EXTRA_CLEAR_SPOTS = [
+  [117, -15, 12], [-238, -70, 14], [-324, 152, 14], [-522, 52, 12], [399, 144, 12],
+  [130, -351, 12], [130, -376, 17], [311, -38, 12], [516, -203, 12], [-619, 142, 12], [364, 147, 12],
+  [-508, -275, 13], [-545, -284, 12], [-496, -284, 12], [-344, 232, 12], [428, 137, 12], [-637, 171, 12], [-59, 344, 12],
+  [373, -340, 14], [165, 212, 16], [310, 24, 20], [458, 94, 15], [398, -10, 18],
+  [-320, 210, 16], [-400, 208, 16], [-368, 198, 28], [-404, 195, 14], [-842, 188, 15],
+  [43, -376, 40], [142, 7, 24], [337, 111, 24], [99, 196, 18], [88, 224, 16], [327, 76, 12],
+  [-454, 176, 30], [355, -331, 16], [331, -293, 16], [350, -301, 14], [-778, -280, 16],
+  [148, -336, 8], [175, -339, 8], [171, -334, 7], [503, -114, 22], [503, -32, 22],
+  [482, -327, 30], [566, 107, 20], [533, 110, 16], [-436, 155, 14], [-196, 260, 13], [-482, -280, 13],
+  [582, -348, 20], [680, 92, 30], [766, -155, 30], [-105, 228, 26], [-116, -355, 26],
+  [-520, -262, 14], [91, -380, 18], [225, -354, 16], [-571, -349, 16], [274, 18, 20],
+];
 
 export const SEASON_PALETTES = {
   spring: {
@@ -172,6 +187,159 @@ export class ChunkWorld {
     scene.add(this.heroLotusGroup);
     this.heroLotuses = [];
     this._buildHeroInteractiveLotuses();
+
+    // 构建全域轻量远景地形底托（LOD）：高空驾驶直升机俯瞰 500m+ 远景时，
+    // 详细 Chunk 半径之外的岛屿、湖岸、绿地与广场依然完整呈现，彻底杜绝远景建筑悬空漂浮在水面！
+    this._macroGrid = null;
+    this.macroTerrainMesh = null;
+    this._buildMacroTerrain();
+  }
+
+  _buildMacroTerrain() {
+    const STEP = 4;
+    const minX = WORLD.MIN_X;
+    const maxX = WORLD.MAX_X;
+    const minZ = WORLD.MIN_Z;
+    const maxZ = WORLD.MAX_Z;
+    const cols = Math.ceil((maxX - minX) / STEP);
+    const rows = Math.ceil((maxZ - minZ) / STEP);
+    const gW = cols + 1;
+    const gD = rows + 1;
+
+    if (!this._macroGrid) {
+      const H = new Int16Array(gW * gD);
+      const T = new Uint8Array(gW * gD);
+      const WFlag = new Uint8Array(gW * gD);
+      for (let gz = 0; gz < gD; gz++) {
+        const wz = minZ + gz * STEP;
+        for (let gx = 0; gx < gW; gx++) {
+          const wx = minX + gx * STEP;
+          const res = sampleTerrain(wx, wz);
+          const idx = gz * gW + gx;
+          WFlag[idx] = res.isWater ? 1 : 0;
+          H[idx] = res.isWater ? -1 : res.height;
+          T[idx] = res.type;
+        }
+      }
+      this._macroGrid = { STEP, minX, minZ, cols, rows, gW, gD, H, T, WFlag };
+    }
+
+    const { H, T, WFlag } = this._macroGrid;
+    const P = this.palette;
+    const roadDark1 = linc(0x5d626b);
+    const roadDark2 = linc(0x545961);
+
+    const pickTopColor = (wx, wz, type) => {
+      const r = hash(wx, wz, 7);
+      if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
+      if (type === TERRAIN.WALKWAY) return (((wx + wz) >> 2) & 1) === 0 ? P.path1 : P.path2;
+      if (type === TERRAIN.ROAD) {
+        if (P.snow) return r < 0.5 ? P.path1 : P.path2;
+        return (((wx + wz) >> 2) & 1) === 0 ? roadDark1 : roadDark2;
+      }
+      if (type === TERRAIN.PLAZA) {
+        const tile = ((wx >> 2) + (wz >> 2)) & 1;
+        return tile === 0 ? P.plaza1 : P.plaza2;
+      }
+      return r < 0.35 ? P.grass1 : (r < 0.7 ? P.grass2 : P.grass3);
+    };
+
+    // 记录每个 4m 格子是否有效陆地（四角均为非水域，确保绝不越界伸入湖面穿帮）及其标高
+    const cellH = new Int16Array(cols * rows);
+    const cellT = new Uint8Array(cols * rows);
+    for (let cz = 0; cz < rows; cz++) {
+      for (let cx = 0; cx < cols; cx++) {
+        const i00 = cz * gW + cx;
+        const i10 = i00 + 1;
+        const i01 = i00 + gW;
+        const i11 = i01 + 1;
+        const cIdx = cz * cols + cx;
+        if (WFlag[i00] || WFlag[i10] || WFlag[i01] || WFlag[i11]) {
+          cellH[cIdx] = -1;
+        } else {
+          cellH[cIdx] = Math.min(H[i00], H[i10], H[i01], H[i11]);
+          cellT[cIdx] = T[i00];
+        }
+      }
+    }
+
+    const pos = [];
+    const nor = [];
+    const col = [];
+    const idx = [];
+    let vertCount = 0;
+
+    const pushQuad = (ax, ay, az, bx, by, bz, cxp, cyp, czp, dx, dy, dz, nx, ny, nz, c, sh) => {
+      const p = vertCount;
+      pos.push(ax, ay, az, bx, by, bz, cxp, cyp, czp, dx, dy, dz);
+      nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      const r = c[0] * sh, g = c[1] * sh, bl = c[2] * sh;
+      col.push(r, g, bl, r, g, bl, r, g, bl, r, g, bl);
+      idx.push(p, p + 1, p + 2, p, p + 2, p + 3);
+      vertCount += 4;
+    };
+
+    const Y_BIAS = 0.18;
+    for (let cz = 0; cz < rows; cz++) {
+      const z0 = minZ + cz * STEP;
+      const z1 = z0 + STEP;
+      for (let cx = 0; cx < cols; cx++) {
+        const cIdx = cz * cols + cx;
+        const h = cellH[cIdx];
+        if (h < 0) continue;
+
+        const x0 = minX + cx * STEP;
+        const x1 = x0 + STEP;
+        const yTop = h - Y_BIAS;
+        const type = cellT[cIdx];
+        const j = 0.96 + hash(x0 * 0.7, z0 * 0.9) * 0.08;
+        const tc = pickTopColor(x0, z0, type);
+        const sideCol = (type === TERRAIN.STONE_BANK || type === TERRAIN.PLAZA || type === TERRAIN.ROAD) ? P.bank : P.bankDark;
+
+        // 顶面（+Y）
+        pushQuad(x0, yTop, z0, x0, yTop, z1, x1, yTop, z1, x1, yTop, z0, 0, 1, 0, tc, j);
+
+        // 仅在临水或高度落差处补全岸壁裙边，避免远看陆地悬空薄片
+        const hW = cx > 0 ? cellH[cIdx - 1] : -1;
+        if (hW < h) {
+          const yBot = hW < 0 ? -0.6 : hW - Y_BIAS;
+          pushQuad(x0, yBot, z0, x0, yBot, z1, x0, yTop, z1, x0, yTop, z0, -1, 0, 0, sideCol, 0.84 * j);
+        }
+        const hE = cx + 1 < cols ? cellH[cIdx + 1] : -1;
+        if (hE < h) {
+          const yBot = hE < 0 ? -0.6 : hE - Y_BIAS;
+          pushQuad(x1, yBot, z1, x1, yBot, z0, x1, yTop, z0, x1, yTop, z1, 1, 0, 0, sideCol, 0.84 * j);
+        }
+        const hN = cz > 0 ? cellH[cIdx - cols] : -1;
+        if (hN < h) {
+          const yBot = hN < 0 ? -0.6 : hN - Y_BIAS;
+          pushQuad(x1, yBot, z0, x0, yBot, z0, x0, yTop, z0, x1, yTop, z0, 0, 0, -1, sideCol, 0.78 * j);
+        }
+        const hS = cz + 1 < rows ? cellH[cIdx + cols] : -1;
+        if (hS < h) {
+          const yBot = hS < 0 ? -0.6 : hS - Y_BIAS;
+          pushQuad(x0, yBot, z1, x1, yBot, z1, x1, yTop, z1, x0, yTop, z1, 0, 0, 1, sideCol, 0.78 * j);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+
+    if (this.macroTerrainMesh) {
+      this.macroTerrainMesh.geometry.dispose();
+      this.macroTerrainMesh.geometry = geo;
+    } else {
+      this.macroTerrainMesh = new THREE.Mesh(geo, this.mat);
+      this.macroTerrainMesh.receiveShadow = true;
+      this.macroTerrainMesh.castShadow = false;
+      this.macroTerrainMesh.frustumCulled = false;
+      this.scene.add(this.macroTerrainMesh);
+    }
   }
 
   _buildHeroInteractiveLotuses() {
@@ -315,6 +483,7 @@ export class ChunkWorld {
     this.season = seasonKey;
     this.palette = SEASON_PALETTES[seasonKey];
     this._syncHeroLotusSeason(!!this.palette.showLotus);
+    this._buildMacroTerrain();
     for (const [, entry] of this.chunks) {
       this.group.remove(entry.group);
       entry.dispose();
@@ -390,17 +559,20 @@ export class ChunkWorld {
     const W = S + pad * 2;
     const H = new Int16Array(W * W);
     const T = new Uint8Array(W * W);
+    const WD = new Float32Array(W * W);
 
     for (let lz = -pad; lz < S + pad; lz++) {
       for (let lx = -pad; lx < S + pad; lx++) {
         const wx = X0 + lx, wz = Z0 + lz;
         const res = sampleTerrain(wx, wz);
         const idx = (lz + pad) * W + (lx + pad);
-        // 近岸浅水区水底呈现自然阶梯浅滩（-1 ~ -2m），配合清透水面清晰可见水底叠石与游鱼！
+        // 近岸浅水区水底呈现自然阶梯浅滩（-1 ~ -2m），缓存水距避免双次查表
         if (res.isWater) {
           const wd = getWaterSignedDist(wx, wz);
+          WD[idx] = wd;
           H[idx] = wd < 3.2 ? -1 : -2;
         } else {
+          WD[idx] = 0;
           H[idx] = res.height;
         }
         T[idx] = res.type;
@@ -445,7 +617,7 @@ export class ChunkWorld {
         const h = H[idx];
         const type = T[idx];
         // 深水区（离岸超过 18m）水底被深蔚蓝水色柔和覆盖，跳过底面加速构建；近岸 18m 内完整渲染清澈浅滩水底！
-        if (type === TERRAIN.WATER && getWaterSignedDist(wx, wz) > 18) continue;
+        if (type === TERRAIN.WATER && WD[idx] > 18) continue;
 
         const top = pickColor(wx, h - 1, wz, h, type);
         const j = 0.96 + hash(wx * 3.1, wz * 5.3) * 0.08;
@@ -544,14 +716,34 @@ export class ChunkWorld {
     };
     const addBox = (x0, y0, z0, x1, y1, z1, hex) => addBoxTo(b, x0, y0, z0, x1, y1, z1, hex);
 
-    // 1. 环湖垂柳 + 古风路灯 + 可坐木长椅/汉白玉石桌凳 + 翠竹花坛
+    // 1. 古风路灯 + 可坐木长椅/汉白玉石桌凳 + 翠竹花坛（树木已整体升级交由 vegetation.js 次体素 InstancedMesh 四季管理！）
     for (let wz = Z0 + 4; wz < Z0 + S; wz += 12) {
       for (let wx = X0 + 4; wx < X0 + S; wx += 12) {
         const jx = wx + Math.floor((hash(wx, wz, 1) - 0.5) * 5);
         const jz = wz + Math.floor((hash(wx, wz, 2) - 0.5) * 5);
         const t = sampleTerrain(jx, jz);
-        // 全部 14 座湖心岛由定制古建与生态景观模块 1:1 精装，跳过随机路灯/公园木椅/野生方块树，杜绝无人鸟岛刷出路灯长椅或挡住游廊
+        // 全部 14 座湖心岛由定制古建与生态景观模块 1:1 精装，跳过随机路灯/公园木椅
         if (t.isWater || t.type === TERRAIN.ISLAND || t.type === TERRAIN.PLAZA || t.type === TERRAIN.WALKWAY || t.type === TERRAIN.ROAD || t.type === TERRAIN.STONE_BANK) continue;
+
+        // 先执行全量地标、墙体与实体建筑碰撞检测（路灯与长椅均严格避让，彻底消除路灯穿墙/进屋！）
+        let blockedByLandmark = Math.hypot(jx - 75, jz - (-322)) < 32;
+        if (!blockedByLandmark && this.collider && this.collider.isSolid(jx, t.height + 1, jz, true)) {
+          blockedByLandmark = true;
+        }
+        if (!blockedByLandmark) {
+          for (let li = 0; li < LANDMARKS.length; li++) {
+            const lm = LANDMARKS[li];
+            const clearR = lm.id === 'chaoran' ? 42 : (lm.id === 'ferris' ? 28 : 24);
+            if (Math.hypot(jx - lm.x, jz - lm.z) < clearR) { blockedByLandmark = true; break; }
+          }
+        }
+        if (!blockedByLandmark) {
+          for (let ei = 0; ei < EXTRA_CLEAR_SPOTS.length; ei++) {
+            const [ex, ez, er] = EXTRA_CLEAR_SPOTS[ei];
+            if (Math.hypot(jx - ex, jz - ez) < er) { blockedByLandmark = true; break; }
+          }
+        }
+        if (blockedByLandmark) continue;
 
         const nearRoadOrWalk =
           sampleTerrain(jx + 3, jz).type === TERRAIN.ROAD ||
@@ -572,68 +764,43 @@ export class ChunkWorld {
           continue;
         }
 
-        let blockedByLandmark = Math.hypot(jx - 75, jz - (-322)) < 32;
-        for (let li = 0; li < LANDMARKS.length; li++) {
-          const lm = LANDMARKS[li];
-          const clearR = lm.id === 'chaoran' ? 42 : (lm.id === 'ferris' ? 28 : 24);
-          if (Math.hypot(jx - lm.x, jz - lm.z) < clearR) { blockedByLandmark = true; break; }
-        }
-        // 清理全部名亭、遐园、归位与补建大型真实建筑周边及任何已注册实体碰撞区内的随机树木/路灯，杜绝树长进屋顶！
-        if (!blockedByLandmark && this.collider && this.collider.isSolid(jx, t.height + 1, jz, true)) {
-          blockedByLandmark = true;
-        }
-        if (!blockedByLandmark) {
-          const extraClear = [
-            [117, -15, 12], [-240, -60, 12], [-322, 150, 14], [-522, 52, 12], [399, 144, 12],
-            [130, -351, 12], [130, -376, 16], [311, -38, 12], [516, -203, 12], [-619, 142, 12], [364, 147, 12],
-            [-508, -275, 13], [-545, -284, 12], [-496, -284, 12], [-344, 232, 12], [428, 137, 12], [-637, 171, 12], [-59, 344, 12],
-            [373, -340, 14], [165, 212, 16], [306, 23, 22], [458, 94, 15], [398, -10, 18],
-            [-320, 210, 16], [-400, 208, 16], [-368, 198, 28], [-836, 198, 14],
-            [43, -376, 40], [142, 7, 24], [337, 111, 24], [99, 196, 18], [88, 224, 16], [327, 76, 12],
-            [-454, 176, 30], [355, -331, 16], [332, -290, 16], [351, -298, 14], [-778, -280, 16],
-            [151, -339, 8], [169, -340, 8], [503, -108, 22], [503, -32, 22],
-          ];
-          for (let ei = 0; ei < extraClear.length; ei++) {
-            const [ex, ez, er] = extraClear[ei];
-            if (Math.hypot(jx - ex, jz - ez) < er) { blockedByLandmark = true; break; }
-          }
-        }
-        if (blockedByLandmark) continue;
-
-        const isNearLake = t.edgeDist < 38;
-        const isParkInterior = t.edgeDist <= 95;
-        const prob = isNearLake ? 0.58 : (isParkInterior ? 0.37 : 0.29);
+        // 仅在景区园区范围内（edgeDist <= 95）布置木长椅、石桌凳、翠竹与花坛，绝不溢出到外围城市街区！
+        if (t.edgeDist > 95) continue;
         const roll = hash(jx, jz, 3);
-        if (roll > prob) continue;
+        if (roll > 0.27) continue;
 
         const baseY = t.height;
         if (roll < 0.08) {
-          // 景区 3D 可坐休息区：按所在岸段自动面向湖心方向布置木长椅或汉白玉石桌石凳
+          // 景区 3D 可坐休息区：调用真实最近水域梯度 getWaterPushDir 自动面向湖面！
           const sid = `chunk_seat_${jx}_${jz}`;
           if (hash(jx, jz, 17) < 0.58) {
-            const toLakeX = 0 - jx, toLakeZ = -60 - jz;
-            const faceEW = Math.abs(toLakeX) > Math.abs(toLakeZ);
+            const push = getWaterPushDir(jx, jz);
+            const faceEW = Math.abs(push.x) > Math.abs(push.z);
             if (faceEW) {
-              const facePosX = toLakeX >= 0;
+              const facePosX = push.x >= 0;
               addBox3D(b, jx - 0.3, baseY, jz - 1.2, 1.1, 0.55, 3.4, 0xa86f3d);
               addBox3D(b, facePosX ? jx - 0.45 : jx + 0.68, baseY + 0.55, jz - 1.2, 0.28, 0.9, 3.4, 0x87542b);
               addBox3D(b, jx - 0.35, baseY, jz - 1.2, 1.15, 0.85, 0.35, 0x5e3c24);
               addBox3D(b, jx - 0.35, baseY, jz + 1.85, 1.15, 0.85, 0.35, 0x5e3c24);
               if (this.collider) {
+                this.collider.addPropColumn(jx, baseY, baseY + 1, jz);
+                propCoords.push([jx, jz]);
                 this.collider.addSeat({
                   id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',
-                  x: jx + (facePosX ? 0.25 : 0.25), y: baseY + 0.62, z: jz + 0.5,
+                  x: jx + 0.25, y: baseY + 0.62, z: jz + 0.5,
                   yaw: facePosX ? Math.PI / 2 : -Math.PI / 2, interactRadius: 4.2,
                 });
                 seatIds.push(sid);
               }
             } else {
-              const facePosZ = toLakeZ >= 0;
+              const facePosZ = push.z >= 0;
               addBox3D(b, jx - 1.2, baseY, jz - 0.3, 3.4, 0.55, 1.1, 0xa86f3d);
               addBox3D(b, jx - 1.2, baseY + 0.55, facePosZ ? jz - 0.45 : jz + 0.68, 3.4, 0.9, 0.28, 0x87542b);
               addBox3D(b, jx - 1.2, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
               addBox3D(b, jx + 1.85, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
               if (this.collider) {
+                this.collider.addPropColumn(jx, baseY, baseY + 1, jz);
+                propCoords.push([jx, jz]);
                 this.collider.addSeat({
                   id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',
                   x: jx + 0.5, y: baseY + 0.62, z: jz + 0.25,
@@ -648,6 +815,8 @@ export class ChunkWorld {
             addBox3D(b, jx - 1.8, baseY, jz + 0.1, 0.85, 0.65, 0.85, 0xc8c2b5);
             addBox3D(b, jx + 1.9, baseY, jz + 0.1, 0.85, 0.65, 0.85, 0xc8c2b5);
             if (this.collider) {
+              this.collider.addPropColumn(jx, baseY, baseY + 1, jz);
+              propCoords.push([jx, jz]);
               this.collider.addSeat({
                 id: sid, type: 'stool', label: '🍵 按 E 键在汉白玉石凳坐下歇息',
                 x: jx - 1.35, y: baseY + 0.7, z: jz + 0.5, yaw: Math.PI / 2, interactRadius: 4.2,
@@ -679,63 +848,6 @@ export class ChunkWorld {
             addBox3D(b, jx + fx + 0.35, baseY + 1.65, jz + fz + 0.35, 0.3, 0.22, 0.3, 0xffe066); // 金黄花蕊
           }
           continue;
-        }
-
-        // 树木分化：近岸垂柳依水而生（冬日呈现疏朗枝干与覆雪意象），园内腹地混交塔形常绿雪松/桧柏（明湖楼、南丰祠、龙泉池周边尤显苍翠）
-        const nearConiferZone =
-          Math.hypot(jx - (-116), jz - (-355)) < 68 || // 明湖楼雪松林
-          Math.hypot(jx - 317, jz - (-316)) < 62 ||    // 南丰祠水杉/桧柏
-          Math.hypot(jx - (-835), jz - 108) < 55;      // 龙泉池松柏林
-        const isEvergreen = (!isNearLake && hash(jx, jz, 14) < 0.52) || (nearConiferZone && hash(jx, jz, 14) < 0.72);
-
-        if (isEvergreen) {
-          const tallH = nearConiferZone ? 9 + Math.floor(hash(jx, jz, 4) * 5) : 7 + Math.floor(hash(jx, jz, 4) * 4);
-          addBox(jx, baseY, jz, jx, baseY + tallH, jz, 0x563d28);
-          if (this.collider) {
-            this.collider.addPropColumn(jx, baseY, baseY + Math.min(8, tallH), jz);
-            propCoords.push([jx, jz]);
-          }
-          const pineDark = 0x26593b;
-          const pineMid = 0x2f6f48;
-          for (let tier = 0; tier < 4; tier++) {
-            const r = Math.max(1, 3 - Math.floor(tier * 0.75));
-            const ty = baseY + 4 + tier * Math.max(2, Math.floor((tallH - 3) / 4));
-            addBox(jx - r, ty, jz - r, jx + r, ty + 1, jz + r, tier % 2 === 0 ? pineDark : pineMid);
-            if (P.snow) addBox(jx - r + 1, ty + 2, jz - r + 1, jx + r - 1, ty + 2, jz + r - 1, 0xebf4fc);
-          }
-          addBox(jx, baseY + tallH + 1, jz, jx, baseY + tallH + 2, jz, P.snow ? 0xebf4fc : pineMid);
-        } else {
-          const trunkH = 5 + Math.floor(hash(jx, jz, 4) * 4);
-          addBox(jx, baseY, jz, jx, baseY + trunkH, jz, 0x6b4f35);
-          if (this.collider) {
-            this.collider.addPropColumn(jx, baseY, baseY + trunkH, jz);
-            propCoords.push([jx, jz]);
-          }
-          const crownY = baseY + trunkH;
-          if (P.snow) {
-            // 冬季落叶垂柳：疏朗枝丫骨架 + 枝头薄雪雾凇（告别冬夏同款实心绿冠！）
-            for (const [bx, bz] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, -1], [2, 1], [-1, 2], [1, -2]]) {
-              addBox(jx + bx, crownY, jz + bz, jx + bx, crownY + 1, jz + bz, 0x6b533b);
-              if (((bx + bz) & 1) === 0) addBox(jx + bx, crownY + 2, jz + bz, jx + bx, crownY + 2, jz + bz, 0xeaf4fc);
-            }
-            addBox(jx, crownY + 1, jz, jx, crownY + 2, jz, 0xeaf4fc);
-          } else {
-            // 春季柳芽嫩绿（仅局部桃李点缀粉花），夏秋垂柳依依
-            const isSpringBlossom = this.season === 'spring' && hash(jx, jz, 15) < 0.16;
-            const leafHex = isSpringBlossom ? 0xffb7cc : P.willowLeaf[Math.floor(hash(jx, jz, 5) * Math.min(2, P.willowLeaf.length))];
-            addBox(jx - 2, crownY, jz - 2, jx + 2, crownY + 2, jz + 2, leafHex);
-            addBox(jx - 1, crownY + 3, jz - 1, jx + 1, crownY + 3, jz + 1, leafHex);
-            if (!isSpringBlossom) {
-              const drop = 2 + Math.floor(hash(jx, jz, 6) * 4);
-              const dirs = [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2], [-3, 0], [3, 0], [0, -3], [0, 3]];
-              for (const [dx, dz] of dirs) {
-                if (hash(jx + dx, jz + dz, 8) < 0.72) {
-                  const len = Math.max(1, drop - Math.floor(hash(jx + dx, jz + dz, 9) * 2));
-                  addBox(jx + dx, crownY - len, jz + dz, jx + dx, crownY, jz + dz, P.willowLeaf[1]);
-                }
-              }
-            }
-          }
         }
       }
     }
@@ -861,5 +973,29 @@ export class ChunkWorld {
       group.add(lMesh);
       disposables.push(lGeo);
     }
+  }
+
+  dispose() {
+    for (const [, entry] of this.chunks) {
+      this.group.remove(entry.group);
+      entry.dispose();
+    }
+    this.chunks.clear();
+    this.scene.remove(this.group);
+    if (this.macroTerrainMesh) {
+      this.scene.remove(this.macroTerrainMesh);
+      this.macroTerrainMesh.geometry.dispose();
+      this.macroTerrainMesh = null;
+    }
+    this.scene.remove(this.heroLotusGroup);
+    const disposedGeos = new Set();
+    this.heroLotusGroup.traverse((obj) => {
+      if (obj.isMesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose();
+      }
+    });
+    this.lampMat.dispose();
+    this.lotusGlowMat.dispose();
   }
 }

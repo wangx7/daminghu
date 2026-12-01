@@ -14,8 +14,6 @@ import {
   type LandmarkSummary,
   type MatchResultSummary,
   type P2PNetworkOptions,
-  type PoetryCameraMode,
-  type PoetryPlaybackState,
   type RoomConfig,
   type RoomSnapshot,
   type SeasonKey,
@@ -29,7 +27,6 @@ import { ChaoranFireworksShow, CHAORAN_FIREWORKS_VIEW } from './chaoranFireworks
 import { CombatSystem } from './combatSystem';
 import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
 import { FortuneTellerNpc } from './fortuneNpc';
-import { PoetryTheaterManager } from './poetry/PoetryTheaterManager';
 import { MINIMAP_ASPECT, renderDamingMinimap } from './minimapRenderer';
 import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
@@ -37,8 +34,9 @@ import { RemotePlayerManager } from './remotePlayerManager';
 import { applySkinToPlayer } from './skinRenderer';
 import { disposeObject3D } from './threeDispose';
 
-import { WorldCollider } from './legacy/collider.js';
+import { WorldCollider, refreshSignboardsOnFontsReady } from './legacy/collider.js';
 import { ChunkWorld, SEASON_PALETTES } from './legacy/world.js';
+import { VegetationSystem } from './legacy/vegetation.js';
 import { createLakeWater } from './legacy/water.js';
 import { DistrictManager } from './legacy/districts/index.js';
 import { LivingWorld } from './legacy/living.js';
@@ -49,7 +47,7 @@ import { MinghuShow, MINGHU_SHOW_VIEW } from './legacy/show.js';
 import { SoundEngine } from './legacy/audio.js';
 import { DirectorMode } from './legacy/director.js';
 import { capturePostcard } from './legacy/postcard.js';
-import { LANDMARKS } from './legacy/map_data.js';
+import { LANDMARKS, sampleTerrain } from './legacy/map_data.js';
 
 export interface GameCallbacks {
   onHudUpdate?: (snapshot: HudSnapshot) => void;
@@ -62,7 +60,6 @@ export interface GameCallbacks {
   onChatBubble?: (event: ChatBubbleEvent) => void;
   onMatchEnd?: (result: MatchResultSummary) => void;
   onOpenDivination?: () => void;
-  onPoetryStateChange?: (state: PoetryPlaybackState) => void;
 }
 
 export interface DamingLakeGameOptions {
@@ -84,15 +81,16 @@ export class DamingLakeGame {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private collider: WorldCollider;
+  private voxelMat: THREE.MeshStandardMaterial;
   private snowMeshes: THREE.Object3D[] = [];
   private world: ChunkWorld;
+  private vegetation: VegetationSystem;
   private water: ReturnType<typeof createLakeWater>;
   private districts: any;
   private coreRefs: any;
   private living: any;
   private fortuneNpc: FortuneTellerNpc;
   private daoistVoice: DaoistVoiceEngine;
-  private poetry: PoetryTheaterManager;
   private player: any;
   private sky: SkyAndLighting;
   private weather: any;
@@ -192,6 +190,8 @@ export class DamingLakeGame {
       roughness: 0.88,
       metalness: 0.04,
     });
+    voxelMat.userData.keepAlive = true;
+    this.voxelMat = voxelMat;
 
     this.collider = new WorldCollider();
     this.world = new ChunkWorld(this.scene, voxelMat, this.collider);
@@ -207,6 +207,12 @@ export class DamingLakeGame {
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
     this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider);
     this.daoistVoice = new DaoistVoiceEngine();
+    // 在全部建筑与明湖秀看台注册碰撞后再构建全域植被，确保 0 树穿屋、0 树挡道！
+    this.sound = new SoundEngine();
+    this.bgm = new GuofengBgmEngine(this.platform);
+    this.minghuShow = new (MinghuShow as any)(this.scene, this.sound, voxelMat, this.collider);
+    this.vegetation = new VegetationSystem(this.scene, this.collider);
+
     this.player = new TuanPlayer(this.scene, voxelMat, this.collider);
     this.player.ferrisRef = this.coreRefs.ferris;
     this.player.cruiseRef = this.coreRefs.cruise;
@@ -214,9 +220,6 @@ export class DamingLakeGame {
 
     this.sky = new SkyAndLighting(this.scene, this.renderer, this.camera, this.water.uniforms, this.coreRefs.chaoran);
     this.weather = new SeasonWeather(this.scene);
-    this.sound = new SoundEngine();
-    this.bgm = new GuofengBgmEngine(this.platform);
-    this.minghuShow = new (MinghuShow as any)(this.scene, this.sound, voxelMat, this.collider);
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
     this.director = new DirectorMode({
       camera: this.camera,
@@ -224,34 +227,6 @@ export class DamingLakeGame {
       sky: this.sky,
       onStateChange: () => this.emitHud(),
       onCaptionChange: (title: string, subtitle: string) => this.callbacks.onNotice?.(title, subtitle),
-    });
-
-    // 挂载零侵入「诗词歌赋」实景演绎调度器（自动树立地标诗碑、管理剧目插件生命周期）
-    this.poetry = new PoetryTheaterManager({
-      scene: this.scene,
-      solidMat: voxelMat,
-      collider: this.collider,
-      env: {
-        getSeason: () => SEASONS[this.seasonIdx],
-        setSeason: (s) => this.setSeason(s),
-        getTimeMode: () => this.sky.mode,
-        setTimeMode: (m) => {
-          this.sky.setMode(m);
-          this.emitHud();
-        },
-        getChaoranLit: () => !!this.sky.chaoranLit,
-        setChaoranLit: (lit) => {
-          this.sky.setChaoranLit(lit);
-          this.emitHud();
-        },
-        primeWorld: (x, z) => this.world.primeAround(x, z, 2),
-        teleportPlayer: (x, z, yaw) => this.player.teleport(x, z, yaw),
-        getPlayerPose: () => ({ x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw }),
-      },
-      onStateChange: (state) => {
-        this.callbacks.onPoetryStateChange?.(state);
-        this.emitHud();
-      },
     });
 
     // 挂载武器与默认皮肤（传入全局 3D 碰撞器，确保子弹与 AI 绝不穿墙/穿模）
@@ -263,6 +238,34 @@ export class DamingLakeGame {
       this.callbacks.onHitFeedback?.(evt);
     };
     this.combat.onPlayerDamaged = (dmg, hp) => this.callbacks.onPlayerDamaged?.(dmg, hp);
+    this.combat.onPracticeMatchEnd = (sb) => {
+      const winnerTeam: TeamId | 'draw' =
+        sb.mode === 'practice_team'
+          ? sb.redScore > sb.blueScore
+            ? 'red'
+            : sb.blueScore > sb.redScore
+              ? 'blue'
+              : 'draw'
+          : 'red';
+      this.callbacks.onMatchEnd?.({
+        mode: sb.mode === 'practice_team' ? 'team' : 'ffa',
+        winnerTeam,
+        redScore: sb.redScore,
+        blueScore: sb.blueScore,
+        mvpName: options.playerName || '团团',
+        rankings: [
+          {
+            id: 'local_practice',
+            name: options.playerName || '团团',
+            isBot: false,
+            team: 'red',
+            kills: sb.playerKills,
+            deaths: 0,
+          },
+        ],
+      });
+      this.emitHud();
+    };
     applySkinToPlayer(this.player, SKIN_MAP[this.skinId]);
     this.combat.mountWeaponToPlayer(this.player.root);
 
@@ -344,11 +347,13 @@ export class DamingLakeGame {
 
     this.applyQualitySettings(this.quality);
     this.world.primeAround(this.player.pos.x, this.player.pos.z, this.quality === 'low' ? 2 : 3);
+    refreshSignboardsOnFontsReady();
 
     // 音频解锁（共享单一 AudioContext，降低移动端功耗并规避 iOS 多实例限制）
     this.boundUnlockAudio = () => {
       const sharedCtx = this.bgm.unlock();
       this.sound.unlock(sharedCtx);
+      this.daoistVoice.unlock(sharedCtx);
     };
     window.addEventListener('pointerdown', this.boundUnlockAudio, { once: true });
     window.addEventListener('keydown', this.boundUnlockAudio, { once: true });
@@ -520,10 +525,18 @@ export class DamingLakeGame {
 
   setPlayerName(name: string) {
     this.combat.setPlayerName(name);
+    this.room.setPlayerName(name);
   }
 
   setRenderPaused(paused: boolean) {
     this.renderPaused = paused;
+  }
+
+  /** 暂停主循环时（如打开景观设置面板）立即刷新单帧背景预览 */
+  renderSingleFrame() {
+    this.world.setNightFactor(this.sky.nightFactor);
+    this.sky.update(0.016, this.player.pos);
+    this.sky.render();
   }
 
   private releasePointerLock() {
@@ -605,7 +618,9 @@ export class DamingLakeGame {
     const endZ = camPos.z + this._tmpCamDir.z * aimDist;
 
     const wallHit = this.collider.raycastSolid(camPos.x, camPos.y, camPos.z, endX, endY, endZ, 0.55);
-    if (wallHit && wallHit.dist > 4) {
+    // 越肩视角下忽略位于相机与主角之间的近距离遮挡，防止准星反向锁死到主角身后！
+    const minAimHitDist = camPos.distanceTo(this.player.pos) + 0.85;
+    if (wallHit && wallHit.dist > minAimHitDist) {
       aimDist = Math.min(aimDist, wallHit.dist);
     }
     this._tmpAimTarget.copy(camPos).addScaledVector(this._tmpCamDir, aimDist);
@@ -665,11 +680,14 @@ export class DamingLakeGame {
     const aimResult = this.resolveAimRaycast();
     if (!aimResult) return;
 
-    // 2. 由枪口指向准星落点，并对抛物线重力武器按实际射距精确补偿弹道下坠
+    // 2. 由枪口指向准星落点，并对抛物线重力武器按实际水平射距精确补偿弹道下坠
     this._tmpMuzzle.set(this.player.pos.x, this.player.pos.y + 1.45, this.player.pos.z);
     if (weapon.gravity > 0) {
-      const dist = this._tmpMuzzle.distanceTo(this._tmpAimTarget);
-      const flightTime = Math.min(2.2, dist / weapon.projectileSpeed);
+      const horizDist = Math.hypot(
+        this._tmpAimTarget.x - this._tmpMuzzle.x,
+        this._tmpAimTarget.z - this._tmpMuzzle.z,
+      );
+      const flightTime = Math.min(2.2, horizDist / Math.max(10, weapon.projectileSpeed * 0.88));
       this._tmpAimTarget.y += 0.5 * weapon.gravity * flightTime * flightTime;
     }
     this._tmpAimDir.copy(this._tmpAimTarget).sub(this._tmpMuzzle);
@@ -747,6 +765,10 @@ export class DamingLakeGame {
   }
 
   teleportToPlayer(playerId: string) {
+    if (this.room.isCombatMatch) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可瞬移传送，请徒步或驾车驰援！');
+      return;
+    }
     const pos = this.remotePlayers.getPlayerPosition(playerId);
     if (!pos) return;
     this.director.stopTour();
@@ -760,12 +782,12 @@ export class DamingLakeGame {
     this.boundUnlockAudio();
     this.combat.setMode(mode, this.player.pos.x, this.player.pos.z);
     if (mode !== 'roam' && this.combat.weaponId === null) {
-      this.combat.setWeapon('spring_blaster');
+      this.setWeapon('spring_blaster');
+    } else if (mode === 'roam') {
+      this.setWeapon(null);
+    } else {
+      this.syncArmedCameraState();
     }
-    if (mode === 'roam') {
-      this.combat.setWeapon(null);
-    }
-    this.syncArmedCameraState();
     this.syncBgmScene();
     const modeName =
       mode === 'roam'
@@ -783,32 +805,35 @@ export class DamingLakeGame {
     const idx = SEASONS.indexOf(season);
     if (idx < 0) return SEASONS[this.seasonIdx];
     this.seasonIdx = idx;
+    const palette = SEASON_PALETTES[season];
+    if (!palette?.showLotus && this.player.sittingSeat?.type === 'lotus') {
+      this.player.sittingSeat = null;
+      this.player.velY = 4.2;
+      this.player.onGround = false;
+    }
     this.world.setSeason(season, this.player.pos.x, this.player.pos.z);
+    this.vegetation.setSeason(season);
     this.weather.setSeason(season);
     const isWinter = season === 'winter';
     this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
     for (const sm of this.snowMeshes) sm.visible = isWinter;
+    if (this.renderPaused) this.renderSingleFrame();
     this.emitHud();
     return season;
   }
 
   cycleSeason(): SeasonKey {
-    this.seasonIdx = (this.seasonIdx + 1) % SEASONS.length;
-    const key = SEASONS[this.seasonIdx];
-    this.world.setSeason(key, this.player.pos.x, this.player.pos.z);
-    this.weather.setSeason(key);
-    const isWinter = key === 'winter';
-    this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
-    for (const sm of this.snowMeshes) sm.visible = isWinter;
+    const nextKey = SEASONS[(this.seasonIdx + 1) % SEASONS.length];
+    this.setSeason(nextKey);
     this.bgm.playUiClick();
-    this.emitHud();
-    return key;
+    return nextKey;
   }
 
   cycleTime(): string {
     const label = this.sky.cycleMode();
     this.syncBgmScene();
     this.bgm.playUiClick();
+    if (this.renderPaused) this.renderSingleFrame();
     this.emitHud();
     return label;
   }
@@ -821,12 +846,17 @@ export class DamingLakeGame {
     this.sky.setChaoranLit(next);
     this.syncBgmScene();
     this.bgm.playUiClick();
+    if (this.renderPaused) this.renderSingleFrame();
     this.callbacks.onNotice?.('超然楼', next ? '华灯初上，超然楼已点亮！' : '已关闭超然楼夜景灯光');
     this.emitHud();
     return next;
   }
 
   toggleChaoranFireworks(): boolean {
+    if (this.room.isCombatMatch && !this.chaoranFireworks.active) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可触发烟花秀瞬移！');
+      return false;
+    }
     this.boundUnlockAudio();
     const active = this.chaoranFireworks.toggle();
     if (active) {
@@ -851,6 +881,10 @@ export class DamingLakeGame {
   }
 
   toggleMinghuShow(): boolean {
+    if (this.room.isCombatMatch && !this.minghuShow.active) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可触发明湖秀瞬移！');
+      return false;
+    }
     const active = this.minghuShow.toggle();
     if (active) {
       this.sky.setMode('night');
@@ -866,6 +900,10 @@ export class DamingLakeGame {
   }
 
   toggleDirector(): boolean {
+    if (this.room.isCombatMatch && !this.director.active) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可开启巡航镜头！');
+      return false;
+    }
     const active = this.director.toggleTour();
     this.emitHud();
     return active;
@@ -915,8 +953,28 @@ export class DamingLakeGame {
     if (this.player.ridingBus) {
       const b = this.player.ridingBus;
       this.player.ridingBus = null;
-      this.player.pos.set(b.x + 4.5, Math.max(2.2, this.player.pos.y - 1), b.z + 4.5);
+      // 寻找观光车周边无碰撞的坚实陆地安全下车点
+      let placed = false;
+      for (let r = 3.5; r <= 10 && !placed; r += 2) {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+          const nx = b.x + Math.cos(a) * r;
+          const nz = b.z + Math.sin(a) * r;
+          const terr = sampleTerrain(nx, nz);
+          if (!terr.isWater && !this.collider.collidesBox(nx, terr.height + 0.1, nz, 0.42, 1.45)) {
+            this.player.pos.set(nx, terr.height, nz);
+            placed = true;
+            break;
+          }
+        }
+      }
+      if (!placed) {
+        this.player.pos.set(b.x + 3.5, Math.max(2.2, this.player.pos.y - 1), b.z + 3.5);
+      }
       this.emitHud();
+      return;
+    }
+    if (this.room.isCombatMatch) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可乘坐景区观光车！');
       return;
     }
     let target = this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 22);
@@ -972,12 +1030,6 @@ export class DamingLakeGame {
       this.emitHud();
       return;
     }
-    const nearStele = this.findNearbyPoetryStele();
-    if (nearStele) {
-      this.sound.playChime();
-      void this.startPoetryShow(nearStele.id);
-      return;
-    }
     const nearBus = !this.player.ridingBus && this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 15);
     if (nearBus) this.toggleBus();
     else this.player.triggerEAction();
@@ -996,6 +1048,10 @@ export class DamingLakeGame {
   }
 
   async teleportTo(landmarkId: string) {
+    if (this.room.isCombatMatch) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可使用地标瞬移传送！');
+      return;
+    }
     const lm = LANDMARKS.find((item) => item.id === landmarkId);
     if (!lm) return;
     this.director.stopTour();
@@ -1019,6 +1075,7 @@ export class DamingLakeGame {
     this.boundUnlockAudio();
     const enabled = this.bgm.toggleSfx();
     if (this.sound.enabled !== enabled) this.sound.toggleMute();
+    this.daoistVoice.setGlobalMuted(!enabled);
     this.emitHud();
     return enabled;
   }
@@ -1177,8 +1234,8 @@ export class DamingLakeGame {
     this.director.stopTour();
     const failures: string[] = [];
 
-    // 1. 验证超然楼 1F 台阶顶平台 (521.5, 10.0, -69.5) <-> 7F 观景廊 (43.02) <-> 1F 抱厦廊 (11.02) 双向传送与防穿墙
-    this.player.teleport(521.5, -69.5, Math.PI);
+    // 1. 验证超然楼 1F 抱厦平台 (518.5, 11.02, -69.5) <-> 7F 观景廊 (43.02) <-> 1F 抱厦廊 (11.02) 双向传送与防穿墙
+    this.player.teleport(518.5, -69.5, Math.PI, 11.02);
     this.triggerEAction();
     const topY = this.player.pos.y;
     const topBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
@@ -1218,7 +1275,7 @@ export class DamingLakeGame {
     };
   }
 
-  renderMinimap(canvas: HTMLCanvasElement, detailed?: boolean) {
+  renderMinimap(canvas: HTMLCanvasElement, detailed?: boolean, highlightedLandmarkId?: string | null) {
     const mergedTargets = [...this.combat.getMinimapTargets(), ...this.remotePlayers.getMinimapDots()];
     renderDamingMinimap(
       canvas,
@@ -1228,6 +1285,7 @@ export class DamingLakeGame {
       this.visitedIds,
       mergedTargets,
       detailed,
+      highlightedLandmarkId,
     );
   }
 
@@ -1242,10 +1300,11 @@ export class DamingLakeGame {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
-    // 弹窗/车库打开或输入框打字时拦截游戏快捷键
+    // 弹窗/车库打开或输入框/下拉框/可编辑区打字时拦截游戏快捷键
     if (this.inputBlocked) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
 
     if (!e.repeat && e.code === 'Space') {
       const now = performance.now();
@@ -1280,7 +1339,6 @@ export class DamingLakeGame {
     if (e.code === 'KeyV') this.toggleDirector();
     if (e.code === 'Escape') {
       this.director.stopTour();
-      if (this.poetry.active) this.stopPoetryShow();
     }
     if (this.director.active && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
       this.director.stopTour();
@@ -1349,56 +1407,6 @@ export class DamingLakeGame {
     }
   }
 
-  async startPoetryShow(showId: string): Promise<boolean> {
-    this.boundUnlockAudio();
-    this.director.stopTour();
-    return this.poetry.startShow(showId);
-  }
-
-  teleportToPoetryStele(showId: string) {
-    this.boundUnlockAudio();
-    this.director.stopTour();
-    const pos = this.poetry.getSteleApproachPose(showId);
-    if (!pos) return;
-    this.player.teleport(pos.x, pos.z, pos.yaw);
-    this.world.primeAround(pos.x, pos.z, 2);
-    this.bgm.playUiClick();
-    this.callbacks.onNotice?.(`前往诗碑 · ${pos.title}`, '走近石碑按 E 即可现场赏演！');
-    this.emitHud();
-  }
-
-  stopPoetryShow() {
-    this.poetry.stopShow(true);
-  }
-
-  replayPoetryShow() {
-    this.poetry.replayShow();
-  }
-
-  togglePoetryCameraMode(): PoetryCameraMode {
-    return this.poetry.toggleCameraMode();
-  }
-
-  togglePoetryVoiceMute(): boolean {
-    return this.poetry.toggleVoiceMute();
-  }
-
-  private findNearbyPoetryStele() {
-    if (
-      this.poetry.active ||
-      this.player.inCar ||
-      this.player.inHeli ||
-      this.player.parachuting ||
-      this.player.inBoat ||
-      this.player.ridingBus ||
-      this.player.ridingCruise ||
-      this.player.ridingFerrisCabin >= 0
-    ) {
-      return null;
-    }
-    return this.poetry.findNearbyStele(this.player.pos.x, this.player.pos.z, 7.5);
-  }
-
   private canInteractWithFortuneNpc(): boolean {
     if (
       this.player.inCar ||
@@ -1446,14 +1454,6 @@ export class DamingLakeGame {
       return {
         nearPrompt: '靠近青云道长 · 按 E 或点击此处对话问卦',
         actionLabel: '对话问卦',
-        actionCanAct: true,
-      };
-    }
-    const nearStele = this.findNearbyPoetryStele();
-    if (nearStele) {
-      return {
-        nearPrompt: `靠近诗韵石碑 · 按 E 或点击赏析《${nearStele.title.split('·')[0].trim()}》实景演绎`,
-        actionLabel: '赏诗演',
         actionCanAct: true,
       };
     }
@@ -1590,7 +1590,7 @@ export class DamingLakeGame {
           this.player.root.rotation.set(0, this.player.yaw, 0);
         }
         this.player.updateCamera(this.camera, dt);
-        this.world.update(this.player.pos.x, this.player.pos.z, 3);
+        this.world.update(this.player.pos.x, this.player.pos.z, this.player.flying ? 5 : 3);
       } else {
         this.player.update(dt, this.keys, this.elapsed, this.camera, this.sky.nightFactor, {
           joyX: this.virtualInput.moveX,
@@ -1624,7 +1624,7 @@ export class DamingLakeGame {
         }
 
         this.player.updateCamera(this.camera, dt);
-        this.world.update(this.player.pos.x, this.player.pos.z, 3);
+        this.world.update(this.player.pos.x, this.player.pos.z, this.player.flying ? 5 : 3);
       }
       // 轻微开火震屏衰减
       if (this.camShake > 0.002) {
@@ -1646,8 +1646,6 @@ export class DamingLakeGame {
         normalLook.lerp(pose.lookAt, t);
         this.camera.lookAt(normalLook);
       }
-      // 诗词歌赋实景演绎更新（电影模式下自动接管相机，自由模式下玩家可漫游围观）
-      this.poetry.update(dt, this.elapsed, this.player.pos.x, this.player.pos.z, this.camera);
 
       // PC 端长按 J 键/左键 或 移动端长按开火键：冷却一好即刻连发
       if (!this.inputBlocked && this.combat.weaponId !== null && (this.keys['KeyJ'] || this.mouseAutoFire || this.virtualFire)) {
@@ -1656,9 +1654,10 @@ export class DamingLakeGame {
     }
     this.world.updateHeroLotuses(this.elapsed, dt, this.player);
     this.world.setNightFactor(this.sky.nightFactor);
+    this.vegetation.update(this.elapsed);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
-    this.districts.update(dt, this.elapsed, this.sky.nightFactor, this.player.pos);
     const focusPos = inDirector ? this.camera.position : this.player.pos;
+    this.districts.update(dt, this.elapsed, this.sky.nightFactor, focusPos);
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
     this.minghuShow.update(dt, this.elapsed);
     this.chaoranFireworks.update(dt);
@@ -1696,6 +1695,8 @@ export class DamingLakeGame {
 
   dispose() {
     this.platform.cancelAnimationFrame(this.rafId);
+    this.releasePointerLock();
+    this.director.stopTour();
     window.removeEventListener('pointerdown', this.boundUnlockAudio);
     window.removeEventListener('keydown', this.boundUnlockAudio);
     window.removeEventListener('keydown', this.boundKeyDown);
@@ -1715,13 +1716,17 @@ export class DamingLakeGame {
     this.combat.dispose();
     this.fortuneNpc.dispose();
     this.daoistVoice.dispose();
-    this.poetry.dispose();
+    this.minghuShow.dispose?.();
     this.chaoranFireworks.dispose();
+    this.vegetation.dispose();
+    this.world.dispose();
     this.sound.dispose?.();
     this.bgm.dispose();
     this.sky.dispose?.();
     disposeObject3D(this.scene, { disposeTextures: true });
+    this.voxelMat.dispose();
     this.renderer.dispose();
+    this.renderer.forceContextLoss?.();
     this.renderer.domElement.remove();
   }
 }

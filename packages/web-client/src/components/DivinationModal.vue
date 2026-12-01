@@ -38,8 +38,7 @@ type DialogueStage =
   | 'cast_cezi'
   | 'cast_bazi'
   | 'reading'
-  | 'history'
-  | 'farewell';
+  | 'history';
 
 const stage = ref<DialogueStage>('greet');
 const method = ref<DivinationMethod>('liuyao');
@@ -50,7 +49,6 @@ const showFollowUpInput = ref(false);
 const scrollCollapsed = ref(false);
 const hasCastThisVisit = ref(false);
 const result = ref<DivinationResult | null>(null);
-let farewellTimer: number | null = null;
 const readingStep = ref(0);
 const audioMode = ref<DaoistAudioMode>('neural_voice');
 const lastClipId = ref<DaoistVoiceClipId>('greet_day');
@@ -58,6 +56,7 @@ const lastClipId = ref<DaoistVoiceClipId>('greet_day');
 // 铜钱六爻状态
 const coinThrows = ref<CoinThrow[]>([]);
 const coinSpinning = ref(false);
+let coinSpinTimer: number | null = null;
 
 // 梅花报数输入
 const mhNum1 = ref('');
@@ -144,11 +143,19 @@ function finishTypingOnly() {
   isTyping.value = false;
 }
 
-function finishTypingOrAdvance() {
-  if (stage.value === 'farewell') {
-    closeImmediately();
-    return;
+function clearActiveTimers() {
+  if (typingTimer !== null) {
+    window.clearInterval(typingTimer);
+    typingTimer = null;
   }
+  if (coinSpinTimer !== null) {
+    window.clearTimeout(coinSpinTimer);
+    coinSpinTimer = null;
+    coinSpinning.value = false;
+  }
+}
+
+function finishTypingOrAdvance() {
   if (isTyping.value) {
     finishTypingOnly();
     return;
@@ -160,10 +167,7 @@ function finishTypingOrAdvance() {
 }
 
 function closeImmediately() {
-  if (farewellTimer !== null) {
-    window.clearTimeout(farewellTimer);
-    farewellTimer = null;
-  }
+  clearActiveTimers();
   store.closeDivination();
 }
 
@@ -210,12 +214,13 @@ function openGreet() {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
-  if (!store.divinationOpen) return;
+  if (!store.divinationOpen || e.isComposing) return;
   if (e.code === 'Escape') {
     e.preventDefault();
     store.closeDivination();
   } else if (e.code === 'Space' || e.code === 'Enter') {
-    if (document.activeElement?.tagName === 'INPUT') return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
     e.preventDefault();
     finishTypingOrAdvance();
   }
@@ -231,23 +236,17 @@ watch(
       window.addEventListener('keydown', handleKeyDown);
     } else {
       window.removeEventListener('keydown', handleKeyDown);
-      if (farewellTimer !== null) {
-        window.clearTimeout(farewellTimer);
-        farewellTimer = null;
-      }
-      if (typingTimer !== null) {
-        window.clearInterval(typingTimer);
-        typingTimer = null;
-      }
+      props.game?.stopDaoistVoice();
+      clearActiveTimers();
     }
   },
+  { immediate: true },
 );
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeyDown);
   props.game?.stopDaoistVoice();
-  if (farewellTimer !== null) window.clearTimeout(farewellTimer);
-  if (typingTimer !== null) window.clearInterval(typingTimer);
+  clearActiveTimers();
 });
 
 function chooseMethod(m: DivinationMethod) {
@@ -345,7 +344,13 @@ function throwOneYao() {
   if (coinSpinning.value || coinThrows.value.length >= 6) return;
   coinSpinning.value = true;
   props.game?.playDivinationSfx('coin');
-  window.setTimeout(() => {
+  if (coinSpinTimer !== null) window.clearTimeout(coinSpinTimer);
+  coinSpinTimer = window.setTimeout(() => {
+    coinSpinTimer = null;
+    if (!store.divinationOpen) {
+      coinSpinning.value = false;
+      return;
+    }
     const t = throwThreeCoins();
     coinThrows.value = [...coinThrows.value, t];
     const step = coinThrows.value.length;
@@ -499,7 +504,7 @@ function formatTime(ts: number): string {
 </script>
 
 <template>
-  <div v-if="store.divinationOpen" class="rpg-dialogue-layer">
+  <div v-if="store.divinationOpen" class="rpg-dialogue-layer" role="dialog" aria-modal="true">
     <!-- 顶部极轻电影条（含仙风道骨语音开关 + 离开） -->
     <div class="rpg-top-bar">
       <span class="rpg-scene-tag">☯ 青云道长 · 卜算问卦</span>
@@ -967,9 +972,6 @@ function formatTime(ts: number): string {
       <div v-if="stage === 'reading' && readingStep < 2 && !isTyping" class="rpg-next-hint">
         点击对话框或按空格继续 ▼
       </div>
-      <div v-else-if="stage === 'farewell'" class="rpg-next-hint">
-        点击任意处即刻起身离去 · 稍候自动退出
-      </div>
     </div>
   </div>
 </template>
@@ -980,7 +982,7 @@ function formatTime(ts: number): string {
   inset: 0;
   z-index: 65;
   pointer-events: none;
-  font-family: 'LXGW WenKai', 'Kaiti SC', 'PingFang SC', serif;
+  font-family: 'WK', 'Kaiti SC', 'PingFang SC', serif;
   background: linear-gradient(
     to bottom,
     rgba(8, 12, 18, 0.38) 0%,
@@ -1059,6 +1061,8 @@ function formatTime(ts: number): string {
   align-items: flex-end;
   gap: 8px;
   overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   pointer-events: none;
 }
@@ -2098,7 +2102,8 @@ function formatTime(ts: number): string {
     pointer-events: auto;
   }
   .reading-btn-row {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 4px;
   }
   .reading-btn-row .rpg-choice-btn.compact-choice {

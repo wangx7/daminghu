@@ -96,8 +96,34 @@ export const WATER_POLYS = [...OSM_DATA.waterPolys, ...EXTRA_CANAL_POLYS];
 export const ISLAND_POLYS = OSM_DATA.islandPolys;
 export const ROAD_LINES = OSM_DATA.roadLines;
 export const BUILDING_POLYS = OSM_DATA.buildingPolys || [];
-// 剔除遐园旱地重影廊桥段（东/西长廊已由 landmarks_extra.js buildXiayuan 1:1 连续精建，避免叠压与旱地拱起）
-export const BRIDGES = OSM_DATA.bridges.filter((b) => b.style !== 'corridor');
+// 剔除遐园旱地重影廊桥段，并认领七桥风月中的「水西桥」与西岸跨渠「湖西桥」（补齐当代全部七桥名录！）
+export const BRIDGES = [
+  ...OSM_DATA.bridges
+    .filter((b) => b.style !== 'corridor')
+    .map((b) => {
+      if (b.name === '园内拱桥' && Math.abs(b.x1 - 372) < 3 && Math.abs(b.z1 - 48) < 3) {
+        return { ...b, name: '水西桥' };
+      }
+      return b;
+    }),
+  {
+    name: '湖西桥',
+    style: 'arch',
+    x1: -848,
+    z1: 38,
+    x2: -836,
+    z2: 38,
+    width: 4.8,
+    arch: 1.6,
+  },
+];
+
+// 小东湖东湾三联芳洲原木栈桥单一真值源（供 landmarks_full.js 与 minimapRenderer.ts 共用）
+export const XIAODONGHU_BOARDWALKS = [
+  [811, -80, 796, -80],
+  [773, -80, 766, -80],
+  [762, -48, 770, -41],
+];
 
 // 真实大明湖环湖观光车闭环主干道（基于 OSM 真实道路栅格校准：0 无桥跨水、0 擦碰桥栏与古建，中线精准过桥！）
 export const RING_ROAD = [
@@ -125,17 +151,18 @@ export const RING_ROAD = [
   [593, -27], [589, -59], [571, -67],
 ];
 
-// 主湖双层「明湖画舫」100% 纯开阔深水闭环样条控制点（全航程水深岸距 >= 22m，绕开历下亭岛、环波亭岛、明湖秀船阵与全部拱桥！）
+// 主湖双层「明湖画舫」100% 纯开阔深水闭环样条控制点（全航程水深岸距 >= 14m，且依次贴近南门/司家/历下亭码头 <= 20.5m 可直接登船！）
 export const CRUISE_MAIN_PATH = [
   [155, -155], [40, -172], [-110, -172], [-240, -168],
-  [-390, -172], [-460, -110], [-450, -15], [-365, 32],
-  [-235, 82], [-105, 82], [-75, 10], [-90, -75],
-  [35, -88], [145, -100],
+  [-390, -172], [-460, -110], [-450, -15], [-345, 25],
+  [-245, 108], [-218, 149], [-185, 118], [-82, 88],
+  [2, 122], [-30, 82], [-58, 15],
+  [-86, -68], [35, -88], [145, -100],
 ];
 
-// 小东湖「鹊华画舫」100% 纯开阔深水闭环样条控制点（全航程岸距 >= 16m）
+// 小东湖「鹊华画舫」100% 纯开阔深水闭环样条控制点（全航程岸距 >= 13m，且依次贴近超然楼码头与小东湖码头 <= 19m 可登船！）
 export const CRUISE_EAST_PATH = [
-  [655, -148], [692, -135], [700, -95], [685, -58], [658, -62], [650, -105],
+  [655, -148], [692, -135], [708, -75], [705, -25], [694, 12], [685, -45], [645, -100],
 ];
 
 // 构建弧长均匀参数化的闭合 Catmull-Rom 平滑样条采样器
@@ -204,7 +231,7 @@ export const DOCKS = [
   { id: 'lixia_dock', name: '历下亭码头', x: -38, z: 14, boatX: -54, boatZ: 14 },
   { id: 'south_dock', name: '南门码头', x: -218, z: 168, boatX: -218, boatZ: 152 },
   { id: 'north_dock', name: '北极阁码头', x: 180, z: -292, boatX: 180, boatZ: -274 },
-  { id: 'tiegong_dock', name: '铁公祠码头', x: -546, z: -261, boatX: -546, boatZ: -246 },
+  { id: 'tiegong_dock', name: '铁公祠码头', x: -540, z: -262, boatX: -540, boatZ: -246 },
   { id: 'jiaxuan_dock', name: '稼轩祠码头', x: -478, z: 76, boatX: -478, boatZ: 60 },
   { id: 'huxi_dock', name: '湖西码头', x: -790, z: -48, boatX: -772, boatZ: -48 },
   { id: 'east_dock', name: '小东湖游船码头', x: 706, z: 25, boatX: 692, boatZ: 18 },
@@ -268,7 +295,7 @@ export const LANDMARKS = [
   },
   {
     id: 'xiayuan', name: '遐园', tag: '济南第一庭院',
-    x: -366, z: 192, spawnX: -304, spawnZ: 192, spawnYaw: -Math.PI / 2,
+    x: -368, z: 198, spawnX: -304, spawnZ: 192, spawnYaw: -Math.PI / 2,
     poem: '“济南第一庭院”遐园，东门迎客、粉墙黛瓦曲廊围合，西邻山东图书馆旧址奎虚书藏。',
     built: true,
   },
@@ -322,7 +349,7 @@ export const LANDMARKS = [
   },
   {
     id: 'huibolou', name: '汇波楼', tag: '汇波晚照',
-    x: 378, z: -380, spawnX: 384, spawnZ: -348, spawnYaw: Math.PI,
+    x: 390, z: -380, spawnX: 384, spawnZ: -348, spawnYaw: Math.PI,
     poem: '位于东北角古城墙上，夕阳西照、波光潋滟，为济南八景“汇波晚照”所在。',
     built: true,
   },
@@ -376,11 +403,35 @@ export function distToSegment(x, z, x1, z1, x2, z2) {
   return { dist: Math.hypot(x - px, z - pz), t: clamped, rawT: t };
 }
 
+// 桥梁 32m 空间网格索引（将 getBridgeHeight 从 O(37) 降至 O(1)！）
+const BRIDGE_CELL = 32;
+const BRIDGE_GRID = new Map();
+for (let i = 0; i < BRIDGES.length; i++) {
+  const b = BRIDGES[i];
+  const halfW = Math.max(2, Math.floor(b.width / 2)) + 0.55;
+  const pad = halfW + 2.0;
+  const x0 = Math.floor((Math.min(b.x1, b.x2) - pad) / BRIDGE_CELL);
+  const x1 = Math.floor((Math.max(b.x1, b.x2) + pad) / BRIDGE_CELL);
+  const z0 = Math.floor((Math.min(b.z1, b.z2) - pad) / BRIDGE_CELL);
+  const z1 = Math.floor((Math.max(b.z1, b.z2) + pad) / BRIDGE_CELL);
+  for (let cx = x0; cx <= x1; cx++) {
+    for (let cz = z0; cz <= z1; cz++) {
+      const k = `${cx},${cz}`;
+      let arr = BRIDGE_GRID.get(k);
+      if (!arr) { arr = []; BRIDGE_GRID.set(k, arr); }
+      arr.push(b);
+    }
+  }
+}
+
 export function getBridgeHeight(x, z) {
-  for (let i = 0; i < BRIDGES.length; i++) {
-    const b = BRIDGES[i];
+  const bucket = BRIDGE_GRID.get(`${Math.floor(x / BRIDGE_CELL)},${Math.floor(z / BRIDGE_CELL)}`);
+  if (!bucket) return null;
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i];
     const { dist, t, rawT } = distToSegment(x, z, b.x1, b.z1, b.x2, b.z2);
-    if (rawT >= -0.02 && rawT <= 1.02 && dist <= Math.max(5.0, b.width) * 0.52) {
+    const halfW = Math.max(2, Math.floor(b.width / 2)) + 0.55;
+    if (rawT >= -0.02 && rawT <= 1.02 && dist <= halfW) {
       return 2.0 + Math.sin(t * Math.PI) * b.arch;
     }
   }
@@ -400,11 +451,20 @@ const LAND_WATER_DIST = new Uint8Array(SDF_W * SDF_H); // 陆地格到最近真�
   const dLand = new Uint16Array(N);  // 陆地像素到最近水体的距离
   for (let sz = 0; sz < SDF_H; sz++) {
     const gz = Math.min(H - 1, sz * SDF_STEP);
+    const gz1 = Math.min(H - 1, gz + 1);
     const gRow = gz * W;
+    const gRow1 = gz1 * W;
     const sRow = sz * SDF_W;
     for (let sx = 0; sx < SDF_W; sx++) {
       const gx = Math.min(W - 1, sx * SDF_STEP);
-      const isW = GRID[gRow + gx] === TERRAIN.WATER;
+      const gx1 = Math.min(W - 1, gx + 1);
+      // 2×2 细支流优先保留判定：若 2×2 子块中至少 2 格为水或本格为水，确保窄水渠绝不被降采样吞掉
+      const wCnt =
+        (GRID[gRow + gx] === TERRAIN.WATER ? 1 : 0) +
+        (GRID[gRow + gx1] === TERRAIN.WATER ? 1 : 0) +
+        (GRID[gRow1 + gx] === TERRAIN.WATER ? 1 : 0) +
+        (GRID[gRow1 + gx1] === TERRAIN.WATER ? 1 : 0);
+      const isW = wCnt >= 2 || GRID[gRow + gx] === TERRAIN.WATER;
       dWater[sRow + sx] = isW ? INF : 0;
       dLand[sRow + sx] = isW ? 0 : INF;
     }
@@ -533,7 +593,7 @@ export function sampleTerrain(x, z) {
   else if (effType === TERRAIN.STONE_BANK) h = 1;
   const sx = Math.min(SDF_W - 1, gx >> 1);
   const sz = Math.min(SDF_H - 1, gz >> 1);
-  const realWaterDist = LAND_WATER_DIST[sz * SDF_W + sx];
+  const realWaterDist = Math.max(1, LAND_WATER_DIST[sz * SDF_W + sx]);
   const edgeDist = effType === TERRAIN.STONE_BANK ? Math.min(1.5, realWaterDist) : realWaterDist;
   return { isWater: false, height: h, type: effType, edgeDist };
 }
@@ -542,6 +602,7 @@ export const SHORE_SDF_INFO = {
   data: SHORE_SDF,
   w: SDF_W,
   h: SDF_H,
+  // 2×2 采样块中心对应 minX + (sx + 0.5) * SDF_STEP，与 WebGL LinearFilter 纹素中心严格对齐（消除 +0.5m 偏移！）
   minX: WORLD.MIN_X,
   maxX: WORLD.MIN_X + SDF_W * SDF_STEP,
   minZ: WORLD.MIN_Z,

@@ -105,13 +105,16 @@ export class SkyAndLighting {
     const skyMat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
       side: THREE.BackSide,
+      depthTest: true,
       depthWrite: false,
+      depthFunc: THREE.LessEqualDepth,
       fog: false,
       vertexShader: /* glsl */`
         varying vec3 vDir;
         void main() {
           vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = pos.xyww;
         }
       `,
       fragmentShader: /* glsl */`
@@ -184,7 +187,9 @@ export class SkyAndLighting {
       `,
     });
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(2200, 32, 20), skyMat);
-    this.skyDome.renderOrder = -1;
+    // 置于不透明几何之后、透明水面之前渲染，配合 pos.xyww 与 LessEqualDepth 硬件 Early-Z 跳过被建筑/地形遮挡的 4 层 FBM 云朵计算！
+    this.skyDome.renderOrder = 1;
+    this.skyDome.frustumCulled = false;
     scene.add(this.skyDome);
 
     // 2. 主光源与柔和环境光
@@ -211,10 +216,19 @@ export class SkyAndLighting {
 
     const initSize = new THREE.Vector2();
     renderer.getSize(initSize);
-    const initW = Math.max(1, Math.floor((initSize.x || 1280) / 2));
-    const initH = Math.max(1, Math.floor((initSize.y || 720) / 2));
+    const fullW = Math.max(1, Math.floor(initSize.x || 1280));
+    const fullH = Math.max(1, Math.floor(initSize.y || 720));
+    const initW = Math.max(1, Math.floor(fullW / 2));
+    const initH = Math.max(1, Math.floor(fullH / 2));
 
-    this.composer = new EffectComposer(renderer);
+    // WebGL2 开启 4x MSAA 离屏 RenderTarget，避免 EffectComposer 覆盖掉默认帧缓冲的抗锯齿！
+    const rtSamples = renderer.capabilities?.isWebGL2 ? 4 : 0;
+    const renderTarget = new THREE.WebGLRenderTarget(fullW, fullH, {
+      type: THREE.HalfFloatType,
+      samples: rtSamples,
+    });
+    this.composer = new EffectComposer(renderer, renderTarget);
+    this.composer.setPixelRatio(renderer.getPixelRatio());
     this.composer.addPass(new RenderPass(scene, camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(initW, initH),
@@ -232,6 +246,7 @@ export class SkyAndLighting {
   }
 
   resize(w, h) {
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
     this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
   }
@@ -302,6 +317,7 @@ export class SkyAndLighting {
     const enableBloom = level !== 'low';
     this.bloomEnabled = enableBloom;
     this.bloomPass.enabled = enableBloom;
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
     if (this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
       if (this.sun.shadow.map) {

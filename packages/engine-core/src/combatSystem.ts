@@ -19,7 +19,7 @@ import {
   type BallisticTarget,
 } from './combatBallistics';
 import type { WorldCollider } from './legacy/collider.js';
-import { sampleTerrain } from './legacy/map_data.js';
+import { sampleTerrain, getWaterSignedDist } from './legacy/map_data.js';
 import { disposeObject3D } from './threeDispose';
 
 interface Projectile {
@@ -52,6 +52,7 @@ interface PracticeBot {
   team: TeamId;
   root: THREE.Group;
   bodyMat: THREE.MeshStandardMaterial;
+  hpBarGroup: THREE.Group;
   hpBarFill: THREE.Mesh;
   pos: THREE.Vector3;
   homePos: THREE.Vector3;
@@ -124,7 +125,7 @@ export function buildWeaponMesh(weapon: WeaponConfig): THREE.Group {
   return g;
 }
 
-function buildBotMesh(team: TeamId): { root: THREE.Group; bodyMat: THREE.MeshStandardMaterial; hpBarFill: THREE.Mesh } {
+function buildBotMesh(team: TeamId): { root: THREE.Group; bodyMat: THREE.MeshStandardMaterial; hpBarGroup: THREE.Group; hpBarFill: THREE.Mesh } {
   const root = new THREE.Group();
   const primary = team === 'red' ? 0xe63946 : team === 'blue' ? 0x2563eb : 0xf59e0b;
   const bodyMat = new THREE.MeshStandardMaterial({ color: primary, roughness: 0.65 });
@@ -140,19 +141,21 @@ function buildBotMesh(team: TeamId): { root: THREE.Group; bodyMat: THREE.MeshSta
   const eyeR = eyeL.clone();
   eyeR.position.x = 0.26;
 
+  const hpBarGroup = new THREE.Group();
+  hpBarGroup.position.y = 2.95;
   const barBg = new THREE.Mesh(
     new THREE.PlaneGeometry(1.7, 0.22),
     new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide }),
   );
-  barBg.position.y = 2.95;
   const hpBarFill = new THREE.Mesh(
     new THREE.PlaneGeometry(1.62, 0.14),
     new THREE.MeshBasicMaterial({ color: primary, side: THREE.DoubleSide }),
   );
-  hpBarFill.position.set(0, 2.95, 0.02);
+  hpBarFill.position.z = 0.02;
+  hpBarGroup.add(barBg, hpBarFill);
 
-  root.add(body, head, eyeL, eyeR, barBg, hpBarFill);
-  return { root, bodyMat, hpBarFill };
+  root.add(body, head, eyeL, eyeR, hpBarGroup);
+  return { root, bodyMat, hpBarGroup, hpBarFill };
 }
 
 function buildBirdTargetMesh(colorHex: number): { root: THREE.Group; wingL: THREE.Mesh; wingR: THREE.Mesh } {
@@ -200,7 +203,13 @@ export class CombatSystem {
   private recoilOffset = 0;
   private muzzleFlashTimer = 0;
   private sparkGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+  private splashRingGeo = (() => {
+    const g = new THREE.RingGeometry(0.45, 0.85, 18);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  })();
   private sparkMatCache = new Map<number, THREE.MeshBasicMaterial>();
+  private practiceMatchEnded = false;
 
   /** 默认空手（无武器、无对战状态） */
   public weaponId: EquippedWeaponId = null;
@@ -234,6 +243,7 @@ export class CombatSystem {
   public onKillFeed?: (item: KillFeedItem) => void;
   public onHitFeedback?: (event: HitFeedbackEvent) => void;
   public onPlayerDamaged?: (damage: number, remainingHp: number) => void;
+  public onPracticeMatchEnd?: (scoreboard: CombatScoreboard) => void;
 
   constructor(scene: THREE.Scene, bgm: GuofengBgmEngine, collider?: WorldCollider | null) {
     this.scene = scene;
@@ -283,6 +293,7 @@ export class CombatSystem {
 
   setMode(mode: GameMode, centerX: number, centerZ: number) {
     this.mode = mode;
+    this.practiceMatchEnded = false;
     this.clearBots();
     this.playerHp = this.playerMaxHp;
     this.scoreboard = {
@@ -368,18 +379,37 @@ export class CombatSystem {
       });
     });
 
-    // 6 条湖面大锦鲤（靠近湖岸水域，适合抓鱼）
+    // 6 条湖面大锦鲤（严格采样大明湖真实开阔水域，绝不刷到陆地或地图外！）
+    const findWaterCenter = (px: number, pz: number, idx: number): [number, number] => {
+      const fallbacks: Array<[number, number]> = [
+        [-165, 65], [-95, 35], [105, -60], [-280, -140], [320, -135], [645, -80],
+      ];
+      for (let r = 24; r <= 180; r += 18) {
+        for (let k = 0; k < 12; k++) {
+          const ang = (k / 12) * Math.PI * 2 + idx * 0.55;
+          const cx = px + Math.cos(ang) * r;
+          const cz = pz + Math.sin(ang) * r;
+          const terr = sampleTerrain(cx, cz);
+          if (terr?.isWater && getWaterSignedDist(cx, cz) >= 12) {
+            return [cx, cz];
+          }
+        }
+      }
+      return fallbacks[idx % fallbacks.length];
+    };
     const fishColors = [0xff595e, 0xff9f1c, 0xffca3a, 0xff595e, 0xf97316, 0xfbbf24];
     for (let i = 0; i < 6; i++) {
       const { root, tail } = buildFishTargetMesh(fishColors[i]);
       this.scene.add(root);
+      const [fx, fz] = findWaterCenter(centerX + (i - 2.5) * 24, centerZ, i);
+      const safeR = Math.max(5, Math.min(11, getWaterSignedDist(fx, fz) - 3.5));
       this.wildlife.push({
         kind: 'fish',
         name: i % 2 === 0 ? '赤金大锦鲤' : '明湖红鲤',
         root,
         tail,
-        center: new THREE.Vector3(centerX + (i - 2.5) * 20, 0, centerZ - 72 - (i % 2) * 24),
-        radius: 10 + (i % 3) * 4,
+        center: new THREE.Vector3(fx, 0, fz),
+        radius: safeR,
         speed: (i % 2 === 0 ? 1 : -1) * (0.55 + (i % 3) * 0.14),
         phase: i * 1.3,
         altitude: 0.45,
@@ -415,7 +445,7 @@ export class CombatSystem {
 
   private spawnBot(id: string, name: string, team: TeamId, x: number, z: number, phase: number) {
     const spot = this.findSafeBotSpot(x, z);
-    const { root, bodyMat, hpBarFill } = buildBotMesh(team);
+    const { root, bodyMat, hpBarGroup, hpBarFill } = buildBotMesh(team);
     root.position.set(spot.x, spot.y, spot.z);
     this.scene.add(root);
     this.bots.push({
@@ -424,6 +454,7 @@ export class CombatSystem {
       team,
       root,
       bodyMat,
+      hpBarGroup,
       hpBarFill,
       pos: new THREE.Vector3(spot.x, spot.y, spot.z),
       homePos: new THREE.Vector3(spot.x, spot.y, spot.z),
@@ -614,15 +645,13 @@ export class CombatSystem {
   }
 
   private spawnSplash(pos: THREE.Vector3, color: number, radius: number) {
-    const geo = new THREE.RingGeometry(0.4, Math.max(1.2, radius * 0.55), 18);
-    geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
       opacity: 0.78,
       side: THREE.DoubleSide,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.splashRingGeo, mat);
     mesh.position.set(pos.x, pos.y + 0.25, pos.z);
     this.scene.add(mesh);
     this.splashes.push({ mesh, age: 0, maxAge: 0.42, maxRadius: Math.max(1.6, radius) });
@@ -703,8 +732,14 @@ export class CombatSystem {
       }
     }
 
-    if ((this.mode === 'practice_solo' || this.mode === 'practice_team') && this.scoreboard.timeRemainingSec > 0) {
-      this.scoreboard.timeRemainingSec = Math.max(0, this.scoreboard.timeRemainingSec - dt);
+    if ((this.mode === 'practice_solo' || this.mode === 'practice_team') && !this.practiceMatchEnded) {
+      if (this.scoreboard.timeRemainingSec > 0) {
+        this.scoreboard.timeRemainingSec = Math.max(0, this.scoreboard.timeRemainingSec - dt);
+      }
+      if (this.scoreboard.timeRemainingSec <= 0) {
+        this.practiceMatchEnded = true;
+        this.onPracticeMatchEnd?.({ ...this.scoreboard });
+      }
     }
 
     // 0. 更新湖畔飞鸟与大锦鲤动画
@@ -781,7 +816,7 @@ export class CombatSystem {
       bot.yaw = Math.atan2(dx, dz);
       bot.root.position.copy(bot.pos);
       bot.root.rotation.y = bot.yaw;
-      bot.hpBarFill.lookAt(camera.position);
+      bot.hpBarGroup.lookAt(camera.position);
 
       // 受击闪白衰减
       if (bot.hitFlashTimer > 0) {
@@ -955,6 +990,17 @@ export class CombatSystem {
             if (p.ownerTeam !== 'none' && bot.team === p.ownerTeam) continue;
             const d = p.mesh.position.distanceTo(bot.pos);
             if (d <= p.weapon.splashRadius) {
+              // 实体墙体阻挡溅射伤害（防隔墙炸死）
+              const wallBlocked = this.collider?.raycastSolid(
+                p.mesh.position.x,
+                p.mesh.position.y + 0.35,
+                p.mesh.position.z,
+                bot.pos.x,
+                bot.pos.y + 1.2,
+                bot.pos.z,
+                0.5,
+              );
+              if (wallBlocked) continue;
               const falloff = computeSplashFalloff(d, p.weapon.splashRadius);
               const splashDir = bot.pos.clone().sub(p.mesh.position);
               if (splashDir.lengthSq() < 0.01) splashDir.copy(p.vel);
@@ -983,11 +1029,10 @@ export class CombatSystem {
       const ratio = s.age / s.maxAge;
       if (ratio >= 1) {
         this.scene.remove(s.mesh);
-        s.mesh.geometry.dispose();
         (s.mesh.material as THREE.Material).dispose();
         this.splashes.splice(i, 1);
       } else {
-        const scale = 0.4 + ratio * (s.maxRadius * 0.35);
+        const scale = 0.4 + ratio * (s.maxRadius * 0.65);
         s.mesh.scale.setScalar(scale);
         (s.mesh.material as THREE.MeshBasicMaterial).opacity = 0.78 * (1 - ratio);
       }
@@ -1103,10 +1148,10 @@ export class CombatSystem {
     this.projectiles = [];
     for (const s of this.splashes) {
       this.scene.remove(s.mesh);
-      s.mesh.geometry.dispose();
       (s.mesh.material as THREE.Material).dispose();
     }
     this.splashes = [];
+    this.splashRingGeo.dispose();
     for (const sp of this.sparks) {
       this.scene.remove(sp.mesh);
     }

@@ -1,7 +1,9 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import {
   DEFAULT_ROOM_CONFIG,
+  SEASON_SKINS,
+  WEAPON_CATALOG,
   type ChatBubbleEvent,
   type DivinationResult,
   type HitFeedbackEvent,
@@ -15,7 +17,7 @@ import {
   type WeaponId,
 } from '@daminghu/shared';
 
-export type GarageTab = 'skins' | 'weapons' | 'modes' | 'poetry' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
+export type GarageTab = 'skins' | 'weapons' | 'modes' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
 
 export interface ActiveQuizRequest {
   title: string;
@@ -27,13 +29,56 @@ export interface ActiveQuizRequest {
 
 const STORAGE_KEY = 'daminghu_unlocks_v1';
 const DIVINATION_STORAGE_KEY = 'daminghu_divination_v1';
+const PREFS_STORAGE_KEY = 'daminghu_prefs_v1';
+
+const VALID_SKIN_IDS = new Set<string>(SEASON_SKINS.map((s) => s.id));
+const VALID_WEAPON_IDS = new Set<string>(WEAPON_CATALOG.map((w) => w.id));
+const VALID_QUIZ_CATS = new Set<string>(['mixed', 'poetry', 'math']);
+
+function loadPrefs(): {
+  quizCategory: QuizCategory;
+  antiAddictionEnabled: boolean;
+  antiAddictionMinutes: number;
+} {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const cat = VALID_QUIZ_CATS.has(parsed?.quizCategory) ? (parsed.quizCategory as QuizCategory) : 'mixed';
+      const enabled = typeof parsed?.antiAddictionEnabled === 'boolean' ? parsed.antiAddictionEnabled : true;
+      const mins =
+        typeof parsed?.antiAddictionMinutes === 'number' && [10, 15, 20, 30].includes(parsed.antiAddictionMinutes)
+          ? parsed.antiAddictionMinutes
+          : 15;
+      return { quizCategory: cat, antiAddictionEnabled: enabled, antiAddictionMinutes: mins };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { quizCategory: 'mixed', antiAddictionEnabled: true, antiAddictionMinutes: 15 };
+}
 
 function loadDivinationHistory(): DivinationResult[] {
   try {
     const raw = localStorage.getItem(DIVINATION_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.slice(0, 12);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter(
+            (item): item is DivinationResult =>
+              !!item &&
+              typeof item === 'object' &&
+              typeof item.id === 'string' &&
+              typeof item.method === 'string' &&
+              typeof item.title === 'string' &&
+              typeof item.fortune === 'string' &&
+              typeof item.poem === 'string' &&
+              Array.isArray(item.yi) &&
+              Array.isArray(item.ji),
+          )
+          .slice(0, 12);
+      }
     }
   } catch {
     // ignore storage errors
@@ -46,11 +91,20 @@ function loadUnlocks(): { skins: SkinId[]; weapons: WeaponId[]; solved: number; 
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const skins: SkinId[] = Array.isArray(parsed.skins)
+        ? Array.from(new Set(parsed.skins.filter((v: unknown): v is SkinId => typeof v === 'string' && VALID_SKIN_IDS.has(v))))
+        : ['summer_lotus'];
+      if (!skins.includes('summer_lotus')) skins.unshift('summer_lotus');
+      const weapons: WeaponId[] = Array.isArray(parsed.weapons)
+        ? Array.from(new Set(parsed.weapons.filter((v: unknown): v is WeaponId => typeof v === 'string' && VALID_WEAPON_IDS.has(v))))
+        : [];
       return {
-        skins: Array.isArray(parsed.skins) ? parsed.skins : ['summer_lotus'],
-        weapons: Array.isArray(parsed.weapons) ? parsed.weapons : [],
-        solved: typeof parsed.solved === 'number' ? parsed.solved : 0,
-        visitedIds: Array.isArray(parsed.visitedIds) ? parsed.visitedIds.filter((v: unknown) => typeof v === 'string') : [],
+        skins,
+        weapons,
+        solved: typeof parsed.solved === 'number' && Number.isFinite(parsed.solved) && parsed.solved >= 0 ? Math.floor(parsed.solved) : 0,
+        visitedIds: Array.isArray(parsed.visitedIds)
+          ? Array.from(new Set(parsed.visitedIds.filter((v: unknown): v is string => typeof v === 'string')))
+          : [],
       };
     }
   } catch {
@@ -61,6 +115,7 @@ function loadUnlocks(): { skins: SkinId[]; weapons: WeaponId[]; solved: number; 
 
 export const useGameStore = defineStore('game', () => {
   const saved = loadUnlocks();
+  const savedPrefs = loadPrefs();
 
   const hud = ref<HudSnapshot>({
     x: -217,
@@ -96,7 +151,7 @@ export const useGameStore = defineStore('game', () => {
     sfxEnabled: true,
     quality: 'high',
     visitedIds: [],
-    totalLandmarks: 21,
+    totalLandmarks: 25,
     scoreboard: {
       mode: 'roam',
       redScore: 0,
@@ -126,9 +181,23 @@ export const useGameStore = defineStore('game', () => {
   const unlockedWeapons = ref<WeaponId[]>(saved.weapons);
   const totalQuizSolved = ref(saved.solved);
   const visitedLandmarks = ref<string[]>(saved.visitedIds);
-  const quizCategory = ref<QuizCategory>('mixed');
-  const antiAddictionEnabled = ref(true);
-  const antiAddictionMinutes = ref(15);
+  const quizCategory = ref<QuizCategory>(savedPrefs.quizCategory);
+  const antiAddictionEnabled = ref(savedPrefs.antiAddictionEnabled);
+  const antiAddictionMinutes = ref(savedPrefs.antiAddictionMinutes);
+  watch([quizCategory, antiAddictionEnabled, antiAddictionMinutes], () => {
+    try {
+      localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify({
+          quizCategory: quizCategory.value,
+          antiAddictionEnabled: antiAddictionEnabled.value,
+          antiAddictionMinutes: antiAddictionMinutes.value,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  });
   const activeQuiz = ref<ActiveQuizRequest | null>(null);
   const divinationOpen = ref(false);
   const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
@@ -174,6 +243,9 @@ export const useGameStore = defineStore('game', () => {
 
   function updateRoom(snap: RoomSnapshot) {
     room.value = snap;
+    if (snap.phase === 'playing' && snap.config.mode !== 'coop_roam' && !unlockedWeapons.value.includes('spring_blaster')) {
+      unlockWeapon('spring_blaster');
+    }
   }
 
   function pushChatBubble(evt: ChatBubbleEvent) {
@@ -193,16 +265,18 @@ export const useGameStore = defineStore('game', () => {
 
   function triggerHitFeedback(evt: HitFeedbackEvent) {
     hitFeedback.value = evt;
-    if (hitTimer) window.clearTimeout(hitTimer);
+    if (hitTimer !== null) window.clearTimeout(hitTimer);
     hitTimer = window.setTimeout(() => {
+      hitTimer = null;
       hitFeedback.value = null;
     }, evt.eliminated ? 380 : 240);
   }
 
   function triggerPlayerHurt() {
     playerHurtFlash.value = true;
-    if (hurtTimer) window.clearTimeout(hurtTimer);
+    if (hurtTimer !== null) window.clearTimeout(hurtTimer);
     hurtTimer = window.setTimeout(() => {
+      hurtTimer = null;
       playerHurtFlash.value = false;
     }, 320);
   }
@@ -275,8 +349,9 @@ export const useGameStore = defineStore('game', () => {
 
   function showNotice(title: string, body: string) {
     notice.value = { title, body };
-    if (noticeTimer) window.clearTimeout(noticeTimer);
+    if (noticeTimer !== null) window.clearTimeout(noticeTimer);
     noticeTimer = window.setTimeout(() => {
+      noticeTimer = null;
       notice.value = null;
     }, 3200);
   }

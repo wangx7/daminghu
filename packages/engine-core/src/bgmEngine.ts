@@ -186,6 +186,9 @@ export class GuofengBgmEngine {
 
   toggleBgm(): boolean {
     this.bgmEnabled = !this.bgmEnabled;
+    if (this.bgmEnabled && this.ctx?.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
     if (this.bgmGain && this.ctx) {
       this.bgmGain.gain.setTargetAtTime(this.bgmEnabled ? this.bgmVolume : 0, this.ctx.currentTime, 0.08);
     }
@@ -194,6 +197,9 @@ export class GuofengBgmEngine {
 
   toggleSfx(): boolean {
     this.sfxEnabled = !this.sfxEnabled;
+    if (this.sfxEnabled && this.ctx?.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
     if (this.sfxGain && this.ctx) {
       this.sfxGain.gain.setTargetAtTime(this.sfxEnabled ? this.sfxVolume : 0, this.ctx.currentTime, 0.05);
     }

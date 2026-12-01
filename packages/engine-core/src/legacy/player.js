@@ -194,7 +194,8 @@ function buildSportsCar(solidMat) {
   const tR = tL.clone();
   tR.position.x = 0.78;
 
-  group.add(hL, hR, tL, tR, headLight);
+  // 注意：headLight 单独挂载在 player.root 上而非 car.group（其 visible 会随 R 键切换），避免触发全场景 Shader 重编译卡顿！
+  group.add(hL, hR, tL, tR);
   group.visible = false;
   return { group, wheels, tailMat, headLight };
 }
@@ -224,6 +225,7 @@ export class TuanPlayer {
 
     this.car = buildSportsCar(solidMat);
     this.root.add(this.car.group);
+    this.root.add(this.car.headLight);
 
     this.fxBits = new Bits(110);
     scene.add(this.fxBits.mesh);
@@ -303,6 +305,7 @@ export class TuanPlayer {
     this.inHeli = false; this.heli.group.visible = false;
     this.parachuting = false; this.parachute.visible = false;
     this.inCar = false; this.car.group.visible = false;
+    if (this.car?.headLight) this.car.headLight.intensity = 0;
     this.ridingBus = null;
     this.ridingFerrisCabin = -1;
     this.ridingCruise = null;
@@ -332,6 +335,11 @@ export class TuanPlayer {
       this.velY = 2.0;
       return true;
     }
+    if (this.ridingFerrisCabin >= 0 || this.ridingCruise || this.ridingBus) return false;
+    // 室内或低矮屋檐下禁止强行召机穿模
+    if (this.collider && this.collider.collidesBox(this.pos.x, this.pos.y + 0.65, this.pos.z, 1.0, 2.2)) {
+      return false;
+    }
     this._clearVehicles();
     this.swimming = false;
     this.inHeli = true;
@@ -350,7 +358,7 @@ export class TuanPlayer {
       this.jumpCount = 1;
       return;
     }
-    if (this.inHeli || this.parachuting || this.inCar || this.inBoat || this.ridingBus) return;
+    if (this.inHeli || this.parachuting || this.inCar || this.inBoat || this.ridingBus || this.ridingCruise || this.ridingFerrisCabin >= 0) return;
     if (this.swimming) {
       // 彻底修复水中跳不出来：直接抬出水面 + 强跃水初速度 + 0.38s 出水保护！
       this.swimming = false;
@@ -402,11 +410,23 @@ export class TuanPlayer {
       this.inCar = false;
       this.car.group.visible = false;
       this.car.group.rotation.set(0, 0, 0);
+      if (this.car.headLight) this.car.headLight.intensity = 0;
       this.carSpeed = 0;
       this.drifting = false;
       return false;
     }
-    if (this.swimming || this.parachuting || this.inHeli) return false;
+    if (
+      this.swimming ||
+      this.parachuting ||
+      this.inHeli ||
+      this.inBoat ||
+      this.ridingBus ||
+      this.ridingCruise ||
+      this.ridingFerrisCabin >= 0 ||
+      this.sittingSeat
+    ) {
+      return false;
+    }
     this._clearVehicles();
     this.inCar = true;
     this.car.group.visible = true;
@@ -529,12 +549,16 @@ export class TuanPlayer {
     }
     if (hint.type === 'cruise_exit') {
       this.ridingCruise = null;
-      // 若靠近岸边则直接稳稳跳上岸，否则跳入清波畅游
+      // 若靠近岸边则直接稳稳跳上无碰撞陆地，否则跳入清波畅游
       for (let r = 3; r <= 12; r += 3) {
         for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
           const nx = this.pos.x + Math.cos(a) * r, nz = this.pos.z + Math.sin(a) * r;
           const t = sampleTerrain(nx, nz);
-          if (!t.isWater) { this.pos.set(nx, t.height, nz); this.swimming = false; return true; }
+          if (!t.isWater && !this.collider.collidesBox(nx, t.height + 0.1, nz, 0.4, 1.4)) {
+            this.pos.set(nx, t.height, nz);
+            this.swimming = false;
+            return true;
+          }
         }
       }
       this.swimming = true;
@@ -570,7 +594,11 @@ export class TuanPlayer {
         for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
           const nx = this.pos.x + Math.cos(a) * r, nz = this.pos.z + Math.sin(a) * r;
           const t = sampleTerrain(nx, nz);
-          if (!t.isWater) { this.pos.set(nx, t.height, nz); this.swimming = false; return true; }
+          if (!t.isWater && !this.collider.collidesBox(nx, t.height + 0.1, nz, 0.4, 1.4)) {
+            this.pos.set(nx, t.height, nz);
+            this.swimming = false;
+            return true;
+          }
         }
       }
       this.swimming = true;
@@ -767,7 +795,9 @@ export class TuanPlayer {
         this.parachuting = false;
         this.parachute.visible = false;
         this.pos.y = Math.floor(this.pos.y + 0.05);
-        while (this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.4, 1.4)) this.pos.y += 0.2;
+        for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.4, 1.4); iter++) {
+          this.pos.y += 0.25;
+        }
         this.velX = this.velY = this.velZ = 0;
         this.onGround = true;
       } else if (terr.isWater && ny <= 0.1) {
@@ -847,12 +877,11 @@ export class TuanPlayer {
         }
       }
 
-      // 2) X/Z 分轴独立滑动碰撞 + 卡边倒车脱困（彻底告别卡住不能倒退！）
+      // 2) X/Z 分轴独立滑动碰撞 + 卡边倒车脱困（仅允许从轻微擦挂处脱出，严禁倒车穿实心墙！）
       if (!moved) {
         const currentlyStuck = this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3);
         const tryAxis = (tx, tz) => {
-          // 如果当前已轻微蹭进树干/墙边，允许倒车或拉远脱困！
-          if (currentlyStuck && this.carSpeed < 0) {
+          if (currentlyStuck && this.carSpeed < 0 && !this.collider.collidesBox(tx, this.pos.y, tz, 0.42, 1.3)) {
             this.pos.x = tx; this.pos.z = tz; return true;
           }
           if (!this.collider.collidesBox(tx, this.pos.y, tz, 0.72, 1.3)) {
@@ -869,7 +898,7 @@ export class TuanPlayer {
           if (Math.abs(this.carSpeed) > 6) {
             for (let k = 0; k < 4; k++) this._spawnFx(nx, this.pos.y + 1.3, nz, 0x5cb342, 2.2, 0.24);
           }
-          this.carSpeed = 0; // 撞停而不是往墙里弹卡死，随时一按后退即可丝滑倒出！
+          this.carSpeed = 0;
         }
 
         const curBH = getBridgeHeight(this.pos.x, this.pos.z);
@@ -883,7 +912,9 @@ export class TuanPlayer {
           const ny = this.pos.y + this.velY * dt;
           if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.72, 1.3)) {
             this.pos.y = Math.floor(ny) + 1;
-            while (this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3)) this.pos.y += 1;
+            for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3); iter++) {
+              this.pos.y += 1;
+            }
             this.velY = 0;
           } else {
             this.pos.y = ny;
@@ -949,11 +980,8 @@ export class TuanPlayer {
         ];
         for (const [hx, hz] of hullPts) {
           if (getWaterSignedDist(hx, hz) < 0.75) return false;
-          // 跳过荷叶平台，仅阻挡桥墩/码头/大船/水中木牌桩
-          for (let bi = 0; bi < this.collider.boxes.length; bi++) {
-            const box = this.collider.boxes[bi];
-            if (hx >= box.minX && hx <= box.maxX && hz >= box.minZ && hz <= box.maxZ && box.maxY > 0.4) return false;
-          }
+          // 检测全部静态体素建筑（桥墩、亲水亭榭）与实心 AABB 盒（码头、演艺船、木牌桩）
+          if (this.collider.isSolidInStaticStructures(hx, 0.85, hz)) return false;
         }
         return true;
       };
@@ -1082,7 +1110,9 @@ export class TuanPlayer {
           if (this.velY <= 0) {
             if (this.collider.collidesBox(this.pos.x, nextY, this.pos.z, 0.38, 1.4)) {
               this.pos.y = Math.floor(nextY) + 1;
-              while (this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.38, 1.4)) this.pos.y += 1;
+              for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.38, 1.4); iter++) {
+                this.pos.y += 1;
+              }
               this.velY = 0;
               this.onGround = true;
               this.jumpCount = 0;
@@ -1129,6 +1159,9 @@ export class TuanPlayer {
     this.tuanMesh.rotation.set(0, 0, 0);
     this.tuanMesh.scale.setScalar(0.115);
 
+    if (this.car?.headLight) {
+      this.car.headLight.intensity = (this.inCar && nightFactor > 0.2) ? 32 : 0;
+    }
     if (this.sittingSeat) {
       // 萌系闲坐姿态：圆滚滚团子微压扁坐稳、身体惬意微仰、脑袋悠闲左右看湖景！
       this.tuanMesh.position.y = 0.04 + Math.sin(t * 2.2) * 0.025;
@@ -1220,7 +1253,8 @@ export class TuanPlayer {
     if (this.collider && !this.inHeli) {
       safeDist = this.collider.castCameraDistance(pivotX, pivotY, pivotZ, nx, ny, nz, desiredDist, 2.2);
     }
-    const lerpRate = safeDist < this.smoothCamDist ? 0.42 : 0.16;
+    const lerpSpeed = safeDist < this.smoothCamDist ? 18 : 8;
+    const lerpRate = 1 - Math.exp(-lerpSpeed * Math.max(0.001, dt));
     this.smoothCamDist = THREE.MathUtils.lerp(this.smoothCamDist, safeDist, lerpRate);
 
     const cx = pivotX + nx * this.smoothCamDist;
