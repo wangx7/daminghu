@@ -149,7 +149,7 @@ export const DOCKS = [
   { id: 'lixia_dock', name: '历下亭码头', x: -38, z: 14, boatX: -54, boatZ: 14 },
   { id: 'south_dock', name: '南门码头', x: -218, z: 168, boatX: -218, boatZ: 152 },
   { id: 'north_dock', name: '北极阁码头', x: 180, z: -292, boatX: 180, boatZ: -274 },
-  { id: 'tiegong_dock', name: '铁公祠码头', x: -551, z: -259, boatX: -535, boatZ: -252 },
+  { id: 'tiegong_dock', name: '铁公祠码头', x: -546, z: -261, boatX: -546, boatZ: -246 },
   { id: 'jiaxuan_dock', name: '稼轩祠码头', x: -478, z: 76, boatX: -478, boatZ: 60 },
   { id: 'huxi_dock', name: '湖西码头', x: -772, z: -48, boatX: -754, boatZ: -48 },
   { id: 'east_dock', name: '小东湖游船码头', x: 706, z: 25, boatX: 692, boatZ: 18 },
@@ -243,7 +243,7 @@ export const LANDMARKS = [
   },
   {
     id: 'tiegongci', name: '铁公祠 · 小沧浪', tag: '荷柳水榭',
-    x: -529, z: -291, spawnX: -522, spawnZ: -259, spawnYaw: -2.9,
+    x: -529, z: -291, spawnX: -529, spawnZ: -261, spawnYaw: Math.PI,
     poem: '“四面荷花三面柳，一城山色半城湖。”——位于大明湖西北岸的园林名胜。',
     built: true,
   },
@@ -267,7 +267,7 @@ export const LANDMARKS = [
   },
   {
     id: 'huibolou', name: '汇波楼', tag: '汇波晚照',
-    x: 384, z: -380, spawnX: 384, spawnZ: -356, spawnYaw: Math.PI,
+    x: 384, z: -380, spawnX: 384, spawnZ: -348, spawnYaw: Math.PI,
     poem: '位于东北角古城墙上，夕阳西照、波光潋滟，为济南八景“汇波晚照”所在。',
     built: true,
   },
@@ -279,7 +279,7 @@ export const LANDMARKS = [
   },
   {
     id: 'qifeng', name: '七桥风月', tag: '新区水韵',
-    x: 380, z: 102, spawnX: 390, spawnZ: 120, spawnYaw: 0.4,
+    x: 380, z: 102, spawnX: 390, spawnZ: 108, spawnYaw: 0.2,
     poem: '汇集凝雪桥、百花桥、鹊华桥等七座景观石桥，串联老区与小东湖水系。',
     built: true,
   },
@@ -380,12 +380,33 @@ export function sampleTerrain(x, z) {
   if (type === TERRAIN.WATER) {
     return { isWater: true, height: -2, type: TERRAIN.WATER, edgeDist: 5 };
   }
-  // 历下亭/超然楼核心微抬高至 3；临水石砌驳岸柔和降至 1（两级亲水石阶，消除 2m 垂直陡坎）
-  const isLixiaCore = Math.hypot(x, z) < 16;
-  const isChaoranCore = Math.hypot(x - 503, z + 70) < 32;
-  const h = (isLixiaCore || isChaoranCore) ? 3 : (type === TERRAIN.STONE_BANK ? 1 : 2);
-  const edgeDist = type === TERRAIN.STONE_BANK ? 1.5 : (type === TERRAIN.WALKWAY ? 6 : (type === TERRAIN.ROAD ? 12 : 25));
-  return { isWater: false, height: h, type, edgeDist };
+  let effType = type;
+  let adjWater = false;
+  if (type === TERRAIN.STONE_BANK) {
+    const idx = gz * W + gx;
+    adjWater =
+      (gx > 0 && GRID[idx - 1] === TERRAIN.WATER) ||
+      (gx + 1 < W && GRID[idx + 1] === TERRAIN.WATER) ||
+      (gz > 0 && GRID[idx - W] === TERRAIN.WATER) ||
+      (gz + 1 < H && GRID[idx + W] === TERRAIN.WATER);
+    const adjIsland =
+      (gx > 0 && GRID[idx - 1] === TERRAIN.ISLAND) ||
+      (gx + 1 < W && GRID[idx + 1] === TERRAIN.ISLAND) ||
+      (gz > 0 && GRID[idx - W] === TERRAIN.ISLAND) ||
+      (gz + 1 < H && GRID[idx + W] === TERRAIN.ISLAND);
+    // 消除湖心岛内侧宽石滩造成的岛屿视觉缩水：仅紧邻水体的 1m 外缘保留亲水驳岸，内圈归还绿地岛面
+    if (!adjWater && adjIsland) effType = TERRAIN.ISLAND;
+  }
+  // 历下亭全岛（[-52..28, -44..36]）与超然楼核心台地统一抬升至 3，消除岛内高差断层与配殿悬空
+  const inLixiaIsland = x >= -52 && x <= 28 && z >= -44 && z <= 36;
+  const isChaoranCore = x >= 475 && x <= 532 && z >= -98 && z <= -42;
+  let h = 2;
+  if (inLixiaIsland && effType === TERRAIN.ISLAND) h = 3;
+  else if (inLixiaIsland && effType === TERRAIN.STONE_BANK) h = adjWater ? 1 : 2;
+  else if (isChaoranCore) h = 3;
+  else if (effType === TERRAIN.STONE_BANK) h = 1;
+  const edgeDist = effType === TERRAIN.STONE_BANK ? 1.5 : (effType === TERRAIN.WALKWAY ? 6 : (effType === TERRAIN.ROAD ? 12 : 25));
+  return { isWater: false, height: h, type: effType, edgeDist };
 }
 
 // ====== 全湖 2m 精度双向水岸有符号距离场（SHORE_SDF：4ms 预计算，同时驱动 GPU 拍岸白沫/透底浅滩与 CPU 零穿模水陆围栏！）======

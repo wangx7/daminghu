@@ -215,8 +215,8 @@ body,
 
 .minimap-canvas {
   display: block;
-  width: 148px;
-  height: 80px;
+  width: 158px;
+  height: 70px;
   border-radius: 8px;
 }
 
@@ -898,6 +898,38 @@ body,
   border: 1.5px solid var(--gold);
 }
 
+.guofeng-modal.map-guide-modal {
+  width: min(760px, 94vw);
+}
+
+.full-map-wrap {
+  margin: 10px 0 12px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(10, 18, 28, 0.78);
+  border: 1px solid var(--gold-soft);
+}
+
+.full-map-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 760 / 335;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.full-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
@@ -1068,8 +1100,8 @@ body,
   }
 
   .minimap-canvas {
-    width: 112px;
-    height: 60px;
+    width: 122px;
+    height: 54px;
   }
 
   .garage-entry-btn {

@@ -126,8 +126,8 @@ function buildBeijige(solidMat, glowMat, collider, snowMeshes) {
   }
 
   const grp = finalizeBuilding(v, g, solidMat, glowMat, 161, 2, -355, collider, snowMeshes, 7);
-  const sign = createSignboard({ title: '北极阁', width: 5.0, height: 1.9 });
-  sign.position.set(0, 14.2, 6.8);
+  const sign = createSignboard({ title: '北极阁', width: 5.0, height: 1.85, tilt: 0.08 });
+  sign.position.set(0.5, 13.8, 7.18);
   grp.add(sign);
   return grp;
 }
@@ -177,15 +177,16 @@ function buildTiegongci(solidMat, glowMat, collider, snowMeshes) {
   g.set(-6, 6, 18, C.LANTERN).set(6, 6, 18, C.LANTERN).set(-22, 6, 3, C.LANTERN).set(18, 6, 2, C.LANTERN);
 
   const grp = finalizeBuilding(v, g, solidMat, glowMat, -529, 2, -291, collider, snowMeshes, 6);
-  const sign = createSignboard({ title: '铁公祠', width: 4.8, height: 1.9 });
-  sign.position.set(0, 7.2, 2.8);
-  const sign2 = createSignboard({ title: '小沧浪', width: 4.0, height: 1.6 });
-  sign2.position.set(0, 6.8, 18.6);
-  const cL = createSignboard({ title: '四面荷花三面柳', width: 1.0, height: 4.6, vertical: true });
-  cL.position.set(-5.6, 4.5, 17.6);
-  const cR = createSignboard({ title: '一城山色半城湖', width: 1.0, height: 4.6, vertical: true });
-  cR.position.set(5.6, 4.5, 17.6);
-  grp.add(sign, sign2, cL, cR);
+  const sign = createSignboard({ title: '铁公祠', width: 4.8, height: 1.8 });
+  sign.position.set(0.5, 6.9, 3.18);
+  const sign2 = createSignboard({ title: '小沧浪', width: 3.8, height: 1.45 });
+  sign2.position.set(0.5, 6.05, 18.18);
+  // 面北观榭：右手东柱 [5,17] 挂上联「四面荷花三面柳」，左手西柱 [-5,17] 挂下联「一城山色半城湖」
+  const cUpper = createSignboard({ title: '四面荷花三面柳', width: 0.92, height: 4.2, vertical: true });
+  cUpper.position.set(5.5, 4.1, 18.16);
+  const cLower = createSignboard({ title: '一城山色半城湖', width: 0.92, height: 4.2, vertical: true });
+  cLower.position.set(-4.5, 4.1, 18.16);
+  grp.add(sign, sign2, cUpper, cLower);
   return grp;
 }
 
@@ -248,8 +249,8 @@ function buildNanfengci(solidMat, glowMat, collider, snowMeshes) {
     g.set(-10, 7, 1, C.LANTERN).set(10, 7, 1, C.LANTERN);
 
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 317, 2, -316, collider, snowMeshes, 6);
-    const sign1 = createSignboard({ title: '南丰祠', width: 4.5, height: 1.8 });
-    sign1.position.set(0, 7.2, 0.8);
+    const sign1 = createSignboard({ title: '南丰祠', width: 4.5, height: 1.75 });
+    sign1.position.set(0.5, 6.9, 1.18);
     grp.add(sign1);
     pair.add(grp);
   }
@@ -264,8 +265,8 @@ function buildNanfengci(solidMat, glowMat, collider, snowMeshes) {
     g.set(-6, 6, 4, C.LANTERN).set(6, 6, 4, C.LANTERN);
 
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 370, 2, -342, collider, snowMeshes, 6);
-    const sign2 = createSignboard({ title: '藕神祠', subtitle: '李清照', width: 4.2, height: 1.8 });
-    sign2.position.set(0, 6.6, 3.8);
+    const sign2 = createSignboard({ title: '藕神祠', subtitle: '李清照', width: 4.2, height: 1.65 });
+    sign2.position.set(0.5, 6.0, 4.18);
     grp.add(sign2);
     pair.add(grp);
   }
@@ -317,10 +318,10 @@ function buildHuibolou(solidMat, glowMat, collider, snowMeshes) {
   grp.position.set(384, 2, -380);
   collider.registerVox(v, 384, 2, -380);
 
-  const sign = createSignboard({ title: '汇波楼', width: 5.4, height: 2.0, bgColor: '#1b1a18' });
-  sign.position.set(0, 14.5, 6.2);
-  const waterGateSign = createSignboard({ title: '北水门', width: 4.2, height: 1.5, bgColor: '#4a4e54', textColor: '#e9e4d8', seal: '' });
-  waterGateSign.position.set(0, 7.6, 8.6);
+  const sign = createSignboard({ title: '汇波楼', width: 5.4, height: 1.9, bgColor: '#1b1a18', tilt: 0.08 });
+  sign.position.set(0.5, 13.85, 6.22);
+  const waterGateSign = createSignboard({ title: '北水门', width: 4.2, height: 1.45, bgColor: '#4a4e54', textColor: '#e9e4d8', seal: '' });
+  waterGateSign.position.set(0.5, 7.6, 9.18);
   grp.add(sign, waterGateSign);
   return grp;
 }
@@ -342,8 +343,8 @@ function buildMingchangBell(solidMat, glowMat, collider, snowMeshes) {
     g.set(-7, 8, 7, C.LANTERN).set(7, 8, 7, C.LANTERN);
 
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 355, 2, -331, collider, snowMeshes, 8);
-    const sign = createSignboard({ title: '明昌钟亭', subtitle: '金代古铁钟', width: 4.8, height: 1.8 });
-    sign.position.set(0, 8.8, 8.2);
+    const sign = createSignboard({ title: '明昌钟亭', subtitle: '金代古铁钟', width: 4.6, height: 1.65 });
+    sign.position.set(0.5, 7.95, 8.18);
     grp.add(sign);
     pair.add(grp);
   }
@@ -354,8 +355,8 @@ function buildMingchangBell(solidMat, glowMat, collider, snowMeshes) {
     v.box(-1, 1, 0, 1, 4, 0, C.STONE);
     v.box(-1, 5, 0, 1, 5, 0, C.ROOF);
     const st = finalizeBuilding(v, new Vox(), solidMat, glowMat, 59, 2, 206, collider, snowMeshes, 5);
-    const sb = createSignboard({ title: '明昌晨钟', subtitle: '南岸古景碑', width: 3.6, height: 1.4, bgColor: '#2c2520' });
-    sb.position.set(0, 3.3, 0.72);
+    const sb = createSignboard({ title: '明昌晨钟', subtitle: '南岸古景碑', width: 3.4, height: 1.35, bgColor: '#2c2520' });
+    sb.position.set(0.5, 3.25, 1.16);
     st.add(sb);
     pair.add(st);
   }
@@ -459,8 +460,8 @@ function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     g.set(x1 + 2, 5, egZ - 5, C.LANTERN).set(x1 + 2, 5, egZ + 5, C.LANTERN);
 
     const wallGrp = finalizeBuilding(v, g, solidMat, glowMat, ox, 2, oz, collider, snowMeshes, 5);
-    const eastGateSign = createSignboard({ title: '遐园', subtitle: '济南第一庭院', width: 5.2, height: 2.0 });
-    eastGateSign.position.set(x1 + 2.45, 6.2, egZ);
+    const eastGateSign = createSignboard({ title: '遐园', subtitle: '济南第一庭院', width: 5.0, height: 1.85 });
+    eastGateSign.position.set(x1 + 2.18, 5.95, egZ + 0.5);
     eastGateSign.rotation.y = Math.PI / 2;
     wallGrp.add(eastGateSign);
     root.add(wallGrp);
@@ -488,8 +489,8 @@ function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     }
 
     const grp = finalizeBuilding(v, g, solidMat, glowMat, -366, 2, 182, collider, snowMeshes, 5);
-    const xieSign = createSignboard({ title: '遐园水榭', width: 4.4, height: 1.6 });
-    xieSign.position.set(9, 6.8, -6.4);
+    const xieSign = createSignboard({ title: '遐园水榭', width: 4.2, height: 1.5 });
+    xieSign.position.set(9.5, 6.05, -5.18);
     xieSign.rotation.y = Math.PI;
     grp.add(xieSign);
     root.add(grp);
@@ -509,8 +510,8 @@ function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     g.set(13, 7, -8, C.LANTERN).set(13, 7, 8, C.LANTERN).set(-13, 7, -8, C.LANTERN).set(-13, 7, 8, C.LANTERN);
 
     const kGrp = finalizeBuilding(v, g, solidMat, glowMat, -454, 2, 176, collider, snowMeshes, 7);
-    const kuixuSign = createSignboard({ title: '奎虚书藏', subtitle: '山东图书馆旧址', width: 6.2, height: 2.2 });
-    kuixuSign.position.set(13.2, 8.2, 0);
+    const kuixuSign = createSignboard({ title: '奎虚书藏', subtitle: '山东图书馆旧址', width: 6.0, height: 2.0 });
+    kuixuSign.position.set(13.18, 6.85, 0.5);
     kuixuSign.rotation.y = Math.PI / 2;
     kGrp.add(kuixuSign);
     root.add(kGrp);
@@ -547,10 +548,10 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes) {
     v.box(-2, 12, -1, 2, 12, 1, C.GOLD);
     g.set(-6, 7, 2, C.LANTERN).set(6, 7, 2, C.LANTERN);
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 612, 2, 94, collider, snowMeshes, 7);
-    const signS = createSignboard({ title: '鹊华烟雨', width: 5.2, height: 2.0, bgColor: '#23303d' });
-    signS.position.set(0, 9.8, 1.65);
-    const signN = createSignboard({ title: '鹊华烟雨', width: 5.2, height: 2.0, bgColor: '#23303d' });
-    signN.position.set(0, 9.8, -1.65);
+    const signS = createSignboard({ title: '鹊华烟雨', width: 5.0, height: 1.85, bgColor: '#23303d' });
+    signS.position.set(0.5, 9.65, 2.18);
+    const signN = createSignboard({ title: '鹊华烟雨', width: 5.0, height: 1.85, bgColor: '#23303d' });
+    signN.position.set(0.5, 9.65, -1.18);
     signN.rotation.y = Math.PI;
     grp.add(signS, signN);
     all.add(grp);
@@ -565,10 +566,12 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes) {
     v.box(-3, 10, 0, 3, 10, 0, C.GOLD);
     g.set(-5, 7, -2, C.LANTERN).set(5, 7, -2, C.LANTERN);
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 2, 2, 152, collider, snowMeshes, 6);
-    const sign = createSignboard({ title: '司家码头', width: 5.2, height: 2.0 });
-    sign.position.set(0, 7.6, -1.6);
-    sign.rotation.y = Math.PI;
-    grp.add(sign);
+    const signN = createSignboard({ title: '司家码头', width: 5.0, height: 1.8 });
+    signN.position.set(0.5, 6.9, -1.18);
+    signN.rotation.y = Math.PI;
+    const signS = createSignboard({ title: '司家码头', width: 5.0, height: 1.8 });
+    signS.position.set(0.5, 6.9, 2.18);
+    grp.add(signN, signS);
     all.add(grp);
   }
 
@@ -589,8 +592,8 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes) {
     }
     g.set(-12, 7, -8, C.LANTERN).set(12, 7, -8, C.LANTERN).set(-12, 7, 8, C.LANTERN).set(12, 7, 8, C.LANTERN);
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 766, 2, -155, collider, snowMeshes, 6);
-    const sign = createSignboard({ title: '水云居', width: 4.8, height: 1.9 });
-    sign.position.set(-11.6, 7.2, 0);
+    const sign = createSignboard({ title: '水云居', width: 4.8, height: 1.8 });
+    sign.position.set(-11.18, 6.9, 0.5);
     sign.rotation.y = -Math.PI / 2;
     grp.add(sign);
     all.add(grp);
@@ -605,8 +608,8 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes) {
     for (let s = 0; s < 4; s++) v.box(-11 + s, 8 + s, -6 + s, 11 - s, 8 + s, 7 - s, C.ROOF);
     g.set(-8, 7, -5, C.LANTERN).set(8, 7, -5, C.LANTERN);
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 235, 2, 142, collider, snowMeshes, 6);
-    const sign = createSignboard({ title: '老舍纪念馆', width: 6.2, height: 2.1 });
-    sign.position.set(0, 7.6, -4.8);
+    const sign = createSignboard({ title: '老舍纪念馆', width: 6.0, height: 1.95 });
+    sign.position.set(0.5, 6.85, -4.18);
     sign.rotation.y = Math.PI;
     grp.add(sign);
     all.add(grp);
@@ -621,8 +624,8 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes) {
     for (let s = 0; s < 4; s++) v.box(-8 + s, 8 + s, -6 + s, 8 - s, 8 + s, 6 - s, C.ROOF);
     g.set(-6, 7, -5, C.LANTERN).set(6, 7, -5, C.LANTERN);
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 274, 2, 18, collider, snowMeshes, 6);
-    const sign = createSignboard({ title: '秋柳人家', width: 5.0, height: 1.9 });
-    sign.position.set(0, 7.4, -4.8);
+    const sign = createSignboard({ title: '秋柳人家', width: 4.8, height: 1.8 });
+    sign.position.set(0.5, 6.85, -4.18);
     sign.rotation.y = Math.PI;
     grp.add(sign);
     all.add(grp);
@@ -640,8 +643,8 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes) {
     v.box(-4, 18, 0, 4, 18, 0, C.GOLD);
     g.set(-11, 7, -9, C.LANTERN).set(-11, 7, 9, C.LANTERN);
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 680, 2, 92, collider, snowMeshes, 7);
-    const sign = createSignboard({ title: '鹊华居', width: 4.8, height: 1.9 });
-    sign.position.set(-10.8, 7.6, 0);
+    const sign = createSignboard({ title: '鹊华居', width: 4.8, height: 1.8 });
+    sign.position.set(-10.18, 6.85, 0.5);
     sign.rotation.y = -Math.PI / 2;
     grp.add(sign);
     all.add(grp);

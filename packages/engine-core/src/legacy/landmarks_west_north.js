@@ -114,11 +114,11 @@ function buildOuxiangXie(solidMat, glowMat, collider, snowMeshes) {
   }
 
   const grp = place(v, g, solidMat, glowMat, -772, 2, 174, collider, snowMeshes, 7, 0);
-  const s1 = createSignboard({ title: '藕香榭', width: 4.4, height: 1.6, bgColor: '#162d54' });
-  s1.position.set(0, 6.8, -5.2);
+  const s1 = createSignboard({ title: '藕香榭', width: 4.2, height: 1.5, bgColor: '#162d54' });
+  s1.position.set(0.5, 6.05, -5.18);
   s1.rotation.y = Math.PI;
-  const s2 = createSignboard({ title: '涵清', width: 3.4, height: 1.4, bgColor: '#3a1410' });
-  s2.position.set(0, 6.8, 5.2);
+  const s2 = createSignboard({ title: '涵清', width: 3.4, height: 1.35, bgColor: '#3a1410' });
+  s2.position.set(0.5, 6.05, 6.18);
   grp.add(s1, s2);
   return grp;
 }
@@ -147,7 +147,7 @@ function buildLongquanPool(solidMat, glowMat, collider, snowMeshes) {
     g.set(6, 5, 5, C.LANTERN);
     const pg = place(v, g, solidMat, glowMat, -845, 2, 108, collider, snowMeshes, 4);
     const sign = createSignboard({ title: '龙泉池', subtitle: '引五龙潭清泉入湖', width: 4.0, height: 1.5, bgColor: '#1f3644' });
-    sign.position.set(5.5, 3.2, 5.6);
+    sign.position.set(5.5, 3.2, 6.18);
     pg.add(sign);
     root.add(pg);
   }
@@ -188,8 +188,8 @@ function buildYuanyangAndHuxiDock(solidMat, glowMat, collider, snowMeshes) {
     // 勾连脊瓦
     v.box(-2, 7, -2, 2, 7, 2, C.ROOF_GREEN);
     const yg = place(v, g, solidMat, glowMat, -792, 2, -62, collider, snowMeshes, 7, Math.PI / 2);
-    const sign = createSignboard({ title: '鸳鸯亭', width: 3.6, height: 1.4, bgColor: '#3a1410' });
-    sign.position.set(0, 6.8, 3.6);
+    const sign = createSignboard({ title: '鸳鸯亭', width: 3.6, height: 1.35, bgColor: '#3a1410' });
+    sign.position.set(0.5, 6.05, 3.18);
     yg.add(sign);
     root.add(yg);
   }
@@ -205,8 +205,8 @@ function buildYuanyangAndHuxiDock(solidMat, glowMat, collider, snowMeshes) {
     v.box(-4, 6, -7, -2, 6, 7, C.ROOF);
     g.set(-3, 5, -5, C.LANTERN).set(-3, 5, 5, C.LANTERN);
     const dg = place(v, g, solidMat, glowMat, -772, 2, -48, collider, snowMeshes, 6);
-    const sign = createSignboard({ title: '湖西码头', subtitle: '大明湖西岸游船', width: 4.4, height: 1.6, bgColor: '#162d54' });
-    sign.position.set(-1.6, 5.2, 0);
+    const sign = createSignboard({ title: '湖西码头', subtitle: '大明湖西岸游船', width: 4.4, height: 1.5, bgColor: '#162d54' });
+    sign.position.set(-1.82, 5.1, 0.5);
     sign.rotation.y = Math.PI / 2;
     dg.add(sign);
     root.add(dg);
@@ -229,8 +229,8 @@ function buildShanmianPavilion(solidMat, glowMat, collider, snowMeshes) {
   }
   g.set(0, 6, 0, C.LANTERN);
   const grp = place(v, g, solidMat, glowMat, -418, 2, 108, collider, snowMeshes, 7, 0.15);
-  const sign = createSignboard({ title: '扇面亭', width: 3.6, height: 1.4, bgColor: '#162d54' });
-  sign.position.set(0, 6.8, -4.4);
+  const sign = createSignboard({ title: '扇面亭', width: 3.6, height: 1.35, bgColor: '#162d54' });
+  sign.position.set(0.5, 6.05, -3.18);
   sign.rotation.y = Math.PI;
   grp.add(sign);
   return grp;
@@ -261,12 +261,12 @@ function buildWestRockWalls(solidMat, glowMat, collider, snowMeshes) {
 
     const wg = place(v, g, solidMat, glowMat, -498, 2, -278, collider, snowMeshes, 7, -0.25);
     const title = createSignboard({ title: '小沧浪', subtitle: '月洞门长廊', width: 3.6, height: 1.3, bgColor: '#2c2520' });
-    title.position.set(0, 6.4, 2.5);
-    const cL = createSignboard({ title: '四面荷花三面柳', width: 0.9, height: 4.4, vertical: true, bgColor: '#3a1410', textColor: '#f4ebd0' });
-    cL.position.set(-4.8, 3.8, 0.72);
-    const cR = createSignboard({ title: '一城山色半城湖', width: 0.9, height: 4.4, vertical: true, bgColor: '#3a1410', textColor: '#f4ebd0' });
-    cR.position.set(4.8, 3.8, 0.72);
-    wg.add(title, cL, cR);
+    title.position.set(0.5, 6.05, 3.18);
+    const cUpper = createSignboard({ title: '四面荷花三面柳', width: 0.9, height: 4.2, vertical: true, bgColor: '#3a1410', textColor: '#f4ebd0' });
+    cUpper.position.set(5.2, 3.8, 1.16);
+    const cLower = createSignboard({ title: '一城山色半城湖', width: 0.9, height: 4.2, vertical: true, bgColor: '#3a1410', textColor: '#f4ebd0' });
+    cLower.position.set(-4.2, 3.8, 1.16);
+    wg.add(title, cUpper, cLower);
     root.add(wg);
   }
 
@@ -282,7 +282,7 @@ function buildWestRockWalls(solidMat, glowMat, collider, snowMeshes) {
     }
     const bg = place(v, g, solidMat, glowMat, -408, 2, 192, collider, snowMeshes, 7);
     const sign = createSignboard({ title: '遐园碑廊', subtitle: '历代名士石刻', width: 4.2, height: 1.5, bgColor: '#2b2b2b' });
-    sign.position.set(1.1, 5.4, 0);
+    sign.position.set(1.18, 5.4, 0.5);
     sign.rotation.y = Math.PI / 2;
     bg.add(sign);
     root.add(bg);
@@ -301,8 +301,8 @@ function buildWestHistoricBuildings(solidMat, glowMat, collider, snowMeshes) {
     v.box(-rx + 3, 11, 0, rx - 3, 11, 0, C.GOLD);
     g.set(-rx + 1, 6, rz + 1, C.LANTERN).set(rx - 1, 6, rz + 1, C.LANTERN);
     const grp = place(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 8, rotY);
-    const sign = createSignboard({ title: name, subtitle, width: 5.2, height: 1.9, bgColor: '#1f2937' });
-    sign.position.set(0, 7.2, rz + 0.9);
+    const sign = createSignboard({ title: name, subtitle, width: 5.2, height: 1.8, bgColor: '#1f2937' });
+    sign.position.set(0.5, 6.9, rz + 1.18);
     grp.add(sign);
     return grp;
   };
@@ -345,8 +345,8 @@ function buildBeizhuAltarAndMural(solidMat, glowMat, collider, snowMeshes) {
       g.set(lx, 6, lz, C.LANTERN);
     }
     const ag = place(v, g, solidMat, glowMat, -58, 2, -368, collider, snowMeshes, 4);
-    const sign = createSignboard({ title: '北渚台', subtitle: '明湖宝鼎石坛', width: 4.4, height: 1.6, bgColor: '#2c2018' });
-    sign.position.set(0, 3.8, 11.6);
+    const sign = createSignboard({ title: '北渚台', subtitle: '明湖宝鼎石坛', width: 4.4, height: 1.5, bgColor: '#2c2018' });
+    sign.position.set(0.5, 2.8, 12.18);
     ag.add(sign);
     root.add(ag);
   }
@@ -365,7 +365,7 @@ function buildBeizhuAltarAndMural(solidMat, glowMat, collider, snowMeshes) {
     g.set(-10, 6, 1, C.LANTERN).set(10, 6, 1, C.LANTERN);
     const mg = place(v, g, solidMat, glowMat, -58, 2, -338, collider, snowMeshes, 8);
     const sign = createSignboard({ title: '曾巩画壁', subtitle: '北宋齐州知州治水长卷', width: 6.2, height: 2.0, bgColor: '#2c2520' });
-    sign.position.set(0, 5.2, 0.9);
+    sign.position.set(0.5, 5.2, 1.18);
     mg.add(sign);
     root.add(mg);
   }
@@ -384,8 +384,8 @@ function buildNorthExtraLandmarks(solidMat, glowMat, collider, snowMeshes) {
     for (let s = 0; s < 3; s++) v.box(-11 + s, 8 + s, -6 + s, 11 - s, 8 + s, 6 - s, C.ROOF);
     g.set(-6, 6, 6, C.LANTERN).set(6, 6, 6, C.LANTERN);
     const jg = place(v, g, solidMat, glowMat, 161, 2, -395, collider, snowMeshes, 8);
-    const sign = createSignboard({ title: '济南战役临时指挥部旧址', width: 6.8, height: 1.9, bgColor: '#5c1818' });
-    sign.position.set(0, 7.2, 5.9);
+    const sign = createSignboard({ title: '济南战役临时指挥部旧址', width: 6.8, height: 1.85, bgColor: '#5c1818' });
+    sign.position.set(0.5, 6.9, 6.18);
     jg.add(sign);
     root.add(jg);
   }
@@ -407,8 +407,8 @@ function buildNorthExtraLandmarks(solidMat, glowMat, collider, snowMeshes) {
     g.set(-7, 7, 6, C.LANTERN).set(7, 7, 6, C.LANTERN);
     g.set(-5, 13, 5, C.LANTERN).set(5, 13, 5, C.LANTERN);
     const ng = place(v, g, solidMat, glowMat, 326, 2, -296, collider, snowMeshes, 8);
-    const sign = createSignboard({ title: '南丰戏楼', subtitle: '清光绪古戏台', width: 4.8, height: 1.8, bgColor: '#3a1410' });
-    sign.position.set(0, 12.6, 4.9);
+    const sign = createSignboard({ title: '南丰戏楼', subtitle: '清光绪古戏台', width: 4.8, height: 1.75, bgColor: '#3a1410' });
+    sign.position.set(0.5, 12.6, 5.18);
     ng.add(sign);
     root.add(ng);
   }
@@ -422,8 +422,8 @@ function buildNorthExtraLandmarks(solidMat, glowMat, collider, snowMeshes) {
     v.box(-6, 12, 0, 6, 12, 0, C.GOLD);
     g.set(-9, 7, 8, C.LANTERN).set(9, 7, 8, C.LANTERN);
     const wg = place(v, g, solidMat, glowMat, 582, 2, -348, collider, snowMeshes, 8);
-    const sign = createSignboard({ title: '闻韶驿', subtitle: '曲山艺海 · 东门雅集', width: 4.8, height: 1.8, bgColor: '#162d54' });
-    sign.position.set(0, 7.6, 7.9);
+    const sign = createSignboard({ title: '闻韶驿', subtitle: '曲山艺海 · 东门雅集', width: 4.8, height: 1.75, bgColor: '#162d54' });
+    sign.position.set(0.5, 6.9, 8.18);
     wg.add(sign);
     root.add(wg);
   }

@@ -169,7 +169,7 @@ function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   v.box(-16, 8, -1, 16, 8, 1, (x) => (x & 1) ? C.ROOF_GREEN : C.CYAN);
   v.box(-10, 9, 0, 10, 10, 0, C.RED_D);
   v.box(-10, 10, -1, 10, 10, 1, (x) => (x & 1) ? C.ROOF_GREEN : C.CYAN);
-  v.box(-4, 11, 0, 4, 12, 0, C.RED_D);
+  v.box(-4, 11, -1, 4, 12, 1, C.RED_D);
   v.box(-4, 13, -1, 4, 13, 1, (x) => (x & 1) ? C.ROOF_GREEN : C.GOLD);
   // 中央主楼黄琉璃瓦顶
   v.box(-6, 14, -3, 6, 14, 3, C.GLAZE_Y);
@@ -200,14 +200,14 @@ function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03), glow.mesh(glowMat, 0.01));
-  // 实景南门牌坊为红底金字「大明湖」，柱上无对联
-  const signSouth = createSignboard({ title: gate.sign, width: 7.4, height: 2.5, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '' });
-  signSouth.position.set(0.5, 12.2, 1.35);
-  const signNorth = createSignboard({ title: gate.backSign || gate.sign, width: 7.4, height: 2.5, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '' });
-  signNorth.position.set(0.5, 12.2, -1.35);
+  // 实景南门牌坊为红底金字「大明湖」，外贴于 z=-1..1 额枋 ([-1.0, 2.0]) 前后外侧，彻底高于且前出于 y=10 绿彩斗拱梁，仰视 0 遮挡！
+  const signSouth = createSignboard({ title: gate.sign, width: 7.0, height: 2.0, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
+  signSouth.position.set(0.5, 12.0, 2.18);
+  const signNorth = createSignboard({ title: gate.backSign || gate.sign, width: 7.0, height: 2.0, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
+  signNorth.position.set(0.5, 12.0, -1.18);
   signNorth.rotation.y = Math.PI;
-  const steleSign = createSignboard({ title: '大明湖', width: 1.15, height: 3.6, vertical: true, bgColor: '#d4cfc2', borderColor: '#8f8a7d', textColor: '#165b36', seal: '' });
-  steleSign.position.set(-19, 4.4, 6.2);
+  const steleSign = createSignboard({ title: '大明湖', width: 1.05, height: 3.5, vertical: true, bgColor: '#dcd7ca', borderColor: '#8f8a7d', textColor: '#145230', seal: '' });
+  steleSign.position.set(-18.5, 4.4, 6.18);
   g.add(signSouth, signNorth, steleSign);
 
   const snow = buildSnowCap(v, 3);
@@ -243,10 +243,10 @@ function buildPaifang3(gate, solidMat, glowMat, collider, snowMeshes) {
   }
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03), glow.mesh(glowMat, 0.01));
-  const signF = createSignboard({ title: gate.sign, width: 5.6, height: 2.0, bgColor: '#162d54', seal: '' });
-  signF.position.set(0, 9.8, 1.0);
-  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 5.6, height: 2.0, bgColor: '#162d54', seal: '' });
-  signB.position.set(0, 9.8, -1.0);
+  const signF = createSignboard({ title: gate.sign, width: 5.4, height: 1.85, bgColor: '#162d54', seal: '' });
+  signF.position.set(0.5, 9.65, 1.18);
+  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 5.4, height: 1.85, bgColor: '#162d54', seal: '' });
+  signB.position.set(0.5, 9.65, -0.18);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
 
@@ -292,11 +292,13 @@ function buildGateHouse(gate, solidMat, glowMat, collider, snowMeshes, wide = fa
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03), glow.mesh(glowMat, 0.01));
-  const signY = wide ? 10.6 : 6.8;
-  const signF = createSignboard({ title: gate.sign, width: 7.2, height: 2.6, bgColor: '#162d54' });
-  signF.position.set(0, signY, 3.6);
-  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 7.2, height: 2.6, bgColor: '#162d54' });
-  signB.position.set(0, signY, -3.6);
+  const signY = wide ? 10.6 : 5.75;
+  const signFrontZ = wide ? 3.18 : 4.18;
+  const signBackZ = wide ? -2.18 : -3.18;
+  const signF = createSignboard({ title: gate.sign, width: 7.0, height: 2.3, bgColor: '#162d54' });
+  signF.position.set(0.5, signY, signFrontZ);
+  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 7.0, height: 2.3, bgColor: '#162d54' });
+  signB.position.set(0.5, signY, signBackZ);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
 
@@ -331,10 +333,10 @@ function buildCityGate(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03), glow.mesh(glowMat, 0.01));
-  const signF = createSignboard({ title: gate.sign, width: 6.4, height: 2.3, bgColor: '#2c2018' });
-  signF.position.set(0, 9.6, 3.6);
-  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 6.4, height: 2.3, bgColor: '#2c2018' });
-  signB.position.set(0, 9.6, -3.6);
+  const signF = createSignboard({ title: gate.sign, width: 6.2, height: 2.1, bgColor: '#2c2018' });
+  signF.position.set(0.5, 9.6, 4.18);
+  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 6.2, height: 2.1, bgColor: '#2c2018' });
+  signB.position.set(0.5, 9.6, -3.18);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
 
@@ -366,10 +368,10 @@ function buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03), glow.mesh(glowMat, 0.01));
-  const signF = createSignboard({ title: gate.sign, width: 5.2, height: 1.9, bgColor: '#162d54' });
-  signF.position.set(0, 6.8, 2.5);
-  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 5.2, height: 1.9, bgColor: '#162d54' });
-  signB.position.set(0, 6.8, -2.5);
+  const signF = createSignboard({ title: gate.sign, width: 5.2, height: 1.85, bgColor: '#162d54' });
+  signF.position.set(0.5, 6.75, 3.18);
+  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 5.2, height: 1.85, bgColor: '#162d54' });
+  signB.position.set(0.5, 6.75, -2.18);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
 
@@ -425,10 +427,10 @@ function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03), glow.mesh(glowMat, 0.01));
-  const signF = createSignboard({ title: gate.sign, subtitle: '西南门', width: 7.4, height: 2.6, bgColor: '#162d54' });
-  signF.position.set(0, 10.4, 5.2);
-  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 7.0, height: 2.4, bgColor: '#162d54' });
-  signB.position.set(0, 10.4, -5.2);
+  const signF = createSignboard({ title: gate.sign, subtitle: '西南门', width: 7.2, height: 2.35, bgColor: '#162d54' });
+  signF.position.set(0.5, 10.65, 4.18);
+  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 6.8, height: 2.2, bgColor: '#162d54' });
+  signB.position.set(0.5, 10.65, -3.18);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
 

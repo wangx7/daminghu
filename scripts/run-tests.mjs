@@ -17,6 +17,7 @@ if (testFiles.length === 0) {
 }
 
 const webRequire = createRequire(resolve(rootDir, 'packages/web-client/package.json'));
+const engineRequire = createRequire(resolve(rootDir, 'packages/engine-core/package.json'));
 const viteEntry = webRequire.resolve('vite');
 const viteRequire = createRequire(viteEntry);
 const esbuild = viteRequire('esbuild');
@@ -37,6 +38,7 @@ try {
       external: ['node:*'],
       alias: {
         '@daminghu/shared': resolve(rootDir, 'packages/shared/src/index.ts'),
+        three: engineRequire.resolve('three'),
       },
     });
     builtFiles.push(outFile);

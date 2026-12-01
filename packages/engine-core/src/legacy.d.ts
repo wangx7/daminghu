@@ -170,10 +170,23 @@ declare module './legacy/map_data.js' {
     built?: boolean;
   }
 
+  export interface RawBridge {
+    name: string;
+    style?: string;
+    x1: number;
+    z1: number;
+    x2: number;
+    z2: number;
+    width: number;
+    arch: number;
+  }
+
   export const LANDMARKS: RawLandmark[];
   export const WATER_POLYS: number[][][];
   export const ISLAND_POLYS: number[][][];
   export const ROAD_LINES: number[][][];
+  export const BUILDING_POLYS: number[][][];
+  export const BRIDGES: RawBridge[];
   export const WORLD: { MIN_X: number; MAX_X: number; MIN_Z: number; MAX_Z: number; CHUNK_SIZE: number };
   export function sampleTerrain(x: number, z: number): TerrainSample;
 }

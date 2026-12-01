@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   QUICK_CHAT_PHRASES,
   SEASON_SKINS,
@@ -13,7 +13,7 @@ import {
   type QuizCategory,
   type SkinId,
 } from '@daminghu/shared';
-import type { DamingLakeGame } from '@daminghu/engine-core';
+import { getMinimapTransform, type DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
 import { usePoetryStore } from '../stores/poetryStore';
 import MobileControls from './MobileControls.vue';
@@ -33,6 +33,7 @@ const props = defineProps<{
 const store = useGameStore();
 const poetryStore = usePoetryStore();
 const minimapCanvas = ref<HTMLCanvasElement | null>(null);
+const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
 const bgmVol = ref(26);
 const aimSensitivity = ref(100);
 try {
@@ -183,15 +184,54 @@ onBeforeUnmount(() => {
   if (guardianTimer !== null) window.clearInterval(guardianTimer);
 });
 
-// 监听整个 HUD 快照（已由引擎 15Hz 节流），确保本地玩家静止时远端好友/AI 的小地图点位仍实时刷新
+// 监听整个 HUD 快照（已由引擎 15Hz 节流），确保本地玩家静止时远端好友/AI 的小地图与全景导览图点位实时刷新
 watch(
   () => store.hud,
   () => {
     if (minimapCanvas.value && props.game) {
-      props.game.renderMinimap(minimapCanvas.value);
+      props.game.renderMinimap(minimapCanvas.value, false);
+    }
+    if (store.landmarksOpen && fullMapCanvas.value && props.game) {
+      props.game.renderMinimap(fullMapCanvas.value, true);
     }
   },
 );
+
+watch(
+  () => store.landmarksOpen,
+  async (open) => {
+    if (!open) return;
+    await nextTick();
+    if (fullMapCanvas.value && props.game) {
+      props.game.renderMinimap(fullMapCanvas.value, true);
+    }
+  },
+);
+
+function handleFullMapClick(ev: MouseEvent) {
+  const canvas = fullMapCanvas.value;
+  if (!canvas || !props.game) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const px = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+  const py = ((ev.clientY - rect.top) / rect.height) * canvas.height;
+  const { toWorldX, toWorldZ } = getMinimapTransform(canvas.width, canvas.height);
+  const wx = toWorldX(px);
+  const wz = toWorldZ(py);
+  let bestId: string | null = null;
+  let bestDist = 78;
+  for (const lm of store.landmarks) {
+    const d = Math.hypot(lm.x - wx, lm.z - wz);
+    if (d < bestDist) {
+      bestDist = d;
+      bestId = lm.id;
+    }
+  }
+  if (bestId) {
+    props.game.teleportTo(bestId);
+    store.landmarksOpen = false;
+  }
+}
 
 function openGarage(tab: GarageTab = 'skins') {
   previewSkinId.value = store.hud.skinId;
@@ -431,7 +471,7 @@ function downloadPostcard() {
     <!-- 右上角：紧凑小地图 + 唯一统一「玩法」入口（联机中附带快捷聊天键） -->
     <div class="hud-tr">
       <div class="minimap-card interactive">
-        <canvas ref="minimapCanvas" class="minimap-canvas" width="220" height="118" @click="store.landmarksOpen = true" />
+        <canvas ref="minimapCanvas" class="minimap-canvas" width="254" height="112" @click="store.landmarksOpen = true" />
       </div>
       <div class="tr-btn-row">
         <button
@@ -915,12 +955,27 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 21 景点快速传送弹窗（点击右上小地图打开） -->
+    <!-- 1:1 实景全景导览大地图与快速传送弹窗（点击右上小地图打开） -->
     <div v-if="store.landmarksOpen" class="modal-backdrop" @click.self="store.landmarksOpen = false">
-      <div class="guofeng-modal">
+      <div class="guofeng-modal map-guide-modal">
         <div class="modal-header">
-          <h3>大明湖景点导览与传送（已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}）</h3>
+          <h3>大明湖 1:1 全景导览与传送（已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}）</h3>
           <button class="close-btn" @click="store.landmarksOpen = false">✕</button>
+        </div>
+        <div class="full-map-wrap">
+          <canvas
+            ref="fullMapCanvas"
+            class="full-map-canvas"
+            width="760"
+            height="335"
+            title="点击地图上的景点标记即可直接传送"
+            @click="handleFullMapClick"
+          />
+          <div class="full-map-legend">
+            <span>🟢 14 座湖心洲岛</span>
+            <span>🟡 39 座跨水古桥</span>
+            <span>🟠 已打卡景点（点击圆点可直接传送）</span>
+          </div>
         </div>
         <div class="landmark-grid">
           <button

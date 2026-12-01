@@ -176,8 +176,8 @@ export class WorldCollider {
       oy,
       oz,
       rotY,
-      cos: Math.cos(-rotY),
-      sin: Math.sin(-rotY),
+      cos: Math.cos(rotY),
+      sin: Math.sin(rotY),
       minX: ox - rad,
       maxX: ox + rad,
       minY: oy + minY - 1,
@@ -376,9 +376,11 @@ export function createSignboard({
   vertical = false,
   seal = '明湖',
   emissiveIntensity = 0.28,
+  craft = 'lacquer', // 'lacquer' 传统大漆雕金木匾 | 'cloisonne' 超然楼掐丝景泰蓝锻铜金匾
+  tilt = 0,          // 古建陡匾前倾俯角（弧度，正值表示上沿前探，地面仰视零遮挡）
 }) {
   // 分级分辨率：旗舰大匾/长楹联保留 1024px 高清，常规名亭/石碑降为 512px（显存直降 ~70% 且近看依然清晰！）
-  const isHero = width >= 6.8 || height >= 4.5;
+  const isHero = width >= 6.4 || height >= 4.4 || craft === 'cloisonne';
   const scale = isHero ? 1.0 : 0.5;
   const canvas = document.createElement('canvas');
   canvas.width = Math.round((vertical ? 256 : 1024) * scale);
@@ -388,27 +390,70 @@ export function createSignboard({
   const W = vertical ? 256 : 1024;
   const H = vertical ? 1024 : 384;
 
-  // 1. 细腻实木大漆 / 靛蓝皇家御匾渐变底色 + 微纹理
+  // 1. 细腻实木大漆 / 掐丝景泰蓝青金石 / 汉白玉青石碑刻渐变底色 + 微纹理
+  const isCloisonne = craft === 'cloisonne';
+  const bgThree = new THREE.Color(bgColor);
+  const isLightStone = !isCloisonne && (bgThree.r * 0.299 + bgThree.g * 0.587 + bgThree.b * 0.114) > 0.42;
   const grad = ctx.createLinearGradient(0, 0, W, H);
-  grad.addColorStop(0, bgColor);
-  grad.addColorStop(0.5, bgColor);
-  grad.addColorStop(1, '#120b09');
+  if (isCloisonne) {
+    grad.addColorStop(0, '#163a70');
+    grad.addColorStop(0.5, bgColor || '#0f2952');
+    grad.addColorStop(1, '#091936');
+  } else if (isLightStone) {
+    // 浅色石碑 / 桥名汉白玉刻石 / 原木水牌：保持温润石木原色渐变，绝不底部发黑！
+    const darkerStone = '#' + bgThree.clone().multiplyScalar(0.84).getHexString();
+    grad.addColorStop(0, bgColor);
+    grad.addColorStop(0.65, bgColor);
+    grad.addColorStop(1, darkerStone);
+  } else {
+    grad.addColorStop(0, bgColor);
+    grad.addColorStop(0.5, bgColor);
+    grad.addColorStop(1, '#120b09');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  // 细腻漆面丝光暗纹
-  ctx.fillStyle = 'rgba(255, 224, 150, 0.035)';
-  for (let y = 0; y < H; y += 6) {
-    ctx.fillRect(0, y, W, 2);
+  if (isCloisonne) {
+    // 掐丝景泰蓝铜丝如意云水暗纹（复刻超然楼真实景泰蓝铜匾工艺）
+    ctx.strokeStyle = 'rgba(110, 185, 255, 0.13)';
+    ctx.lineWidth = 2.2;
+    for (let y = 44; y < H - 40; y += 36) {
+      for (let x = 48; x < W - 40; x += 64) {
+        ctx.beginPath();
+        ctx.arc(x + ((y % 72 === 0) ? 16 : 0), y, 18, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = 'rgba(245, 202, 92, 0.14)';
+    ctx.lineWidth = 1.5;
+    for (let x = 56; x < W - 50; x += 80) {
+      ctx.beginPath();
+      ctx.arc(x, H * 0.5, 26, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    // 细腻漆面丝光暗纹
+    ctx.fillStyle = 'rgba(255, 224, 150, 0.035)';
+    for (let y = 0; y < H; y += 6) {
+      ctx.fillRect(0, y, W, 2);
+    }
   }
 
-  // 2. 双层鎏金雕花边框 + 四角传统回字云纹装饰
+  // 2. 双层鎏金/锻铜雕花边框 + 四角传统回字云纹与铜钉装饰
   ctx.strokeStyle = borderColor;
-  ctx.lineWidth = 14;
+  ctx.lineWidth = isCloisonne ? 18 : 14;
   ctx.strokeRect(12, 12, W - 24, H - 24);
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(255, 234, 159, 0.72)';
-  ctx.strokeRect(30, 30, W - 60, H - 60);
+  ctx.lineWidth = isCloisonne ? 5 : 4;
+  ctx.strokeStyle = isCloisonne ? 'rgba(255, 222, 122, 0.9)' : 'rgba(255, 234, 159, 0.72)';
+  ctx.strokeRect(32, 32, W - 64, H - 64);
+  if (isCloisonne && !vertical) {
+    // 外框锻铜包边铆钉点缀
+    ctx.fillStyle = '#ffe596';
+    for (let x = 80; x <= W - 80; x += 110) {
+      ctx.beginPath(); ctx.arc(x, 21, 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, H - 21, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 
   // 四角回字纹角花
   const drawCorner = (cx, cy, sx, sy) => {
@@ -427,18 +472,23 @@ export function createSignboard({
   drawCorner(36, H - 36, 1, -1);
   drawCorner(W - 36, H - 36, -1, -1);
 
-  // 3. 浮雕鎏金书法大字（阴影 + 渐变填充）
+  // 3. 浮雕鎏金书法大字 / 阴刻墨绿石碑大字（阴影 + 渐变填充）
   const textGrad = ctx.createLinearGradient(0, 40, 0, H - 40);
-  textGrad.addColorStop(0, '#fff7cc');
-  textGrad.addColorStop(0.55, textColor);
-  textGrad.addColorStop(1, '#cfa03c');
+  if (isLightStone) {
+    textGrad.addColorStop(0, textColor);
+    textGrad.addColorStop(1, textColor);
+  } else {
+    textGrad.addColorStop(0, '#fff7cc');
+    textGrad.addColorStop(0.55, textColor);
+    textGrad.addColorStop(1, '#cfa03c');
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = 10;
-  ctx.shadowOffsetX = 3;
-  ctx.shadowOffsetY = 4;
+  ctx.shadowColor = isLightStone ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = isLightStone ? 2 : 10;
+  ctx.shadowOffsetX = isLightStone ? 1 : 3;
+  ctx.shadowOffsetY = isLightStone ? 1.5 : 4;
   ctx.fillStyle = textGrad;
 
   if (vertical) {
@@ -451,8 +501,15 @@ export function createSignboard({
       ctx.fillText(ch, W / 2, padY + step * (idx + 0.5));
     });
   } else {
-    const mainSize = subtitle ? 156 : 190;
-    ctx.font = `bold ${mainSize}px WK, "KaiTi", "STKaiti", serif`;
+    const charLen = [...title].length;
+    const baseMain = subtitle ? 156 : (charLen <= 3 ? 198 : charLen === 4 ? 174 : Math.floor(760 / charLen));
+    ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
+    if (isCloisonne) {
+      // 锻铜立体金边描廓
+      ctx.strokeStyle = '#6b4710';
+      ctx.lineWidth = 8;
+      ctx.strokeText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
+    }
     ctx.fillText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
     if (subtitle) {
       ctx.shadowBlur = 6;
@@ -482,20 +539,24 @@ export function createSignboard({
   tex.anisotropy = 8;
   const faceMat = new THREE.MeshStandardMaterial({
     map: tex,
-    roughness: 0.42,
-    metalness: 0.12,
-    emissive: new THREE.Color(textColor),
-    emissiveMap: tex,
-    emissiveIntensity,
+    roughness: isLightStone ? 0.78 : 0.42,
+    metalness: isLightStone ? 0.04 : 0.12,
+    emissive: new THREE.Color(isLightStone ? '#000000' : textColor),
+    emissiveMap: isLightStone ? null : tex,
+    emissiveIntensity: isLightStone ? 0 : emissiveIntensity,
   });
-  // 左右上下 4 个窄侧面使用纯色大漆木框材质，避免侧面出现被压扁成竖线的畸形文字
+  // 左右上下与背面采用纯色大漆/古铜框材质，避免窄侧面变形及薄墙背面透字
   const edgeMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(bgColor),
-    roughness: 0.55,
-    metalness: 0.15,
+    color: new THREE.Color(isCloisonne ? '#5c4218' : bgColor),
+    roughness: isCloisonne ? 0.38 : 0.55,
+    metalness: isCloisonne ? 0.55 : 0.15,
   });
+  const geo = new THREE.BoxGeometry(width, height, isCloisonne ? 0.32 : 0.26);
+  if (tilt !== 0) {
+    geo.rotateX(tilt);
+  }
   return new THREE.Mesh(
-    new THREE.BoxGeometry(width, height, 0.26),
-    [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, faceMat],
+    geo,
+    [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, edgeMat],
   );
 }

@@ -546,7 +546,8 @@ export class ChunkWorld {
         const jx = wx + Math.floor((hash(wx, wz, 1) - 0.5) * 5);
         const jz = wz + Math.floor((hash(wx, wz, 2) - 0.5) * 5);
         const t = sampleTerrain(jx, jz);
-        if (t.isWater || t.type === TERRAIN.PLAZA || t.type === TERRAIN.WALKWAY || t.type === TERRAIN.ROAD || t.type === TERRAIN.STONE_BANK) continue;
+        // 全部 14 座湖心岛由定制古建与生态景观模块 1:1 精装，跳过随机路灯/公园木椅/野生方块树，杜绝无人鸟岛刷出路灯长椅或挡住游廊
+        if (t.isWater || t.type === TERRAIN.ISLAND || t.type === TERRAIN.PLAZA || t.type === TERRAIN.WALKWAY || t.type === TERRAIN.ROAD || t.type === TERRAIN.STONE_BANK) continue;
 
         const nearRoadOrWalk =
           sampleTerrain(jx + 3, jz).type === TERRAIN.ROAD ||

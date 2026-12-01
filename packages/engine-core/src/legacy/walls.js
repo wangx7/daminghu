@@ -141,16 +141,67 @@ function buildDistantMountains(solidMat) {
   }
 
   const geo = b.geometry();
-  const mtMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.95,
-    metalness: 0.0,
-    fog: false,
+  const mountainUniforms = {
+    uNight: { value: 0.0 },
+  };
+  const vertShader = /* glsl */ `
+    varying float vWorldY;
+    varying vec3 vNormalW;
+    varying vec2 vWorldXZ;
+    void main() {
+      vNormalW = normalize(normal);
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldY = wp.y;
+      vWorldXZ = wp.xz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `;
+  // Pass 1：仅写入远山最外层深度，消除半透明体素柱内部叠色伪影
+  const depthPreMat = new THREE.ShaderMaterial({
+    transparent: true,
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    vertexShader: vertShader,
+    fragmentShader: /* glsl */ `
+      void main() {
+        gl_FragColor = vec4(0.0);
+      }
+    `,
   });
-  const mesh = new THREE.Mesh(geo, mtMat);
-  mesh.castShadow = false;
-  mesh.receiveShadow = true;
-  return mesh;
+  // Pass 2：水墨烟岚渐变（山脚 y<=26m 100% 融于地平线云雾，彻底消除悬空黑山底边！）
+  const mtMat = new THREE.ShaderMaterial({
+    uniforms: mountainUniforms,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    depthFunc: THREE.EqualDepth,
+    vertexShader: vertShader,
+    fragmentShader: /* glsl */ `
+      uniform float uNight;
+      varying float vWorldY;
+      varying vec3 vNormalW;
+      varying vec2 vWorldXZ;
+      void main() {
+        float sunDot = clamp(dot(vNormalW, normalize(vec3(0.35, 0.82, 0.42))), 0.0, 1.0);
+        float ridgeVar = 0.90 + 0.10 * sin(vWorldXZ.x * 0.017 + vWorldXZ.y * 0.013);
+        vec3 dayTint = mix(vec3(0.46, 0.68, 0.80), vec3(0.62, 0.81, 0.90), sunDot) * ridgeVar;
+        vec3 nightTint = mix(vec3(0.06, 0.11, 0.22), vec3(0.11, 0.19, 0.34), sunDot) * ridgeVar;
+        vec3 col = mix(dayTint, nightTint, clamp(uNight, 0.0, 1.0));
+        float alpha = 0.40 * smoothstep(26.0, 98.0, vWorldY);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const grp = new THREE.Group();
+  const depthMesh = new THREE.Mesh(geo, depthPreMat);
+  depthMesh.renderOrder = -10;
+  depthMesh.frustumCulled = false;
+  const colorMesh = new THREE.Mesh(geo, mtMat);
+  colorMesh.renderOrder = -9;
+  colorMesh.frustumCulled = false;
+  grp.add(depthMesh, colorMesh);
+  return { group: grp, uniforms: mountainUniforms };
 }
 
 // 2. 景区外围「粉墙黛瓦 · 什锦漏窗」围合景墙 + 北岸明代历城古城墙延伸段
@@ -267,8 +318,8 @@ function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
   const cwGlow = new Vox();
   const cwZ = -380;
   for (let wx = 208; wx <= 490; wx++) {
-    // 避开汇波楼本体 (368..400)
-    if (wx >= 368 && wx <= 400) continue;
+    // 避开汇波楼本体与东侧登城石阶 (368..410)
+    if (wx >= 368 && wx <= 410) continue;
     const t = sampleTerrain(wx, cwZ);
     if (t.isWater) continue;
     const isArchGate = Math.abs(wx - 272) <= 3 || Math.abs(wx - 442) <= 3 || nearRingRoad(wx, cwZ, 5.5);
@@ -487,8 +538,8 @@ function buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMe
 
     const grp = new THREE.Group();
     grp.add(v.mesh(solidMat, 0.025), g.mesh(glowMat, 0.01));
-    const sign = createSignboard({ title: st.name, width: 3.6, height: 1.25, bgColor: '#4a2511' });
-    sign.position.set(0.5, 5.2, 2.8);
+    const sign = createSignboard({ title: st.name, width: 3.6, height: 1.2, bgColor: '#4a2511' });
+    sign.position.set(0.5, 4.65, 3.18);
     grp.add(sign);
 
     const snow = buildSnowCap(v, 5);
@@ -497,8 +548,10 @@ function buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMe
     const baseH = Math.max(2, sampleTerrain(st.x, st.z).height);
     grp.position.set(st.x, baseH, st.z);
     grp.rotation.y = st.rotY;
-    // 仅注册茶摊后半部柜台碰撞，留出前排茶凳供团团走近坐下！
-    collider.addBoxVolume(st.x - 3.6, baseH, st.z - 3.6, st.x + 3.6, baseH + 5.5, st.z + 3.6);
+    // 仅按真实旋转角注册茶摊后半部柜台体素碰撞，留出前排茶凳与门头牌匾净空！
+    const stallCol = new Vox();
+    stallCol.box(-4, 0, -3, 4, 4, -1, 1);
+    collider.registerVox(stallCol, st.x, baseH, st.z, st.rotY);
     // 注册茶铺前排可坐观湖木茶凳！
     const cos = Math.cos(st.rotY), sin = Math.sin(st.rotY);
     const sx = st.x + sin * 2.8, sz = st.z + cos * 2.8;
@@ -507,7 +560,7 @@ function buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMe
       type: 'bench',
       label: `🍵 按 E 键在「${st.name}」湖畔茶座坐下歇脚赏湖`,
       x: sx,
-      y: baseH + 0.95,
+      y: baseH + 1.05,
       z: sz,
       yaw: st.rotY,
       interactRadius: 5.2,
@@ -545,10 +598,11 @@ function buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMe
         rp.position.set(lx, ry, 0);
         g.add(rp);
       }
-      // 记录世界空间入水木桩坐标，传给水面 Shader 渲染纯白同心涟漪圈！
+      // 记录世界空间入水木桩坐标，传给水面 Shader 渲染纯白同心涟漪圈，并仅对双木桩本身注册紧凑碰撞盒！
       const wx = ws.x + Math.cos(ws.rotY) * lx;
       const wz = ws.z - Math.sin(ws.rotY) * lx;
       waterPosts.push(new THREE.Vector2(wx, wz));
+      collider.addBoxVolume(wx - 0.32, -1.5, wz - 0.32, wx + 0.32, 2.8, wz + 0.32);
     }
 
     // 暖木原木色双面立体木牌（正反均可清晰阅读！）
@@ -567,7 +621,6 @@ function buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMe
 
     g.position.set(ws.x, 0, ws.z);
     g.rotation.y = ws.rotY;
-    collider.addBoxVolume(ws.x - 1.8, -1.5, ws.z - 1.8, ws.x + 1.8, 3.4, ws.z + 1.8);
     group.add(g);
   }
 
@@ -626,7 +679,10 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [43, -376, 44],   // 济南天然奇石馆（新增）
     [145, 23, 28],    // 秋柳诗社（新增）
     [337, 111, 28],   // 水街（新增）
-    [88, 198, 22],    // 司家院（新增）
+    [88, 196, 22],    // 司家院（校准后）
+    [88, 224, 18],    // 思敏楼（校准退让）
+    [73, 285, 18],    // 江西会馆
+    [535, 110, 18],   // 玉斌府
     [327, 76, 14],    // 二郎庙（新增）
     [-454, 176, 32],  // 奎虚书藏（真实归位）
     [355, -331, 18],  // 明昌钟亭（真实归位）
@@ -638,7 +694,7 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [-105, 228, 28],  // 枕湖楼（扩容）
     [-116, -355, 28], // 明湖楼（扩容）
     [480, -323, 32],  // 平远楼（扩容）
-    [336, -292, 18],  // 雨荷厅
+    [338, -290, 16],  // 雨荷厅
     [541, -112, 18],  // 博艺堂
     [539, -31, 18],   // 贺胜斋
     [560, 107, 24],   // 烟雨堂
@@ -651,13 +707,17 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [-572, 197, 18],  // 晏公庙
     [-772, 174, 26],  // 藕香榭+曲桥
     [-845, 108, 18],  // 龙泉池
-    [-792, -62, 16],  // 鸳鸯亭
-    [-772, -48, 18],  // 湖西码头
+    [-798, -62, 16],  // 鸳鸯亭
+    [-790, -48, 18],  // 湖西码头（亲水归位）
     [-605, 118, 18],  // 王尽美旧居
     [-418, 108, 14],  // 扇面亭
     [-58, -338, 18],  // 曾巩画壁
     [161, -395, 22],  // 济南战役临时指挥部旧址
-    [326, -296, 18],  // 南丰戏楼
+    [302, -287, 18],  // 南丰戏楼（退让南丰祠中轴与雨荷厅）
+    [-571, -349, 18], // 天香园
+    [91, -380, 18],   // 明瑟园
+    [225, -354, 16],  // 自然广场
+    [-520, -262, 14], // 佛山倒影
     [582, -348, 22],  // 闻韶驿
     ...GATES.map((g) => [g.x, g.z, g.openingRadius || 20]),
   ];
@@ -822,7 +882,7 @@ export function buildLakeWallsAndScenery(scene, solidMat, collider, snowMeshes) 
   });
 
   const mountains = buildDistantMountains(solidMat);
-  scene.add(mountains);
+  scene.add(mountains.group);
 
   const walls = buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes);
   scene.add(walls);
@@ -840,6 +900,7 @@ export function buildLakeWallsAndScenery(scene, solidMat, collider, snowMeshes) 
     waterPosts,
     update(_t, nightFactor) {
       glowMat.emissiveIntensity = 0.2 + nightFactor * 1.65;
+      mountains.uniforms.uNight.value = nightFactor;
     },
   };
 }

@@ -464,10 +464,10 @@ export class TuanPlayer {
       return { type: 'ferris_enter', canAct: true, label: '按 E 键乘坐大明湖旋转摩天轮！' };
     }
 
-    const dChaoran = Math.hypot(this.pos.x - 488, this.pos.z + 70);
-    if (dChaoran < 22 && !this.inBoat) {
-      if (this.pos.y >= 8 && this.pos.y <= 15) return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼室外电梯直达 7 楼观景走廊' };
-      if (this.pos.y >= 40) return { type: 'elevator_down', canAct: true, label: '按 E 键乘室外电梯返回 1 楼台基走廊' };
+    const dChaoran = Math.hypot(this.pos.x - 503, this.pos.z + 70);
+    if (dChaoran < 28 && !this.inBoat) {
+      if (this.pos.y >= 8 && this.pos.y <= 19) return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼电梯直达顶层观景回廊' };
+      if (this.pos.y >= 40) return { type: 'elevator_down', canAct: true, label: '按 E 键乘电梯返回 1 楼迎宾抱厦走廊' };
     }
 
     if (this.inBoat) {
@@ -554,8 +554,8 @@ export class TuanPlayer {
       this.velY = 0;
       return true;
     }
-    if (hint.type === 'elevator_up') { this.pos.set(497, 44.2, -70); this.velY = 0; return true; }
-    if (hint.type === 'elevator_down') { this.pos.set(489, 12.2, -70); this.velY = 0; return true; }
+    if (hint.type === 'elevator_up') { this.pos.set(510.0, 43.02, -69.5); this.yaw = -Math.PI / 2; this.velY = 0; return true; }
+    if (hint.type === 'elevator_down') { this.pos.set(518.5, 11.02, -69.5); this.yaw = Math.PI / 2; this.velY = 0; return true; }
     if (hint.type === 'boat') return this.toggleBoat(hint);
     return false;
   }

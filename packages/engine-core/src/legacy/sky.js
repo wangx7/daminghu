@@ -292,8 +292,8 @@ export class SkyAndLighting {
 
     const targetGlow = this.chaoranLit ? 1.0 : 0.0;
     this.chaoranGlowVal = THREE.MathUtils.lerp(this.chaoranGlowVal, targetGlow, Math.min(1, dt * 6));
-    this.chaoran.glowMat.emissiveIntensity = 0.04 + this.chaoranGlowVal * 1.35;
-    this.chaoran.light.intensity = this.chaoranGlowVal * 320;
+    this.chaoran.glowMat.emissiveIntensity = 0.04 + this.chaoranGlowVal * 0.68;
+    this.chaoran.light.intensity = this.chaoranGlowVal * 135;
     this.waterUniforms.uChaoranGlow.value = this.chaoranGlowVal;
   }
 

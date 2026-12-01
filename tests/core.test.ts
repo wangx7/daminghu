@@ -32,6 +32,11 @@ import {
 } from '../packages/engine-core/src/combatBallistics.ts';
 import { computeSeatWorldPos, computeVehicleSeatOffset, sampleMotionBuffer } from '../packages/engine-core/src/remotePlayerManager.ts';
 import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
+import { DOCKS, ISLAND_POLYS, LANDMARKS, sampleTerrain } from '../packages/engine-core/src/legacy/map_data.js';
+import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
+import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
+import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
+import * as THREE from 'three';
 
 test('shared catalog: skins and weapons integrity', () => {
   assert.equal(SEASON_SKINS.length, 4);
@@ -700,4 +705,110 @@ test('poetry theater: catalog integrity and playable RuMengLing subtitles', () =
   assert.equal(rml.author, '李清照');
   assert.ok(rml.subtitles.length >= 4);
   assert.ok(rml.subtitles.every((s) => s.endSec > s.startSec && s.line.length > 0));
+});
+
+test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque sightlines & uniform minimap', () => {
+  // 1) 1:1 等比小地图映射：无论画布比例如何，东西 100m 与南北 100m 像素长度严格相等（零水平拉伸挤压）
+  for (const [cw, ch] of [[254, 112], [220, 118], [760, 335]]) {
+    const tf = getMinimapTransform(cw, ch);
+    const dx100 = tf.toX(100) - tf.toX(0);
+    const dz100 = tf.toY(100) - tf.toY(0);
+    assert.ok(Math.abs(dx100 - dz100) < 1e-9, `aspect mismatch on ${cw}x${ch}`);
+    assert.ok(Math.abs(tf.toWorldX(tf.toX(503)) - 503) < 1e-6);
+    assert.ok(Math.abs(tf.toWorldZ(tf.toY(-70)) - -70) < 1e-6);
+  }
+
+  // 2) 全部可传送地标出生点均位于非水域陆地上，全部游船码头泊船点均位于真实水体内
+  for (const lm of LANDMARKS) {
+    const sx = lm.spawnX ?? lm.x;
+    const sz = lm.spawnZ ?? lm.z;
+    const t = sampleTerrain(sx, sz);
+    assert.equal(t.isWater, false, `Landmark ${lm.id} (${lm.name}) spawn (${sx},${sz}) fell in water`);
+  }
+  for (const dk of DOCKS as Array<{ id: string; boatX: number; boatZ: number }>) {
+    assert.equal(sampleTerrain(dk.boatX, dk.boatZ).isWater, true, `Dock ${dk.id} boat spawn not in water`);
+  }
+
+  // 3) 历下亭全岛高程一致性（名士轩、蔚蓝轩与西渡口区域无断层悬空）与 14 座湖心岛完整性
+  assert.equal(ISLAND_POLYS.length, 14);
+  assert.equal(sampleTerrain(0, 0).height, 3);
+  assert.equal(sampleTerrain(16, 4).height, 3);   // 名士轩地基
+  assert.equal(sampleTerrain(0, -28).height, 3);  // 蔚蓝轩地基
+  assert.equal(sampleTerrain(-26, 10).height, 3); // 历下亭西侧出生点
+
+  // 4) 构建真实 3D 地标场景，验证超然楼电梯落点零卡墙、全部 6 面铜匾与抱柱名联零遮挡/零穿模
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).document = {
+    createElement(tag: string) {
+      if (tag === 'canvas') {
+        const noop = () => {};
+        return {
+          width: 256,
+          height: 256,
+          getContext: () => ({
+            scale: noop,
+            createLinearGradient: () => ({ addColorStop: noop }),
+            fillRect: noop,
+            strokeRect: noop,
+            beginPath: noop,
+            moveTo: noop,
+            lineTo: noop,
+            arc: noop,
+            fill: noop,
+            stroke: noop,
+            save: noop,
+            restore: noop,
+            translate: noop,
+            fillText: noop,
+            strokeText: noop,
+          }),
+        };
+      }
+      return {};
+    },
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const mat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    buildAllLandmarks(scene, mat, collider, snowMeshes);
+    buildFullLakeBuildings(scene, mat, collider, snowMeshes);
+
+    // 超然楼电梯上下落点净空无碰撞且脚下有坚实楼板
+    assert.equal(collider.collidesBox(510.0, 43.02, -69.5, 0.42, 1.45), false, 'Chaoran top gallery collides');
+    assert.equal(collider.hasGroundSupport(510.0, 43.02, -69.5, 0.42), true, 'Chaoran top gallery lacks floor');
+    assert.equal(collider.collidesBox(518.5, 11.02, -69.5, 0.42, 1.45), false, 'Chaoran 1F porch collides');
+    assert.equal(collider.hasGroundSupport(518.5, 11.02, -69.5, 0.42), true, 'Chaoran 1F porch lacks floor');
+
+    // 验证超然楼东广场打卡点 (558, 4.7, -69.5) 与西湖岸打卡点 (448, 4.7, -69.5) 仰视东/西三层主铜匾与抱柱联 100% 无屋檐/柱体遮挡！
+    const eastTargets = [
+      [503 + 10.6, 3 + 44.55, -69.5, '东面顶层「超然楼」主匾'],
+      [503 + 11.6, 3 + 25.15, -69.5, '东面中层「超然致远」铜匾'],
+      [503 + 17.6, 3 + 12.68, -69.5, '东面底层抱厦「超然楼」大匾'],
+      [503 + 17.35, 3 + 11.2, -72.5, '东面北柱上联「寄兴超然物外」首字'],
+      [503 + 17.35, 3 + 11.2, -66.5, '东面南柱下联「承天德化心中」首字'],
+    ] as const;
+    for (const [tx, ty, tz, label] of eastTargets) {
+      assert.equal(collider.isSolid(tx, ty, tz), false, `${label} buried in solid voxel`);
+      const blocked = collider.raycastSolid(558, 4.7, -69.5, tx, ty, tz, 0.25);
+      assert.equal(blocked, null, `Sightline from East Plaza to ${label} blocked at (${blocked?.x.toFixed(1)}, ${blocked?.y.toFixed(1)}, ${blocked?.z.toFixed(1)})`);
+    }
+
+    const westTargets = [
+      [503 - 9.6, 3 + 44.55, -69.5, '西面顶层「超然楼」主匾'],
+      [503 - 10.6, 3 + 25.15, -69.5, '西面中层「湖光山色」铜匾'],
+      [503 - 16.6, 3 + 12.68, -69.5, '西面底层抱厦「超然楼」大匾'],
+      [503 - 16.35, 3 + 11.2, -66.5, '西面南柱上联「四面荷花三面柳」首字'],
+      [503 - 16.35, 3 + 11.2, -72.5, '西面北柱下联「一城山色半城湖」首字'],
+    ] as const;
+    for (const [tx, ty, tz, label] of westTargets) {
+      assert.equal(collider.isSolid(tx, ty, tz), false, `${label} buried in solid voxel`);
+      const blocked = collider.raycastSolid(448, 4.7, -69.5, tx, ty, tz, 0.25);
+      assert.equal(blocked, null, `Sightline from West Shore to ${label} blocked at (${blocked?.x.toFixed(1)}, ${blocked?.y.toFixed(1)}, ${blocked?.z.toFixed(1)})`);
+    }
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
 });

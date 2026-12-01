@@ -1033,7 +1033,192 @@ export class DamingLakeGame {
     this.bgm.setBgmVolume(vol);
   }
 
-  renderMinimap(canvas: HTMLCanvasElement) {
+  captureSceneSnapshot(
+    optsOrTitle?:
+      | string
+      | {
+          title?: string;
+          camPos?: [number, number, number];
+          lookAt?: [number, number, number];
+          playerPos?: [number, number];
+          playerYaw?: number;
+          timeMode?: 'dawn' | 'morning' | 'noon' | 'afternoon' | 'sunset' | 'night';
+          chaoranLit?: boolean;
+          fov?: number;
+        },
+  ): string {
+    const opts = typeof optsOrTitle === 'string' ? { title: optsOrTitle } : (optsOrTitle ?? {});
+    this.director.stopTour();
+    if (opts.timeMode) {
+      this.sky.setMode(opts.timeMode);
+    }
+    if (typeof opts.chaoranLit === 'boolean') {
+      this.sky.setChaoranLit(opts.chaoranLit);
+    }
+    if (opts.playerPos) {
+      this.player.teleport(opts.playerPos[0], opts.playerPos[1], opts.playerYaw ?? 0);
+      this.player._syncTransform?.(this.elapsed, 0.016, this.sky.nightFactor);
+    }
+    const prevFov = this.camera.fov;
+    if (opts.fov) {
+      this.camera.fov = opts.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    if (opts.camPos && opts.lookAt) {
+      this.camera.position.set(opts.camPos[0], opts.camPos[1], opts.camPos[2]);
+      this.camera.lookAt(opts.lookAt[0], opts.lookAt[1], opts.lookAt[2]);
+      this.world.primeAround(opts.camPos[0], opts.camPos[2], 6);
+      this.world.primeAround(opts.lookAt[0], opts.lookAt[2], 6);
+    } else {
+      this.player.updateCamera(this.camera, 0.5);
+    }
+    this.world.primeAround(this.player.pos.x, this.player.pos.z, 5);
+    const focusPos = opts.camPos ? this.camera.position : this.player.pos;
+    this.world.setNightFactor(this.sky.nightFactor);
+    this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
+    this.districts.update(0.5, this.elapsed, this.sky.nightFactor, focusPos);
+    this.sky.update(1.0, focusPos);
+    this.sky.render();
+
+    const src = this.renderer.domElement;
+    const w = src.width || 1280;
+    const h = src.height || 720;
+    const cvs = this.platform.createCanvas(w, h);
+    cvs.width = w;
+    cvs.height = h;
+    const ctx = cvs.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(src, 0, 0, w, h);
+      // 叠印右上角 1:1 实时导览小地图与左上角地点角标，方便实机巡检核验
+      const miniW = Math.round(Math.min(340, w * 0.23));
+      const miniH = Math.round(miniW * (112 / 254));
+      const miniCvs = this.platform.createCanvas(miniW, miniH);
+      miniCvs.width = miniW;
+      miniCvs.height = miniH;
+      this.renderMinimap(miniCvs, false);
+      const mx = w - miniW - 20;
+      const my = 18;
+      ctx.fillStyle = 'rgba(15, 23, 34, 0.84)';
+      ctx.strokeStyle = 'rgba(234, 185, 73, 0.82)';
+      ctx.lineWidth = 2;
+      ctx.fillRect(mx - 4, my - 4, miniW + 8, miniH + 8);
+      ctx.strokeRect(mx - 4, my - 4, miniW + 8, miniH + 8);
+      ctx.drawImage(miniCvs, mx, my, miniW, miniH);
+      if (opts.title) {
+        const fontPx = Math.max(18, Math.round(w * 0.015));
+        ctx.font = `bold ${fontPx}px "PingFang SC", "Microsoft YaHei", sans-serif`;
+        const padX = Math.round(fontPx * 0.75);
+        const boxH = Math.round(fontPx * 2.0);
+        const tw = ctx.measureText(opts.title).width + padX * 2;
+        ctx.fillStyle = 'rgba(15, 23, 34, 0.82)';
+        ctx.fillRect(20, 18, tw, boxH);
+        ctx.strokeRect(20, 18, tw, boxH);
+        ctx.fillStyle = '#fde68a';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(opts.title, 20 + padX, 18 + boxH / 2);
+      }
+    }
+    if (opts.fov) {
+      this.camera.fov = prevFov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.emitHud();
+    return cvs.toDataURL('image/png');
+  }
+
+  setInspectPose(x: number, y: number, z: number, yaw: number, camPitch = 0.08, camDist = 15) {
+    this.director.stopTour();
+    this.player._clearVehicles();
+    this.player.swimming = false;
+    this.player.pos.set(x, y, z);
+    this.player.yaw = yaw;
+    this.player.camYaw = yaw + Math.PI;
+    this.player.camPitch = camPitch;
+    this.player.camDist = camDist;
+    this.player.smoothCamDist = camDist;
+    this.player.velX = 0;
+    this.player.velY = 0;
+    this.player.velZ = 0;
+    this.world.primeAround(x, z, 5);
+    this.sky.update(0.5, this.player.pos);
+    this.player.updateCamera(this.camera, 0.5);
+    this.sky.render();
+  }
+
+  capturePanoramicMapSnapshot(title = '02 · 大明湖 1:1 等比例实景全景导览图（14座湖心洲岛 · 39座跨水古桥 · 全园古建轮廓）'): string {
+    const mapW = 1520;
+    const mapH = 670;
+    const headH = 64;
+    const cvs = this.platform.createCanvas(mapW, mapH + headH);
+    cvs.width = mapW;
+    cvs.height = mapH + headH;
+    const ctx = cvs.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#0f1722';
+      ctx.fillRect(0, 0, mapW, mapH + headH);
+      ctx.strokeStyle = 'rgba(234, 185, 73, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(2, 2, mapW - 4, mapH + headH - 4);
+      ctx.font = 'bold 24px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillStyle = '#fde68a';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, 24, headH / 2);
+
+      const sub = this.platform.createCanvas(mapW, mapH);
+      sub.width = mapW;
+      sub.height = mapH;
+      this.renderMinimap(sub, true);
+      ctx.drawImage(sub, 0, headH, mapW, mapH);
+    }
+    return cvs.toDataURL('image/png');
+  }
+
+  runInspectSelfCheck(): { ok: boolean; summary: string } {
+    this.director.stopTour();
+    const failures: string[] = [];
+
+    // 1. 验证超然楼 1F 台阶顶平台 (521.5, 10.0, -69.5) <-> 7F 观景廊 (43.02) <-> 1F 抱厦廊 (11.02) 双向传送与防穿墙
+    this.player.teleport(521.5, -69.5, Math.PI);
+    this.triggerEAction();
+    const topY = this.player.pos.y;
+    const topBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
+    if (Math.abs(topY - 43.02) > 0.25 || topBlocked) {
+      failures.push(`elevator_up(y=${topY.toFixed(2)},blocked=${topBlocked})`);
+    }
+    this.triggerEAction();
+    const downY = this.player.pos.y;
+    const downBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
+    if (Math.abs(downY - 11.02) > 0.25 || downBlocked) {
+      failures.push(`elevator_down(y=${downY.toFixed(2)},blocked=${downBlocked})`);
+    }
+
+    // 2. 验证全园地标传送点全部位于坚实陆地/桥台，绝不落水
+    for (const lm of LANDMARKS) {
+      const tx = lm.spawnX ?? lm.x;
+      const tz = lm.spawnZ ?? lm.z;
+      this.player.teleport(tx, tz, lm.spawnYaw ?? 0);
+      if (this.player.swimming || this.player.pos.y < 1.0) {
+        failures.push(`wet_spawn(${lm.id}:${this.player.pos.y.toFixed(2)})`);
+      }
+    }
+
+    // 恢复南门广场默认姿态与清晨光照
+    this.sky.setMode('morning');
+    this.sky.setChaoranLit(false);
+    this.player.teleport(-217, 298, Math.PI);
+    this.world.primeAround(-217, 298, 4);
+    this.emitHud();
+
+    return {
+      ok: failures.length === 0,
+      summary:
+        failures.length === 0
+          ? `PASS | landmarks=${LANDMARKS.length} dry | chaoran_elevator=1F(${downY.toFixed(2)})<->7F(${topY.toFixed(2)}) clear`
+          : `FAIL | ${failures.join('; ')}`,
+    };
+  }
+
+  renderMinimap(canvas: HTMLCanvasElement, detailed?: boolean) {
     const mergedTargets = [...this.combat.getMinimapTargets(), ...this.remotePlayers.getMinimapDots()];
     renderDamingMinimap(
       canvas,
@@ -1042,6 +1227,7 @@ export class DamingLakeGame {
       this.player.yaw,
       this.visitedIds,
       mergedTargets,
+      detailed,
     );
   }
 
