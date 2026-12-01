@@ -43,8 +43,9 @@ export function buildSprings(scene, solidMat, collider, snowMeshes) {
 
     const g = new THREE.Group();
     g.add(v.mesh(solidMat, 0.02));
-    const sign = createSignboard({ title: sp.name, subtitle: '泉城名泉', width: 3.0, height: 1.3, bgColor: '#1f3644' });
-    sign.position.set(0, 3.0, -3.35);
+    // 石碑体素 [-1..1, 1..4, -4..-4] 实际占据 x∈[-1,2], z∈[-4,-3]，正南碑面外贴于 z=-2.84 零穿模
+    const sign = createSignboard({ title: sp.name, subtitle: '泉城名泉', width: 2.85, height: 1.25, bgColor: '#1f3644' });
+    sign.position.set(0.5, 3.05, -2.84);
     g.add(sign);
 
     // 4 颗循环上浮泉水气泡

@@ -424,11 +424,11 @@ function buildLixiaPavilion(solidMat, collider, snowMeshes) {
   v.box(-9, 0, -2, -9, 0, 2, C.STONE);
   v.box(9, 0, -2, 9, 0, 2, C.STONE);
 
-  // 正八角八根朱红亭柱 + 金彩雀替额枋
+  // 正八角八根朱红亭柱 + 柱头金彩雀替（置于柱顶正上方，避免向前凸出遮咬乾隆御匾边角）
   const pillars = [[5, 2], [2, 5], [-2, 5], [-5, 2], [-5, -2], [-2, -5], [2, -5], [5, -2]];
   for (const [px, pz] of pillars) {
     v.box(px, 2, pz, px, 6, pz, C.RED);
-    v.set(px, 6, pz + Math.sign(pz), C.GOLD);
+    v.set(px, 6, pz, C.GOLD);
   }
   // 南向与西向挂匾额枋
   v.box(-2, 6, 5, 2, 6, 5, C.RED_D);
@@ -618,7 +618,7 @@ function buildLixiaPavilion(solidMat, collider, snowMeshes) {
     type: 'stool',
     label: '🍵 按 E 键在「历下亭」古石凳坐下品茗观湖',
     x: 0,
-    y: 5.05,
+    y: 6.08,
     z: 3.0,
     yaw: 0,
     interactRadius: 5.8,
@@ -775,7 +775,7 @@ function buildBridges(solidMat, collider, snowMeshes) {
         textColor: '#2d241c',
         seal: '',
       });
-      plaqueA.position.set(len * 0.5, midY, halfW + 0.68);
+      plaqueA.position.set(len * 0.5, midY, halfW + 1.18);
       const plaqueB = createSignboard({
         title: b.name,
         width: 2.6,
@@ -940,6 +940,10 @@ export function buildAllLandmarks(scene, solidMat, collider, snowMeshes) {
     cruise.glowMat.emissiveIntensity = lan * 1.1;
     eastCruise.glowMat.emissiveIntensity = lan * 1.1;
   };
+
+  // 初始化首帧画舫深水坐标，避免 update 前停留在原点 (0,0,0) 与历下亭重叠
+  updateSingleCruise(cruise, mainSpline, 0, 0, 14.0);
+  updateSingleCruise(eastCruise, eastSpline, 0, 0, 9.5);
 
   return { chaoran, lixia, gates, cruise, eastCruise, cruises: [cruise, eastCruise], update };
 }

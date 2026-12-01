@@ -37,36 +37,91 @@ const GRID = new Uint8Array(W * H);
   }
 }
 
-// 供小地图直接渲染的真实水体、14 座岛屿、真实建筑基底与全部园内主干道
-export const WATER_POLYS = OSM_DATA.waterPolys;
+// 补通因 1m 多边形栅格化被吞掉的真实细支流水道（双桥溪、北门护城河、北极阁西池连通口、南门外百花洲曲水渠、西岸龙泉溪）
+const EXTRA_CANALS = [
+  { pts: [[-408, -271], [-406.6, -284.6], [-400, -302], [-390.1, -318.5], [-388, -324]], hw: 2.6 }, // 双桥引水溪
+  { pts: [[-108, -435.7], [-60.5, -435.7], [-12, -435.7]], hw: 3.6 },                              // 北门外北护城河
+  { pts: [[130.1, -340.5], [130.1, -334.5]], hw: 2.0 },                                            // 北极阁西侧荷池桥下贯通口
+  { pts: [[-122, 327.8], [-78.3, 327.8], [-43, 329.5]], hw: 2.2 },                                 // 南门外百花洲引水古渠
+  { pts: [[-844, 101], [-842, 38], [-842, 26]], hw: 2.0 },                                         // 西岸龙泉池引水春溪
+];
+
+const EXTRA_CANAL_POLYS = [];
+{
+  const carveSegment = (x1, z1, x2, z2, hw) => {
+    const minX = Math.max(0, Math.floor(Math.min(x1, x2) - hw - 1) - OSM_DATA.minX);
+    const maxX = Math.min(W - 1, Math.ceil(Math.max(x1, x2) + hw + 1) - OSM_DATA.minX);
+    const minZ = Math.max(0, Math.floor(Math.min(z1, z2) - hw - 1) - OSM_DATA.minZ);
+    const maxZ = Math.min(H - 1, Math.ceil(Math.max(z1, z2) + hw + 1) - OSM_DATA.minZ);
+    const dx = x2 - x1, dz = z2 - z1;
+    const len2 = dx * dx + dz * dz + 1e-9;
+    for (let gz = minZ; gz <= maxZ; gz++) {
+      const wz = gz + OSM_DATA.minZ + 0.5;
+      const row = gz * W;
+      for (let gx = minX; gx <= maxX; gx++) {
+        const wx = gx + OSM_DATA.minX + 0.5;
+        const t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wz - z1) * dz) / len2));
+        const d = Math.hypot(wx - (x1 + t * dx), wz - (z1 + t * dz));
+        if (d <= hw) {
+          GRID[row + gx] = TERRAIN.WATER;
+        } else if (d <= hw + 1.0 && GRID[row + gx] === TERRAIN.GRASS) {
+          GRID[row + gx] = TERRAIN.STONE_BANK;
+        }
+      }
+    }
+  };
+
+  for (const c of EXTRA_CANALS) {
+    const leftSide = [];
+    const rightSide = [];
+    for (let i = 0; i < c.pts.length - 1; i++) {
+      const [x1, z1] = c.pts[i];
+      const [x2, z2] = c.pts[i + 1];
+      carveSegment(x1, z1, x2, z2, c.hw);
+      const len = Math.hypot(x2 - x1, z2 - z1) || 1;
+      const nx = -(z2 - z1) / len, nz = (x2 - x1) / len;
+      if (i === 0) {
+        leftSide.push([x1 + nx * c.hw, z1 + nz * c.hw]);
+        rightSide.push([x1 - nx * c.hw, z1 - nz * c.hw]);
+      }
+      leftSide.push([x2 + nx * c.hw, z2 + nz * c.hw]);
+      rightSide.push([x2 - nx * c.hw, z2 - nz * c.hw]);
+    }
+    EXTRA_CANAL_POLYS.push([...leftSide, ...rightSide.reverse()]);
+  }
+}
+
+// 供小地图直接渲染的真实水体（含补通支流）、14 座岛屿、真实建筑基底与全部园内主干道
+export const WATER_POLYS = [...OSM_DATA.waterPolys, ...EXTRA_CANAL_POLYS];
 export const ISLAND_POLYS = OSM_DATA.islandPolys;
 export const ROAD_LINES = OSM_DATA.roadLines;
 export const BUILDING_POLYS = OSM_DATA.buildingPolys || [];
-export const BRIDGES = OSM_DATA.bridges;
+// 剔除遐园旱地重影廊桥段（东/西长廊已由 landmarks_extra.js buildXiayuan 1:1 连续精建，避免叠压与旱地拱起）
+export const BRIDGES = OSM_DATA.bridges.filter((b) => b.style !== 'corridor');
 
-// 真实大明湖环湖观光车闭环主干道（基于 OSM 真实道路栅格 A* 寻路校准：0 无桥跨水、0 擦碰古建，88%+ 贴合真实园路与桥梁！）
+// 真实大明湖环湖观光车闭环主干道（基于 OSM 真实道路栅格校准：0 无桥跨水、0 擦碰桥栏与古建，中线精准过桥！）
 export const RING_ROAD = [
   [569, -69], [585, -85], [583, -145], [579, -167], [561, -213], [559, -263],
-  [555, -275], [557, -319], [547, -329], [547, -337], [531, -353], [401, -351],
-  [397, -341], [391, -353], [375, -359], [307, -359], [283, -339], [263, -335],
+  [555.8, -263.3], [554.7, -292.1], [557, -319], [547, -329], [547, -337], [531, -353], [401, -351],
+  [396, -356], [391, -356], [377, -356], [372, -359], [307, -359], [283, -339], [263, -335],
   [255, -363], [189, -363], [189, -325], [127, -325], [109, -321], [83, -345],
   [59, -345], [39, -325], [7, -323], [-23, -337], [-31, -345], [-31, -363],
-  [-59, -391], [-79, -391], [-87, -407], [-133, -407], [-189, -399], [-215, -389],
+  [-41, -383], [-59, -391], [-79, -391], [-87, -407], [-133, -407], [-189, -399], [-215, -389],
   [-247, -389], [-257, -379], [-293, -361], [-325, -353], [-353, -323], [-365, -317],
-  [-401, -319], [-419, -327], [-485, -337], [-581, -337], [-585, -329], [-585, -285],
+  [-384.4, -317], [-395.9, -320.1], [-419, -327], [-485, -337], [-581, -337], [-585, -329], [-585, -285],
   [-601, -273], [-655, -267], [-679, -255], [-729, -245], [-777, -145], [-813, -53],
   [-815, -11], [-821, -3], [-821, 61], [-825, 91], [-823, 233], [-819, 237],
   [-729, 237], [-689, 213], [-679, 219], [-663, 219], [-653, 227], [-637, 227],
   [-629, 233], [-617, 233], [-603, 247], [-603, 255], [-609, 261], [-609, 273],
-  [-507, 279], [-491, 267], [-491, 261], [-483, 251], [-479, 231], [-479, 179],
+  [-507, 279], [-491, 267], [-491, 261], [-485.3, 247.4], [-479.2, 211.4], [-479, 179],
   [-499, 159], [-505, 159], [-513, 151], [-513, 143], [-503, 139], [-465, 139],
-  [-459, 143], [-313, 141], [-307, 147], [-297, 235], [-287, 239], [-233, 243],
+  [-459, 143], [-309, 141], [-308, 152], [-306, 178], [-297, 235], [-287, 239], [-233, 243],
   [-219, 251], [-195, 249], [-179, 243], [-113, 187], [-75, 177], [-69, 183],
   [-69, 219], [-75, 229], [-75, 253], [-69, 259], [-67, 269], [-19, 269],
   [1, 259], [29, 259], [33, 255], [65, 253], [117, 253], [155, 243],
   [169, 243], [219, 219], [303, 213], [341, 205], [397, 177], [445, 167],
   [459, 165], [609, 135], [615, 129], [615, 107], [623, 97], [623, 89],
-  [613, 77], [611, 51], [607, 47], [605, 3], [599, -5], [599, -17],
+  [613, 77], [610.6, 63.8], [605, 23.4], [605, 3], [599, -5], [599, -17],
   [593, -27], [589, -59], [571, -67],
 ];
 
@@ -151,7 +206,7 @@ export const DOCKS = [
   { id: 'north_dock', name: '北极阁码头', x: 180, z: -292, boatX: 180, boatZ: -274 },
   { id: 'tiegong_dock', name: '铁公祠码头', x: -546, z: -261, boatX: -546, boatZ: -246 },
   { id: 'jiaxuan_dock', name: '稼轩祠码头', x: -478, z: 76, boatX: -478, boatZ: 60 },
-  { id: 'huxi_dock', name: '湖西码头', x: -772, z: -48, boatX: -754, boatZ: -48 },
+  { id: 'huxi_dock', name: '湖西码头', x: -790, z: -48, boatX: -772, boatZ: -48 },
   { id: 'east_dock', name: '小东湖游船码头', x: 706, z: 25, boatX: 692, boatZ: 18 },
 ];
 
@@ -165,19 +220,19 @@ export const LANDMARKS = [
   },
   {
     id: 'lixia', name: '历下亭', tag: '湖心名亭',
-    x: 0, z: 0, spawnX: -26, spawnZ: 10, spawnYaw: Math.PI / 2,
+    x: 0, z: 0, spawnX: -22, spawnZ: 1, spawnYaw: Math.PI / 2,
     poem: '“海右此亭古，济南名士多。”——杜甫《陪李北海宴历下亭》（历下亭岛真实中心）',
     built: true,
   },
   {
     id: 'quehua', name: '鹊华广场 · 鹊华桥', tag: '小东湖核心',
-    x: 612, z: 94, spawnX: 590, spawnZ: 68, spawnYaw: 2.5,
-    poem: '宏伟五孔鹊华桥与鹊华广场，北望小东湖与超然楼东立面，感受“鹊华烟雨”意境。',
+    x: 612, z: 94, spawnX: 612, spawnZ: 114, spawnYaw: Math.PI,
+    poem: '宏伟三孔鹊华桥与鹊华烟雨石坊，北望小东湖与超然楼东立面，感受“鹊华烟雨”意境。',
     built: true,
   },
   {
     id: 'shuiyunju', name: '水云居 · 小东湖', tag: '东湖水韵',
-    x: 758, z: -155, spawnX: 740, spawnZ: -145, spawnYaw: -Math.PI / 2,
+    x: 766, z: -155, spawnX: 736, spawnZ: -155, spawnYaw: Math.PI / 2,
     poem: '超然楼东侧小东湖东岸水榭园林，湖面开阔静谧，观光与泛舟绝佳去处。',
     built: true,
   },
@@ -189,7 +244,7 @@ export const LANDMARKS = [
   },
   {
     id: 'qiuliu', name: '秋柳人家 · 秋柳园', tag: '渔洋诗韵',
-    x: 274, z: 18, spawnX: 255, spawnZ: 28, spawnYaw: Math.PI / 2,
+    x: 274, z: 18, spawnX: 252, spawnZ: 18, spawnYaw: Math.PI / 2,
     poem: '清代诗宗王士禛《秋柳诗》纪念园林，毗邻老舍纪念馆与七桥风月水系。',
     built: true,
   },
@@ -201,7 +256,7 @@ export const LANDMARKS = [
   },
   {
     id: 'mingchang', name: '明昌钟亭', tag: '金代古钟',
-    x: 355, z: -331, spawnX: 355, spawnZ: -312, spawnYaw: Math.PI,
+    x: 355, z: -331, spawnX: 355, spawnZ: -314, spawnYaw: Math.PI,
     poem: '东北岸南丰祠与藕神祠间的古钟亭，内悬金代明昌年间所铸古铁钟，为明湖古景之一。',
     built: true,
   },
@@ -237,7 +292,7 @@ export const LANDMARKS = [
   },
   {
     id: 'minghuju', name: '明湖居', tag: '老残游记戏楼',
-    x: 152, z: 155, spawnX: 158, spawnZ: 122, spawnYaw: -0.18,
+    x: 152, z: 155, spawnX: 150, spawnZ: 130, spawnYaw: 0,
     poem: '“恍如由傲来峰西面，攀登泰山的景象。”——刘鹗《老残游记》白妞说书经典名楼。',
     built: true,
   },
@@ -261,13 +316,13 @@ export const LANDMARKS = [
   },
   {
     id: 'nanfengci', name: '南丰祠 · 藕神祠', tag: '曾巩与清照',
-    x: 317, z: -316, spawnX: 317, spawnZ: -296, spawnYaw: Math.PI,
+    x: 317, z: -316, spawnX: 317, spawnZ: -292, spawnYaw: Math.PI,
     poem: '“争渡，争渡，惊起一滩鸥鹭。”——北岸曾堤旁纪念曾巩的南丰祠，东侧相邻为纪念李清照的藕神祠。',
     built: true,
   },
   {
     id: 'huibolou', name: '汇波楼', tag: '汇波晚照',
-    x: 384, z: -380, spawnX: 384, spawnZ: -348, spawnYaw: Math.PI,
+    x: 378, z: -380, spawnX: 384, spawnZ: -348, spawnYaw: Math.PI,
     poem: '位于东北角古城墙上，夕阳西照、波光潋滟，为济南八景“汇波晚照”所在。',
     built: true,
   },
@@ -279,8 +334,8 @@ export const LANDMARKS = [
   },
   {
     id: 'qifeng', name: '七桥风月', tag: '新区水韵',
-    x: 380, z: 102, spawnX: 390, spawnZ: 108, spawnYaw: 0.2,
-    poem: '汇集凝雪桥、百花桥、鹊华桥等七座景观石桥，串联老区与小东湖水系。',
+    x: 372, z: 66, spawnX: 372, spawnZ: 82, spawnYaw: Math.PI,
+    poem: '汇集凝雪桥、百花桥、芙蓉桥、鹊华桥等七座景观石桥，串联老区与小东湖水系。',
     built: true,
   },
 ];

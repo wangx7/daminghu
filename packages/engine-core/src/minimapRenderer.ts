@@ -183,7 +183,11 @@ export function renderDamingMinimap(
     for (const lm of LANDMARKS) {
       if (!heroIds.has(lm.id)) continue;
       ctx.fillStyle = visitedIds.has(lm.id) ? '#fde68a' : '#f8fafc';
-      ctx.fillText(lm.name.split(' · ')[0], toX(lm.x), toY(lm.z) + 5);
+      const label = lm.name.split(' · ')[0];
+      const halfTextW = label.length * 5.6 + 6;
+      const lx = Math.max(halfTextW, Math.min(w - halfTextW, toX(lm.x)));
+      const ly = lm.id === 'beijige' ? toY(lm.z) - 15 : Math.min(h - 14, toY(lm.z) + 5);
+      ctx.fillText(label, lx, ly);
     }
     ctx.restore();
   }

@@ -524,7 +524,7 @@ function buildOsmScenicSteles(solidMat, collider, snowMeshes) {
   const steles = [
     ['曾堤',     395, -338, '北岸长堤'],
     ['曾堤萦水', 421, -236, '明湖新景'],
-    ['秋柳园',   148,   25, '渔洋诗园'],
+    ['秋柳园',   144,   37, '渔洋诗园'],
     ['秋柳含烟', 183,   28, '明湖新景'],
     ['明瑟园',    95, -380, '北岸名园'],
     ['竹港清风', 575, -283, '明湖新景'],
@@ -634,25 +634,25 @@ function buildOsmSpecialSites(solidMat, glowMat, collider, snowMeshes) {
     grp.add(qg);
   }
 
-  // 8D) 秋柳诗社（OSM (145, 23) 渔洋诗园主体临水诗社建筑群，补齐 53×38m 遗漏大建筑！）
+  // 8D) 秋柳诗社（归位渔洋诗园内池北岸半岛 (142, 7)，南临池水与拱桥，零压桥零重叠！）
   {
     const v = new Vox(), g = new Vox();
-    v.box(-17, 0, -12, 17, 1, 12, C.STONE);
+    v.box(-15, 0, -10, 15, 1, 10, C.STONE);
     // 临水主诗厅
-    v.box(-12, 2, -8, 12, 7, 6, (x, y, z) => (Math.abs(x) === 12 || Math.abs(z) === 6 || z === -8) ? C.RED : C.WALL_W);
-    for (let s = 0; s < 4; s++) v.box(-14 + s, 8 + s, -10 + s, 14 - s, 8 + s, 8 - s, s === 0 ? C.ROOF_GREEN : C.ROOF);
-    v.box(-6, 12, -1, 6, 12, -1, C.GOLD);
+    v.box(-11, 2, -7, 11, 7, 5, (x, y, z) => (Math.abs(x) === 11 || z === 5 || z === -7) ? C.RED : C.WALL_W);
+    for (let s = 0; s < 4; s++) v.box(-13 + s, 8 + s, -9 + s, 13 - s, 8 + s, 7 - s, s === 0 ? C.ROOF_GREEN : C.ROOF);
+    v.box(-5, 12, -1, 5, 12, -1, C.GOLD);
     // 两侧临水游廊挑台
     for (const sx of [-1, 1]) {
-      const x0 = sx < 0 ? -16 : 13, x1 = sx < 0 ? -13 : 16;
-      for (const pz of [-6, 0, 6]) v.box(x0, 2, pz, x0, 6, pz, C.RED).box(x1, 2, pz, x1, 6, pz, C.RED);
-      v.box(x0 - 1, 7, -7, x1 + 1, 7, 7, C.ROOF);
+      const x0 = sx < 0 ? -14 : 12, x1 = sx < 0 ? -12 : 14;
+      for (const pz of [-5, 0, 5]) v.box(x0, 2, pz, x0, 6, pz, C.RED).box(x1, 2, pz, x1, 6, pz, C.RED);
+      v.box(x0 - 1, 7, -6, x1 + 1, 7, 6, C.ROOF);
     }
-    g.set(-11, 7, -9, C.LANTERN).set(11, 7, -9, C.LANTERN);
+    g.set(-10, 7, -8, C.LANTERN).set(10, 7, -8, C.LANTERN);
 
-    const qsg = placeVox(v, g, solidMat, glowMat, 145, 2, 23, collider, snowMeshes, 7);
+    const qsg = placeVox(v, g, solidMat, glowMat, 142, 2, 7, collider, snowMeshes, 7);
     const qsSign = createSignboard({ title: '秋柳诗社', subtitle: '王士禛渔洋诗韵', width: 5.4, height: 1.9 });
-    qsSign.position.set(0.5, 6.85, -8.18);
+    qsSign.position.set(0.5, 6.85, -7.18);
     qsSign.rotation.y = Math.PI;
     qsg.add(qsSign);
     grp.add(qsg);
@@ -690,7 +690,7 @@ function buildOsmSpecialSites(solidMat, glowMat, collider, snowMeshes) {
     grp.add(fg);
   }
 
-  // 8G) 天香园（西北岸 (-571, -345)，牡丹与花架园林骨架）
+  // 8G) 天香园（西北岸 (-571, -349)，北移 4m 留出环湖车道净空，牡丹与花架园林骨架）
   {
     const v = new Vox(), g = new Vox();
     v.box(-10, 0, -8, 10, 0, 8, (x, y, z) => (Math.abs(x) <= 2 || Math.abs(z) <= 2) ? C.STONE : C.STONE_D);
@@ -704,7 +704,7 @@ function buildOsmSpecialSites(solidMat, glowMat, collider, snowMeshes) {
     }
     v.box(-5, 6, -8, 5, 6, -6, C.WOOD).box(-5, 6, 6, 5, 6, 8, C.WOOD);
     g.set(0, 5, -7, C.LANTERN).set(0, 5, 7, C.LANTERN);
-    const tg = placeVox(v, g, solidMat, glowMat, -571, 2, -345, collider, snowMeshes, 5);
+    const tg = placeVox(v, g, solidMat, glowMat, -571, 2, -349, collider, snowMeshes, 5);
     const tSign = createSignboard({ title: '天香园', subtitle: '西北牡丹名园', width: 4.0, height: 1.45, bgColor: '#3a1410' });
     tSign.position.set(0.5, 5.05, 8.18);
     tg.add(tSign);
@@ -943,13 +943,13 @@ function buildLakeIslandLandscapes(solidMat, glowMat, collider, snowMeshes) {
     stampReeds(v, ox, oz, [[-17, -3], [16, 8], [-1, 11]]);
 
     const islandGrp = placeVox(v, g, solidMat, glowMat, ox, 2, oz, collider, snowMeshes, 5);
-    // 翠柳亭南北双匾精确挂在 y=5.15（低于 y=6 亭檐，柱面外侧 ±3.18 零穿模）
-    const pavilionSignN = createSignboard({ title: '翠柳亭', width: 2.8, height: 1.05, bgColor: '#24150f' });
-    pavilionSignN.position.set(10.5, 5.15, -3.18);
-    pavilionSignN.rotation.y = Math.PI;
+    // 翠柳亭西（正对玉带桥登岛游径）、南（正对南湖面）双匾精确挂在 y=5.15（避开北侧连廊与 y=6 亭檐，零穿模）
+    const pavilionSignW = createSignboard({ title: '翠柳亭', width: 2.8, height: 1.05, bgColor: '#24150f' });
+    pavilionSignW.position.set(6.82, 5.15, 0.5);
+    pavilionSignW.rotation.y = -Math.PI / 2;
     const pavilionSignS = createSignboard({ title: '翠柳亭', width: 2.8, height: 1.05, bgColor: '#24150f' });
     pavilionSignS.position.set(10.5, 5.15, 4.18);
-    islandGrp.add(pavilionSignN, pavilionSignS);
+    islandGrp.add(pavilionSignW, pavilionSignS);
     grp.add(islandGrp);
   }
 
@@ -1388,17 +1388,17 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
     ['枕湖楼',  -105,  228, Math.PI,      true,  22, 17],
     ['明湖楼',  -116, -355, 0,            true,  24, 14],
     ['平远楼',   480, -323, 0,            true,  28, 17],
-    ['雨荷厅',   336, -292, 0,            false,  6,  5],
+    ['雨荷厅',   351, -298, 0,            false,  6,  5],
     ['博艺堂',   541, -112, 0,            false, 11, 11],
     ['贺胜斋',   539,  -31, Math.PI,      false, 11,  6],
     ['烟雨堂',   560,  107, Math.PI,      false, 16, 16],
     ['晏公庙',  -572,  197, Math.PI,      false, 10,  5],
     ['柳茗居',   306,   23, Math.PI,      true,  18, 14],
     ['朗园',     458,   94, -Math.PI / 2, false,  9, 11],
-    ['司家院',    88,  198, Math.PI,      false, 12, 13],
+    ['司家院',    99,  196, Math.PI,      false,  9,  8],
     ['二郎庙',   327,   76, 0,            false,  5,  5],
     ['江西会馆',  73,  285, Math.PI,      false, 10,  8],
-    ['思敏楼',    88,  216, Math.PI,      true,  11,  8],
+    ['思敏楼',    88,  224, Math.PI,      true,  11,  8],
     ['玉斌府',   535,  110, Math.PI,      false, 10,  9],
   ];
   for (const [name, x, z, rotY, two, rx, rz] of halls) {
@@ -1412,12 +1412,12 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
     ['浩然亭',     -318,  146, 'water_xie'],
     ['九曲亭',     -522,   52, 'hex_curve'],
     ['百花亭',      399,  144, 'square'],
-    ['月下亭',      130, -337, 'hex_curve'],
+    ['月下亭',      130, -351, 'hex_curve'],
     ['水香亭',      311,  -38, 'water_xie'],
     ['一竿亭',      516, -203, 'water_xie'],
     ['玉涵亭',     -619,  142, 'square'],
     ['悠然亭',      364,  147, 'square'],
-    ['沧浪亭',     -502, -277, 'water_xie'],
+    ['沧浪亭',     -506, -272, 'water_xie'],
     ['苍碧亭',     -344,  232, 'hex_curve'],
     ['灰山亭',      428,  137, 'square'],
     ['闹春亭',     -637,  171, 'square'],

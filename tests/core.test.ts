@@ -32,7 +32,13 @@ import {
 } from '../packages/engine-core/src/combatBallistics.ts';
 import { computeSeatWorldPos, computeVehicleSeatOffset, sampleMotionBuffer } from '../packages/engine-core/src/remotePlayerManager.ts';
 import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
-import { DOCKS, ISLAND_POLYS, LANDMARKS, sampleTerrain } from '../packages/engine-core/src/legacy/map_data.js';
+import { Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
+import { BRIDGES, DOCKS, ISLAND_POLYS, LANDMARKS, RING_ROAD, getBridgeHeight, sampleTerrain } from '../packages/engine-core/src/legacy/map_data.js';
+import { HERO_LOTUS_SPOTS } from '../packages/engine-core/src/legacy/world.js';
+import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
+import { MinghuShow } from '../packages/engine-core/src/legacy/show.js';
+import { FortuneTellerNpc } from '../packages/engine-core/src/fortuneNpc.ts';
+import { PoetryTheaterManager } from '../packages/engine-core/src/poetry/PoetryTheaterManager.ts';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
 import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
 import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
@@ -807,6 +813,172 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
       assert.equal(collider.isSolid(tx, ty, tz), false, `${label} buried in solid voxel`);
       const blocked = collider.raycastSolid(448, 4.7, -69.5, tx, ty, tz, 0.25);
       assert.equal(blocked, null, `Sightline from West Shore to ${label} blocked at (${blocked?.x.toFixed(1)}, ${blocked?.y.toFixed(1)}, ${blocked?.z.toFixed(1)})`);
+    }
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, water bridges, 200+ plaques & poetry steles', () => {
+  // 1) WorldCollider 旋转体素逆变换必须与 Three.js Object3D.rotation.y 严格一致（杜绝 ±2*rotY 镜像错位）
+  for (const rotY of [0.58, -0.42, Math.PI / 2, -Math.PI / 2]) {
+    const col = new WorldCollider();
+    const v = new Vox();
+    v.set(5, 3, 12, 0xffffff);
+    col.registerVox(v, 100, 2, 200, rotY);
+
+    const grp = new THREE.Group();
+    grp.position.set(100, 2, 200);
+    grp.rotation.y = rotY;
+    grp.updateMatrixWorld(true);
+    const hitWorld = new THREE.Vector3(5.5, 3.5, 12.5).applyMatrix4(grp.matrixWorld);
+    const mirroredMiss = new THREE.Vector3(5.5, 3.5, -12.5).applyMatrix4(grp.matrixWorld);
+    assert.equal(col.isSolid(hitWorld.x, hitWorld.y, hitWorld.z), true, `Rotated voxel missing at rotY=${rotY}`);
+    assert.equal(col.isSolid(mirroredMiss.x, mirroredMiss.y, mirroredMiss.z), false, `Mirrored ghost voxel at rotY=${rotY}`);
+  }
+
+  // 2) 全部可踩踏英雄荷叶与荷花宝座均位于真实水面，全部码头兼具陆岸通道与深水泊船位
+  for (const spot of HERO_LOTUS_SPOTS as Array<{ x: number; z: number; name?: string }>) {
+    assert.equal(sampleTerrain(spot.x, spot.z).isWater, true, `Hero lotus (${spot.x},${spot.z}) is on dry land`);
+  }
+  for (const dk of DOCKS as Array<{ id: string; x: number; z: number; boatX: number; boatZ: number }>) {
+    let hasLand = false;
+    for (let r = 0; r <= 7 && !hasLand; r++) {
+      for (let a = 0; a < 16; a++) {
+        if (!sampleTerrain(dk.x + Math.cos((a * Math.PI) / 8) * r, dk.z + Math.sin((a * Math.PI) / 8) * r).isWater) {
+          hasLand = true;
+          break;
+        }
+      }
+    }
+    assert.equal(hasLand, true, `Dock ${dk.id} lacks dry-land access`);
+    assert.equal(sampleTerrain(dk.boatX, dk.boatZ).isWater, true, `Dock ${dk.id} boat spawn not in water`);
+  }
+
+  // 3) 全部园内桥梁均真实跨水且两端接岸（无旱地重影廊桥）
+  for (const b of BRIDGES as Array<{ name?: string; x1: number; z1: number; x2: number; z2: number }>) {
+    const len = Math.hypot(b.x2 - b.x1, b.z2 - b.z1);
+    const steps = Math.max(6, Math.ceil(len));
+    let waterSamples = 0;
+    for (let i = 0; i <= steps; i++) {
+      const x = b.x1 + ((b.x2 - b.x1) * i) / steps;
+      const z = b.z1 + ((b.z2 - b.z1) * i) / steps;
+      if (sampleTerrain(x, z).isWater) waterSamples++;
+    }
+    assert.ok(waterSamples >= 2, `Bridge ${b.name || 'unnamed'} (${b.x1},${b.z1}) has no water underneath`);
+  }
+
+  // 4) 挂载完整大明湖片区（含城墙景墙、名泉、西区北区古建、明湖秀、青云道长、诗词剧场）全量几何核验
+  const prevDoc = (globalThis as any).document;
+  const noop = () => {};
+  (globalThis as any).document = {
+    createElement(tag: string) {
+      if (tag === 'canvas') {
+        return {
+          width: 256,
+          height: 256,
+          getContext: () => ({
+            scale: noop, clearRect: noop, roundRect: noop,
+            createLinearGradient: () => ({ addColorStop: noop }),
+            createRadialGradient: () => ({ addColorStop: noop }),
+            fillRect: noop, strokeRect: noop, beginPath: noop, closePath: noop,
+            moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
+            arc: noop, ellipse: noop, fill: noop, stroke: noop,
+            save: noop, restore: noop, translate: noop, rotate: noop,
+            fillText: noop, strokeText: noop,
+            measureText: () => ({ width: 40 }),
+          }),
+        };
+      }
+      return {};
+    },
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    for (const dk of DOCKS as Array<{ x: number; z: number }>) {
+      collider.addBoxVolume(dk.x - 3.2, -1.5, dk.z - 4.2, dk.x + 3.8, 2.0, dk.z + 4.8);
+    }
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    districts.mountCore();
+    new (MinghuShow as any)(scene, null, voxelMat, collider);
+    new FortuneTellerNpc(scene, voxelMat, collider);
+    const poetryMgr = new PoetryTheaterManager({
+      scene,
+      solidMat: voxelMat,
+      collider,
+      env: {
+        getSeason: () => 'summer',
+        setSeason: noop,
+        getTimeMode: () => 'afternoon',
+        setTimeMode: noop,
+        getChaoranLit: () => false,
+        setChaoranLit: noop,
+        primeWorld: noop,
+        teleportPlayer: noop,
+        getPlayerPose: () => ({ x: 0, z: 0, yaw: 0 }),
+      },
+    });
+    scene.updateMatrixWorld(true);
+
+    // 4A) 全部地标与大门出生点零碰撞卡墙、中心不落水、朝向正对主体
+    for (const lm of LANDMARKS as Array<any>) {
+      const sx = lm.spawnX ?? lm.x;
+      const sz = lm.spawnZ ?? lm.z;
+      const st = sampleTerrain(sx, sz);
+      const bh = getBridgeHeight(sx, sz);
+      const gy = bh !== null ? bh : st.height;
+      assert.equal(collider.collidesBox(sx, gy + 0.05, sz, 0.42, 1.45), false, `Landmark ${lm.id} spawn collides`);
+      assert.equal(sampleTerrain(lm.x, lm.z).isWater, false, `Landmark ${lm.id} center in water`);
+    }
+
+    // 4B) 环湖观光车道全程 0 无桥跨水、0 碰撞实体阻挡
+    for (let i = 0; i < RING_ROAD.length; i++) {
+      const a = RING_ROAD[i];
+      const b = RING_ROAD[(i + 1) % RING_ROAD.length];
+      const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const steps = Math.max(1, Math.ceil(segLen / 2));
+      for (let s = 0; s < steps; s++) {
+        const x = a[0] + ((b[0] - a[0]) * s) / steps;
+        const z = a[1] + ((b[1] - a[1]) * s) / steps;
+        const t = sampleTerrain(x, z);
+        const bh = getBridgeHeight(x, z);
+        assert.equal(t.isWater && bh === null, false, `RING_ROAD seg ${i} crosses water without bridge at (${x.toFixed(1)},${z.toFixed(1)})`);
+        const y = bh !== null ? bh : Math.max(2, t.height);
+        assert.equal(collider.collidesBox(x, y + 0.6, z, 0.8, 1.8), false, `RING_ROAD seg ${i} blocked at (${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)})`);
+      }
+    }
+
+    // 4C) 全园 200+ 块牌匾、对联与石碑正表面 100% 零埋墙
+    let signboardTotal = 0;
+    const wp = new THREE.Vector3();
+    const wq = new THREE.Quaternion();
+    scene.traverse((obj: any) => {
+      if (obj.isMesh && obj.geometry?.type === 'BoxGeometry' && Array.isArray(obj.material)) {
+        signboardTotal++;
+        obj.getWorldPosition(wp);
+        obj.getWorldQuaternion(wq);
+        const fn = new THREE.Vector3(0, 0, 1).applyQuaternion(wq);
+        const fp = wp.clone().addScaledVector(fn, 0.18);
+        assert.equal(collider.isSolid(wp.x, wp.y, wp.z), false, `Signboard center buried at (${wp.x.toFixed(1)},${wp.y.toFixed(1)},${wp.z.toFixed(1)})`);
+        assert.equal(collider.isSolid(fp.x, fp.y, fp.z), false, `Signboard front occluded at (${fp.x.toFixed(1)},${fp.y.toFixed(1)},${fp.z.toFixed(1)})`);
+      }
+    });
+    assert.ok(signboardTotal >= 195, `Expected >=195 signboards, got ${signboardTotal}`);
+
+    // 4D) 全部可坐交互点（历下亭石凳、15 名亭、湖畔茶座）零卡模，全部剧目诗碑及驻足点位于陆地
+    for (const [sid, seat] of (collider as any).seats.entries()) {
+      assert.equal(collider.collidesBox(seat.x, seat.y + 0.55, seat.z, 0.3, 1.0), false, `Seat ${sid} collides with solid geometry`);
+    }
+    for (const pm of POETRY_CATALOG) {
+      assert.equal(sampleTerrain(pm.stele.x, pm.stele.z).isWater, false, `Poetry stele ${pm.id} in water`);
+      assert.equal(sampleTerrain(pm.viewerPos.x, pm.viewerPos.z).isWater, false, `Poetry viewerPos ${pm.id} in water`);
+      const approach = poetryMgr.getSteleApproachPose(pm.id);
+      assert.ok(approach);
+      assert.equal(sampleTerrain(approach.x, approach.z).isWater, false, `Poetry stele approach ${pm.id} in water`);
     }
   } finally {
     (globalThis as any).document = prevDoc;
