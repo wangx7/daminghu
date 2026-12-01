@@ -74,6 +74,7 @@ body,
   padding: 5px 12px 5px 6px;
   background: var(--ink-bg);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--gold-soft);
   border-radius: 30px;
   cursor: pointer;
@@ -206,18 +207,34 @@ body,
 
 .minimap-card {
   padding: 4px;
-  background: var(--ink-bg);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--gold-soft);
-  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(13, 25, 36, 0.84), rgba(10, 19, 28, 0.9));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(217, 180, 104, 0.48);
+  border-radius: 13px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 220, 0.12),
+    0 8px 22px rgba(0, 0, 0, 0.42);
   cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.minimap-card:hover {
+  border-color: rgba(243, 215, 150, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 220, 0.2),
+    0 10px 26px rgba(0, 0, 0, 0.5);
+}
+
+.minimap-card:active {
+  transform: scale(0.96);
 }
 
 .minimap-canvas {
   display: block;
-  width: 158px;
-  height: 70px;
-  border-radius: 8px;
+  width: 176px;
+  height: 75px;
+  border-radius: 9px;
 }
 
 .garage-entry-btn {
@@ -899,25 +916,80 @@ body,
 }
 
 .guofeng-modal.map-guide-modal {
-  width: min(780px, 94vw);
+  width: min(820px, 94vw);
+  max-height: min(88dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 14px 16px;
 }
 
+.map-guide-header {
+  flex-shrink: 0;
+  gap: 10px;
+}
+
+.map-guide-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.map-guide-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.map-guide-body,
+.map-guide-modal .landmark-grid {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217, 180, 104, 0.42) transparent;
+}
+
+.map-guide-body::-webkit-scrollbar,
+.map-guide-modal .landmark-grid::-webkit-scrollbar {
+  width: 5px;
+}
+
+.map-guide-body::-webkit-scrollbar-track,
+.map-guide-modal .landmark-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.map-guide-body::-webkit-scrollbar-thumb,
+.map-guide-modal .landmark-grid::-webkit-scrollbar-thumb {
+  background: rgba(217, 180, 104, 0.42);
+  border-radius: 999px;
+}
+
 .full-map-wrap {
-  margin: 8px 0 10px;
+  flex-shrink: 0;
+  margin: 0;
   padding: 6px;
   border-radius: 12px;
-  background: rgba(10, 18, 28, 0.78);
+  background: rgba(10, 18, 28, 0.82);
   border: 1px solid var(--gold-soft);
 }
 
 .full-map-canvas {
   display: block;
-  width: 100%;
-  max-height: 33dvh;
-  object-fit: contain;
-  aspect-ratio: 760 / 335;
+  width: min(100%, calc(42dvh * 2.3421));
+  aspect-ratio: 1780 / 760;
+  height: auto;
+  margin: 0 auto;
   border-radius: 8px;
+  cursor: crosshair;
+}
+
+.full-map-canvas.hovering-target {
   cursor: pointer;
 }
 
@@ -925,11 +997,43 @@ body,
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
   margin-top: 6px;
   padding: 0 4px;
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.full-map-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.lg-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.lg-swatch.island {
+  background: #33835f;
+  border: 1px solid rgba(214, 236, 202, 0.65);
+}
+
+.lg-swatch.bridge {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: #f5dc9c;
+}
+
+.lg-swatch.visited {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
 }
 
 .modal-header {
@@ -968,6 +1072,13 @@ body,
 .landmark-chip.visited {
   border-color: var(--gold);
   color: #fde68a;
+}
+
+.landmark-chip.hovered,
+.landmark-chip:hover {
+  border-color: rgba(253, 230, 138, 0.85);
+  background: rgba(217, 180, 104, 0.2);
+  color: #fff8eb;
 }
 
 .postcard-img {
@@ -1101,9 +1212,15 @@ body,
     gap: 6px;
   }
 
+  .minimap-card {
+    padding: 3px;
+    border-radius: 11px;
+  }
+
   .minimap-canvas {
-    width: 122px;
-    height: 54px;
+    width: 140px;
+    height: 60px;
+    border-radius: 8px;
   }
 
   .garage-entry-btn {
@@ -1555,6 +1672,131 @@ body,
     padding: 5px 12px;
     font-size: 12px;
     flex-shrink: 0;
+  }
+}
+
+/* 手机横屏矮屏专属双栏导览弹窗：左侧 1:1 高清舆图 + 右侧独立滚动景点名录，互不挤压且零点选偏移 */
+@media (max-height: 540px) and (min-width: 560px) {
+  .hud-tr .minimap-canvas {
+    width: 134px;
+    height: 57px;
+  }
+
+  .guofeng-modal.map-guide-modal {
+    width: calc(100vw - max(20px, env(safe-area-inset-left) + env(safe-area-inset-right)));
+    height: calc(100dvh - max(16px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
+    max-width: 920px;
+    max-height: none;
+    padding: 10px 14px;
+    border-radius: 16px;
+  }
+
+  .map-guide-header {
+    padding-bottom: 7px;
+    margin-bottom: 8px;
+  }
+
+  .map-guide-header h3 {
+    font-size: 14.5px;
+  }
+
+  .map-guide-body {
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1.42fr) minmax(215px, 1fr);
+    gap: 10px;
+    align-items: center;
+  }
+
+  .full-map-wrap {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+    padding: 6px;
+  }
+
+  .full-map-canvas {
+    width: min(100%, calc((100dvh - 96px) * 2.3421));
+    aspect-ratio: 1780 / 760;
+    height: auto;
+  }
+
+  .full-map-legend {
+    font-size: 10.5px;
+    gap: 6px;
+    margin-top: 5px;
+  }
+
+  .map-guide-modal .landmark-grid {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(217, 180, 104, 0.42) transparent;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 6px;
+    padding-right: 4px;
+  }
+
+  .map-guide-modal .landmark-chip {
+    padding: 7px 8px;
+    font-size: 11.5px;
+    min-height: 32px;
+  }
+}
+
+/* 手机竖屏 / 窄窗导览弹窗：上方固定全宽 1:1 舆图，下方双列滚动景点按钮 */
+@media (max-width: 559px) {
+  .hud-tr .minimap-canvas {
+    width: 122px;
+    height: 52px;
+  }
+
+  .guofeng-modal.map-guide-modal {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - max(20px, env(safe-area-inset-top) + env(safe-area-inset-bottom) + 12px));
+    padding: 12px;
+  }
+
+  .map-guide-header {
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+
+  .map-guide-header h3 {
+    font-size: 14px;
+  }
+
+  .map-guide-body {
+    overflow: hidden;
+    gap: 8px;
+  }
+
+  .full-map-canvas {
+    width: 100%;
+    aspect-ratio: 1780 / 760;
+    height: auto;
+  }
+
+  .full-map-legend {
+    font-size: 10.5px;
+    gap: 5px;
+  }
+
+  .map-guide-modal .landmark-grid {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 6px;
   }
 }
 

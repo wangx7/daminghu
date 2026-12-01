@@ -34,6 +34,7 @@ const store = useGameStore();
 const poetryStore = usePoetryStore();
 const minimapCanvas = ref<HTMLCanvasElement | null>(null);
 const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
+const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
 const bgmVol = ref(26);
 const aimSensitivity = ref(100);
 try {
@@ -158,9 +159,20 @@ function sendPhrase(phrase: string) {
 let playSeconds = 0;
 let guardianTimer: number | null = null;
 
+function redrawMaps() {
+  if (minimapCanvas.value && props.game) {
+    props.game.renderMinimap(minimapCanvas.value, false);
+  }
+  if (store.landmarksOpen && fullMapCanvas.value && props.game) {
+    props.game.renderMinimap(fullMapCanvas.value, true);
+  }
+}
+
 onMounted(() => {
   document.addEventListener('fullscreenchange', syncFullscreenState);
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+  window.addEventListener('resize', redrawMaps, { passive: true });
+  window.addEventListener('orientationchange', redrawMaps, { passive: true });
   guardianTimer = window.setInterval(() => {
     if (!store.antiAddictionEnabled || store.activeQuiz) return;
     playSeconds++;
@@ -180,6 +192,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', syncFullscreenState);
   document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
+  window.removeEventListener('resize', redrawMaps);
+  window.removeEventListener('orientationchange', redrawMaps);
   stopDesktopFire();
   if (guardianTimer !== null) window.clearInterval(guardianTimer);
 });
@@ -188,18 +202,14 @@ onBeforeUnmount(() => {
 watch(
   () => store.hud,
   () => {
-    if (minimapCanvas.value && props.game) {
-      props.game.renderMinimap(minimapCanvas.value, false);
-    }
-    if (store.landmarksOpen && fullMapCanvas.value && props.game) {
-      props.game.renderMinimap(fullMapCanvas.value, true);
-    }
+    redrawMaps();
   },
 );
 
 watch(
   () => store.landmarksOpen,
   async (open) => {
+    hoveredMapLandmark.value = null;
     if (!open) return;
     await nextTick();
     if (fullMapCanvas.value && props.game) {
@@ -208,27 +218,39 @@ watch(
   },
 );
 
-function handleFullMapClick(ev: MouseEvent) {
+function resolveLandmarkAtMapEvent(ev: MouseEvent): { id: string; name: string } | null {
   const canvas = fullMapCanvas.value;
-  if (!canvas || !props.game) return;
+  if (!canvas) return null;
   const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return;
-  const px = ((ev.clientX - rect.left) / rect.width) * canvas.width;
-  const py = ((ev.clientY - rect.top) / rect.height) * canvas.height;
-  const { toWorldX, toWorldZ } = getMinimapTransform(canvas.width, canvas.height);
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const px = ev.clientX - rect.left;
+  const py = ev.clientY - rect.top;
+  const { scale, toWorldX, toWorldZ } = getMinimapTransform(rect.width, rect.height);
   const wx = toWorldX(px);
   const wz = toWorldZ(py);
-  let bestId: string | null = null;
-  let bestDist = 78;
+  // 自适应触控与鼠标吸附半径（手机小屏保证至少 ~18px 舒适触控半径，不偏位不漏点）
+  const maxDist = Math.min(115, Math.max(72, 18 / Math.max(scale, 0.05)));
+  let best: { id: string; name: string } | null = null;
+  let bestDist = maxDist;
   for (const lm of store.landmarks) {
     const d = Math.hypot(lm.x - wx, lm.z - wz);
     if (d < bestDist) {
       bestDist = d;
-      bestId = lm.id;
+      best = { id: lm.id, name: lm.name };
     }
   }
-  if (bestId) {
-    props.game.teleportTo(bestId);
+  return best;
+}
+
+function handleFullMapMove(ev: MouseEvent) {
+  hoveredMapLandmark.value = resolveLandmarkAtMapEvent(ev);
+}
+
+function handleFullMapClick(ev: MouseEvent) {
+  if (!props.game) return;
+  const hit = resolveLandmarkAtMapEvent(ev);
+  if (hit) {
+    props.game.teleportTo(hit.id);
     store.landmarksOpen = false;
   }
 }
@@ -470,8 +492,8 @@ function downloadPostcard() {
 
     <!-- 右上角：紧凑小地图 + 唯一统一「玩法」入口（联机中附带快捷聊天键） -->
     <div class="hud-tr">
-      <div class="minimap-card interactive">
-        <canvas ref="minimapCanvas" class="minimap-canvas" width="254" height="112" @click="store.landmarksOpen = true" />
+      <div class="minimap-card interactive" title="点击展开大明湖 1:1 全景导览与传送" @click="store.landmarksOpen = true">
+        <canvas ref="minimapCanvas" class="minimap-canvas" width="352" height="150" />
       </div>
       <div class="tr-btn-row">
         <button
@@ -958,35 +980,43 @@ function downloadPostcard() {
     <!-- 1:1 实景全景导览大地图与快速传送弹窗（点击右上小地图打开） -->
     <div v-if="store.landmarksOpen" class="modal-backdrop" @click.self="store.landmarksOpen = false">
       <div class="guofeng-modal map-guide-modal">
-        <div class="modal-header">
-          <h3>大明湖 1:1 全景导览与传送（已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}）</h3>
-          <button class="close-btn" @click="store.landmarksOpen = false">✕</button>
-        </div>
-        <div class="full-map-wrap">
-          <canvas
-            ref="fullMapCanvas"
-            class="full-map-canvas"
-            width="760"
-            height="335"
-            title="点击地图上的景点标记即可直接传送"
-            @click="handleFullMapClick"
-          />
-          <div class="full-map-legend">
-            <span>🟢 14 座湖心洲岛</span>
-            <span>🟡 39 座跨水古桥</span>
-            <span>🟠 已打卡景点（点击圆点可直接传送）</span>
+        <div class="modal-header map-guide-header">
+          <div class="map-guide-title-group">
+            <h3>大明湖 1:1 全景导览舆图</h3>
+            <span class="skin-pill">印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
           </div>
+          <button class="close-btn" aria-label="关闭导览图" @click="store.landmarksOpen = false">✕</button>
         </div>
-        <div class="landmark-grid">
-          <button
-            v-for="lm in store.landmarks"
-            :key="lm.id"
-            class="landmark-chip"
-            :class="{ visited: store.hud.visitedIds.includes(lm.id) }"
-            @click="game?.teleportTo(lm.id); store.landmarksOpen = false"
-          >
-            {{ store.hud.visitedIds.includes(lm.id) ? '★ ' : '' }}{{ lm.name }}
-          </button>
+        <div class="map-guide-body">
+          <div class="full-map-wrap">
+            <canvas
+              ref="fullMapCanvas"
+              class="full-map-canvas"
+              :class="{ 'hovering-target': !!hoveredMapLandmark }"
+              width="780"
+              height="333"
+              :title="hoveredMapLandmark ? `点击传送至：${hoveredMapLandmark.name}` : '点击地图上的景点圆点即可直接传送'"
+              @mousemove="handleFullMapMove"
+              @mouseleave="hoveredMapLandmark = null"
+              @click="handleFullMapClick"
+            />
+            <div class="full-map-legend">
+              <span><i class="lg-swatch island" />14 座湖心洲岛</span>
+              <span><i class="lg-swatch bridge" />39 座跨水古桥</span>
+              <span><i class="lg-swatch visited" />点地图圆点或名录直达</span>
+            </div>
+          </div>
+          <div class="landmark-grid">
+            <button
+              v-for="lm in store.landmarks"
+              :key="lm.id"
+              class="landmark-chip"
+              :class="{ visited: store.hud.visitedIds.includes(lm.id), hovered: hoveredMapLandmark?.id === lm.id }"
+              @click="game?.teleportTo(lm.id); store.landmarksOpen = false"
+            >
+              {{ store.hud.visitedIds.includes(lm.id) ? '★ ' : '' }}{{ lm.name }}
+            </button>
+          </div>
         </div>
       </div>
     </div>

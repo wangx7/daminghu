@@ -30,7 +30,7 @@ import { CombatSystem } from './combatSystem';
 import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
 import { FortuneTellerNpc } from './fortuneNpc';
 import { PoetryTheaterManager } from './poetry/PoetryTheaterManager';
-import { renderDamingMinimap } from './minimapRenderer';
+import { MINIMAP_ASPECT, renderDamingMinimap } from './minimapRenderer';
 import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { RemotePlayerManager } from './remotePlayerManager';
@@ -1091,7 +1091,7 @@ export class DamingLakeGame {
       ctx.drawImage(src, 0, 0, w, h);
       // 叠印右上角 1:1 实时导览小地图与左上角地点角标，方便实机巡检核验
       const miniW = Math.round(Math.min(340, w * 0.23));
-      const miniH = Math.round(miniW * (112 / 254));
+      const miniH = Math.round(miniW / MINIMAP_ASPECT);
       const miniCvs = this.platform.createCanvas(miniW, miniH);
       miniCvs.width = miniW;
       miniCvs.height = miniH;
@@ -1147,7 +1147,7 @@ export class DamingLakeGame {
 
   capturePanoramicMapSnapshot(title = '02 · 大明湖 1:1 等比例实景全景导览图（14座湖心洲岛 · 39座跨水古桥 · 全园古建轮廓）'): string {
     const mapW = 1520;
-    const mapH = 670;
+    const mapH = Math.round(mapW / MINIMAP_ASPECT);
     const headH = 64;
     const cvs = this.platform.createCanvas(mapW, mapH + headH);
     cvs.width = mapW;
