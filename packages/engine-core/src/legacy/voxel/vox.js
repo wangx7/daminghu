@@ -86,6 +86,118 @@ const VOX_SHIFT = 8192;
 const VOX_STRIDE = 16384;
 const VOX_STRIDE2 = VOX_STRIDE * VOX_STRIDE;
 const K = (x, y, z) => (x + VOX_SHIFT) + (y + VOX_SHIFT) * VOX_STRIDE + (z + VOX_SHIFT) * VOX_STRIDE2;
+
+// 复用几何构建期临时缓冲区，消除 340+ 次 Vox.geometry() 的海量 Map 哈希、动态数组装箱与 GC 压力
+const MAX_DENSE_VOX_VOL = 4_000_000;
+let _voxGridScratch = new Uint8Array(0);
+let _voxXsScratch = new Int32Array(0);
+let _voxYsScratch = new Int32Array(0);
+let _voxZsScratch = new Int32Array(0);
+let _voxPosBuf = new Float32Array(65536 * 3);
+let _voxNorBuf = new Float32Array(65536 * 3);
+let _voxColBuf = new Float32Array(65536 * 3);
+let _voxIdxBuf = new Uint32Array(65536 * 6);
+
+function ensureVoxBuffers(vertNeeded, idxNeeded) {
+  if (_voxPosBuf.length < vertNeeded * 3) {
+    let cap = _voxPosBuf.length;
+    while (cap < vertNeeded * 3) cap *= 2;
+    const np = new Float32Array(cap);
+    np.set(_voxPosBuf);
+    _voxPosBuf = np;
+    const nn = new Float32Array(cap);
+    nn.set(_voxNorBuf);
+    _voxNorBuf = nn;
+    const nc = new Float32Array(cap);
+    nc.set(_voxColBuf);
+    _voxColBuf = nc;
+  }
+  if (_voxIdxBuf.length < idxNeeded) {
+    let cap = _voxIdxBuf.length;
+    while (cap < idxNeeded) cap *= 2;
+    const ni = new Uint32Array(cap);
+    ni.set(_voxIdxBuf);
+    _voxIdxBuf = ni;
+  }
+}
+
+function emitGridFace(state, x, y, z, a, s, r, g, bl, grid, qIdx, px, pxy) {
+  const base = state.v;
+  const iBase = state.i;
+  ensureVoxBuffers(base + 4, iBase + 6);
+  const pos = _voxPosBuf;
+  const nor = _voxNorBuf;
+  const col = _voxColBuf;
+  const idx = _voxIdxBuf;
+
+  const nrx = a === 0 ? s : 0;
+  const nry = a === 1 ? s : 0;
+  const nrz = a === 2 ? s : 0;
+  const offA = s > 0 ? 1 : 0;
+
+  let ao0 = 0, ao1 = 0, ao2 = 0, ao3 = 0;
+  let o = base * 3;
+
+  for (let c = 0; c < 4; c++) {
+    const cu = c === 1 || c === 2 ? 1 : 0;
+    const cv = c >= 2 ? 1 : 0;
+    const du = cu * 2 - 1;
+    const dv = cv * 2 - 1;
+    let vx, vy, vz, s1, s2, s3;
+    if (a === 0) {
+      vx = x + offA; vy = y + cu; vz = z + cv;
+      const duPx = du * px;
+      const dvPxy = dv * pxy;
+      s1 = grid[qIdx + duPx];
+      s2 = grid[qIdx + dvPxy];
+      s3 = grid[qIdx + duPx + dvPxy];
+    } else if (a === 1) {
+      vx = x + cv; vy = y + offA; vz = z + cu;
+      const duPxy = du * pxy;
+      s1 = grid[qIdx + duPxy];
+      s2 = grid[qIdx + dv];
+      s3 = grid[qIdx + dv + duPxy];
+    } else {
+      vx = x + cu; vy = y + cv; vz = z + offA;
+      const dvPx = dv * px;
+      s1 = grid[qIdx + du];
+      s2 = grid[qIdx + dvPx];
+      s3 = grid[qIdx + du + dvPx];
+    }
+    const k = (s1 && s2) ? 0 : 3 - (s1 + s2 + s3);
+    if (c === 0) ao0 = k;
+    else if (c === 1) ao1 = k;
+    else if (c === 2) ao2 = k;
+    else ao3 = k;
+    const m = AO[k];
+    pos[o] = vx; pos[o + 1] = vy; pos[o + 2] = vz;
+    nor[o] = nrx; nor[o + 1] = nry; nor[o + 2] = nrz;
+    col[o] = r * m; col[o + 1] = g * (m * .97 + .03); col[o + 2] = bl * (m * .9 + .1);
+    o += 3;
+  }
+
+  state.v = base + 4;
+  const flip = (ao0 + ao2) < (ao1 + ao3);
+  if (s > 0) {
+    if (flip) {
+      idx[iBase] = base + 1; idx[iBase + 1] = base + 2; idx[iBase + 2] = base + 3;
+      idx[iBase + 3] = base + 1; idx[iBase + 4] = base + 3; idx[iBase + 5] = base;
+    } else {
+      idx[iBase] = base; idx[iBase + 1] = base + 1; idx[iBase + 2] = base + 2;
+      idx[iBase + 3] = base; idx[iBase + 4] = base + 2; idx[iBase + 5] = base + 3;
+    }
+  } else {
+    if (flip) {
+      idx[iBase] = base; idx[iBase + 1] = base + 3; idx[iBase + 2] = base + 1;
+      idx[iBase + 3] = base + 3; idx[iBase + 4] = base + 2; idx[iBase + 5] = base + 1;
+    } else {
+      idx[iBase] = base + 3; idx[iBase + 1] = base + 2; idx[iBase + 2] = base;
+      idx[iBase + 3] = base + 2; idx[iBase + 4] = base + 1; idx[iBase + 5] = base;
+    }
+  }
+  state.i = iBase + 6;
+}
+
 // 一个体素模型：set / box 往里放方块，mesh() 生成网格
 export class Vox {
   constructor() { this.m = new Map(); }
@@ -116,21 +228,132 @@ export class Vox {
   }
   // 露在上面的方块上积雪（prob 是积雪的比例）
   snow(c = 0xf4f8ff, prob = 1, seed = 0) { const add = []; this.each((x, y, z) => { if (!this.has(x, y + 1, z) && hash(x, z, seed + y) < prob) add.push([x, y + 1, z]); }); for (const p of add) this.set(p[0], p[1], p[2], c); return this; }
-  geometry(jitter = .035) {
-    const b = new Builder(), solid = (x, y, z) => this.has(x, y, z);
-    this.each((x, y, z, c) => {
-      _c.set(c); const j = 1 + (hash(x * 3.1 + y * 7.7, z * 5.3) - .5) * 2 * jitter;
-      const r = _c.r * j, g = _c.g * j, bl = _c.b * j;
+  /**
+   * @param {number} [jitter]
+   * @param {Vox | null} [excludeVox]
+   */
+  geometry(jitter = .035, excludeVox = null) {
+    const b = new Builder();
+    const count = this.m.size;
+    if (count === 0) return b.geometry();
+
+    if (_voxXsScratch.length < count) {
+      const cap = Math.max(count, 4096);
+      _voxXsScratch = new Int32Array(cap);
+      _voxYsScratch = new Int32Array(cap);
+      _voxZsScratch = new Int32Array(cap);
+    }
+    const xs = _voxXsScratch;
+    const ys = _voxYsScratch;
+    const zs = _voxZsScratch;
+    const cs = new Array(count);
+
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+    let n = 0;
+    for (const [k, c] of this.m) {
+      const x = (k % VOX_STRIDE) - VOX_SHIFT;
+      const y = (Math.floor(k / VOX_STRIDE) % VOX_STRIDE) - VOX_SHIFT;
+      const z = Math.floor(k / VOX_STRIDE2) - VOX_SHIFT;
+      xs[n] = x;
+      ys[n] = y;
+      zs[n] = z;
+      cs[n] = c;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+      n++;
+    }
+
+    const colCache = new Map();
+    const getRgb = (c) => {
+      if (typeof c === 'number' || typeof c === 'string') {
+        let rgb = colCache.get(c);
+        if (!rgb) {
+          _c.set(c);
+          rgb = [_c.r, _c.g, _c.b];
+          colCache.set(c, rgb);
+        }
+        return rgb;
+      }
+      _c.set(c);
+      return [_c.r, _c.g, _c.b];
+    };
+
+    // 紧致三维位图加速：±1 留边使全部 6 邻域与 12 角 AO 查询零越界、零浮点哈希（几何输出与 Map 路径 100% 比特一致）
+    const px = maxX - minX + 3;
+    const py = maxY - minY + 3;
+    const pz = maxZ - minZ + 3;
+    const vol = px * py * pz;
+
+    if (vol <= MAX_DENSE_VOX_VOL) {
+      if (_voxGridScratch.length < vol) {
+        _voxGridScratch = new Uint8Array(Math.max(vol, 65536));
+      }
+      const grid = _voxGridScratch;
+      grid.fill(0, 0, vol);
+      const ox = 1 - minX;
+      const oy = 1 - minY;
+      const oz = 1 - minZ;
+      const pxy = px * py;
+      for (let i = 0; i < n; i++) {
+        grid[(xs[i] + ox) + (ys[i] + oy) * px + (zs[i] + oz) * pxy] = 1;
+      }
+
+      const state = { v: 0, i: 0 };
+      for (let i = 0; i < n; i++) {
+        const x = xs[i], y = ys[i], z = zs[i];
+        // 若同坐标已被独立的发光体素层（glow）覆盖，则保留碰撞与遮挡位图但跳过重复发面，彻底消除共面 Z-fighting 闪烁！
+        if (excludeVox && excludeVox.has(x, y, z)) continue;
+        const rgb = getRgb(cs[i]);
+        const j = 1 + (hash(x * 3.1 + y * 7.7, z * 5.3) - .5) * 2 * jitter;
+        const r = rgb[0] * j, g = rgb[1] * j, bl = rgb[2] * j;
+        const idx = (x + ox) + (y + oy) * px + (z + oz) * pxy;
+        if (grid[idx + 1] === 0) emitGridFace(state, x, y, z, 0, 1, r, g, bl, grid, idx + 1, px, pxy);
+        if (grid[idx - 1] === 0) emitGridFace(state, x, y, z, 0, -1, r, g, bl, grid, idx - 1, px, pxy);
+        if (grid[idx + px] === 0) emitGridFace(state, x, y, z, 1, 1, r, g, bl, grid, idx + px, px, pxy);
+        if (grid[idx - px] === 0) emitGridFace(state, x, y, z, 1, -1, r, g, bl, grid, idx - px, px, pxy);
+        if (grid[idx + pxy] === 0) emitGridFace(state, x, y, z, 2, 1, r, g, bl, grid, idx + pxy, px, pxy);
+        if (grid[idx - pxy] === 0) emitGridFace(state, x, y, z, 2, -1, r, g, bl, grid, idx - pxy, px, pxy);
+      }
+      const gOut = new THREE.BufferGeometry();
+      const vLen = state.v * 3;
+      gOut.setAttribute('position', new THREE.BufferAttribute(_voxPosBuf.slice(0, vLen), 3));
+      gOut.setAttribute('normal', new THREE.BufferAttribute(_voxNorBuf.slice(0, vLen), 3));
+      gOut.setAttribute('color', new THREE.BufferAttribute(_voxColBuf.slice(0, vLen), 3));
+      const idxOut = state.v <= 65535 ? new Uint16Array(state.i) : new Uint32Array(state.i);
+      idxOut.set(_voxIdxBuf.subarray(0, state.i));
+      gOut.setIndex(new THREE.BufferAttribute(idxOut, 1));
+      gOut.computeBoundingSphere();
+      return gOut;
+    }
+
+    const solid = (x, y, z) => this.has(x, y, z);
+    for (let i = 0; i < n; i++) {
+      const x = xs[i], y = ys[i], z = zs[i];
+      if (excludeVox && excludeVox.has(x, y, z)) continue;
+      const rgb = getRgb(cs[i]);
+      const j = 1 + (hash(x * 3.1 + y * 7.7, z * 5.3) - .5) * 2 * jitter;
+      const r = rgb[0] * j, g = rgb[1] * j, bl = rgb[2] * j;
       if (!this.has(x + 1, y, z)) b.face(x, y, z, 0, 1, r, g, bl, solid);
       if (!this.has(x - 1, y, z)) b.face(x, y, z, 0, -1, r, g, bl, solid);
       if (!this.has(x, y + 1, z)) b.face(x, y, z, 1, 1, r, g, bl, solid);
       if (!this.has(x, y - 1, z)) b.face(x, y, z, 1, -1, r, g, bl, solid);
       if (!this.has(x, y, z + 1)) b.face(x, y, z, 2, 1, r, g, bl, solid);
       if (!this.has(x, y, z - 1)) b.face(x, y, z, 2, -1, r, g, bl, solid);
-    });
+    }
     return b.geometry();
   }
-  mesh(mat, jitter) { const m = new THREE.Mesh(this.geometry(jitter), mat); m.castShadow = m.receiveShadow = true; return m; }
+  /**
+   * @param {THREE.Material} mat
+   * @param {number} [jitter]
+   * @param {Vox | null} [excludeVox]
+   */
+  mesh(mat, jitter, excludeVox = null) { const m = new THREE.Mesh(this.geometry(jitter, excludeVox), mat); m.castShadow = m.receiveShadow = true; return m; }
 }
 
 // 角色专用材质：在场景灯光之外给自己补一点光，逆光或帽檐阴影下脸也不会发黑

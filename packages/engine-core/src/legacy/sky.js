@@ -59,7 +59,7 @@ export const TIME_PRESETS = {
     hemiSky: 0xffb480, hemiGround: 0x4d3b4a, hemiIntensity: 0.7,
     waterShallow: 0x5e6a7a, waterDeep: 0x2d3c59,
     cloudColor: 0xffb380, cloudOpacity: 0.84,
-    nightFactor: 0.58, bloomStrength: 0.4,
+    nightFactor: 0.58, bloomStrength: 0.34,
   },
   night: {
     name: '亥子 · 夜色',
@@ -69,7 +69,7 @@ export const TIME_PRESETS = {
     hemiSky: 0x5c7ec2, hemiGround: 0x2f4363, hemiIntensity: 1.02,
     waterShallow: 0x1d3c63, waterDeep: 0x0f223f,
     cloudColor: 0x354f82, cloudOpacity: 0.45,
-    nightFactor: 1.0, bloomStrength: 0.4,
+    nightFactor: 1.0, bloomStrength: 0.32,
   },
 };
 
@@ -84,13 +84,15 @@ export function detectCurrentTimePeriod() {
 }
 
 const _tmpLightPos = new THREE.Vector3();
+const _CHAORAN_DAY_COLOR = new THREE.Color(0x9a7c4c);
+const _CHAORAN_LIT_COLOR = new THREE.Color(0xffffff);
 
 export class SkyAndLighting {
-  constructor(scene, renderer, camera, waterUniforms, chaoran) {
+  constructor(scene, renderer, camera, waterUniforms, chaoran, initialQuality = 'high') {
     this.scene = scene;
     this.waterUniforms = waterUniforms;
     this.chaoran = chaoran;
-    this.quality = 'high';
+    this.quality = initialQuality;
     this.fxBloomActive = false;
     this._dynamicLights = [];
     this._shadowFrame = 0;
@@ -208,16 +210,17 @@ export class SkyAndLighting {
     this.hemi = new THREE.HemisphereLight(0xa6dcff, 0x5d7d52, 0.84);
     scene.add(this.hemi);
 
+    const initShadowSize = initialQuality === 'low' ? 512 : initialQuality === 'medium' ? 1024 : 2048;
+    const initShadowD = initialQuality === 'low' ? 72 : initialQuality === 'medium' ? 96 : 120;
     this.sun = new THREE.DirectionalLight(0xfff8e6, 1.6);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(initShadowSize, initShadowSize);
     this.sun.shadow.camera.near = 10;
     this.sun.shadow.camera.far = 420;
-    const d = 120;
-    this.sun.shadow.camera.left = -d;
-    this.sun.shadow.camera.right = d;
-    this.sun.shadow.camera.top = d;
-    this.sun.shadow.camera.bottom = -d;
+    this.sun.shadow.camera.left = -initShadowD;
+    this.sun.shadow.camera.right = initShadowD;
+    this.sun.shadow.camera.top = initShadowD;
+    this.sun.shadow.camera.bottom = -initShadowD;
     this.sun.shadow.bias = -0.0005;
     scene.add(this.sun);
     scene.add(this.sun.target);
@@ -233,11 +236,12 @@ export class SkyAndLighting {
 
     this.renderer = renderer;
     this.camera = camera;
-    this.bloomEnabled = true;
+    this.bloomEnabled = initialQuality !== 'low';
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
 
-    this._rtSamples = renderer.capabilities?.isWebGL2 ? 4 : 0;
+    const isWebGL2 = !!renderer.capabilities?.isWebGL2;
+    this._rtSamples = !isWebGL2 || initialQuality === 'low' ? 0 : (initialQuality === 'medium' ? 2 : 4);
     this._buildComposer(this._rtSamples);
 
     this.mode = detectCurrentTimePeriod();
@@ -248,13 +252,35 @@ export class SkyAndLighting {
     this.setMode(this.mode);
   }
 
+  _computeBloomSize(w, h) {
+    const pr = this.renderer.getPixelRatio();
+    // UnrealBloomPass 内部会自动按 1/2 ~ 1/32 生成 5 级 mip；
+    // 若直接传入 CSS 尺寸 / 2，手机横屏（h≈390）最粗 mip 仅剩 ~6px，会把高光糊满整个夜空！
+    // 按真实绘制像素自适应缩放并封顶在 720px 高：桌面端保持轻量化，手机端分辨率显著提升、光晕不再刺眼发白。
+    const bufW = Math.max(1, Math.round(w * pr));
+    const bufH = Math.max(1, Math.round(h * pr));
+    const maxBloomH = 720;
+    const scale = bufH > maxBloomH ? maxBloomH / bufH : 1;
+    return {
+      bw: Math.max(1, Math.round(bufW * scale)),
+      bh: Math.max(1, Math.round(bufH * scale)),
+    };
+  }
+
+  _syncBloomStrength() {
+    if (!this.bloomPass) return;
+    const base = TIME_PRESETS[this.mode]?.bloomStrength ?? 0.2;
+    const compactScale = this._viewportH && this._viewportH < 520 ? 0.84 : 1.0;
+    this.bloomPass.strength = base * compactScale;
+  }
+
   _buildComposer(rtSamples) {
     const initSize = new THREE.Vector2();
     this.renderer.getSize(initSize);
     const fullW = Math.max(1, Math.floor(initSize.x || 1280));
     const fullH = Math.max(1, Math.floor(initSize.y || 720));
-    const initW = Math.max(1, Math.floor(fullW / 2));
-    const initH = Math.max(1, Math.floor(fullH / 2));
+    this._viewportH = fullH;
+    const { bw, bh } = this._computeBloomSize(fullW, fullH);
 
     if (this.bloomPass) this.bloomPass.dispose();
     if (this.composer) this.composer.dispose();
@@ -267,11 +293,12 @@ export class SkyAndLighting {
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(initW, initH),
+      new THREE.Vector2(bw, bh),
       TIME_PRESETS[this.mode]?.bloomStrength ?? 0.2,
-      0.55,
-      0.82,
+      0.38,
+      0.86,
     );
+    this._syncBloomStrength();
     this.bloomPass.enabled = this.bloomEnabled;
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -300,9 +327,12 @@ export class SkyAndLighting {
   }
 
   resize(w, h) {
+    this._viewportH = h;
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
-    this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+    const { bw, bh } = this._computeBloomSize(w, h);
+    this.bloomPass.setSize(bw, bh);
+    this._syncBloomStrength();
   }
 
   getModeName() {
@@ -336,7 +366,7 @@ export class SkyAndLighting {
     this.waterUniforms.uShallowColor.value.setHex(p.waterShallow);
     this.waterUniforms.uDeepColor.value.setHex(p.waterDeep);
 
-    this.bloomPass.strength = p.bloomStrength;
+    this._syncBloomStrength();
     this._forceShadowUpdate = true;
   }
 
@@ -431,9 +461,9 @@ export class SkyAndLighting {
     this._lastPlayerX = playerPos.x;
     this._lastPlayerZ = playerPos.z;
 
-    // 阴影智能刷新：太阳/玩家移动或按画质节流周期更新，静止观景时大幅降低阴影 Pass 负载
+    // 阴影智能刷新：太阳/玩家移动时实时更新，静止观景时按 6 帧周期更新以大幅降低阴影 Pass 负载并错开外圈分块流式构建
     this._shadowFrame++;
-    const interval = this.quality === 'low' ? 3 : (this.quality === 'medium' ? 2 : (playerMoved ? 1 : 3));
+    const interval = this.quality === 'low' ? 6 : (this.quality === 'medium' ? (playerMoved ? 2 : 6) : (playerMoved ? 1 : 6));
     if (this._forceShadowUpdate || sunMoved || this._shadowFrame >= interval) {
       this._forceShadowUpdate = false;
       this._shadowFrame = 0;
@@ -442,7 +472,8 @@ export class SkyAndLighting {
 
     const targetGlow = this.chaoranLit ? 1.0 : 0.0;
     this.chaoranGlowVal = THREE.MathUtils.lerp(this.chaoranGlowVal, targetGlow, Math.min(1, dt * 6));
-    this.chaoran.glowMat.emissiveIntensity = 0.04 + this.chaoranGlowVal * 0.68;
+    this.chaoran.glowMat.color.copy(_CHAORAN_DAY_COLOR).lerp(_CHAORAN_LIT_COLOR, this.chaoranGlowVal);
+    this.chaoran.glowMat.emissiveIntensity = 0.03 + this.chaoranGlowVal * 0.69;
     this.chaoran.light.intensity = this.chaoranGlowVal * 135;
     this.waterUniforms.uChaoranGlow.value = this.chaoranGlowVal;
 

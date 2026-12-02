@@ -61,7 +61,7 @@ declare module './legacy/world.js' {
     palette: SeasonPalette;
     constructor(scene: THREE.Scene, mat: THREE.Material, collider?: WorldCollider | null);
     setSeason(seasonKey: string, px: number, pz: number): void;
-    update(px: number, pz: number, maxBuildPerFrame?: number): void;
+    update(px: number, pz: number, maxBuildPerFrame?: number, budgetMs?: number): void;
     primeAround(px: number, pz: number, radius?: number): void;
     updateHeroLotuses(elapsed: number, dt: number, player: unknown): void;
     setNightFactor(nightFactor: number): void;
@@ -127,6 +127,7 @@ declare module './legacy/sky.js' {
       camera: THREE.Camera,
       waterUniforms: Record<string, { value: any }>,
       chaoran: unknown,
+      initialQuality?: 'low' | 'medium' | 'high',
     );
     resize(w: number, h: number): void;
     getModeName(): string;

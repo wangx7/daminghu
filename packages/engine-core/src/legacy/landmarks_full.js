@@ -5,7 +5,7 @@
 // 4. 西南角：奎虚书藏（山东图书馆旧址）+ 晏公庙
 // 5. 环湖 & 湖心十大名亭（天心水面亭、环波亭、浩然亭、九曲亭、百花亭、月下亭、水香亭、一竿亭、玉涵亭、悠然亭）
 import * as THREE from 'three';
-import { Vox } from './voxel/vox.js';
+import { Vox, charMaterial } from './voxel/vox.js';
 import { buildSnowCap, createSignboard } from './collider.js';
 import { sampleTerrain, DOCKS, XIAODONGHU_BOARDWALKS } from './map_data.js';
 import { buildNorthwestPlayground } from './playground.js';
@@ -42,7 +42,7 @@ function placeVox(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes, minSno
   }
 
   const grp = new THREE.Group();
-  grp.add(v.mesh(solidMat, 0.03));
+  grp.add(v.mesh(solidMat, 0.03, g));
   if (g && g.m.size > 0) grp.add(g.mesh(glowMat, 0.01));
   const snow = buildSnowCap(v, minSnowY);
   grp.add(snow);
@@ -74,9 +74,10 @@ function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 3. 北岸精雕「夏雨荷像 · 湖畔雨荷」主题网红打卡广场 (32, 2, -339)
+// 参照「团团」圆角体素审美（superellipsoid 平滑 Q 版圆脸 + 暖桃杏肤色 + 萌系小巧笑眼 + 月白青绿国风襦裙 + 盛放粉莲座，零重面闪烁！）
 function buildHupanYuhe(solidMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
-  // 14×14 汉白玉雕栏荷花景观池与打卡台
+  // 16×16 汉白玉雕栏荷花景观池与打卡台
   v.box(-8, 0, -8, 8, 1, 8, C.MARBLE);
   v.box(-7, 1, -7, 7, 1, 7, 0x2c8fb5); // 碧蓝景观水池
   for (let i = -8; i <= 8; i += 2) {
@@ -84,44 +85,249 @@ function buildHupanYuhe(solidMat, collider, snowMeshes) {
     if (Math.abs(i) > 2) v.set(i, 2, 8, C.MARBLE);
     v.set(-8, 2, i, C.MARBLE).set(8, 2, i, C.MARBLE);
   }
-  // 池中发光粉荷与翠绿荷叶
+  // 池中发光粉荷与翠绿荷叶（位置错开，绝不重面）
   for (const [lx, lz] of [[-5, -5], [5, -5], [-5, 5], [5, 5], [-6, 0], [6, 0]]) {
     v.box(lx - 1, 2, lz, lx + 1, 2, lz, C.LOTUS_G);
+    v.set(lx, 2, lz - 1, C.LOTUS_G).set(lx, 2, lz + 1, C.LOTUS_G);
     g.set(lx, 3, lz, C.PINK);
   }
-  // 中心八角莲花高台
-  v.box(-4, 1, -4, 4, 2, 4, C.MARBLE);
-  // 粉白古装裙摆与飘逸水袖（y = 3..9）
-  for (let y = 3; y <= 9; y++) {
-    const r = Math.max(1.6, 4.4 - (y - 3) * 0.42);
-    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
-      if (Math.hypot(x, z) <= r) {
-        const col = ((x + y) & 1) ? C.PINK : C.PINK_L;
-        v.set(x, y, z, col);
-        if (Math.hypot(x, z) >= r - 1.1) g.set(x, y, z, col);
+  // 中心八角汉白玉莲花高台（y = 1..2）
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -4; z <= 4; z++) {
+      if (Math.abs(x) + Math.abs(z) <= 6) v.box(x, 1, z, x, 2, z, C.MARBLE);
+    }
+  }
+
+  // 精细 0.25m 微体素萌系 Q 版「湖畔雨荷」花灯本体（sv=非发光精雕件，sg=柔光内透花灯件，严格去重零 Z-fighting！）
+  const S = 0.25;
+  const sv = new Vox();
+  const sg = new Vox();
+  const setGlow = (x, y, z, col) => {
+    sg.set(x, y, z, col);
+    sv.del(x, y, z);
+  };
+  const setSolid = (x, y, z, col) => {
+    sv.set(x, y, z, col);
+    sg.del(x, y, z);
+  };
+
+  const PAL = {
+    PETAL_DEEP: 0xf4789f,
+    PETAL_MID: 0xffa0be,
+    PETAL_LIGHT: 0xffd2e2,
+    PETAL_CREAM: 0xfff2f6,
+    LEAF_DARK: 0x2f8f52,
+    LEAF_MID: 0x45b568,
+    JADE_DEEP: 0x48b099,
+    JADE_MID: 0x6ecbb4,
+    JADE_LIGHT: 0x9be2ce,
+    IVORY: 0xfff8f0,
+    COLLAR_PINK: 0xffa6c2,
+    SASH_CORAL: 0xf56d8c,
+    GOLD: 0xffcf56,
+    GOLD_BRIGHT: 0xffea96,
+    SKIN: 0xffd7bc,        // 温润健康桃杏暖肤色（绝不发惨白！）
+    SKIN_SHADE: 0xf3bfa0,
+    BLUSH: 0xffa6b4,       // 柔和浅桃腮红
+    SMILE: 0xe27b8a,       // 浅珊温柔小嘴
+    EYE: 0x352220,         // 温润深栗褐萌眼（绝不死黑！）
+    EYE_SHINE: 0xfffdf8,
+    HAIR: 0x3a2826,        // 暖茶褐乌发（温和典雅不生硬）
+    HAIR_HI: 0x543c39,
+  };
+
+  // 1) 层叠盛放的粉白大莲座（microY = 0..6 -> 世界 y = 2.0..3.5m）
+  for (let y = 0; y <= 6; y++) {
+    const t = y / 6;
+    const baseR = 13.0 - t * 2.4;
+    for (let x = -16; x <= 16; x++) {
+      for (let z = -16; z <= 16; z++) {
+        const d = Math.hypot(x, z);
+        const ang = Math.atan2(z, x);
+        const petalWave = Math.pow(Math.abs(Math.cos(ang * 4)), 0.75);
+        const outerR = baseR + petalWave * (3.8 - Math.abs(t - 0.5) * 4.0);
+        if (d > outerR) continue;
+        if (y === 0 && d > baseR + 1.0) {
+          setSolid(x, y, z, (x + z) & 1 ? PAL.LEAF_DARK : PAL.LEAF_MID);
+        } else if (d >= baseR - 1.5 || y >= 4) {
+          const col = y >= 4 ? PAL.PETAL_CREAM : (y >= 2 ? PAL.PETAL_LIGHT : (petalWave > 0.55 ? PAL.PETAL_MID : PAL.PETAL_DEEP));
+          setGlow(x, y, z, col);
+        } else {
+          setSolid(x, y, z, PAL.PETAL_MID);
+        }
       }
     }
   }
-  // 飘逸古风袖摆
-  v.box(-4, 6, 0, -3, 8, 1, C.PINK_L).box(3, 6, 0, 4, 8, 1, C.PINK_L);
-  // 温婉圆脸、眉眼腮红与步摇金簪高髻（y = 10..15）
-  v.box(-2, 10, -2, 2, 13, 2, C.SKIN);
-  g.box(-1, 11, 2, 1, 12, 2, C.SKIN);
-  v.set(-1, 12, 2, C.HAIR).set(1, 12, 2, C.HAIR); // 眉眼
-  v.set(-2, 11, 2, C.PINK).set(2, 11, 2, C.PINK); // 腮红
-  v.box(-2, 13, -2, 2, 14, 1, C.HAIR);
-  v.box(-3, 11, -2, -3, 13, 0, C.HAIR).box(3, 11, -2, 3, 13, 0, C.HAIR);
-  v.box(-1, 15, -1, 1, 15, 1, C.HAIR);
-  g.set(0, 16, 0, C.GOLD).set(-2, 14, 1, C.PINK).set(2, 14, 1, C.PINK);
-  // 双手捧一朵发光粉色莲花灯
-  g.box(-1, 7, 3, 1, 8, 4, C.PINK);
 
+  // 2) 大明湖经典配色：湖水青绿百褶长裙 + 月白粉领襦衫 + 暖金腰带（microY = 6..22）
+  for (let y = 6; y <= 22; y++) {
+    const t = (y - 6) / 16;
+    const r = t < 0.74
+      ? 11.4 - t * 6.8
+      : 6.4 - (t - 0.74) * 2.2;
+    const ri = Math.ceil(r) + 1;
+    for (let x = -ri; x <= ri; x++) {
+      for (let z = -ri; z <= ri; z++) {
+        const d = Math.hypot(x, z * 1.06);
+        if (d > r) continue;
+        const ang = Math.atan2(z, x);
+        const pleat = Math.sin(ang * 10) > 0;
+        let col;
+        let isGlowPart = d >= r - 1.5;
+        if (y === 6 || y === 7) {
+          // 裙底暖金云纹镶边 + 湖水青绿
+          col = (y === 6 && pleat) ? PAL.GOLD_BRIGHT : (pleat ? PAL.JADE_MID : PAL.JADE_DEEP);
+        } else if (y >= 17 && y <= 18) {
+          // 齐胸粉金蝴蝶结丝带
+          col = (z > 0 && Math.abs(x) <= 2) ? PAL.SASH_CORAL : PAL.GOLD;
+        } else if (y >= 19) {
+          // 月白素雅上襦 + 交领粉边
+          const collar = z > 0 && Math.abs(Math.abs(x) - (y - 18)) <= 1;
+          col = collar ? PAL.COLLAR_PINK : PAL.IVORY;
+          isGlowPart = false; // 上身月白保持清爽柔光质感不过曝
+        } else {
+          // 湖水青绿渐变百褶裙摆
+          col = t < 0.45
+            ? (pleat ? PAL.JADE_MID : PAL.JADE_DEEP)
+            : (pleat ? PAL.JADE_LIGHT : PAL.JADE_MID);
+        }
+        if (isGlowPart) setGlow(x, y, z, col);
+        else setSolid(x, y, z, col);
+      }
+    }
+  }
+
+  // 优雅自然下垂的粉白水袖与捧在胸前的暖金粉莲花灯（紧凑贴身，无怪异外伸大圆环！）
+  for (const sx of [-1, 1]) {
+    for (let s = 0; s <= 8; s++) {
+      const f = s / 8;
+      const ax = Math.round(sx * (6.8 - f * 3.8));
+      const ay = Math.round(20.5 - f * 2.6);
+      const az = Math.round(1.5 + f * 5.8);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const sleeveCol = dy < 0 ? PAL.COLLAR_PINK : PAL.IVORY;
+          setSolid(ax + dx, ay + dy, az, sleeveCol);
+        }
+      }
+    }
+    setSolid(sx * 3, 17, 7, PAL.SKIN);
+    setSolid(sx * 3, 17, 8, PAL.SKIN);
+  }
+
+  // 双手轻捧的一朵发光暖金粉莲花灯（z = 7..12, y = 16..21）
+  for (let y = 16; y <= 21; y++) {
+    const r = y === 16 ? 2.0 : (y <= 19 ? 3.2 : 1.9);
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const d = Math.hypot(dx, dz);
+        if (d > r) continue;
+        const col = (y >= 19 && d < 1.6) ? PAL.GOLD_BRIGHT : (d > r - 1.0 ? PAL.PETAL_MID : PAL.PETAL_CREAM);
+        setGlow(dx, y, 9 + dz, col);
+      }
+    }
+  }
+
+  // 3) 团团同款圆润 Q 版萌脸（superellipsoid p=2.8 平滑正面与圆润下巴，彻底告别锯齿尖下巴和纸人感！）
+  const headCy = 29.5;
+  const rxH = 7.4, ryH = 6.5, rzH = 6.4;
+  for (let x = -8; x <= 8; x++) {
+    for (let y = 23; y <= 36; y++) {
+      for (let z = -7; z <= 7; z++) {
+        const d = Math.pow(Math.abs(x) / rxH, 2.8) + Math.pow(Math.abs(y - headCy) / ryH, 2.8) + Math.pow(Math.abs(z) / rzH, 2.8);
+        if (d > 1.0) continue;
+        // 顶部与后脑勺包裹柔顺暖茶褐秀发，前面留出完整平滑的暖桃杏圆脸
+        const isHair = z <= -1 || y >= 34 || (y >= 32 && Math.abs(x) >= 4) || (Math.abs(x) >= 6 && z <= 3);
+        if (isHair) {
+          setSolid(x, y, z, ((x + y) & 3) === 0 ? PAL.HAIR_HI : PAL.HAIR);
+        } else {
+          setSolid(x, y, z, y <= 24 ? PAL.SKIN_SHADE : PAL.SKIN);
+        }
+      }
+    }
+  }
+
+  // 额前圆润齐刘海（微弧空气感，柔和框住额头）
+  for (let x = -6; x <= 6; x++) {
+    const cutY = Math.abs(x) <= 2 ? 33 : (Math.abs(x) <= 4 ? 32 : 31);
+    for (let y = cutY; y <= 35; y++) {
+      if (sv.has(x, y, 6)) setSolid(x, y, 6, ((x + y) & 3) === 0 ? PAL.HAIR_HI : PAL.HAIR);
+      if (sv.has(x, y, 5)) setSolid(x, y, 5, ((x + y) & 3) === 0 ? PAL.HAIR_HI : PAL.HAIR);
+    }
+  }
+
+  // 甜美萌系 Q 版五官（直接雕在平滑正面 z = 6，采用团团同款 1×2 温润深栗褐豆豆眼，任意角度都自然可爱不斗鸡眼！）
+  const faceZ = 6;
+  for (const sx of [-1, 1]) {
+    const ex = sx * 3;
+    setSolid(ex, 28, faceZ, PAL.EYE);
+    setSolid(ex, 29, faceZ, PAL.EYE);
+    // 眼下柔和浅桃腮红（2 格柔光暖粉）
+    setSolid(sx * 4, 27, faceZ, PAL.BLUSH);
+    setSolid(sx * 5, 27, faceZ, PAL.BLUSH);
+  }
+  // 居中 1 格温柔甜美小微笑
+  setSolid(0, 26, faceZ, PAL.SMILE);
+
+  // 4) 可爱古风双圆发髻 + 碧叶粉荷花簪 + 精致小金簪（圆润甜美、不过高不怪异！）
+  // 头顶柔和发包
+  for (let x = -4; x <= 4; x++) {
+    for (let y = 35; y <= 39; y++) {
+      for (let z = -4; z <= 3; z++) {
+        if (Math.hypot(x / 4.2, (y - 36.8) / 2.6, (z + 0.4) / 3.4) <= 1.0) {
+          setSolid(x, y, z, ((x + y) & 2) === 0 ? PAL.HAIR : PAL.HAIR_HI);
+        }
+      }
+    }
+  }
+  // 左右圆润双小丸子发髻 + 盛开粉荷花与翠叶发饰
+  for (const sx of [-1, 1]) {
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          if (Math.hypot(dx, dy, dz) <= 2.8) {
+            setSolid(sx * 7 + dx, 36 + dy, -1 + dz, ((dx + dy) & 2) === 0 ? PAL.HAIR : PAL.HAIR_HI);
+          }
+        }
+      }
+    }
+    // 发髻前侧绽放的小粉荷花与翠绿荷叶
+    setSolid(sx * 6, 35, 3, PAL.LEAF_MID);
+    setGlow(sx * 5, 36, 3, PAL.PETAL_MID);
+    setGlow(sx * 6, 36, 3, PAL.PETAL_LIGHT);
+    setGlow(sx * 5, 37, 3, PAL.GOLD_BRIGHT);
+    setGlow(sx * 4, 36, 3, PAL.PETAL_MID);
+  }
+  // 发顶精巧鎏金莲瓣小钗冠
+  setGlow(-2, 39, 1, PAL.GOLD);
+  setGlow(-1, 40, 1, PAL.GOLD_BRIGHT);
+  setGlow(0, 40, 1, PAL.PETAL_LIGHT);
+  setGlow(1, 40, 1, PAL.GOLD_BRIGHT);
+  setGlow(2, 39, 1, PAL.GOLD);
+  setGlow(0, 41, 1, PAL.GOLD_BRIGHT);
+
+  const statueSolidMat = charMaterial(0.22);
   const yuheGlowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    emissive: new THREE.Color(0xff99bb),
-    emissiveIntensity: 0.45,
+    roughness: 0.45,
+    metalness: 0.04,
+    emissive: new THREE.Color(0xffb4c8),
+    emissiveIntensity: 0.16,
   });
+
   const grp = placeVox(v, g, solidMat, yuheGlowMat, 32, 2, -339, collider, snowMeshes, 14);
+  const statueGroup = new THREE.Group();
+  statueGroup.position.set(0.5, 2.0, 0.5);
+  statueGroup.scale.setScalar(S);
+  const statueSolidMesh = sv.mesh(statueSolidMat, 0.01, sg);
+  const statueGlowMesh = sg.mesh(yuheGlowMat, 0.008);
+  statueGlowMesh.castShadow = false;
+  statueGroup.add(statueSolidMesh, statueGlowMesh);
+  grp.add(statueGroup);
+
+  // 为微体素雕像主体补充居中碰撞盒（防人物穿模走进花灯里）
+  collider.addBoxVolume(32 - 3.6, 4.0, -339 - 3.6, 32 + 4.6, 13.0, -339 + 4.6);
+
   const sign = createSignboard({ title: '湖畔雨荷', width: 4.6, height: 1.65, bgColor: '#4a192c' });
   sign.position.set(0.5, 2.35, 9.18);
   grp.add(sign);
@@ -1462,7 +1668,7 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
     update(t, nightFactor, dt = 0.016, remoteCoasterSynced = false) {
       playground.update(dt, t, nightFactor, remoteCoasterSynced);
       glowMat.emissiveIntensity = 0.25 + nightFactor * 1.6;
-      yuhe.glowMat.emissiveIntensity = 0.35 + nightFactor * 1.75;
+      yuhe.glowMat.emissiveIntensity = 0.14 + nightFactor * 0.88;
     },
   };
 }

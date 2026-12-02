@@ -1,9 +1,10 @@
-const CACHE_NAME = 'daminghu-static-v12';
+const CACHE_NAME = 'daminghu-static-v13';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './assets/LXGWWenKai-Daming.woff2',
+  './icons/favicon.svg',
   './icons/favicon-32.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

@@ -81,7 +81,7 @@ function finalizeBuilding(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes
     v.set(fx, -1, fz, C.STONE_D).set(fx, -2, fz, C.STONE_D);
   }
   const grp = new THREE.Group();
-  grp.add(v.mesh(solidMat, 0.03), g.mesh(glowMat, 0.01));
+  grp.add(v.mesh(solidMat, 0.03, g), g.mesh(glowMat, 0.01));
   const snow = buildSnowCap(v, minSnowY);
   grp.add(snow);
   snowMeshes.push(snow);
@@ -504,7 +504,7 @@ function buildHuibolou(solidMat, glowMat, collider, snowMeshes) {
   v.each((vx, vy, vz) => { if (vy === 0 && Math.abs(vx) > 3) foot.push([vx, vz]); });
   for (const [fx, fz] of foot) v.set(fx, -1, fz, C.STONE_D).set(fx, -2, fz, C.STONE_D);
   const grp = new THREE.Group();
-  grp.add(v.mesh(solidMat, 0.03), g.mesh(glowMat, 0.01));
+  grp.add(v.mesh(solidMat, 0.03, g), g.mesh(glowMat, 0.01));
   const snow = buildSnowCap(v, 9);
   grp.add(snow);
   snowMeshes.push(snow);
@@ -648,35 +648,24 @@ function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     const v = new Vox(), g = new Vox();
     const ox = -368, oz = 198;
     const x0 = -58, x1 = 58, z0 = -49, z1 = 60;
-    // 北墙（正中留通湖口，东北角 x > 36 即世界 x > -332 留开阔临湖敞口衔接浩然亭）与南墙（留月洞门）
+    // 北墙（正中留通湖口，东北角 x > 36 即世界 x > -332 留开阔临湖敞口衔接浩然亭）与南墙（留月洞门，东端收束至东长廊 x<=52）
     for (let x = x0; x <= x1; x++) {
       if (Math.abs(x) > 3 && x <= 36) {
         v.box(x, 0, z0, x, 0, z0, C.STONE_D).box(x, 1, z0, x, 4, z0, C.WALL_W).set(x, 5, z0, C.ROOF);
       }
-      if (Math.abs(x) > 3) {
+      if (Math.abs(x) > 3 && x <= 52) {
         v.box(x, 0, z1, x, 0, z1, C.STONE_D).box(x, 1, z1, x, 4, z1, C.WALL_W).set(x, 5, z1, C.ROOF);
       }
     }
-    // 西墙与东墙（东墙 z=-6 处即世界 z=192 开设宽敞「遐园」正东大门迎客；东北角 z < -36 留给浩然亭开阔湖景）
+    // 西墙（东侧按实景敞开临湖、直接透出东长廊与园景，不再砌封闭白墙，仅保留正东迎客大门楼）
     for (let z = z0; z <= z1; z++) {
       const isWin = Math.abs(z) % 10 >= 4 && Math.abs(z) % 10 <= 6;
-      const isEastGate = Math.abs(z + 6) <= 3;
-      // 西墙
       v.set(x0, 0, z, C.STONE_D);
       for (let y = 1; y <= 4; y++) {
         if (isWin && y === 2 && (z & 1)) continue;
         v.set(x0, y, z, C.WALL_W);
       }
       v.set(x0, 5, z, C.ROOF);
-      // 东墙（东正门与东北角浩然亭敞口留空）
-      if (!isEastGate && z >= -36) {
-        v.set(x1, 0, z, C.STONE_D);
-        for (let y = 1; y <= 4; y++) {
-          if (isWin && y === 2 && (z & 1)) continue;
-          v.set(x1, y, z, C.WALL_W);
-        }
-        v.set(x1, 5, z, C.ROOF);
-      }
     }
     // 东侧「遐园」正大门楼（面向正东迎南门游客，罗正钧手书「遐园」意象！）
     const egZ = -6;

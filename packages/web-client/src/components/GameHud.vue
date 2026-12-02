@@ -14,7 +14,12 @@ import {
   type QuizCategory,
   type SkinId,
 } from '@daminghu/shared';
-import { getMinimapTransform, type DamingLakeGame } from '@daminghu/engine-core';
+import {
+  bindMinimapResizeCallback,
+  getMinimapTransform,
+  invalidateMinimapCanvasSize,
+  type DamingLakeGame,
+} from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
 import MobileControls from './MobileControls.vue';
 
@@ -213,6 +218,12 @@ function redrawMaps() {
   }
 }
 
+function handleViewportMapResize() {
+  invalidateMinimapCanvasSize(minimapCanvas.value);
+  invalidateMinimapCanvasSize(fullMapCanvas.value);
+  redrawMaps();
+}
+
 function handleGlobalEsc(e: KeyboardEvent) {
   if (e.code === 'F3' && !e.isComposing) {
     e.preventDefault();
@@ -242,9 +253,15 @@ function handleGlobalEsc(e: KeyboardEvent) {
 onMounted(() => {
   document.addEventListener('fullscreenchange', syncFullscreenState);
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
-  window.addEventListener('resize', redrawMaps, { passive: true });
-  window.addEventListener('orientationchange', redrawMaps, { passive: true });
+  window.addEventListener('resize', handleViewportMapResize, { passive: true });
+  window.addEventListener('orientationchange', handleViewportMapResize, { passive: true });
   window.addEventListener('keydown', handleGlobalEsc);
+  if (minimapCanvas.value) {
+    bindMinimapResizeCallback(minimapCanvas.value, redrawMaps);
+  }
+  redrawMaps();
+  nextTick(() => redrawMaps());
+  document.fonts?.ready?.then(() => redrawMaps()).catch(() => {});
   syncPerfPolling();
   guardianTimer = window.setInterval(() => {
     if (document.hidden || !store.antiAddictionEnabled || store.activeQuiz) return;
@@ -265,20 +282,23 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', syncFullscreenState);
   document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
-  window.removeEventListener('resize', redrawMaps);
-  window.removeEventListener('orientationchange', redrawMaps);
+  window.removeEventListener('resize', handleViewportMapResize);
+  window.removeEventListener('orientationchange', handleViewportMapResize);
   window.removeEventListener('keydown', handleGlobalEsc);
+  if (minimapCanvas.value) bindMinimapResizeCallback(minimapCanvas.value, null);
+  if (fullMapCanvas.value) bindMinimapResizeCallback(fullMapCanvas.value, null);
   stopDesktopFire();
   if (perfTimer !== null) window.clearInterval(perfTimer);
   if (guardianTimer !== null) window.clearInterval(guardianTimer);
 });
 
-// 监听整个 HUD 快照（已由引擎 15Hz 节流），确保本地玩家静止时远端好友/AI 的小地图与全景导览图点位实时刷新
+// 监听整个 HUD 快照（已由引擎 15Hz 节流）及 game 实例就绪，确保首帧静止与重连/重建时小地图立即绘制
 watch(
-  () => store.hud,
+  () => [props.game, store.hud] as const,
   () => {
     redrawMaps();
   },
+  { flush: 'post' },
 );
 
 watch(
@@ -288,6 +308,8 @@ watch(
     if (!open) return;
     await nextTick();
     if (fullMapCanvas.value && props.game) {
+      bindMinimapResizeCallback(fullMapCanvas.value, redrawMaps);
+      invalidateMinimapCanvasSize(fullMapCanvas.value);
       props.game.renderMinimap(fullMapCanvas.value, true);
     }
   },

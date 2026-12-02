@@ -459,7 +459,8 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
       });
     },
     update(t, nightFactor) {
-      curSpinYaw = t * 0.42;
+      // Three.js 右手系绕 +Y 顺时针旋转对应负角，与木马切线朝向 tangentYaw = -a 严格同向（确保骏马向前奔跑而非倒走！）
+      curSpinYaw = -t * 0.42;
       spinGrp.rotation.y = curSpinYaw;
       for (let i = 0; i < animatedHorses.length; i++) {
         const h = animatedHorses[i];

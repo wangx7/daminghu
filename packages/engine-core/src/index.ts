@@ -15,7 +15,14 @@ export {
   type BallisticTraceResult,
 } from './combatBallistics';
 export { buildSeasonalTuanMesh, applySkinToPlayer } from './skinRenderer';
-export { renderDamingMinimap, getMinimapTransform, MINIMAP_BOUNDS, MINIMAP_ASPECT } from './minimapRenderer';
+export {
+  renderDamingMinimap,
+  getMinimapTransform,
+  bindMinimapResizeCallback,
+  invalidateMinimapCanvasSize,
+  MINIMAP_BOUNDS,
+  MINIMAP_ASPECT,
+} from './minimapRenderer';
 export { P2PRoomClient, compute3DRayHit } from './p2pRoomClient';
 export { RemotePlayerManager, computeSeatWorldPos, computeVehicleSeatOffset } from './remotePlayerManager';
 export {

@@ -293,7 +293,7 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
   v.box(9, 24, -3, 10, 25, 3, C.GOLD).box(-10, 24, -3, -9, 25, 3, C.GOLD);
 
   const group = new THREE.Group();
-  group.add(v.mesh(solidMat, 0.025));
+  group.add(v.mesh(solidMat, 0.025, glow));
 
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -576,7 +576,7 @@ function buildLixiaPavilion(solidMat, collider, snowMeshes) {
   }
 
   const group = new THREE.Group();
-  group.add(v.mesh(solidMat, 0.03));
+  group.add(v.mesh(solidMat, 0.03, glow));
 
   // 补齐历下亭内圈 8 根朱红金箍圆柱（与外圈 8 柱合共 16 根圆柱实景规制，细圆柱不阻挡通行与坐席）
   const innerColMat = new THREE.MeshStandardMaterial({ color: C.RED, roughness: 0.55 });

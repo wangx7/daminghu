@@ -937,9 +937,18 @@ export class TuanPlayer {
       if (!this.collider.collidesBox(nx, this.pos.y, this.pos.z, 0.4, 1.4)) this.pos.x = nx;
       if (!this.collider.collidesBox(this.pos.x, this.pos.y, nz, 0.4, 1.4)) this.pos.z = nz;
 
-      // 落地到屋顶/地面，或者飘落入湖面 -> 自动收伞！
+      // 落地到树冠/屋顶/地面，或者飘落入湖面 -> 自动收伞！
       const terr = sampleTerrain(this.pos.x, this.pos.z);
-      if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.4, 1.4)) {
+      const canopyPad = this.collider.getCanopyPadAt?.(this.pos.x, this.pos.z, this.pos.y, 0.34, 0.48);
+      if (canopyPad && ny <= canopyPad.topY + 0.14 && this.pos.y >= canopyPad.topY - 0.52) {
+        this.parachuting = false;
+        this.parachute.visible = false;
+        this.pos.y = canopyPad.topY;
+        this.velX = this.velY = this.velZ = 0;
+        this.onGround = true;
+        this.jumpCount = 0;
+        for (let i = 0; i < 6; i++) this._spawnFx(this.pos.x, canopyPad.topY + 0.12, this.pos.z, 0x8be45c, 1.9, 0.24);
+      } else if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.4, 1.4)) {
         this.parachuting = false;
         this.parachute.visible = false;
         this.pos.y = Math.floor(this.pos.y + 0.05);
@@ -1223,16 +1232,35 @@ export class TuanPlayer {
 
       if (this.waterJumpCooldown > 0) this.waterJumpCooldown = Math.max(0, this.waterJumpCooldown - dt);
       const terr = sampleTerrain(this.pos.x, this.pos.z);
-      // 检查脚下是否有 3D 荷叶支撑平台（若有荷叶支撑，团团稳稳站在荷叶上轻功踏荷，绝不掉进水里！）
+      // 检查脚下是否有 3D 荷叶支撑平台或树冠踏板（荷叶踏波 / 轻功跃树稳稳站立，从下往上跳不顶头！）
       const onLotusPad = this.collider.getLotusPadAt(this.pos.x, this.pos.z, 0.22);
       const padSupport = onLotusPad && this.pos.y >= onLotusPad.topY - 0.55 && this.velY <= 0.5;
-      const inWaterZone = !padSupport && this.waterJumpCooldown <= 0 && terr.isWater && this.pos.y < 0.22 && !this.collider.collidesBox(this.pos.x, this.pos.y - 0.3, this.pos.z, 0.38, 0.2);
+      const nextStepY = this.pos.y + Math.min(0, this.velY) * dt;
+      const onCanopyPad = !padSupport
+        ? this.collider.getCanopyPadAt?.(this.pos.x, this.pos.z, this.pos.y, 0.26, 0.56)
+        : null;
+      const canopySupport = !!(
+        onCanopyPad &&
+        this.velY <= 0.5 &&
+        this.pos.y >= onCanopyPad.topY - 0.56 &&
+        nextStepY <= onCanopyPad.topY + 0.14
+      );
+      const inWaterZone = !padSupport && !canopySupport && this.waterJumpCooldown <= 0 && terr.isWater && this.pos.y < 0.22 && !this.collider.collidesBox(this.pos.x, this.pos.y - 0.3, this.pos.z, 0.38, 0.2);
       if (padSupport) {
         const targetPadY = onLotusPad.topY - (onLotusPad.sink || 0);
         if (!this.onGround && this.velY < -3) {
           for (let i = 0; i < 6; i++) this._spawnFx(this.pos.x, 0.22, this.pos.z, 0xe8fbff, 1.8, 0.22);
         }
         this.pos.y = targetPadY;
+        this.velY = 0;
+        this.swimming = false;
+        this.onGround = true;
+        this.jumpCount = 0;
+      } else if (canopySupport) {
+        if (!this.onGround && this.velY < -3) {
+          for (let i = 0; i < 5; i++) this._spawnFx(this.pos.x, onCanopyPad.topY + 0.1, this.pos.z, 0x8be45c, 1.7, 0.22);
+        }
+        this.pos.y = onCanopyPad.topY;
         this.velY = 0;
         this.swimming = false;
         this.onGround = true;

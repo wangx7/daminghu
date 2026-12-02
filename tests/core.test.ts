@@ -1272,6 +1272,23 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
       );
     }
 
+    // 全园树木单向可站立树冠踏板校验：树下步行/起跳不顶头，跳上树冠后可稳稳站立！
+    assert.ok(
+      (collider as any).canopyPads.length >= 3000,
+      `Expected >=3000 registered canopy pads across full park trees, got ${(collider as any).canopyPads.length}`,
+    );
+    const samplePad = (collider as any).canopyPads[0];
+    assert.equal(
+      (collider as any).getCanopyPadAt(samplePad.x, samplePad.z, samplePad.topY - 3.0),
+      null,
+      'Walking below a tree canopy must not hit an overhead canopy pad',
+    );
+    const landedPad = (collider as any).getCanopyPadAt(samplePad.x, samplePad.z, samplePad.topY + 0.05);
+    assert.ok(
+      landedPad && Math.abs(landedPad.topY - samplePad.topY) < 0.01,
+      'Player descending onto a tree canopy pad must receive exact topY standing support',
+    );
+
     // 四季切换与清理无异常
     for (const s of ['spring', 'summer', 'autumn', 'winter']) {
       veg.setSeason(s);
@@ -1493,6 +1510,25 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
       }
     }
 
+    // 旋转木马朝向与转动方向严格同向校验（杜绝骏马倒转/倒着跑！）
+    {
+      const carouselRide = registry.get('carousel_nw')!;
+      const p0 = createEmptySeatPose();
+      const p1 = createEmptySeatPose();
+      districts.update(0.016, 2.0, 0, new THREE.Vector3(-778, 2, -280));
+      carouselRide.getSeatPose(0, p0);
+      districts.update(0.016, 2.05, 0, new THREE.Vector3(-778, 2, -280));
+      carouselRide.getSeatPose(0, p1);
+      const vx = p1.x - p0.x;
+      const vz = p1.z - p0.z;
+      const vLen = Math.hypot(vx, vz);
+      assert.ok(vLen > 0.01, 'Carousel seat must move when time advances');
+      const fx = Math.sin(p0.yaw);
+      const fz = Math.cos(p0.yaw);
+      const forwardDot = (vx * fx + vz * fz) / vLen;
+      assert.ok(forwardDot > 0.95, `Carousel horse should face forward along travel direction (dot=${forwardDot.toFixed(3)})`);
+    }
+
     // 摩天轮好友同舱优先：两人先后上摩天轮应进入同一底部吊篮的不同座位
     const r1 = registry.assignRider('p1', 'ferris_nw', -757, 2, -241);
     const r2 = registry.assignRider('p2', 'ferris_nw', -757, 2, -241);
@@ -1554,4 +1590,19 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
   } finally {
     (globalThis as any).document = prevDoc;
   }
+});
+
+test('Vox excludeVox eliminates coplanar Z-fighting between solid and glow meshes while preserving collision', () => {
+  const solid = new Vox();
+  const glow = new Vox();
+  solid.box(0, 0, 0, 2, 2, 0, 0x884422);
+  glow.set(1, 1, 0, 0xffcc44);
+
+  const gFull = solid.geometry(0);
+  const gDedup = solid.geometry(0, glow);
+  // 中心 (1,1,0) 有 2 个暴露面（±Z），扣除 glow 重叠格后应精准减少 2 个面（8 顶点 / 12 索引）且不生成隐藏内壁
+  assert.equal(gFull.getAttribute('position').count - gDedup.getAttribute('position').count, 8);
+  assert.equal(gFull.index!.count - gDedup.index!.count, 12);
+  // 原始 solid 数据表必须完整保留以供碰撞检测使用
+  assert.equal(solid.has(1, 1, 0), true);
 });

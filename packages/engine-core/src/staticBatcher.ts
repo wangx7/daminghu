@@ -128,12 +128,21 @@ function mergeSubParts(bucket: BatchBucket): THREE.BufferGeometry | null {
     const m00 = e[0], m01 = e[4], m02 = e[8], m03 = e[12];
     const m10 = e[1], m11 = e[5], m12 = e[9], m13 = e[13];
     const m20 = e[2], m21 = e[6], m22 = e[10], m23 = e[14];
+    const isPureTranslation =
+      m00 === 1 && m01 === 0 && m02 === 0 &&
+      m10 === 0 && m11 === 1 && m12 === 0 &&
+      m20 === 0 && m21 === 0 && m22 === 1;
 
-    _normalMat.getNormalMatrix(part.matrix);
-    const ne = _normalMat.elements;
-    const n00 = ne[0], n01 = ne[3], n02 = ne[6];
-    const n10 = ne[1], n11 = ne[4], n12 = ne[7];
-    const n20 = ne[2], n21 = ne[5], n22 = ne[8];
+    let n00 = 1, n01 = 0, n02 = 0;
+    let n10 = 0, n11 = 1, n12 = 0;
+    let n20 = 0, n21 = 0, n22 = 1;
+    if (!isPureTranslation) {
+      _normalMat.getNormalMatrix(part.matrix);
+      const ne = _normalMat.elements;
+      n00 = ne[0]; n01 = ne[3]; n02 = ne[6];
+      n10 = ne[1]; n11 = ne[4]; n12 = ne[7];
+      n20 = ne[2]; n21 = ne[5]; n22 = ne[8];
+    }
 
     const posArr = posAttr.array;
     const norArr = norAttr.array;
@@ -147,46 +156,94 @@ function mergeSubParts(bucket: BatchBucket): THREE.BufferGeometry | null {
     const { wholeGeo, vCount, iStart, iEnd, usedVerts, remappedIdx, flipWinding } = plan;
     const baseSrcV = !idxAttr ? iStart : 0;
 
-    for (let u = 0; u < vCount; u++) {
-      const srcIdx = usedVerts ? usedVerts[u] : (baseSrcV + u);
-      const dstV3 = (vOffset + u) * 3;
-      const sp = srcIdx * posStride;
-      const vx = posArr[sp], vy = posArr[sp + 1], vz = posArr[sp + 2];
-      positions[dstV3] = m00 * vx + m01 * vy + m02 * vz + m03;
-      positions[dstV3 + 1] = m10 * vx + m11 * vy + m12 * vz + m13;
-      positions[dstV3 + 2] = m20 * vx + m21 * vy + m22 * vz + m23;
-
-      const sn = srcIdx * norStride;
-      const nx0 = norArr[sn], ny0 = norArr[sn + 1], nz0 = norArr[sn + 2];
-      let nx = n00 * nx0 + n01 * ny0 + n02 * nz0;
-      let ny = n10 * nx0 + n11 * ny0 + n12 * nz0;
-      let nz = n20 * nx0 + n21 * ny0 + n22 * nz0;
-      const invL = 1 / (Math.hypot(nx, ny, nz) || 1);
-      normals[dstV3] = nx * invL;
-      normals[dstV3 + 1] = ny * invL;
-      normals[dstV3 + 2] = nz * invL;
-
+    if (isPureTranslation && !usedVerts && posStride === 3 && norStride === 3) {
+      const srcBase3 = baseSrcV * 3;
+      const dstBase3 = vOffset * 3;
+      for (let u = 0; u < vCount; u++) {
+        const s3 = srcBase3 + u * 3;
+        const d3 = dstBase3 + u * 3;
+        positions[d3] = posArr[s3] + m03;
+        positions[d3 + 1] = posArr[s3 + 1] + m13;
+        positions[d3 + 2] = posArr[s3 + 2] + m23;
+      }
+      normals.set(norArr.subarray(srcBase3, srcBase3 + vCount * 3), dstBase3);
       if (colors) {
-        if (colArr) {
-          const sc = srcIdx * colStride;
-          colors[dstV3] = colArr[sc];
-          colors[dstV3 + 1] = colArr[sc + 1];
-          colors[dstV3 + 2] = colArr[sc + 2];
+        if (colArr && colStride === 3) {
+          colors.set(colArr.subarray(srcBase3, srcBase3 + vCount * 3), dstBase3);
+        } else if (colArr) {
+          for (let u = 0; u < vCount; u++) {
+            const sc = (baseSrcV + u) * colStride;
+            const d3 = dstBase3 + u * 3;
+            colors[d3] = colArr[sc];
+            colors[d3 + 1] = colArr[sc + 1];
+            colors[d3 + 2] = colArr[sc + 2];
+          }
         } else {
-          colors[dstV3] = 1;
-          colors[dstV3 + 1] = 1;
-          colors[dstV3 + 2] = 1;
+          colors.fill(1, dstBase3, dstBase3 + vCount * 3);
         }
       }
       if (uvs) {
-        const dstV2 = (vOffset + u) * 2;
-        if (uvArr) {
-          const su = srcIdx * uvStride;
-          uvs[dstV2] = uvArr[su];
-          uvs[dstV2 + 1] = uvArr[su + 1];
+        const dstBase2 = vOffset * 2;
+        if (uvArr && uvStride === 2) {
+          const srcBase2 = baseSrcV * 2;
+          uvs.set(uvArr.subarray(srcBase2, srcBase2 + vCount * 2), dstBase2);
+        } else if (uvArr) {
+          for (let u = 0; u < vCount; u++) {
+            const su = (baseSrcV + u) * uvStride;
+            const d2 = dstBase2 + u * 2;
+            uvs[d2] = uvArr[su];
+            uvs[d2 + 1] = uvArr[su + 1];
+          }
+        }
+      }
+    } else {
+      for (let u = 0; u < vCount; u++) {
+        const srcIdx = usedVerts ? usedVerts[u] : (baseSrcV + u);
+        const dstV3 = (vOffset + u) * 3;
+        const sp = srcIdx * posStride;
+        const vx = posArr[sp], vy = posArr[sp + 1], vz = posArr[sp + 2];
+        positions[dstV3] = m00 * vx + m01 * vy + m02 * vz + m03;
+        positions[dstV3 + 1] = m10 * vx + m11 * vy + m12 * vz + m13;
+        positions[dstV3 + 2] = m20 * vx + m21 * vy + m22 * vz + m23;
+
+        const sn = srcIdx * norStride;
+        const nx0 = norArr[sn], ny0 = norArr[sn + 1], nz0 = norArr[sn + 2];
+        if (isPureTranslation) {
+          normals[dstV3] = nx0;
+          normals[dstV3 + 1] = ny0;
+          normals[dstV3 + 2] = nz0;
         } else {
-          uvs[dstV2] = 0;
-          uvs[dstV2 + 1] = 0;
+          const nx = n00 * nx0 + n01 * ny0 + n02 * nz0;
+          const ny = n10 * nx0 + n11 * ny0 + n12 * nz0;
+          const nz = n20 * nx0 + n21 * ny0 + n22 * nz0;
+          const invL = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+          normals[dstV3] = nx * invL;
+          normals[dstV3 + 1] = ny * invL;
+          normals[dstV3 + 2] = nz * invL;
+        }
+
+        if (colors) {
+          if (colArr) {
+            const sc = srcIdx * colStride;
+            colors[dstV3] = colArr[sc];
+            colors[dstV3 + 1] = colArr[sc + 1];
+            colors[dstV3 + 2] = colArr[sc + 2];
+          } else {
+            colors[dstV3] = 1;
+            colors[dstV3 + 1] = 1;
+            colors[dstV3 + 2] = 1;
+          }
+        }
+        if (uvs) {
+          const dstV2 = (vOffset + u) * 2;
+          if (uvArr) {
+            const su = srcIdx * uvStride;
+            uvs[dstV2] = uvArr[su];
+            uvs[dstV2 + 1] = uvArr[su + 1];
+          } else {
+            uvs[dstV2] = 0;
+            uvs[dstV2 + 1] = 0;
+          }
         }
       }
     }
@@ -294,15 +351,17 @@ export function bakeStaticBatches(root: THREE.Object3D, cellSize = 256): { merge
             for (const grp of geo.groups) {
               const mat = mesh.material[grp.materialIndex ?? 0];
               if (!mat || grp.count <= 0) continue;
-              const key = `${gx},${gz}|${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${hasUv ? 1 : 0}`;
+              const useColor = hasColor && !!(mat as THREE.MeshStandardMaterial).vertexColors;
+              const useUv = hasUv && !!(mat as THREE.MeshStandardMaterial).map;
+              const key = `${gx},${gz}|${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${useColor ? 1 : 0}|${useUv ? 1 : 0}`;
               let bucket = buckets.get(key);
               if (!bucket) {
                 bucket = {
                   material: mat,
                   castShadow: mesh.castShadow,
                   receiveShadow: mesh.receiveShadow,
-                  hasColor,
-                  hasUv,
+                  hasColor: useColor,
+                  hasUv: useUv,
                   parts: [],
                 };
                 buckets.set(key, bucket);
@@ -314,15 +373,17 @@ export function bakeStaticBatches(root: THREE.Object3D, cellSize = 256): { merge
             const mat = mats[0];
             const total = geo.index ? geo.index.count : geo.attributes.position.count;
             if (total > 0) {
-              const key = `${gx},${gz}|${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${hasUv ? 1 : 0}`;
+              const useColor = hasColor && !!(mat as THREE.MeshStandardMaterial).vertexColors;
+              const useUv = hasUv && !!(mat as THREE.MeshStandardMaterial).map;
+              const key = `${gx},${gz}|${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${useColor ? 1 : 0}|${useUv ? 1 : 0}`;
               let bucket = buckets.get(key);
               if (!bucket) {
                 bucket = {
                   material: mat,
                   castShadow: mesh.castShadow,
                   receiveShadow: mesh.receiveShadow,
-                  hasColor,
-                  hasUv,
+                  hasColor: useColor,
+                  hasUv: useUv,
                   parts: [],
                 };
                 buckets.set(key, bucket);

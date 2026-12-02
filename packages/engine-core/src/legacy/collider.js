@@ -17,12 +17,14 @@ export class WorldCollider {
     this.boxes = [];        // 高速实心 AABB 碰撞盒（码头、演艺船、桥栏、长墙垣等）
     this.props = new Map(); // 动态 Chunk 树干与路灯杆碰撞表：key="ix,iz" -> { y0, y1 }
     this.lotusPads = new Map(); // 可踩踏 3D 弹性荷叶/王莲支撑表：id -> { id, x, z, r, topY, sink, mesh, baseY }
+    this.canopyPads = [];       // 可站立 3D 树冠踏板（单向支撑：从下起跳穿过不顶头，落脚稳稳站立！）
     this.seats = new Map();     // 全园可坐交互锚点（3D荷花、王莲、木长椅、石凳、名亭）：id -> seat
 
-    // 2D 空间网格哈希索引（32m×32m Cell，将 isSolid / getLotusPadAt 从 O(N) 降至 O(1)！）
+    // 2D 空间网格哈希索引（32m×32m Cell，将 isSolid / getLotusPadAt / getCanopyPadAt 从 O(N) 降至 O(1)！）
     this.volGrid = new Map();
     this.boxGrid = new Map();
     this.padGrid = new Map();
+    this.canopyGrid = new Map();
 
     // 片区碰撞作用域（支持后续卸载远距离片区时一键清除该片区的碰撞体与座椅）
     this._currentScope = null;
@@ -131,6 +133,34 @@ export class WorldCollider {
       }
     }
     return null;
+  }
+
+  // 注册 3D 树冠可站立单向踏板（从树下起跳可自然穿过树叶不卡头，落脚时稳稳站在树冠顶面！）
+  addCanopyPad(x, topY, z, r) {
+    const pad = { x, topY, z, r };
+    this.canopyPads.push(pad);
+    this._insertGrid(this.canopyGrid, x - r - 1, x + r + 1, z - r - 1, z + r + 1, pad);
+  }
+
+  // 查询 (wx, wz, feetY) 脚下可站立的最高树冠踏板（O(1) 空间网格查询，兼容垂柳多层叠翠云冠！）
+  getCanopyPadAt(wx, wz, feetY, extraR = 0.24, stepUp = 0.55) {
+    const bucket = this.canopyGrid.get(cellKey(Math.floor(wx / GRID_CELL), Math.floor(wz / GRID_CELL)));
+    if (!bucket) return null;
+    let best = null;
+    let bestY = -Infinity;
+    const maxTopY = feetY + stepUp;
+    for (let i = 0; i < bucket.length; i++) {
+      const pad = bucket[i];
+      if (pad.topY > maxTopY || pad.topY <= bestY) continue;
+      const dx = wx - pad.x;
+      const dz = wz - pad.z;
+      const lim = pad.r + extraR;
+      if (dx * dx + dz * dz <= lim * lim) {
+        best = pad;
+        bestY = pad.topY;
+      }
+    }
+    return best;
   }
 
   // 注册可坐交互点（荷花花心、王莲、公园木长椅、石桌石凳、古亭美人靠/石凳）
@@ -525,12 +555,14 @@ function allocAtlasSlot(bucketName, pw, ph) {
   return { page: np, px: ATLAS_PAD, py: sh.y, pw, ph };
 }
 
-function getSharedSignEdgeMat(isCloisonne, bgColor) {
-  const key = `${isCloisonne ? 'cl' : 'lc'}_${bgColor}`;
+function getSharedSignEdgeMat(isCloisonne) {
+  // 全部牌匾边框/背面共享 2 个顶点色材质（传统大漆 / 掐丝景泰蓝），彻底消除 50 种散色材质拆出 114 个冗余 DrawCall！
+  const key = isCloisonne ? 'cl_vc' : 'lc_vc';
   let mat = SIGN_EDGE_MAT_CACHE.get(key);
   if (!mat) {
     mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(isCloisonne ? '#5c4218' : bgColor),
+      color: 0xffffff,
+      vertexColors: true,
       roughness: isCloisonne ? 0.38 : 0.55,
       metalness: isCloisonne ? 0.55 : 0.15,
     });
@@ -540,11 +572,23 @@ function getSharedSignEdgeMat(isCloisonne, bgColor) {
   return mat;
 }
 
+const _signEdgeCol = new THREE.Color();
+
 // 将 BoxGeometry 6 个面重排为 2 个材质组：Group 0 = 五个边框/背面 (30 indices -> edgeMat)，Group 1 = 正面 +Z (6 indices -> faceMat)
-// 若提供 uvRect，将正面 +Z 四个顶点的 UV 精准映射到共享图集槽位；同时保持 geometry.type === 'BoxGeometry' 与 Array.isArray(material)
-function buildTwoGroupSignBox(width, height, depth, tilt, uvRect = null) {
+// 若提供 uvRect，将正面 +Z 四个顶点的 UV 精准映射到共享图集槽位；同时烘焙边框顶点色，保持 geometry.type === 'BoxGeometry' 与 Array.isArray(material)
+function buildTwoGroupSignBox(width, height, depth, tilt, uvRect = null, edgeHex = '#22130e') {
   const geo = new THREE.BoxGeometry(width, height, depth);
   if (tilt !== 0) geo.rotateX(tilt);
+  const vCount = geo.attributes.position.count;
+  _signEdgeCol.set(edgeHex);
+  const colArr = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    const o = i * 3;
+    colArr[o] = _signEdgeCol.r;
+    colArr[o + 1] = _signEdgeCol.g;
+    colArr[o + 2] = _signEdgeCol.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
   if (uvRect) {
     const uvAttr = geo.attributes.uv;
     if (uvAttr && uvAttr.count >= 20) {
@@ -579,25 +623,55 @@ export function refreshSignboardsOnFontsReady() {
   if (signFontRefreshScheduled || typeof document === 'undefined' || !document.fonts?.ready) return;
   signFontRefreshScheduled = true;
   document.fonts.ready.then(() => {
-    // 分帧重绘（每帧最多 12 块并按图集页合并上传），彻底消除字体就绪瞬间的全量重绘掉帧尖刺！
-    const items = SIGN_FONT_REDRAW_LIST.slice();
-    let idx = 0;
-    const step = () => {
-      const dirtyTex = new Set();
-      const end = Math.min(items.length, idx + 12);
-      for (; idx < end; idx++) {
-        items[idx].draw();
-        dirtyTex.add(items[idx].tex);
+    signFontRefreshScheduled = false;
+    if (SIGN_FONT_REDRAW_LIST.length === 0) return;
+    // 按图集页分组、按 2.2ms/帧时间片渐进重绘，且每页仅在全部槽位绘完后上传 1 次纹理！
+    // 将开屏字体就绪后的 ~35~40 次 16MB GPU 纹理反复上传骤降至 <=5 次，彻底消除开屏 1~2 秒连环掉帧卡顿！
+    const items = SIGN_FONT_REDRAW_LIST.splice(0);
+    const byTex = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      let arr = byTex.get(it.tex);
+      if (!arr) {
+        arr = [];
+        byTex.set(it.tex, arr);
       }
-      for (const tex of dirtyTex) tex.needsUpdate = true;
-      if (idx < items.length) {
+      arr.push(it.draw);
+    }
+    const pages = Array.from(byTex.entries());
+    let pageIdx = 0;
+    let drawIdx = 0;
+    const step = () => {
+      const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+      let drawnThisFrame = 0;
+      while (pageIdx < pages.length) {
+        const [tex, draws] = pages[pageIdx];
+        while (drawIdx < draws.length) {
+          draws[drawIdx++]();
+          drawnThisFrame++;
+          if (drawnThisFrame >= 6 || (typeof performance !== 'undefined' && performance.now() - t0 >= 2.2)) {
+            break;
+          }
+        }
+        if (drawIdx >= draws.length) {
+          // 当前图集页全部重绘完毕：仅触发这一次 GPU 上传，并立即让出本帧避免同帧上传多张 2K 贴图
+          tex.needsUpdate = true;
+          pageIdx++;
+          drawIdx = 0;
+          break;
+        }
+        break;
+      }
+      if (pageIdx < pages.length) {
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
         else step();
       }
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
     else step();
-  }).catch(() => {});
+  }).catch(() => {
+    signFontRefreshScheduled = false;
+  });
 }
 
 // ====== 2K 级高清矢量程序化书法牌匾 / 楹联生成器（共享图集 Atlas + 实木大漆/景泰蓝 + 浮雕金字 + 朱砂篆印）======
@@ -622,7 +696,8 @@ export function createSignboard({
   const scale = isHero ? 0.50 : 0.32;
   const cacheKey = `${title}|${subtitle}|${bgColor}|${borderColor}|${textColor}|${vertical ? 1 : 0}|${seal}|${craft}|${isHero ? 1 : 0}`;
 
-  const edgeMat = getSharedSignEdgeMat(isCloisonne, bgColor);
+  const edgeMat = getSharedSignEdgeMat(isCloisonne);
+  const edgeHex = isCloisonne ? '#5c4218' : bgColor;
   const canUseAtlas = typeof window !== 'undefined' && typeof HTMLCanvasElement !== 'undefined';
 
   const drawSignArtwork = (ctx, W, H, bgThree, isLightStone, px, py, pw, ph) => {
@@ -826,8 +901,11 @@ export function createSignboard({
         },
       };
       SIGN_ATLAS_SLOT_CACHE.set(cacheKey, cached);
-      SIGN_FONT_REDRAW_LIST.push({ draw: drawCanvas, tex: page.tex });
-      refreshSignboardsOnFontsReady();
+      const fontReady = typeof document !== 'undefined' && document.fonts?.check?.("bold 48px 'WK'");
+      if (!fontReady) {
+        SIGN_FONT_REDRAW_LIST.push({ draw: drawCanvas, tex: page.tex });
+        refreshSignboardsOnFontsReady();
+      }
     }
     faceMat = cached.mat;
     uvRect = cached.uvRect;
@@ -851,6 +929,6 @@ export function createSignboard({
     });
   }
 
-  const geo = buildTwoGroupSignBox(width, height, isCloisonne ? 0.32 : 0.26, tilt, uvRect);
+  const geo = buildTwoGroupSignBox(width, height, isCloisonne ? 0.32 : 0.26, tilt, uvRect, edgeHex);
   return new THREE.Mesh(geo, [edgeMat, faceMat]);
 }

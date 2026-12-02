@@ -43,13 +43,13 @@ const TOTAL_LINE_VERTS = MAX_STARS * SEGMENTS_PER_STAR * 2;
 
 // 预计算轨迹衰减与生命周期渐变查找表，消除每帧 ~180,000 次 Math.pow() 热点开销！
 const TRAIL_SEG_FADE_LUT = Float32Array.from({ length: TRAIL_SAMPLES }, (_, seg) =>
-  Math.pow(Math.max(0, 1 - seg / SEGMENTS_PER_STAR), 1.35),
+  Math.pow(Math.max(0, 1 - seg / SEGMENTS_PER_STAR), 1.72),
 );
 const PROG_LUT_SIZE = 256;
-const PROG_COOL_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(i / PROG_LUT_SIZE, 0.85));
-const PROG_HEAD_ALPHA_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.3));
-const PROG_TRAIL_INT_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.15));
-const PROG_SPARK_ALPHA_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.4));
+const PROG_COOL_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(i / PROG_LUT_SIZE, 0.82));
+const PROG_HEAD_ALPHA_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.35));
+const PROG_TRAIL_INT_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.25));
+const PROG_SPARK_ALPHA_LUT = Float32Array.from({ length: PROG_LUT_SIZE + 1 }, (_, i) => Math.pow(1 - i / PROG_LUT_SIZE, 1.45));
 
 /**
  * 炽亮星头 + 漫天微星雨粒子池（AdditiveBlending）
@@ -115,38 +115,19 @@ interface Spark {
   phase: number;
 }
 
-/** 锐利针尖星火贴图（中心炽白 + 柔和光晕，高密度叠加也不糊屏） */
-function createPinpointSparkTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext('2d')!;
-  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.16, 'rgba(255,252,240,0.96)');
-  grad.addColorStop(0.38, 'rgba(255,232,180,0.38)');
-  grad.addColorStop(0.72, 'rgba(255,195,120,0.07)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /**
- * 国风盛世花火色板（以长冈凤凰/浏阳锦冠的鎏金、银雨为主调，辅以绯樱、琉璃、朱砂、紫霞点缀）
- * 每组 [炽亮主色, 冷却余烬/内芯色]
+ * 国风盛世花火色板（高饱和宝石色调，避免淡白底色在 Additive + Bloom 下过曝泛白成“电灯泡”）
+ * 每组 [主星炽色, 冷却余烬/内芯色]
  */
 const HANABI_PALETTES: Array<[number, number]> = [
-  [0xfff1c1, 0xff9b35], // 0: 盛世锦冠鎏金（炽白金 -> 琥珀橙）
-  [0xffe699, 0xe87a24], // 1: 黄金垂柳（香槟金 -> 暖金红）
-  [0xf4f8ff, 0x9ec5fe], // 2: 月白银星雨（银白 -> 冰蓝银）
-  [0xff9ebb, 0xffe8f0], // 3: 绯樱霞光（绯粉 -> 淡樱白）
-  [0x7dd3fc, 0xe0f2fe], // 4: 琉璃青蓝（琉璃蓝 -> 月白）
-  [0xff6b57, 0xffcf6e], // 5: 朱砂鎏金（朱砂红 -> 暖金）
-  [0xd8b4fe, 0xfde68a], // 6: 紫霞流金（淡紫 -> 暖金）
-  [0xffd97d, 0xff6f2c], // 7: 炽焰金瀑（亮金 -> 夕阳橙红）
+  [0xffc247, 0xc84f12], // 0: 盛世锦冠鎏金（琥珀鎏金 -> 深铜余烬）
+  [0xf2ad38, 0xb54410], // 1: 黄金垂柳（暖金 -> 焦糖金红）
+  [0x9ec5ff, 0x4c79d6], // 2: 月白银星雨（清月银蓝 -> 靛蓝余晖）
+  [0xff5989, 0xd4245e], // 3: 绯樱霞光（绯樱粉 -> 绛玫红）
+  [0x36b9f5, 0x1c65de], // 4: 琉璃青蓝（琉璃青 -> 宝蓝）
+  [0xff4c3b, 0xd97824], // 5: 朱砂鎏金（朱砂红 -> 暖金）
+  [0xb570ff, 0xe09030], // 6: 紫霞流金（紫霞 -> 琥珀金）
+  [0xff8a2e, 0xc43616], // 7: 炽焰金瀑（橙金 -> 朱焰余烬）
 ];
 
 interface ScheduledShot {
@@ -186,7 +167,8 @@ function buildGrandChoreography(): ScheduledShot[] {
   add(0.0, -28, 0, 118, 'kamuro', 1.65, 0);
   add(0.18, -32, -56, 106, 'brocade_rain', 1.45, 1);
   add(0.18, -32, 56, 106, 'brocade_rain', 1.45, 1);
-  // 紧接 7 发全景扇形扫射，瞬间拉开“花千树”全景天幕
+  // 紧接 7 发全景扇形扫射，瞬间拉开“花千树”全景天幕（鎏金为主、绯樱/琉璃/朱砂点缀）
+  const fanPalettes = [7, 3, 0, 5, 0, 4, 7];
   for (let i = 0; i < 7; i++) {
     const t = i / 6;
     const oz = -112 + t * 224;
@@ -198,7 +180,7 @@ function buildGrandChoreography(): ScheduledShot[] {
       archY,
       i % 2 === 0 ? 'willow' : 'kamuro',
       1.35,
-      i % 3 === 0 ? 7 : 0,
+      fanPalettes[i],
       (t - 0.5) * 16,
     );
   }
@@ -358,6 +340,8 @@ export class ChaoranFireworksShow {
   private lastCrackleAudioAt = 0;
   private _tmpColorA = new THREE.Color();
   private _tmpColorB = new THREE.Color();
+  private viewportHeight = typeof window !== 'undefined' ? window.innerHeight || 720 : 720;
+  private viewportPixelRatio = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
 
   constructor(scene: THREE.Scene, sound: any = null) {
     this.scene = scene;
@@ -388,6 +372,29 @@ export class ChaoranFireworksShow {
     return this.flashLights;
   }
 
+  /**
+   * 同步渲染画布高度与实际 DPR：
+   * 让粒子点径随真实绘制高度按物理透视等比缩放，同时对手机横屏低画布高度补偿线/点叠加密度，
+   * 避免手机端烟花粒子相对球径放大、叠白刺眼。
+   */
+  setViewport(cssHeight: number, pixelRatio: number) {
+    if (Number.isFinite(cssHeight) && cssHeight > 0) this.viewportHeight = cssHeight;
+    if (Number.isFinite(pixelRatio) && pixelRatio > 0) this.viewportPixelRatio = pixelRatio;
+    this.syncViewportUniforms();
+  }
+
+  private syncViewportUniforms() {
+    if (!this.initialized) return;
+    const drawingHeight = Math.max(240, this.viewportHeight * this.viewportPixelRatio);
+    // 1px WebGL LineSegments 在低画布高度上相对烟花球径更粗、重叠度更高，按画布高度自适应柔化线透明度
+    const lineDensity = THREE.MathUtils.clamp(drawingHeight / 1080, 0.44, 1.0);
+    // 紧致屏幕（手机横屏等）略微压低单粒子叠加能量，防止多发同屏触发 Bloom 过曝
+    const energyScale = THREE.MathUtils.clamp(0.72 + 0.28 * (drawingHeight / 1080), 0.74, 1.0);
+    this.lineMat.opacity = 0.52 * lineDensity;
+    this.ptsMat.uniforms.uDrawingHeight.value = drawingHeight;
+    this.ptsMat.uniforms.uEnergyScale.value = energyScale;
+  }
+
   private ensureInitialized() {
     if (this.initialized) return;
     this.initialized = true;
@@ -407,7 +414,7 @@ export class ChaoranFireworksShow {
     this.lineMat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.48,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -433,11 +440,10 @@ export class ChaoranFireworksShow {
     this.ptsGeo.setAttribute('aSize', ptsSizeAttr);
     this.ptsGeo.setDrawRange(0, 0);
 
-    const sparkTex = createPinpointSparkTexture();
     this.ptsMat = new THREE.ShaderMaterial({
       uniforms: {
-        uMap: { value: sparkTex },
-        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+        uDrawingHeight: { value: Math.max(240, this.viewportHeight * this.viewportPixelRatio) },
+        uEnergyScale: { value: 1.0 },
       },
       transparent: true,
       blending: THREE.AdditiveBlending,
@@ -445,26 +451,36 @@ export class ChaoranFireworksShow {
       vertexShader: /* glsl */ `
         attribute vec3 aColor;
         attribute float aSize;
-        uniform float uPixelRatio;
+        uniform float uDrawingHeight;
         varying vec3 vColor;
         void main() {
           vColor = aColor;
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          float dist = max(16.0, -mvPos.z);
-          gl_PointSize = clamp(aSize * uPixelRatio * (440.0 / dist), 0.0, 26.0);
+          float dist = max(24.0, -mvPos.z);
+          float pxPerMeter = (uDrawingHeight * 0.5) * projectionMatrix[1][1] / dist;
+          float maxPx = clamp(uDrawingHeight * 0.0115, 5.2, 16.0);
+          gl_PointSize = aSize > 0.001 ? clamp(aSize * pxPerMeter, 1.4, maxPx) : 0.0;
           gl_Position = projectionMatrix * mvPos;
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform sampler2D uMap;
+        uniform float uEnergyScale;
         varying vec3 vColor;
         void main() {
-          vec4 tex = texture2D(uMap, gl_PointCoord);
-          if (tex.a < 0.015) discard;
-          gl_FragColor = vec4(vColor * tex.rgb * 1.55, tex.a);
+          vec2 uv = gl_PointCoord - 0.5;
+          float r2 = dot(uv, uv) * 4.0;
+          if (r2 > 1.0) discard;
+          // 锐利针尖星核 + 克制纯色光晕：保留高饱和色彩层次，杜绝大光球叠加发白刺眼
+          float core = exp(-r2 * 18.0);
+          float halo = exp(-r2 * 5.2) * 0.22;
+          float edge = 1.0 - smoothstep(0.62, 1.0, r2);
+          float luma = max(vColor.r, max(vColor.g, vColor.b));
+          vec3 col = (vColor * (core * 0.88 + halo) + vec3(core * 0.07 * luma)) * edge * uEnergyScale;
+          gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
+    this.syncViewportUniforms();
 
     const pts = new THREE.Points(this.ptsGeo, this.ptsMat);
     pts.frustumCulled = false;
@@ -703,29 +719,37 @@ export class ChaoranFireworksShow {
       CHAORAN_FIREWORKS_CENTER.z + THREE.MathUtils.clamp(relZ * 0.65, -80, 80),
     );
     this.flashLights[lightIdx].color.copy(colorA);
-    this.flashIntensities[lightIdx] = Math.min(8.5, this.flashIntensities[lightIdx] + 4.8 * sc);
+    this.flashIntensities[lightIdx] = Math.min(5.2, this.flashIntensities[lightIdx] + 2.8 * sc);
 
     // 远景闷响（距离越远延迟微长）
     const dist = Math.hypot(cx - CHAORAN_FIREWORKS_VIEW.x, cy - 12, cz - CHAORAN_FIREWORKS_VIEW.z);
     this.playSoftDistantBoom(sc, Math.min(0.28, dist / 950));
 
-    // 爆心瞬闪微星群（模拟礼花药包炸开的炽白核心）
-    for (let k = 0; k < 18; k++) {
+    const tmpA = this._tmpColorA;
+    const tmpB = this._tmpColorB;
+
+    // 克制的爆心点火微光（避免 18 颗纯白大球叠在一起炸出电灯泡眩光）
+    tmpA.copy(colorA).lerp(tmpB.setRGB(1, 0.95, 0.85), 0.18);
+    for (let k = 0; k < 8; k++) {
       const a = Math.random() * Math.PI * 2;
       const b = Math.acos(2 * Math.random() - 1);
-      const sp = (4 + Math.random() * 14) * sc;
+      const dx = Math.sin(b) * Math.cos(a);
+      const dy = Math.cos(b);
+      const dz = Math.sin(b) * Math.sin(a);
+      const sp = (4 + Math.random() * 11) * sc;
+      const spread = 0.8 + Math.random() * 1.4;
       this.spawnSpark(
-        cx,
-        cy,
-        cz,
-        Math.sin(b) * Math.cos(a) * sp,
-        Math.cos(b) * sp,
-        Math.sin(b) * Math.sin(a) * sp,
-        1.0,
-        0.96,
-        0.88,
-        0.35 + Math.random() * 0.25,
-        3.2 * sc,
+        cx + dx * spread,
+        cy + dy * spread,
+        cz + dz * spread,
+        dx * sp,
+        dy * sp,
+        dz * sp,
+        tmpA.r * 0.65,
+        tmpA.g * 0.65,
+        tmpA.b * 0.65,
+        0.18 + Math.random() * 0.14,
+        0.88 * sc,
         0.9,
         3.0,
         0.4,
@@ -733,26 +757,27 @@ export class ChaoranFireworksShow {
       );
     }
 
-    const tmpA = this._tmpColorA;
-    const tmpB = this._tmpColorB;
-
     if (sh.style === 'kamuro') {
       // 锦冠垂柳（Kamuro）：宏大穹顶爆开 -> 空气阻力迅速刹停水平速度 -> 化作漫天垂落金丝瀑布！
-      const n = Math.round(145 * sc);
+      const n = Math.round(115 * sc);
       for (let i = 0; i < n; i++) {
         const y = 1 - (i / (n - 1)) * 2;
         const radius = Math.sqrt(Math.max(0, 1 - y * y));
         const theta = i * 2.3999632 + (Math.random() - 0.5) * 0.16;
         const spd = (38 + Math.random() * 11) * sc;
-        tmpA.copy(colorA).lerp(new THREE.Color(0xffffff), 0.32);
+        const vx = Math.cos(theta) * radius * spd;
+        const vy = y * spd * 0.9 + 8.0;
+        const vz = Math.sin(theta) * radius * spd;
+        const pre = 0.03 + Math.random() * 0.025;
+        tmpA.copy(colorA);
         tmpB.copy(colorB).offsetHSL(0, 0.06, -0.05);
         this.spawnStar(
-          cx,
-          cy,
-          cz,
-          Math.cos(theta) * radius * spd,
-          y * spd * 0.9 + 8.0,
-          Math.sin(theta) * radius * spd,
+          cx + vx * pre,
+          cy + vy * pre,
+          cz + vz * pre,
+          vx,
+          vy,
+          vz,
           tmpA.r,
           tmpA.g,
           tmpA.b,
@@ -760,34 +785,38 @@ export class ChaoranFireworksShow {
           tmpB.g,
           tmpB.b,
           5.6 + Math.random() * 2.1,
-          3.1 * sc,
+          1.05 * sc,
           0.934, // 强空气阻力，撑开宏大锦冠后直接化作垂直垂落金雨
           14.8,
           1.25,
           0.068, // 21段 * 0.068s ≈ 1.43s 超长丝滑金瀑拖尾！
-          0.095, // 密集洒下金色星雨
+          0.11, // 密集洒下金色星雨
           true,
-          Math.random() < 0.36 ? 0.58 + Math.random() * 0.2 : 0,
+          Math.random() < 0.34 ? 0.58 + Math.random() * 0.2 : 0,
         );
       }
       // 同步洒下漫天落雨微星，让“像下雨一样落下来”的雨幕感立竿见影
-      const rainCount = Math.round(90 * sc);
+      const rainCount = Math.round(58 * sc);
       for (let i = 0; i < rainCount; i++) {
         const a = Math.random() * Math.PI * 2;
         const b = Math.acos(2 * Math.random() - 1);
         const sp = (16 + Math.random() * 34) * sc;
+        const vx = Math.sin(b) * Math.cos(a) * sp;
+        const vy = Math.cos(b) * sp * 0.7 + 6;
+        const vz = Math.sin(b) * Math.sin(a) * sp;
+        const pre = 0.05 + Math.random() * 0.06;
         this.spawnSpark(
-          cx,
-          cy,
-          cz,
-          Math.sin(b) * Math.cos(a) * sp,
-          Math.cos(b) * sp * 0.7 + 6,
-          Math.sin(b) * Math.sin(a) * sp,
+          cx + vx * pre,
+          cy + vy * pre,
+          cz + vz * pre,
+          vx,
+          vy,
+          vz,
           colorA.r,
           colorA.g,
           colorA.b,
           4.8 + Math.random() * 2.2,
-          2.6 * sc,
+          0.72 * sc,
           0.935,
           12.5,
           1.45,
@@ -796,21 +825,25 @@ export class ChaoranFireworksShow {
       }
     } else if (sh.style === 'willow') {
       // 长丝金柳（Willow）：超长 6.2~8.4s 滞空，纤细柔和地一路垂落到超然楼檐角与湖面
-      const n = Math.round(125 * sc);
+      const n = Math.round(105 * sc);
       for (let i = 0; i < n; i++) {
         const y = 1 - (i / (n - 1)) * 2;
         const radius = Math.sqrt(Math.max(0, 1 - y * y));
         const theta = i * 2.3999632 + (Math.random() - 0.5) * 0.18;
         const spd = (32 + Math.random() * 9) * sc;
+        const vx = Math.cos(theta) * radius * spd;
+        const vy = y * spd * 0.85 + 9.0;
+        const vz = Math.sin(theta) * radius * spd;
+        const pre = 0.03 + Math.random() * 0.025;
         tmpA.copy(colorA);
         tmpB.copy(colorB);
         this.spawnStar(
-          cx,
-          cy,
-          cz,
-          Math.cos(theta) * radius * spd,
-          y * spd * 0.85 + 9.0,
-          Math.sin(theta) * radius * spd,
+          cx + vx * pre,
+          cy + vy * pre,
+          cz + vz * pre,
+          vx,
+          vy,
+          vz,
           tmpA.r,
           tmpA.g,
           tmpA.b,
@@ -818,33 +851,37 @@ export class ChaoranFireworksShow {
           tmpB.g,
           tmpB.b,
           6.2 + Math.random() * 2.2,
-          2.8 * sc,
+          0.96 * sc,
           0.942,
           13.6,
           1.45, // 东风轻吹，金柳斜斜垂落
           0.075, // 1.55s 极长垂柳金丝！
-          0.11,
+          0.125,
           true,
           0,
         );
       }
     } else if (sh.style === 'brocade_rain') {
       // 金冠星雨（Brocade Crown + Time Rain）：爆开成宏大锦冠，中后段大面积二次裂星，银金星雨满天！
-      const n = Math.round(135 * sc);
+      const n = Math.round(110 * sc);
       for (let i = 0; i < n; i++) {
         const y = 1 - (i / (n - 1)) * 2;
         const radius = Math.sqrt(Math.max(0, 1 - y * y));
         const theta = i * 2.3999632 + (Math.random() - 0.5) * 0.15;
         const spd = (35 + Math.random() * 10) * sc;
+        const vx = Math.cos(theta) * radius * spd;
+        const vy = y * spd * 0.9 + 6.5;
+        const vz = Math.sin(theta) * radius * spd;
+        const pre = 0.03 + Math.random() * 0.025;
         tmpA.copy(colorA);
         tmpB.copy(colorB);
         this.spawnStar(
-          cx,
-          cy,
-          cz,
-          Math.cos(theta) * radius * spd,
-          y * spd * 0.9 + 6.5,
-          Math.sin(theta) * radius * spd,
+          cx + vx * pre,
+          cy + vy * pre,
+          cz + vz * pre,
+          vx,
+          vy,
+          vz,
           tmpA.r,
           tmpA.g,
           tmpA.b,
@@ -852,32 +889,36 @@ export class ChaoranFireworksShow {
           tmpB.g,
           tmpB.b,
           4.8 + Math.random() * 1.6,
-          2.9 * sc,
+          0.98 * sc,
           0.938,
           13.2,
           1.2,
           0.062,
-          0.1,
+          0.115,
           true,
-          Math.random() < 0.72 ? 0.52 + Math.random() * 0.24 : 0, // 高概率二次裂星！
+          Math.random() < 0.68 ? 0.52 + Math.random() * 0.24 : 0, // 高概率二次裂星！
         );
       }
     } else if (sh.style === 'sky_rain') {
       // 更吹落、星如雨（Sky Rain）：高空大面积洒开成片银金星雨，像流星雨般倾泻整片夜空
-      const nStars = Math.round(85 * sc);
+      const nStars = Math.round(70 * sc);
       for (let i = 0; i < nStars; i++) {
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
         const spd = (20 + Math.random() * 34) * sc;
+        const vx = Math.sin(phi) * Math.cos(theta) * spd;
+        const vy = Math.cos(phi) * spd * 0.65 + 8;
+        const vz = Math.sin(phi) * Math.sin(theta) * spd;
+        const pre = 0.04 + Math.random() * 0.04;
         tmpA.copy(colorA).lerp(colorB, Math.random() * 0.45);
         tmpB.copy(colorB);
         this.spawnStar(
-          cx,
-          cy,
-          cz,
-          Math.sin(phi) * Math.cos(theta) * spd,
-          Math.cos(phi) * spd * 0.65 + 8,
-          Math.sin(phi) * Math.sin(theta) * spd,
+          cx + vx * pre,
+          cy + vy * pre,
+          cz + vz * pre,
+          vx,
+          vy,
+          vz,
           tmpA.r,
           tmpA.g,
           tmpA.b,
@@ -885,35 +926,39 @@ export class ChaoranFireworksShow {
           tmpB.g,
           tmpB.b,
           5.4 + Math.random() * 2.0,
-          2.6 * sc,
+          0.92 * sc,
           0.932,
           10.8,
           1.65,
           0.062,
-          0.08,
+          0.095,
           true,
-          Math.random() < 0.55 ? 0.48 + Math.random() * 0.28 : 0,
+          Math.random() < 0.5 ? 0.48 + Math.random() * 0.28 : 0,
         );
       }
       // 同步洒下海量轻盈漫天星尘，直接形成“星如雨”密集雨幕
-      const nRain = Math.round(320 * sc);
+      const nRain = Math.round(180 * sc);
       for (let i = 0; i < nRain; i++) {
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
         const spd = (12 + Math.random() * 42) * sc;
+        const vx = Math.sin(phi) * Math.cos(theta) * spd;
+        const vy = Math.cos(phi) * spd * 0.58 + 7;
+        const vz = Math.sin(phi) * Math.sin(theta) * spd;
+        const pre = 0.06 + Math.random() * 0.1;
         tmpA.copy(colorA).lerp(colorB, Math.random());
         this.spawnSpark(
-          cx,
-          cy,
-          cz,
-          Math.sin(phi) * Math.cos(theta) * spd,
-          Math.cos(phi) * spd * 0.58 + 7,
-          Math.sin(phi) * Math.sin(theta) * spd,
+          cx + vx * pre,
+          cy + vy * pre,
+          cz + vz * pre,
+          vx,
+          vy,
+          vz,
           tmpA.r,
           tmpA.g,
           tmpA.b,
           5.0 + Math.random() * 2.6,
-          2.9 * sc,
+          0.78 * sc,
           0.934,
           10.2,
           1.7,
@@ -923,7 +968,7 @@ export class ChaoranFireworksShow {
     } else if (sh.style === 'double_core') {
       // 重瓣双芯菊：外层饱和国风大球 + 内层炽亮暖金/月白星芯
       for (const layer of [0, 1]) {
-        const n = Math.round((layer === 0 ? 105 : 52) * sc);
+        const n = Math.round((layer === 0 ? 94 : 46) * sc);
         const spdBase = (layer === 0 ? 40 : 21) * sc;
         const col = layer === 0 ? colorA : colorB;
         for (let i = 0; i < n; i++) {
@@ -931,26 +976,30 @@ export class ChaoranFireworksShow {
           const radius = Math.sqrt(Math.max(0, 1 - y * y));
           const theta = i * 2.3999632 + (Math.random() - 0.5) * 0.12;
           const spd = spdBase * (0.93 + Math.random() * 0.14);
+          const vx = Math.cos(theta) * radius * spd;
+          const vy = y * spd + 4;
+          const vz = Math.sin(theta) * radius * spd;
+          const pre = 0.03 + Math.random() * 0.02;
           this.spawnStar(
-            cx,
-            cy,
-            cz,
-            Math.cos(theta) * radius * spd,
-            y * spd + 4,
-            Math.sin(theta) * radius * spd,
+            cx + vx * pre,
+            cy + vy * pre,
+            cz + vz * pre,
+            vx,
+            vy,
+            vz,
             col.r,
             col.g,
             col.b,
-            col.r * 0.72,
-            col.g * 0.58,
-            col.b * 0.45,
+            col.r * 0.68,
+            col.g * 0.54,
+            col.b * 0.42,
             (layer === 0 ? 3.8 : 2.8) + Math.random() * 0.6,
-            (layer === 0 ? 2.8 : 2.3) * sc,
+            (layer === 0 ? 0.96 : 0.78) * sc,
             0.946,
             10.5,
             0.95,
             0.052,
-            0.18,
+            0.19,
             layer === 1,
             layer === 0 && Math.random() < 0.28 ? 0.68 : 0,
           );
@@ -958,33 +1007,37 @@ export class ChaoranFireworksShow {
       }
     } else {
       // 经典饱满国风菊花弹
-      const n = Math.round(115 * sc);
+      const n = Math.round(100 * sc);
       for (let i = 0; i < n; i++) {
         const y = 1 - (i / (n - 1)) * 2;
         const radius = Math.sqrt(Math.max(0, 1 - y * y));
         const theta = i * 2.3999632 + (Math.random() - 0.5) * 0.14;
         const spd = (36 + Math.random() * 7) * sc;
+        const vx = Math.cos(theta) * radius * spd;
+        const vy = y * spd + 4;
+        const vz = Math.sin(theta) * radius * spd;
+        const pre = 0.03 + Math.random() * 0.02;
         const col = i % 4 === 0 ? colorB : colorA;
         this.spawnStar(
-          cx,
-          cy,
-          cz,
-          Math.cos(theta) * radius * spd,
-          y * spd + 4,
-          Math.sin(theta) * radius * spd,
+          cx + vx * pre,
+          cy + vy * pre,
+          cz + vz * pre,
+          vx,
+          vy,
+          vz,
           col.r,
           col.g,
           col.b,
-          col.r * 0.7,
-          col.g * 0.55,
-          col.b * 0.4,
+          col.r * 0.68,
+          col.g * 0.52,
+          col.b * 0.38,
           3.8 + Math.random() * 0.7,
-          2.7 * sc,
+          0.94 * sc,
           0.948,
           10.8,
           1.0,
           0.052,
-          0.18,
+          0.19,
           false,
           0,
         );
@@ -1007,11 +1060,11 @@ export class ChaoranFireworksShow {
         s.vx * 0.35 + Math.sin(b) * Math.cos(a) * sp,
         s.vy * 0.35 + Math.cos(b) * sp * 0.7,
         s.vz * 0.35 + Math.sin(b) * Math.sin(a) * sp,
-        isSilver ? 1.0 : 1.0,
-        isSilver ? 0.98 : 0.88,
-        isSilver ? 0.95 : 0.62,
+        isSilver ? 0.84 : 0.98,
+        isSilver ? 0.9 : 0.78,
+        isSilver ? 1.0 : 0.46,
         1.4 + Math.random() * 1.1,
-        2.35,
+        0.78,
         0.935,
         6.5,
         1.5,
@@ -1147,10 +1200,10 @@ export class ChaoranFireworksShow {
           -3.2,
           (Math.random() - 0.5) * 1.8,
           1.0,
-          0.88,
-          0.58,
+          0.74,
+          0.34,
           0.48,
-          1.85,
+          0.68,
           0.92,
           4.2,
           0.5,
@@ -1240,7 +1293,7 @@ export class ChaoranFireworksShow {
             cg,
             cb,
             1.1 + Math.random() * 0.9,
-            1.65,
+            0.58,
             0.94,
             5.2,
             1.4,
@@ -1259,23 +1312,27 @@ export class ChaoranFireworksShow {
       if (s.twinkle && prog > 0.38) {
         headAlpha *= 0.35 + 0.65 * Math.abs(Math.sin(s.age * 20 + s.phase));
       }
+      // 炸开初段（0~0.28s）百余星火高度聚合在爆心，渐入衰减可彻底消除“电灯泡式白爆”
+      const starBirth = 0.24 + 0.76 * Math.min(1, s.age / 0.28);
+      const headGain = headAlpha * starBirth * 0.95;
 
       // 写入星头 Points
       this.ptsPositions[ptIdx3] = s.x;
       this.ptsPositions[ptIdx3 + 1] = s.y;
       this.ptsPositions[ptIdx3 + 2] = s.z;
-      this.ptsColors[ptIdx3] = cr * headAlpha * 1.15;
-      this.ptsColors[ptIdx3 + 1] = cg * headAlpha * 1.15;
-      this.ptsColors[ptIdx3 + 2] = cb * headAlpha * 1.15;
-      this.ptsSizes[ptIdx] = s.size * (0.45 + 0.55 * headAlpha);
+      this.ptsColors[ptIdx3] = cr * headGain;
+      this.ptsColors[ptIdx3 + 1] = cg * headGain;
+      this.ptsColors[ptIdx3 + 2] = cb * headGain;
+      this.ptsSizes[ptIdx] = s.size * (0.48 + 0.52 * headAlpha);
       maxActivePt = ptIdx + 1;
 
-      // 写入连续丝绒拖尾 LineSegments（查表零 Math.pow，头亮尾渐隐）
+      // 写入连续丝绒拖尾 LineSegments（查表零 Math.pow，初段柔缓渐显避免球心汇成白团）
       const activeSegs = Math.max(0, s.histCount - 1);
       if (activeSegs > 0) {
         maxActiveLineVert = baseVert + activeSegs * 2;
       }
-      const trailIntensity = PROG_TRAIL_INT_LUT[lutIdx];
+      const trailBirth = Math.min(1, s.age / 0.32);
+      const trailIntensity = PROG_TRAIL_INT_LUT[lutIdx] * 0.56 * trailBirth;
       for (let seg = 0; seg < SEGMENTS_PER_STAR; seg++) {
         const v0 = (baseVert + seg * 2) * 3;
         const v1 = v0 + 3;
@@ -1340,14 +1397,17 @@ export class ChaoranFireworksShow {
         alpha *= 0.25 + 0.75 * Math.abs(Math.sin(p.age * 22 + p.phase));
       }
 
+      const sparkBirth = 0.22 + 0.78 * Math.min(1, p.age / 0.24);
+      const sparkGain = alpha * sparkBirth * 0.68;
+
       const ptIdx3 = ptIdx * 3;
       this.ptsPositions[ptIdx3] = p.x;
       this.ptsPositions[ptIdx3 + 1] = p.y;
       this.ptsPositions[ptIdx3 + 2] = p.z;
-      this.ptsColors[ptIdx3] = p.r * alpha;
-      this.ptsColors[ptIdx3 + 1] = p.g * alpha;
-      this.ptsColors[ptIdx3 + 2] = p.b * alpha;
-      this.ptsSizes[ptIdx] = p.size * (0.4 + 0.6 * alpha);
+      this.ptsColors[ptIdx3] = p.r * sparkGain;
+      this.ptsColors[ptIdx3 + 1] = p.g * sparkGain;
+      this.ptsColors[ptIdx3 + 2] = p.b * sparkGain;
+      this.ptsSizes[ptIdx] = p.size * (0.45 + 0.55 * alpha);
       maxActivePt = ptIdx + 1;
     }
 
@@ -1385,7 +1445,6 @@ export class ChaoranFireworksShow {
       this.lineGeo.dispose();
       this.lineMat.dispose();
       this.ptsGeo.dispose();
-      this.ptsMat.uniforms.uMap.value?.dispose?.();
       this.ptsMat.dispose();
       this.initialized = false;
     }

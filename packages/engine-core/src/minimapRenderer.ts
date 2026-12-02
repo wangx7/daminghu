@@ -43,6 +43,8 @@ const FEATURED_LANDMARK_IDS: ReadonlyArray<string> = [
 const BASEMAP_CACHE = new Map<string, HTMLCanvasElement>();
 // Canvas CSS 尺寸缓存（通过 ResizeObserver 自动同步，消除每帧读取 clientWidth/clientHeight 导致的强制同步布局回流！）
 const CANVAS_CSS_SIZE = new WeakMap<HTMLCanvasElement, { w: number; h: number }>();
+const CANVAS_OBSERVED = new WeakSet<HTMLCanvasElement>();
+const CANVAS_RESIZE_CB = new WeakMap<HTMLCanvasElement, () => void>();
 const CANVAS_RESIZE_OBS =
   typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver((entries) => {
@@ -51,11 +53,32 @@ const CANVAS_RESIZE_OBS =
           const el = entry.target as HTMLCanvasElement;
           const cr = entry.contentRect;
           if (cr.width > 0 && cr.height > 0) {
+            const prev = CANVAS_CSS_SIZE.get(el);
+            const changed = !prev || Math.abs(prev.w - cr.width) > 0.5 || Math.abs(prev.h - cr.height) > 0.5;
             CANVAS_CSS_SIZE.set(el, { w: cr.width, h: cr.height });
+            if (changed) {
+              CANVAS_RESIZE_CB.get(el)?.();
+            }
           }
         }
       })
     : null;
+
+export function bindMinimapResizeCallback(canvas: HTMLCanvasElement, cb: (() => void) | null) {
+  if (cb) {
+    CANVAS_RESIZE_CB.set(canvas, cb);
+    if (CANVAS_RESIZE_OBS && typeof Element !== 'undefined' && canvas instanceof Element && !CANVAS_OBSERVED.has(canvas)) {
+      CANVAS_OBSERVED.add(canvas);
+      CANVAS_RESIZE_OBS.observe(canvas);
+    }
+  } else {
+    CANVAS_RESIZE_CB.delete(canvas);
+  }
+}
+
+export function invalidateMinimapCanvasSize(canvas?: HTMLCanvasElement | null) {
+  if (canvas) CANVAS_CSS_SIZE.delete(canvas);
+}
 
 // 启动时裁剪伸出景区围界外的断头道路，南界延至 z<=306 完整保留正南门入口主干道
 const SCENIC_ROAD_LINES: number[][][] = (() => {
@@ -283,6 +306,10 @@ export function renderDamingMinimap(
 
   // 自适应 Retina 高分屏 DPR（优先读 ResizeObserver 缓存，避免 15Hz 强制同步布局回流）
   const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2.5) : 1;
+  if (CANVAS_RESIZE_OBS && typeof Element !== 'undefined' && canvas instanceof Element && !CANVAS_OBSERVED.has(canvas)) {
+    CANVAS_OBSERVED.add(canvas);
+    CANVAS_RESIZE_OBS.observe(canvas);
+  }
   let cachedCss = CANVAS_CSS_SIZE.get(canvas);
   if (!cachedCss) {
     const rawW = (canvas as { clientWidth?: number }).clientWidth ?? 0;
@@ -290,9 +317,6 @@ export function renderDamingMinimap(
     if (rawW > 0 && rawH > 0) {
       cachedCss = { w: rawW, h: rawH };
       CANVAS_CSS_SIZE.set(canvas, cachedCss);
-      if (CANVAS_RESIZE_OBS && typeof Element !== 'undefined' && canvas instanceof Element) {
-        CANVAS_RESIZE_OBS.observe(canvas);
-      }
     }
   }
   const cssW = cachedCss?.w ?? 0;

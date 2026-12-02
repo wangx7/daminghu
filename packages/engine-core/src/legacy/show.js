@@ -1812,7 +1812,7 @@ export class MinghuShow {
         const sx = b.cx + sp.vx * b.age;
         const sy = b.cy + sp.vy * b.age - 4.8 * b.age * b.age;
         const sz = b.cz + sp.vz * b.age;
-        this.fwBits.add(sx, sy, sz, size, b.color, 2.3 * (1 - p * 0.5), b.age * 3);
+        this.fwBits.add(sx, sy, sz, size, b.color, 1.45 * (1 - p * 0.45), b.age * 3);
       }
     }
     this.fwBits.end();

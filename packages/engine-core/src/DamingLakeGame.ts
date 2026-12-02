@@ -173,6 +173,11 @@ export class DamingLakeGame {
   private perfSortedScratch = new Float32Array(60);
   private visitedIdsCache: string[] = [];
   private lastHudKey = '';
+  private startupFrames = 0;
+  private staticBatchGroup: THREE.Group | null = null;
+  private lastBatchCullX = 1e9;
+  private lastBatchCullZ = 1e9;
+  private lastBatchCullQuality: GraphicsQuality | '' = '';
 
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
@@ -232,6 +237,8 @@ export class DamingLakeGame {
     this.coreRefs = this.districts.mountCore();
     if (this.coreRefs?.districtGroup) {
       bakeStaticBatches(this.coreRefs.districtGroup, 256);
+      this.staticBatchGroup =
+        (this.coreRefs.districtGroup.getObjectByName('StaticBatchedMeshes') as THREE.Group | null) ?? null;
     }
     this.water.setWaterPosts(this.coreRefs.waterPosts);
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
@@ -267,7 +274,14 @@ export class DamingLakeGame {
       this.dingdangAudio.playTrampolineBoing();
     };
 
-    this.sky = new SkyAndLighting(this.scene, this.renderer, this.camera, this.water.uniforms, this.coreRefs.chaoran);
+    this.sky = new SkyAndLighting(
+      this.scene,
+      this.renderer,
+      this.camera,
+      this.water.uniforms,
+      this.coreRefs.chaoran,
+      this.quality,
+    );
     this.weather = new SeasonWeather(this.scene);
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
     this.sky.registerDynamicLight(this.player.car?.headLight);
@@ -433,7 +447,8 @@ export class DamingLakeGame {
     }));
 
     this.applyQualitySettings(this.quality);
-    this.world.primeAround(this.player.pos.x, this.player.pos.z, this.quality === 'low' ? 2 : 3);
+    // 远景由 MacroTerrainLOD 无缝兜底，首屏仅同步构建脚下近圈有效区块，外圈由主循环按 1 块/帧平滑流式补齐，消除开屏阻塞！
+    this.world.primeAround(this.player.pos.x, this.player.pos.z, this.quality === 'low' ? 1 : 2);
     refreshSignboardsOnFontsReady();
 
     // 音频解锁（共享单一 AudioContext，降低移动端功耗并规避 iOS 多实例限制）
@@ -542,10 +557,14 @@ export class DamingLakeGame {
 
     this.boundResize = () => this.resize();
     window.addEventListener('resize', this.boundResize);
-    this.resize();
+    this.player.updateCamera(this.camera, 0.5);
+    this.updateStaticBatchCulling(this.player.pos, true);
+    this.vegetation.update(0, this.camera, this.player.pos);
     this.syncBgmScene();
     this.emitHud();
-    this.loop();
+    // 交由下一帧 rAF 启动渲染循环，让构造函数立即返回、Vue 立刻挂载 HUD 与小地图后再执行首帧绘制
+    this.clock.getDelta();
+    this.rafId = this.platform.requestAnimationFrame(this.loop);
   }
 
   getLandmarks(): LandmarkSummary[] {
@@ -566,6 +585,7 @@ export class DamingLakeGame {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.sky.resize(w, h);
+    this.chaoranFireworks.setViewport(h, this.renderer.getPixelRatio());
   }
 
   setAimSensitivity(multiplier: number) {
@@ -620,9 +640,42 @@ export class DamingLakeGame {
     this.renderPaused = paused;
   }
 
+  /** 按雾距剔除远超 540m 雾限的远岸静态建筑合批单元，视觉零损削减 ~30~45 万不可见远景三角形 */
+  private updateStaticBatchCulling(focusPos: { x: number; z: number }, force = false) {
+    const grp = this.staticBatchGroup;
+    if (!grp) return;
+    if (!force && this.lastBatchCullQuality === this.quality) {
+      const dx = focusPos.x - this.lastBatchCullX;
+      const dz = focusPos.z - this.lastBatchCullZ;
+      if (dx * dx + dz * dz < 100) return;
+    }
+    this.lastBatchCullX = focusPos.x;
+    this.lastBatchCullZ = focusPos.z;
+    this.lastBatchCullQuality = this.quality;
+    const maxDist = this.quality === 'low' ? 420 : this.quality === 'medium' ? 500 : 545;
+    const children = grp.children;
+    for (let i = 0; i < children.length; i++) {
+      const mesh = children[i] as THREE.Mesh;
+      const bs = mesh.geometry?.boundingSphere;
+      if (!bs) continue;
+      const dist = Math.hypot(bs.center.x - focusPos.x, bs.center.z - focusPos.z) - bs.radius;
+      mesh.visible = dist <= maxDist;
+    }
+  }
+
+  private getChunkBuildBudget(): { max: number; budgetMs: number } {
+    // 开屏前 3 帧让出给首帧着色器预热与首屏绘制；步行/静止时每 2 帧在奇数帧静默构建 1 块（避开 6 帧周期的阴影刷新帧！）
+    if (this.startupFrames < 3) return { max: 0, budgetMs: 0 };
+    if (this.player.flying) return { max: 3, budgetMs: 4.0 };
+    if (this.player.inCar) return { max: 2, budgetMs: 3.0 };
+    if ((this.startupFrames & 1) === 0) return { max: 0, budgetMs: 0 };
+    return { max: 1, budgetMs: 2.5 };
+  }
+
   /** 暂停主循环时（如打开景观设置面板）立即刷新单帧背景预览 */
   renderSingleFrame() {
     this.world.setNightFactor(this.sky.nightFactor);
+    this.updateStaticBatchCulling(this.player.pos, true);
     this.vegetation.update(this.elapsed, this.camera, this.player.pos);
     this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
     this.sky.invalidateShadow();
@@ -700,6 +753,7 @@ export class DamingLakeGame {
     this.vegetation.setQuality(level);
     this.water.setQuality?.(level);
     this.sky.setQuality?.(level);
+    this.updateStaticBatchCulling(this.player.pos, true);
     this.resize();
   }
 
@@ -1472,6 +1526,7 @@ export class DamingLakeGame {
     this.world.primeAround(this.player.pos.x, this.player.pos.z, 5);
     const focusPos = opts.camPos ? this.camera.position : this.player.pos;
     this.world.setNightFactor(this.sky.nightFactor);
+    this.updateStaticBatchCulling(focusPos, true);
     this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.districts.update(0.5, this.elapsed, this.sky.nightFactor, focusPos);
@@ -1542,6 +1597,7 @@ export class DamingLakeGame {
     this.player.velZ = 0;
     this.world.primeAround(x, z, 5);
     this.player.updateCamera(this.camera, 0.5);
+    this.updateStaticBatchCulling(this.player.pos, true);
     this.vegetation.update(this.elapsed, this.camera, this.player.pos);
     this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
     this.sky.invalidateShadow();
@@ -2048,6 +2104,7 @@ export class DamingLakeGame {
     const inDirector = this.director.update(dt);
     let remoteUpdatedThisFrame = false;
     if (!inDirector) {
+      const chunkBudget = this.getChunkBuildBudget();
       const passengerDriverId = this.room.currentPassengerOf;
       if (this.localRideId) {
         const ride = this.rideRegistry.get(this.localRideId);
@@ -2064,7 +2121,7 @@ export class DamingLakeGame {
           );
         }
         this.player.updateCamera(this.camera, dt);
-        this.world.update(this.player.pos.x, this.player.pos.z, 3);
+        this.world.update(this.player.pos.x, this.player.pos.z, chunkBudget.max, chunkBudget.budgetMs);
       } else if (passengerDriverId) {
         // 本地为乘客时先推进远端司机插值，再将自身与相机对齐到当帧车体座位，消除 1 帧滞后错位
         this.remotePlayers.update(dt, this.simTime, null, this.rideRegistry);
@@ -2077,7 +2134,7 @@ export class DamingLakeGame {
           this.player.root.rotation.set(0, this.player.yaw, 0);
         }
         this.player.updateCamera(this.camera, dt);
-        this.world.update(this.player.pos.x, this.player.pos.z, this.player.flying ? 5 : 3);
+        this.world.update(this.player.pos.x, this.player.pos.z, chunkBudget.max, chunkBudget.budgetMs);
       } else {
         this.player.update(dt, this.keys, this.elapsed, this.camera, this.sky.nightFactor, {
           joyX: this.virtualInput.moveX,
@@ -2111,7 +2168,7 @@ export class DamingLakeGame {
         }
 
         this.player.updateCamera(this.camera, dt);
-        this.world.update(this.player.pos.x, this.player.pos.z, this.player.flying ? 5 : 3);
+        this.world.update(this.player.pos.x, this.player.pos.z, chunkBudget.max, chunkBudget.budgetMs);
       }
       // 轻微开火震屏衰减
       if (this.camShake > 0.002) {
@@ -2142,6 +2199,7 @@ export class DamingLakeGame {
     this.world.updateHeroLotuses(this.elapsed, dt, this.player);
     this.world.setNightFactor(this.sky.nightFactor);
     const focusPos = inDirector ? this.camera.position : this.player.pos;
+    this.updateStaticBatchCulling(focusPos);
     this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
@@ -2185,6 +2243,7 @@ export class DamingLakeGame {
       this.emitHud(false);
     }
 
+    this.startupFrames++;
     this.renderer.info.reset();
     this.sky.render();
   };

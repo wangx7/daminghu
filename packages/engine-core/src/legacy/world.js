@@ -10,6 +10,109 @@ import {
   WORLD, TERRAIN, sampleTerrain, LOTUS_ZONES, DOCKS, LANDMARKS, getWaterSignedDist, getWaterPushDir,
 } from './map_data.js';
 
+const ROAD_DARK_1 = linc(0x5d626b);
+const ROAD_DARK_2 = linc(0x545961);
+const CHUNK_AO = [0.45, 0.64, 0.83, 1.0];
+let _chunkPosBuf = new Float32Array(32768 * 3);
+let _chunkNorBuf = new Float32Array(32768 * 3);
+let _chunkColBuf = new Float32Array(32768 * 3);
+let _chunkIdxBuf = new Uint32Array(32768 * 6);
+
+function ensureChunkBuffers(vertNeeded, idxNeeded) {
+  if (_chunkPosBuf.length < vertNeeded * 3) {
+    let cap = _chunkPosBuf.length;
+    while (cap < vertNeeded * 3) cap *= 2;
+    const np = new Float32Array(cap); np.set(_chunkPosBuf); _chunkPosBuf = np;
+    const nn = new Float32Array(cap); nn.set(_chunkNorBuf); _chunkNorBuf = nn;
+    const nc = new Float32Array(cap); nc.set(_chunkColBuf); _chunkColBuf = nc;
+  }
+  if (_chunkIdxBuf.length < idxNeeded) {
+    let cap = _chunkIdxBuf.length;
+    while (cap < idxNeeded) cap *= 2;
+    const ni = new Uint32Array(cap); ni.set(_chunkIdxBuf); _chunkIdxBuf = ni;
+  }
+}
+
+function emitTerrainFace(state, wx, wy, wz, lx, lz, a, s, r, g, bl, H, W) {
+  const base = state.v;
+  const iBase = state.i;
+  ensureChunkBuffers(base + 4, iBase + 6);
+  const pos = _chunkPosBuf;
+  const nor = _chunkNorBuf;
+  const col = _chunkColBuf;
+  const idx = _chunkIdxBuf;
+
+  const nrx = a === 0 ? s : 0;
+  const nry = a === 1 ? s : 0;
+  const nrz = a === 2 ? s : 0;
+  const qlx = lx + nrx;
+  const qy = wy + nry;
+  const qlz = lz + nrz;
+  const qCell = qlz * W + qlx;
+  const offA = s > 0 ? 1 : 0;
+
+  let ao0 = 0, ao1 = 0, ao2 = 0, ao3 = 0;
+  let o = base * 3;
+
+  for (let c = 0; c < 4; c++) {
+    const cu = c === 1 || c === 2 ? 1 : 0;
+    const cv = c >= 2 ? 1 : 0;
+    const du = cu * 2 - 1;
+    const dv = cv * 2 - 1;
+    let vx, vy, vz, s1, s2, s3;
+    if (a === 0) {
+      vx = wx + offA; vy = wy + cu; vz = wz + cv;
+      const h0 = H[qCell];
+      const hDv = H[qCell + dv * W];
+      s1 = (qy + du) < h0 ? 1 : 0;
+      s2 = qy < hDv ? 1 : 0;
+      s3 = (qy + du) < hDv ? 1 : 0;
+    } else if (a === 1) {
+      vx = wx + cv; vy = wy + offA; vz = wz + cu;
+      s1 = qy < H[qCell + du * W] ? 1 : 0;
+      s2 = qy < H[qCell + dv] ? 1 : 0;
+      s3 = qy < H[qCell + dv + du * W] ? 1 : 0;
+    } else {
+      vx = wx + cu; vy = wy + cv; vz = wz + offA;
+      const hDu = H[qCell + du];
+      s1 = qy < hDu ? 1 : 0;
+      s2 = (qy + dv) < H[qCell] ? 1 : 0;
+      s3 = (qy + dv) < hDu ? 1 : 0;
+    }
+    const k = (s1 && s2) ? 0 : 3 - (s1 + s2 + s3);
+    if (c === 0) ao0 = k;
+    else if (c === 1) ao1 = k;
+    else if (c === 2) ao2 = k;
+    else ao3 = k;
+    const m = CHUNK_AO[k];
+    pos[o] = vx; pos[o + 1] = vy; pos[o + 2] = vz;
+    nor[o] = nrx; nor[o + 1] = nry; nor[o + 2] = nrz;
+    col[o] = r * m; col[o + 1] = g * (m * .97 + .03); col[o + 2] = bl * (m * .9 + .1);
+    o += 3;
+  }
+
+  state.v = base + 4;
+  const flip = (ao0 + ao2) < (ao1 + ao3);
+  if (s > 0) {
+    if (flip) {
+      idx[iBase] = base + 1; idx[iBase + 1] = base + 2; idx[iBase + 2] = base + 3;
+      idx[iBase + 3] = base + 1; idx[iBase + 4] = base + 3; idx[iBase + 5] = base;
+    } else {
+      idx[iBase] = base; idx[iBase + 1] = base + 1; idx[iBase + 2] = base + 2;
+      idx[iBase + 3] = base; idx[iBase + 4] = base + 2; idx[iBase + 5] = base + 3;
+    }
+  } else {
+    if (flip) {
+      idx[iBase] = base; idx[iBase + 1] = base + 3; idx[iBase + 2] = base + 1;
+      idx[iBase + 3] = base + 3; idx[iBase + 4] = base + 2; idx[iBase + 5] = base + 1;
+    } else {
+      idx[iBase] = base + 3; idx[iBase + 1] = base + 2; idx[iBase + 2] = base;
+      idx[iBase + 3] = base + 2; idx[iBase + 4] = base + 1; idx[iBase + 5] = base;
+    }
+  }
+  state.i = iBase + 6;
+}
+
 // 模块级常驻建筑退让表（避免每个 Chunk 循环重复分配数组，并与全部校准后地标坐标严格对齐）
 const EXTRA_CLEAR_SPOTS = [
   [117, -15, 12], [-238, -70, 14], [-324, 152, 14], [-522, 52, 12], [399, 144, 12],
@@ -198,6 +301,10 @@ export class ChunkWorld {
     this.macroTerrainMesh = this.macroGroup; // 保持字段向后兼容
     this._areaComplete = false;
     this._lastViewRadius = this.viewRadius;
+    const chunkPadW = WORLD.CHUNK_SIZE + 2;
+    this._chunkH = new Int16Array(chunkPadW * chunkPadW);
+    this._chunkT = new Uint8Array(chunkPadW * chunkPadW);
+    this._chunkWD = new Float32Array(chunkPadW * chunkPadW);
     this._buildMacroTerrain();
   }
 
@@ -549,7 +656,7 @@ export class ChunkWorld {
     this.primeAround(px, pz, 1);
   }
 
-  update(px, pz, maxBuildPerFrame = 3) {
+  update(px, pz, maxBuildPerFrame = 3, budgetMs = 3.0) {
     const cx = Math.floor(px / WORLD.CHUNK_SIZE);
     const cz = Math.floor(pz / WORLD.CHUNK_SIZE);
     const R = this.viewRadius;
@@ -575,6 +682,11 @@ export class ChunkWorld {
       this._areaComplete = false;
     }
 
+    if (maxBuildPerFrame <= 0) {
+      if (chunksChanged) this._syncMacroTileVisibility();
+      return;
+    }
+
     const missing = [];
     for (let dz = -R; dz <= R; dz++) {
       for (let dx = -R; dx <= R; dx++) {
@@ -598,12 +710,12 @@ export class ChunkWorld {
 
     missing.sort((a, b) => a.d2 - b.d2);
 
-    // 帧时间片预算（<= 4.5ms/帧，至少构建 1 块），避免高速飞行加载多块 Chunk 引发掉帧尖刺
+    // 帧时间片预算（默认 <= 3.0ms/帧，至少构建 1 块），避免开屏与高速飞行加载多块 Chunk 引发掉帧尖刺
     const count = Math.min(maxBuildPerFrame, missing.length);
     const tStart = performance.now();
     let built = 0;
     for (let i = 0; i < count; i++) {
-      if (i > 0 && performance.now() - tStart >= 4.5) break;
+      if (i > 0 && performance.now() - tStart >= budgetMs) break;
       const m = missing[i];
       const entry = this._buildChunk(m.cx, m.cz);
       this.chunks.set(m.key, entry);
@@ -615,13 +727,18 @@ export class ChunkWorld {
     if (chunksChanged) this._syncMacroTileVisibility();
   }
 
-  primeAround(px, pz, radius = 3) {
+  primeAround(px, pz, radius = 2) {
     const cx = Math.floor(px / WORLD.CHUNK_SIZE);
     const cz = Math.floor(pz / WORLD.CHUNK_SIZE);
+    const maxD2 = (radius + 0.5) * (radius + 0.5);
     let added = false;
     for (let dz = -radius; dz <= radius; dz++) {
       for (let dx = -radius; dx <= radius; dx++) {
+        if (dx * dx + dz * dz > maxD2) continue;
         const tcx = cx + dx, tcz = cz + dz;
+        const x0 = tcx * WORLD.CHUNK_SIZE, z0 = tcz * WORLD.CHUNK_SIZE;
+        if (x0 + WORLD.CHUNK_SIZE < WORLD.MIN_X || x0 > WORLD.MAX_X) continue;
+        if (z0 + WORLD.CHUNK_SIZE < WORLD.MIN_Z || z0 > WORLD.MAX_Z) continue;
         const key = `${tcx},${tcz}`;
         if (!this.chunks.has(key)) {
           const entry = this._buildChunk(tcx, tcz);
@@ -640,9 +757,9 @@ export class ChunkWorld {
     const X0 = cx * S, Z0 = cz * S;
     const pad = 1;
     const W = S + pad * 2;
-    const H = new Int16Array(W * W);
-    const T = new Uint8Array(W * W);
-    const WD = new Float32Array(W * W);
+    const H = this._chunkH;
+    const T = this._chunkT;
+    const WD = this._chunkWD;
 
     for (let lz = -pad; lz < S + pad; lz++) {
       for (let lx = -pad; lx < S + pad; lx++) {
@@ -662,14 +779,7 @@ export class ChunkWorld {
       }
     }
 
-    const getH = (wx, wz) => {
-      const lx = wx - X0 + pad, lz = wz - Z0 + pad;
-      if (lx < 0 || lx >= W || lz < 0 || lz >= W) return sampleTerrain(wx, wz).height;
-      return H[lz * W + lx];
-    };
-    const solid = (wx, wy, wz) => wy < getH(wx, wz);
-
-    const b = new Builder();
+    const state = { v: 0, i: 0 };
     const P = this.palette;
     const NB = [[1, 0, 0, 1], [-1, 0, 0, -1], [0, 1, 2, 1], [0, -1, 2, -1]];
 
@@ -684,7 +794,7 @@ export class ChunkWorld {
       if (type === TERRAIN.WALKWAY) return ((wx + wz) & 1) === 0 ? P.path1 : P.path2;
       if (type === TERRAIN.ROAD) {
         if (P.snow) return r < 0.5 ? P.path1 : P.path2;
-        return ((wx + wz) & 1) === 0 ? linc(0x5d626b) : linc(0x545961);
+        return ((wx + wz) & 1) === 0 ? ROAD_DARK_1 : ROAD_DARK_2;
       }
       if (type === TERRAIN.PLAZA) {
         const tile = (Math.floor(wx / 2) + Math.floor(wz / 2)) & 1;
@@ -694,9 +804,13 @@ export class ChunkWorld {
     };
 
     for (let lz = 0; lz < S; lz++) {
+      const plZ = lz + pad;
+      const wz = Z0 + lz;
+      const rowOff = plZ * W;
       for (let lx = 0; lx < S; lx++) {
-        const wx = X0 + lx, wz = Z0 + lz;
-        const idx = (lz + pad) * W + (lx + pad);
+        const plX = lx + pad;
+        const wx = X0 + lx;
+        const idx = rowOff + plX;
         const h = H[idx];
         const type = T[idx];
         // 深水区（离岸超过 18m）水底被深蔚蓝水色柔和覆盖，跳过底面加速构建；近岸 18m 内完整渲染清澈浅滩水底！
@@ -704,15 +818,16 @@ export class ChunkWorld {
 
         const top = pickColor(wx, h - 1, wz, h, type);
         const j = 0.96 + hash(wx * 3.1, wz * 5.3) * 0.08;
-        b.face(wx, h - 1, wz, 1, 1, top[0] * j, top[1] * j, top[2] * j, solid);
+        emitTerrainFace(state, wx, h - 1, wz, plX, plZ, 1, 1, top[0] * j, top[1] * j, top[2] * j, H, W);
 
-        for (const [dx, dz, a, s] of NB) {
-          const hn = H[(lz + dz + pad) * W + (lx + dx + pad)];
+        for (let ni = 0; ni < 4; ni++) {
+          const nb = NB[ni];
+          const hn = H[(plZ + nb[1]) * W + (plX + nb[0])];
           if (hn < h) {
             const yStart = Math.max(hn, -2);
             for (let y = yStart; y < h; y++) {
               const c = pickColor(wx, y, wz, h, type);
-              b.face(wx, y, wz, a, s, c[0] * j, c[1] * j, c[2] * j, solid);
+              emitTerrainFace(state, wx, y, wz, plX, plZ, nb[2], nb[3], c[0] * j, c[1] * j, c[2] * j, H, W);
             }
           }
         }
@@ -725,8 +840,16 @@ export class ChunkWorld {
     const padIds = [];
     const seatIds = [];
 
-    if (b.n > 0) {
-      const geo = b.geometry();
+    if (state.v > 0) {
+      const geo = new THREE.BufferGeometry();
+      const vLen = state.v * 3;
+      geo.setAttribute('position', new THREE.BufferAttribute(_chunkPosBuf.slice(0, vLen), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(_chunkNorBuf.slice(0, vLen), 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(_chunkColBuf.slice(0, vLen), 3));
+      const idxArr = state.v <= 65535 ? new Uint16Array(state.i) : new Uint32Array(state.i);
+      idxArr.set(_chunkIdxBuf.subarray(0, state.i));
+      geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
+      geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, this.mat);
       mesh.receiveShadow = true;
       // 平地与湖底地形无需投射阴影，关闭 castShadow 直接削减 ~125 阴影 DrawCall 与 ~35 万阴影三角形（视觉零损）
