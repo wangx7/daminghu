@@ -394,6 +394,7 @@ const EMPTY_SNOW_GEO = new THREE.BufferGeometry();
 EMPTY_SNOW_GEO.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
 EMPTY_SNOW_GEO.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(0), 3));
 EMPTY_SNOW_GEO.setAttribute('color', new THREE.BufferAttribute(new Float32Array(0), 3));
+EMPTY_SNOW_GEO.userData.keepAlive = true;
 
 export function buildSnowCap(vox, minY = 2) {
   const mesh = new THREE.Mesh(EMPTY_SNOW_GEO, SNOW_MAT);

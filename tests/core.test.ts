@@ -50,7 +50,7 @@ import { LivingWorld } from '../packages/engine-core/src/legacy/living.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
 import { MinghuShow } from '../packages/engine-core/src/legacy/show.js';
 import { FortuneTellerNpc } from '../packages/engine-core/src/fortuneNpc.ts';
-import { bakeStaticBatches } from '../packages/engine-core/src/staticBatcher.ts';
+import { bakeSnowCapBatches, bakeStaticBatches } from '../packages/engine-core/src/staticBatcher.ts';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
 import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
 import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
@@ -1309,6 +1309,11 @@ test('rendering performance architecture: static batching, lazy snow, vegetation
     ensureSnowMeshesBuilt(snowMeshes);
     const builtCaps = snowMeshes.filter((m: any) => (m.geometry?.attributes?.position?.count ?? 0) > 0).length;
     assert.ok(builtCaps >= 80, `Expected >=80 materialized snow caps on winter switch, got ${builtCaps}`);
+    const snowBatchResult = bakeSnowCapBatches(refs.districtGroup, snowMeshes, 256);
+    assert.ok(snowBatchResult.mergedMeshes >= 80, `Expected >=80 merged snow caps, got ${snowBatchResult.mergedMeshes}`);
+    assert.ok(snowBatchResult.createdBatches > 0 && snowMeshes.length <= 35, `Expected <=35 batched snow meshes, got ${snowMeshes.length}`);
+    const totalBatchedSnowVerts = snowMeshes.reduce((acc, m: any) => acc + (m.geometry?.attributes?.position?.count ?? 0), 0);
+    assert.ok(totalBatchedSnowVerts > 5000, `Expected batched snow geometry to retain vertices, got ${totalBatchedSnowVerts}`);
 
     // 3) 植被视锥剔除 + 远景 LOD + 画质档位
     const veg = new VegetationSystem(scene, collider);

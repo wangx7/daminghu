@@ -33,7 +33,7 @@ import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { RemotePlayerManager } from './remotePlayerManager';
 import { applySkinToPlayer } from './skinRenderer';
-import { bakeStaticBatches } from './staticBatcher';
+import { bakeSnowCapBatches, bakeStaticBatches } from './staticBatcher';
 import { disposeObject3D } from './threeDispose';
 
 import { WorldCollider, ensureSnowMeshesBuilt, refreshSignboardsOnFontsReady } from './legacy/collider.js';
@@ -85,6 +85,7 @@ export class DamingLakeGame {
   private collider: WorldCollider;
   private voxelMat: THREE.MeshStandardMaterial;
   private snowMeshes: THREE.Object3D[] = [];
+  private snowCapsBatched = false;
   private world: ChunkWorld;
   private vegetation: VegetationSystem;
   private water: ReturnType<typeof createLakeWater>;
@@ -876,6 +877,10 @@ export class DamingLakeGame {
     this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
     if (isWinter) {
       ensureSnowMeshesBuilt(this.snowMeshes);
+      if (!this.snowCapsBatched && this.coreRefs?.districtGroup) {
+        this.snowCapsBatched = true;
+        bakeSnowCapBatches(this.coreRefs.districtGroup, this.snowMeshes, 256);
+      }
     }
     for (const sm of this.snowMeshes) sm.visible = isWinter;
     this.sky.invalidateShadow();
