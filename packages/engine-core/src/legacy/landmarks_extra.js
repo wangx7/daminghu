@@ -974,6 +974,7 @@ function buildBirds(scene) {
   for (const cfg of birdConfigs) {
     const m = new THREE.Mesh(birdGeo, bMat);
     m.scale.setScalar(0.14);
+    m.userData.noStaticBatch = true;
     scene.add(m);
     birds.push({ mesh: m, ...cfg });
   }

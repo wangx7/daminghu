@@ -372,9 +372,14 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
   group.add(snowMesh);
   snowMeshes.push(snowMesh);
 
-  const light = new THREE.PointLight(0xffb84d, 0, 175, 1.35);
-  light.position.set(34, 30, 0);
-  group.add(light);
+  // 虚拟点光源描述：由 SkyAndLighting 全局 2 盏动态 PointLight 池统一接管，避免 6 盏常驻光源污染全部 PBR Shader
+  const light = {
+    position: new THREE.Vector3(503 + 34, 3 + 30, -70),
+    color: new THREE.Color(0xffb84d),
+    intensity: 0,
+    distance: 175,
+    decay: 1.35,
+  };
 
   group.position.set(503, 3, -70);
   collider.registerVox(v, 503, 3, -70);
@@ -1020,10 +1025,12 @@ export function buildAllLandmarks(scene, solidMat, collider, snowMeshes) {
   const eastSpline = buildCatmullSpline(CRUISE_EAST_PATH, 280);
 
   const cruise = buildCruiseBoat(solidMat, '明湖画舫', 0.85);
+  cruise.group.userData.noStaticBatch = true;
   scene.add(cruise.group);
 
   const eastCruise = buildCruiseBoat(solidMat, '鹊华画舫', 0.68);
   eastCruise.speed = 5.0;
+  eastCruise.group.userData.noStaticBatch = true;
   scene.add(eastCruise.group);
 
   const updateSingleCruise = (boat, spline, dist, t, minClearance) => {

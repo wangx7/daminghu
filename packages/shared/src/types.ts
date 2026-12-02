@@ -92,3 +92,18 @@ export interface HudSnapshot {
   scoreboard: CombatScoreboard;
   targets: MinimapTargetDot[];
 }
+
+export interface PerfStats {
+  fps: number;
+  frameMs: number;
+  p95Ms: number;
+  calls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  programs: number;
+  quality: GraphicsQuality;
+  bloomActive: boolean;
+  visibleTrees: number;
+  jsHeapMB: number | null;
+}

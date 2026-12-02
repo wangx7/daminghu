@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 import {
   DEFAULT_ROOM_CONFIG,
   SEASON_SKINS,
@@ -117,7 +117,7 @@ export const useGameStore = defineStore('game', () => {
   const saved = loadUnlocks();
   const savedPrefs = loadPrefs();
 
-  const hud = ref<HudSnapshot>({
+  const hud = shallowRef<HudSnapshot>({
     x: -217,
     y: 2,
     z: 298,

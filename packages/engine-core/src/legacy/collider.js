@@ -5,7 +5,10 @@ import { sampleTerrain, getBridgeHeight } from './map_data.js';
 
 const GRID_CELL = 32;
 function cellKey(cx, cz) {
-  return `${cx},${cz}`;
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+function propKey(ix, iz) {
+  return (ix + 32768) * 65536 + (iz + 32768);
 }
 
 export class WorldCollider {
@@ -84,11 +87,11 @@ export class WorldCollider {
   }
 
   addPropColumn(ix, y0, y1, iz) {
-    this.props.set(`${ix},${iz}`, { y0, y1 });
+    this.props.set(propKey(ix, iz), { y0, y1 });
   }
 
   removePropColumn(ix, iz) {
-    this.props.delete(`${ix},${iz}`);
+    this.props.delete(propKey(ix, iz));
   }
 
   // 注册高速实心 AABB 碰撞盒
@@ -233,9 +236,9 @@ export class WorldCollider {
       }
     }
 
-    // 2.5 动态树干与路灯杆（O(1) 查表，开车/走路撞树真实阻挡！）
+    // 2.5 动态树干与路灯杆（O(1) 整数键查表，零字符串 GC！）
     if (!ignoreProps) {
-      const prop = this.props.get(`${ix},${iz}`);
+      const prop = this.props.get(propKey(ix, iz));
       if (prop && iy >= prop.y0 && iy <= prop.y1) return true;
     }
 
@@ -379,7 +382,7 @@ export class WorldCollider {
   }
 }
 
-// ====== 自动为任意 Vox 建筑生成「冬季屋顶积雪覆盖层」======
+// ====== 自动为任意 Vox 建筑惰性生成「冬季屋顶积雪覆盖层」（夏季零启动耗时、零多余显存！）======
 const SNOW_MAT = new THREE.MeshStandardMaterial({
   vertexColors: true,
   roughness: 0.92,
@@ -387,26 +390,139 @@ const SNOW_MAT = new THREE.MeshStandardMaterial({
 });
 SNOW_MAT.userData.keepAlive = true;
 
+const EMPTY_SNOW_GEO = new THREE.BufferGeometry();
+EMPTY_SNOW_GEO.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+EMPTY_SNOW_GEO.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(0), 3));
+EMPTY_SNOW_GEO.setAttribute('color', new THREE.BufferAttribute(new Float32Array(0), 3));
+
 export function buildSnowCap(vox, minY = 2) {
-  const snow = new Vox();
-  vox.each((x, y, z) => {
-    if (y >= minY && !vox.has(x, y + 1, z)) {
-      const c = hash(x, z, y) < 0.5 ? 0xf5faff : 0xe6f1fc;
-      snow.set(x, y + 1, z, c);
-    }
-  });
-  const mesh = snow.mesh(SNOW_MAT, 0.015);
+  const mesh = new THREE.Mesh(EMPTY_SNOW_GEO, SNOW_MAT);
   mesh.castShadow = false;
   mesh.receiveShadow = true;
-  mesh.visible = false; // 平时隐藏，切换冬季时统一显示
+  mesh.visible = false; // 平时隐藏，首次切换冬季时再惰性构建真实屋顶积雪网格！
+  mesh.userData.noStaticBatch = true;
+  mesh.userData.isLazySnowPlaceholder = true;
+  mesh.userData.ensureSnowGeometry = () => {
+    if (!mesh.userData.isLazySnowPlaceholder) return;
+    mesh.userData.isLazySnowPlaceholder = false;
+    const snow = new Vox();
+    vox.each((x, y, z) => {
+      if (y >= minY && !vox.has(x, y + 1, z)) {
+        const c = hash(x, z, y) < 0.5 ? 0xf5faff : 0xe6f1fc;
+        snow.set(x, y + 1, z, c);
+      }
+    });
+    mesh.geometry = snow.geometry(0.015);
+    mesh.userData.ensureSnowGeometry = null;
+  };
   return mesh;
 }
 
-// 共享牌匾边框材质缓存 & 相同文字牌匾纹理/材质去重缓存（砍掉 ~900 DrawCall 与 ~65% 显存！）
+export function ensureSnowMeshesBuilt(snowMeshes) {
+  if (!snowMeshes) return;
+  for (let i = 0; i < snowMeshes.length; i++) {
+    const sm = snowMeshes[i];
+    if (sm?.userData?.ensureSnowGeometry) {
+      sm.userData.ensureSnowGeometry();
+    }
+  }
+}
+
+// 共享牌匾边框材质缓存 & 共享图集（Atlas）分页打包器（将 181 张散图 89.4MB -> 3~4 张图集 ~28MB，支持合批将 454 DrawCall 降至 ~12！）
 const SIGN_EDGE_MAT_CACHE = new Map();
-const SIGN_FACE_MAT_CACHE = new Map();
+const SIGN_ATLAS_SLOT_CACHE = new Map();
+const SIGN_ATLAS_BUCKETS = {
+  hero: [],
+  lacquer: [],
+  stone: [],
+};
 const SIGN_FONT_REDRAW_LIST = [];
 let signFontRefreshScheduled = false;
+
+const ATLAS_BUCKET_SPEC = {
+  hero: { w: 2048, h: 1024, maxAniso: 4 },
+  lacquer: { w: 2048, h: 2048, maxAniso: 4 },
+  stone: { w: 1024, h: 1024, maxAniso: 4 },
+};
+const ATLAS_PAD = 2;
+
+function createAtlasPage(bucketName) {
+  const spec = ATLAS_BUCKET_SPEC[bucketName];
+  const canvas = document.createElement('canvas');
+  canvas.width = spec.w;
+  canvas.height = spec.h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = bucketName === 'stone' ? '#d8d4c8' : '#18100c';
+    ctx.fillRect(0, 0, spec.w, spec.h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = spec.maxAniso;
+
+  const isHero = bucketName === 'hero';
+  const isStone = bucketName === 'stone';
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: isStone ? 0.78 : 0.42,
+    metalness: isStone ? 0.04 : 0.12,
+    emissive: new THREE.Color(isStone ? '#000000' : (isHero ? '#ffe6a3' : '#3a2b14')),
+    emissiveMap: isHero ? tex : null,
+    emissiveIntensity: isStone ? 0 : (isHero ? 0.28 : 0.13),
+  });
+  mat.userData.keepAlive = true;
+
+  const page = {
+    bucketName,
+    canvas,
+    tex,
+    mat,
+    w: spec.w,
+    h: spec.h,
+    nextShelfY: ATLAS_PAD,
+    shelves: [], // { y, h, cursorX } 横匾与竖联按高度自动分架，零纵向浪费
+  };
+  SIGN_ATLAS_BUCKETS[bucketName].push(page);
+  return page;
+}
+
+function allocAtlasSlot(bucketName, pw, ph) {
+  const pages = SIGN_ATLAS_BUCKETS[bucketName];
+  const pad2 = ATLAS_PAD * 2;
+  // 1) 优先匹配高度相近且右侧余量足够的已有货架（横匾归横架、竖联归竖架）
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i];
+    let bestShelf = null;
+    let bestDiff = Infinity;
+    for (let s = 0; s < p.shelves.length; s++) {
+      const sh = p.shelves[s];
+      if (ph <= sh.h && sh.cursorX + pw + ATLAS_PAD <= p.w) {
+        const diff = sh.h - ph;
+        if (diff <= 48 && diff < bestDiff) {
+          bestDiff = diff;
+          bestShelf = sh;
+        }
+      }
+    }
+    if (bestShelf) {
+      const slot = { page: p, px: bestShelf.cursorX, py: bestShelf.y, pw, ph };
+      bestShelf.cursorX += pw + pad2;
+      return slot;
+    }
+    // 2) 在当前页新开一个精确高度的货架
+    if (ATLAS_PAD + pw + ATLAS_PAD <= p.w && p.nextShelfY + ph + ATLAS_PAD <= p.h) {
+      const sh = { y: p.nextShelfY, h: ph, cursorX: ATLAS_PAD + pw + pad2 };
+      p.shelves.push(sh);
+      p.nextShelfY += ph + pad2;
+      return { page: p, px: ATLAS_PAD, py: sh.y, pw, ph };
+    }
+  }
+  const np = createAtlasPage(bucketName);
+  const sh = { y: np.nextShelfY, h: ph, cursorX: ATLAS_PAD + pw + pad2 };
+  np.shelves.push(sh);
+  np.nextShelfY += ph + pad2;
+  return { page: np, px: ATLAS_PAD, py: sh.y, pw, ph };
+}
 
 function getSharedSignEdgeMat(isCloisonne, bgColor) {
   const key = `${isCloisonne ? 'cl' : 'lc'}_${bgColor}`;
@@ -424,10 +540,25 @@ function getSharedSignEdgeMat(isCloisonne, bgColor) {
 }
 
 // 将 BoxGeometry 6 个面重排为 2 个材质组：Group 0 = 五个边框/背面 (30 indices -> edgeMat)，Group 1 = 正面 +Z (6 indices -> faceMat)
-// 保持 geometry.type === 'BoxGeometry' 与 Array.isArray(material)，同时单块牌匾 DrawCall 由 6 降至 2！
-function buildTwoGroupSignBox(width, height, depth, tilt) {
+// 若提供 uvRect，将正面 +Z 四个顶点的 UV 精准映射到共享图集槽位；同时保持 geometry.type === 'BoxGeometry' 与 Array.isArray(material)
+function buildTwoGroupSignBox(width, height, depth, tilt, uvRect = null) {
   const geo = new THREE.BoxGeometry(width, height, depth);
   if (tilt !== 0) geo.rotateX(tilt);
+  if (uvRect) {
+    const uvAttr = geo.attributes.uv;
+    if (uvAttr && uvAttr.count >= 20) {
+      const { u0, u1, v0, v1 } = uvRect;
+      const du = u1 - u0;
+      const dv = v1 - v0;
+      // BoxGeometry Face 4 (+Z 正面) 对应顶点索引 16..19
+      for (let vi = 16; vi < 20; vi++) {
+        const u = uvAttr.getX(vi);
+        const v = uvAttr.getY(vi);
+        uvAttr.setXY(vi, u0 + u * du, v0 + v * dv);
+      }
+      uvAttr.needsUpdate = true;
+    }
+  }
   const src = geo.index ? geo.index.array : null;
   if (src && src.length === 36) {
     const reordered = new Uint16Array(36);
@@ -447,14 +578,28 @@ export function refreshSignboardsOnFontsReady() {
   if (signFontRefreshScheduled || typeof document === 'undefined' || !document.fonts?.ready) return;
   signFontRefreshScheduled = true;
   document.fonts.ready.then(() => {
-    for (const item of SIGN_FONT_REDRAW_LIST) {
-      item.draw();
-      item.tex.needsUpdate = true;
-    }
+    // 分帧重绘（每帧最多 12 块并按图集页合并上传），彻底消除字体就绪瞬间的全量重绘掉帧尖刺！
+    const items = SIGN_FONT_REDRAW_LIST.slice();
+    let idx = 0;
+    const step = () => {
+      const dirtyTex = new Set();
+      const end = Math.min(items.length, idx + 12);
+      for (; idx < end; idx++) {
+        items[idx].draw();
+        dirtyTex.add(items[idx].tex);
+      }
+      for (const tex of dirtyTex) tex.needsUpdate = true;
+      if (idx < items.length) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+        else step();
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+    else step();
   }).catch(() => {});
 }
 
-// ====== 2K 级高清矢量程序化书法牌匾 / 楹联生成器（实木大漆暗纹 + 双层回字纹鎏金雕框 + 浮雕金字 + 朱砂篆印）======
+// ====== 2K 级高清矢量程序化书法牌匾 / 楹联生成器（共享图集 Atlas + 实木大漆/景泰蓝 + 浮雕金字 + 朱砂篆印）======
 export function createSignboard({
   title,
   subtitle = '',
@@ -469,187 +614,231 @@ export function createSignboard({
   craft = 'lacquer', // 'lacquer' 传统大漆雕金木匾 | 'cloisonne' 超然楼掐丝景泰蓝锻铜金匾
   tilt = 0,          // 古建陡匾前倾俯角（弧度，正值表示上沿前探，地面仰视零遮挡）
 }) {
-  // 分级分辨率：旗舰大匾/长楹联保留 1024px 高清，常规名亭/石碑降为 0.42x（显著降低移动端显存并保持近看清晰）
+  // 分级分辨率：旗舰大匾/景泰蓝铜匾用 0.50x（512×192 / 128×512），常规名亭/石碑用 0.32x（328×123 / 82×328），
+  // 配合 4× 各向异性过滤与分架打包，全图 227 块牌匾仅需 3~4 页共享图集，显存较优化前直降 >50% 且近看锐利！
   const isCloisonne = craft === 'cloisonne';
   const isHero = width >= 6.4 || height >= 4.4 || isCloisonne;
-  const scale = isHero ? 1.0 : 0.42;
-  const cacheKey = `${title}|${subtitle}|${bgColor}|${borderColor}|${textColor}|${vertical ? 1 : 0}|${seal}|${craft}|${isHero ? 1 : 0}|${emissiveIntensity}`;
+  const scale = isHero ? 0.50 : 0.32;
+  const cacheKey = `${title}|${subtitle}|${bgColor}|${borderColor}|${textColor}|${vertical ? 1 : 0}|${seal}|${craft}|${isHero ? 1 : 0}`;
 
   const edgeMat = getSharedSignEdgeMat(isCloisonne, bgColor);
-  const canCacheSign = typeof window !== 'undefined' && typeof HTMLCanvasElement !== 'undefined';
-  let faceMat = canCacheSign ? SIGN_FACE_MAT_CACHE.get(cacheKey) : null;
+  const canUseAtlas = typeof window !== 'undefined' && typeof HTMLCanvasElement !== 'undefined';
 
-  if (!faceMat) {
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round((vertical ? 256 : 1024) * scale);
-    canvas.height = Math.round((vertical ? 1024 : 384) * scale);
-    const W = vertical ? 256 : 1024;
-    const H = vertical ? 1024 : 384;
-    const bgThree = new THREE.Color(bgColor);
-    const isLightStone = !isCloisonne && (bgThree.r * 0.299 + bgThree.g * 0.587 + bgThree.b * 0.114) > 0.42;
+  const drawSignArtwork = (ctx, W, H, bgThree, isLightStone, px, py, pw, ph) => {
+    ctx.save();
+    if (typeof ctx.beginPath === 'function' && typeof ctx.rect === 'function' && typeof ctx.clip === 'function') {
+      ctx.beginPath();
+      ctx.rect(px, py, pw, ph);
+      ctx.clip();
+    }
+    if (typeof ctx.setTransform === 'function') {
+      ctx.setTransform(scale, 0, 0, scale, px, py);
+    } else {
+      ctx.translate(px, py);
+      ctx.scale(scale, scale);
+    }
 
-    const drawCanvas = () => {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.save();
-      if (typeof ctx.setTransform === 'function') ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      else ctx.scale(scale, scale);
+    // 1. 细腻实木大漆 / 掐丝景泰蓝青金石 / 汉白玉青石碑刻渐变底色 + 微纹理
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    if (isCloisonne) {
+      grad.addColorStop(0, '#163a70');
+      grad.addColorStop(0.5, bgColor || '#0f2952');
+      grad.addColorStop(1, '#091936');
+    } else if (isLightStone) {
+      const darkerStone = '#' + bgThree.clone().multiplyScalar(0.84).getHexString();
+      grad.addColorStop(0, bgColor);
+      grad.addColorStop(0.65, bgColor);
+      grad.addColorStop(1, darkerStone);
+    } else {
+      grad.addColorStop(0, bgColor);
+      grad.addColorStop(0.5, bgColor);
+      grad.addColorStop(1, '#120b09');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
 
-      // 1. 细腻实木大漆 / 掐丝景泰蓝青金石 / 汉白玉青石碑刻渐变底色 + 微纹理
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      if (isCloisonne) {
-        grad.addColorStop(0, '#163a70');
-        grad.addColorStop(0.5, bgColor || '#0f2952');
-        grad.addColorStop(1, '#091936');
-      } else if (isLightStone) {
-        const darkerStone = '#' + bgThree.clone().multiplyScalar(0.84).getHexString();
-        grad.addColorStop(0, bgColor);
-        grad.addColorStop(0.65, bgColor);
-        grad.addColorStop(1, darkerStone);
-      } else {
-        grad.addColorStop(0, bgColor);
-        grad.addColorStop(0.5, bgColor);
-        grad.addColorStop(1, '#120b09');
-      }
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-
-      if (isCloisonne) {
-        ctx.strokeStyle = 'rgba(110, 185, 255, 0.13)';
-        ctx.lineWidth = 2.2;
-        for (let y = 44; y < H - 40; y += 36) {
-          for (let x = 48; x < W - 40; x += 64) {
-            ctx.beginPath();
-            ctx.arc(x + ((y % 72 === 0) ? 16 : 0), y, 18, Math.PI * 0.15, Math.PI * 0.85);
-            ctx.stroke();
-          }
-        }
-        ctx.strokeStyle = 'rgba(245, 202, 92, 0.14)';
-        ctx.lineWidth = 1.5;
-        for (let x = 56; x < W - 50; x += 80) {
+    if (isCloisonne) {
+      ctx.strokeStyle = 'rgba(110, 185, 255, 0.13)';
+      ctx.lineWidth = 2.2;
+      for (let y = 44; y < H - 40; y += 36) {
+        for (let x = 48; x < W - 40; x += 64) {
           ctx.beginPath();
-          ctx.arc(x, H * 0.5, 26, 0, Math.PI * 2);
+          ctx.arc(x + ((y % 72 === 0) ? 16 : 0), y, 18, Math.PI * 0.15, Math.PI * 0.85);
           ctx.stroke();
         }
-      } else {
-        ctx.fillStyle = 'rgba(255, 224, 150, 0.035)';
-        for (let y = 0; y < H; y += 6) {
-          ctx.fillRect(0, y, W, 2);
-        }
       }
-
-      // 2. 双层鎏金/锻铜雕花边框 + 四角传统回字云纹与铜钉装饰
-      ctx.strokeStyle = borderColor;
-      ctx.lineWidth = isCloisonne ? 18 : 14;
-      ctx.strokeRect(12, 12, W - 24, H - 24);
-      ctx.lineWidth = isCloisonne ? 5 : 4;
-      ctx.strokeStyle = isCloisonne ? 'rgba(255, 222, 122, 0.9)' : 'rgba(255, 234, 159, 0.72)';
-      ctx.strokeRect(32, 32, W - 64, H - 64);
-      if (isCloisonne && !vertical) {
-        ctx.fillStyle = '#ffe596';
-        for (let x = 80; x <= W - 80; x += 110) {
-          ctx.beginPath(); ctx.arc(x, 21, 3.5, 0, Math.PI * 2); ctx.fill();
-          ctx.beginPath(); ctx.arc(x, H - 21, 3.5, 0, Math.PI * 2); ctx.fill();
-        }
-      }
-
-      const drawCorner = (cx, cy, sx, sy) => {
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.scale(sx, sy);
-        ctx.strokeStyle = borderColor;
-        ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(245, 202, 92, 0.14)';
+      ctx.lineWidth = 1.5;
+      for (let x = 56; x < W - 50; x += 80) {
         ctx.beginPath();
-        ctx.moveTo(0, 0); ctx.lineTo(32, 0); ctx.lineTo(32, 18); ctx.lineTo(14, 18); ctx.lineTo(14, 32); ctx.lineTo(0, 32);
+        ctx.arc(x, H * 0.5, 26, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.restore();
-      };
-      drawCorner(36, 36, 1, 1);
-      drawCorner(W - 36, 36, -1, 1);
-      drawCorner(36, H - 36, 1, -1);
-      drawCorner(W - 36, H - 36, -1, -1);
-
-      // 3. 浮雕鎏金书法大字 / 阴刻墨绿石碑大字
-      const textGrad = ctx.createLinearGradient(0, 40, 0, H - 40);
-      if (isLightStone) {
-        textGrad.addColorStop(0, textColor);
-        textGrad.addColorStop(1, textColor);
-      } else {
-        textGrad.addColorStop(0, '#fff7cc');
-        textGrad.addColorStop(0.55, textColor);
-        textGrad.addColorStop(1, '#cfa03c');
       }
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = isLightStone ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.85)';
-      ctx.shadowBlur = isLightStone ? 2 : 10;
-      ctx.shadowOffsetX = isLightStone ? 1 : 3;
-      ctx.shadowOffsetY = isLightStone ? 1.5 : 4;
-      ctx.fillStyle = textGrad;
-
-      if (vertical) {
-        const chars = [...title];
-        const padY = 92;
-        const step = (H - padY * 2) / Math.max(1, chars.length);
-        const fontSize = Math.min(104, Math.floor(step * 0.82));
-        ctx.font = `bold ${fontSize}px WK, "KaiTi", "STKaiti", serif`;
-        chars.forEach((ch, idx) => {
-          ctx.fillText(ch, W / 2, padY + step * (idx + 0.5));
-        });
-      } else {
-        const charLen = [...title].length;
-        let baseMain = subtitle
-          ? Math.min(156, Math.floor(840 / Math.max(1, charLen)))
-          : (charLen <= 3 ? 198 : charLen === 4 ? 174 : Math.floor(820 / charLen));
-        ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
-        const maxTitleW = W - 128;
-        const measuredMain = typeof ctx.measureText === 'function' ? ctx.measureText(title).width : 0;
-        if (measuredMain > maxTitleW && measuredMain > 0) {
-          baseMain = Math.max(28, Math.floor(baseMain * (maxTitleW / measuredMain)));
-          ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
-        }
-        if (isCloisonne) {
-          ctx.strokeStyle = '#6b4710';
-          ctx.lineWidth = 8;
-          ctx.strokeText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
-        }
-        ctx.fillText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
-        if (subtitle) {
-          ctx.shadowBlur = 6;
-          let subSize = 52;
-          ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
-          const maxSubW = seal ? W - 220 : W - 128;
-          const measuredSub = typeof ctx.measureText === 'function' ? ctx.measureText(subtitle).width : 0;
-          if (measuredSub > maxSubW && measuredSub > 0) {
-            subSize = Math.max(22, Math.floor(subSize * (maxSubW / measuredSub)));
-            ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
-          }
-          ctx.fillStyle = 'rgba(255, 240, 194, 0.92)';
-          ctx.fillText(subtitle, W / 2, H * 0.78);
-        }
-        if (seal) {
-          ctx.shadowBlur = 0;
-          ctx.shadowOffsetX = 0;
-          ctx.shadowOffsetY = 0;
-          const sx = W - 108, sy = H - 104, sw = 52, sh = 52;
-          ctx.fillStyle = '#b92b27';
-          ctx.fillRect(sx, sy, sw, sh);
-          ctx.strokeStyle = '#ffdfd9';
-          ctx.lineWidth = 2.5;
-          ctx.strokeRect(sx + 4, sy + 4, sw - 8, sh - 8);
-          ctx.fillStyle = '#fff3ee';
-          ctx.font = 'bold 20px WK, serif';
-          ctx.fillText(seal.slice(0, 2), sx + sw / 2, sy + sh / 2 + 1);
-        }
+    } else {
+      ctx.fillStyle = 'rgba(255, 224, 150, 0.035)';
+      for (let y = 0; y < H; y += 6) {
+        ctx.fillRect(0, y, W, 2);
       }
+    }
+
+    // 2. 双层鎏金/锻铜雕花边框 + 四角传统回字云纹与铜钉装饰
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = isCloisonne ? 18 : 14;
+    ctx.strokeRect(12, 12, W - 24, H - 24);
+    ctx.lineWidth = isCloisonne ? 5 : 4;
+    ctx.strokeStyle = isCloisonne ? 'rgba(255, 222, 122, 0.9)' : 'rgba(255, 234, 159, 0.72)';
+    ctx.strokeRect(32, 32, W - 64, H - 64);
+    if (isCloisonne && !vertical) {
+      ctx.fillStyle = '#ffe596';
+      for (let x = 80; x <= W - 80; x += 110) {
+        ctx.beginPath(); ctx.arc(x, 21, 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x, H - 21, 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    const drawCorner = (cx, cy, sx, sy) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(sx, sy);
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(32, 0); ctx.lineTo(32, 18); ctx.lineTo(14, 18); ctx.lineTo(14, 32); ctx.lineTo(0, 32);
+      ctx.stroke();
       ctx.restore();
     };
+    drawCorner(36, 36, 1, 1);
+    drawCorner(W - 36, 36, -1, 1);
+    drawCorner(36, H - 36, 1, -1);
+    drawCorner(W - 36, H - 36, -1, -1);
 
-    drawCanvas();
+    // 3. 浮雕鎏金书法大字 / 阴刻墨绿石碑大字
+    const textGrad = ctx.createLinearGradient(0, 40, 0, H - 40);
+    if (isLightStone) {
+      textGrad.addColorStop(0, textColor);
+      textGrad.addColorStop(1, textColor);
+    } else {
+      textGrad.addColorStop(0, '#fff7cc');
+      textGrad.addColorStop(0.55, textColor);
+      textGrad.addColorStop(1, '#cfa03c');
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = isLightStone ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = isLightStone ? 2 : 10;
+    ctx.shadowOffsetX = isLightStone ? 1 : 3;
+    ctx.shadowOffsetY = isLightStone ? 1.5 : 4;
+    ctx.fillStyle = textGrad;
+
+    if (vertical) {
+      const chars = [...title];
+      const padY = 92;
+      const step = (H - padY * 2) / Math.max(1, chars.length);
+      const fontSize = Math.min(104, Math.floor(step * 0.82));
+      ctx.font = `bold ${fontSize}px WK, "KaiTi", "STKaiti", serif`;
+      chars.forEach((ch, idx) => {
+        ctx.fillText(ch, W / 2, padY + step * (idx + 0.5));
+      });
+    } else {
+      const charLen = [...title].length;
+      let baseMain = subtitle
+        ? Math.min(156, Math.floor(840 / Math.max(1, charLen)))
+        : (charLen <= 3 ? 198 : charLen === 4 ? 174 : Math.floor(820 / charLen));
+      ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
+      const maxTitleW = W - 128;
+      const measuredMain = typeof ctx.measureText === 'function' ? ctx.measureText(title).width : 0;
+      if (measuredMain > maxTitleW && measuredMain > 0) {
+        baseMain = Math.max(28, Math.floor(baseMain * (maxTitleW / measuredMain)));
+        ctx.font = `bold ${baseMain}px WK, "KaiTi", "STKaiti", serif`;
+      }
+      if (isCloisonne) {
+        ctx.strokeStyle = '#6b4710';
+        ctx.lineWidth = 8;
+        ctx.strokeText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
+      }
+      ctx.fillText(title, W / 2, subtitle ? H * 0.43 : H * 0.52);
+      if (subtitle) {
+        ctx.shadowBlur = 6;
+        let subSize = 52;
+        ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
+        const maxSubW = seal ? W - 220 : W - 128;
+        const measuredSub = typeof ctx.measureText === 'function' ? ctx.measureText(subtitle).width : 0;
+        if (measuredSub > maxSubW && measuredSub > 0) {
+          subSize = Math.max(22, Math.floor(subSize * (maxSubW / measuredSub)));
+          ctx.font = `bold ${subSize}px WK, "KaiTi", sans-serif`;
+        }
+        ctx.fillStyle = 'rgba(255, 240, 194, 0.92)';
+        ctx.fillText(subtitle, W / 2, H * 0.78);
+      }
+      if (seal) {
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        const sx = W - 108, sy = H - 104, sw = 52, sh = 52;
+        ctx.fillStyle = '#b92b27';
+        ctx.fillRect(sx, sy, sw, sh);
+        ctx.strokeStyle = '#ffdfd9';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(sx + 4, sy + 4, sw - 8, sh - 8);
+        ctx.fillStyle = '#fff3ee';
+        ctx.font = 'bold 20px WK, serif';
+        ctx.fillText(seal.slice(0, 2), sx + sw / 2, sy + sh / 2 + 1);
+      }
+    }
+    ctx.restore();
+  };
+
+  const W = vertical ? 256 : 1024;
+  const H = vertical ? 1024 : 384;
+  const pw = Math.round(W * scale);
+  const ph = Math.round(H * scale);
+  const bgThree = new THREE.Color(bgColor);
+  const isLightStone = !isCloisonne && (bgThree.r * 0.299 + bgThree.g * 0.587 + bgThree.b * 0.114) > 0.42;
+
+  let faceMat;
+  let uvRect = null;
+
+  if (canUseAtlas) {
+    let cached = SIGN_ATLAS_SLOT_CACHE.get(cacheKey);
+    if (!cached) {
+      const bucketName = isLightStone ? 'stone' : (isHero ? 'hero' : 'lacquer');
+      const slot = allocAtlasSlot(bucketName, pw, ph);
+      const { page, px, py } = slot;
+      const drawCanvas = () => {
+        const ctx = page.canvas.getContext('2d');
+        if (!ctx) return;
+        drawSignArtwork(ctx, W, H, bgThree, isLightStone, px, py, pw, ph);
+      };
+      drawCanvas();
+      page.tex.needsUpdate = true;
+
+      // WebGL CanvasTexture 默认 flipY = true：Canvas 顶部 y=0 -> v=1，底部 y=h -> v=0
+      const inset = 0.5;
+      cached = {
+        mat: page.mat,
+        uvRect: {
+          u0: (px + inset) / page.w,
+          u1: (px + pw - inset) / page.w,
+          v0: 1 - (py + ph - inset) / page.h,
+          v1: 1 - (py + inset) / page.h,
+        },
+      };
+      SIGN_ATLAS_SLOT_CACHE.set(cacheKey, cached);
+      SIGN_FONT_REDRAW_LIST.push({ draw: drawCanvas, tex: page.tex });
+      refreshSignboardsOnFontsReady();
+    }
+    faceMat = cached.mat;
+    uvRect = cached.uvRect;
+  } else {
+    // 无头单元测试环境：保留独立 Canvas 绘制以完整触发文本校验
+    const canvas = document.createElement('canvas');
+    canvas.width = pw;
+    canvas.height = ph;
+    const ctx = canvas.getContext('2d');
+    if (ctx) drawSignArtwork(ctx, W, H, bgThree, isLightStone, 0, 0, pw, ph);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
     const useEmissiveMap = !isLightStone && isHero;
     faceMat = new THREE.MeshStandardMaterial({
       map: tex,
@@ -659,14 +848,8 @@ export function createSignboard({
       emissiveMap: useEmissiveMap ? tex : null,
       emissiveIntensity: isLightStone ? 0 : (useEmissiveMap ? emissiveIntensity : emissiveIntensity * 0.45),
     });
-    faceMat.userData.keepAlive = canCacheSign;
-    if (canCacheSign) {
-      SIGN_FACE_MAT_CACHE.set(cacheKey, faceMat);
-      SIGN_FONT_REDRAW_LIST.push({ draw: drawCanvas, tex });
-      refreshSignboardsOnFontsReady();
-    }
   }
 
-  const geo = buildTwoGroupSignBox(width, height, isCloisonne ? 0.32 : 0.26, tilt);
+  const geo = buildTwoGroupSignBox(width, height, isCloisonne ? 0.32 : 0.26, tilt, uvRect);
   return new THREE.Mesh(geo, [edgeMat, faceMat]);
 }

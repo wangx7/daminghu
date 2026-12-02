@@ -5,7 +5,7 @@
 // - 横向舒展波光亮带 + 浅滩阳光焦散光网（Caustics）+ 暖阳碎金闪烁
 // - 小木船吃水线翻滚白浪圈 + 双画舫宽阔 V 字尾浪 + 锦鲤跃水/喂鱼实时扩散水波纹阵列
 import * as THREE from 'three';
-import { SHORE_SDF_INFO } from './map_data.js';
+import { SHORE_SDF_INFO, getWaterSignedDist } from './map_data.js';
 
 const MAX_POSTS = 16;
 const MAX_RIPPLES = 8;
@@ -51,7 +51,9 @@ export function createLakeWater(scene) {
     uPosts: { value: postArr },
     uPostCount: { value: 0 },
     uRipples: { value: rippleArr },
+    uRippleCount: { value: 0 },
     uCruises: { value: cruiseArr },
+    uWaterQuality: { value: 2 }, // 0=low, 1=medium, 2=high
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -91,7 +93,9 @@ export function createLakeWater(scene) {
       uniform vec2 uPosts[${MAX_POSTS}];
       uniform int uPostCount;
       uniform vec4 uRipples[${MAX_RIPPLES}];
+      uniform int uRippleCount;
       uniform vec4 uCruises[2];
+      uniform int uWaterQuality;
       varying vec3 vWorldPos;
 
       float hash21(vec2 p) {
@@ -141,12 +145,13 @@ export function createLakeWater(scene) {
         baseCol = mix(baseCol, mix(mintShallow, vec3(0.86, 0.99, 1.0), 0.55), ribbon * 0.34);
         baseCol = mix(baseCol, vec3(0.94, 1.0, 1.0), thinStreak * 0.32);
 
-        // 4. 近岸浅水阳光焦散光网（Caustics：近景 130m 内清澈浅滩水底游走的晶莹光斑！）
-        if (camDist < 130.0 && waterDist > 0.0 && waterDist < 16.0) {
+        // 4. 近岸浅水阳光焦散光网（Caustics：近景清澈浅滩水底游走的晶莹光斑！低画质跳过省算力）
+        float causticRange = (uWaterQuality >= 2) ? 130.0 : 95.0;
+        if (uWaterQuality >= 1 && camDist < causticRange && waterDist > 0.0 && waterDist < 16.0) {
           vec2 cUv1 = floor(xz * 2.0) * 0.35 + vec2(uTime * 0.45, -uTime * 0.32);
           vec2 cUv2 = floor(xz * 2.0) * 0.38 + vec2(-uTime * 0.36, uTime * 0.41);
           float cNet = abs(sin(cUv1.x + sin(cUv1.y * 1.3)) + cos(cUv2.y + cos(cUv2.x * 1.2)));
-          float caustic = smoothstep(1.38, 1.88, cNet) * (1.0 - smoothstep(3.0, 16.0, waterDist)) * (1.0 - smoothstep(95.0, 130.0, camDist));
+          float caustic = smoothstep(1.38, 1.88, cNet) * (1.0 - smoothstep(3.0, 16.0, waterDist)) * (1.0 - smoothstep(causticRange * 0.72, causticRange, camDist));
           baseCol += uSunColor * caustic * 0.26;
         }
 
@@ -193,8 +198,9 @@ export function createLakeWater(scene) {
           foamMask = max(foamMask, edgeFoam * 0.92 + shoreRing * 0.58);
         }
 
-        // 7. 水中双木桩导览牌根部涟漪环（仅近中景 <135m 逐像素计算，大幅节省远景片元算力！）
-        if (camDist < 135.0) {
+        // 7. 水中双木桩导览牌根部涟漪环（仅近中景逐像素计算，低画质跳过节省片元循环）
+        float postRange = (uWaterQuality >= 2) ? 135.0 : 95.0;
+        if (uWaterQuality >= 1 && uPostCount > 0 && camDist < postRange) {
           for (int i = 0; i < ${MAX_POSTS}; i++) {
             if (i >= uPostCount) break;
             float pd = length(xz - uPosts[i]);
@@ -256,9 +262,10 @@ export function createLakeWater(scene) {
           }
         }
 
-        // 10. 实时生态水波纹事件阵列（仅近景 <130m 评估）
-        if (camDist < 130.0) {
+        // 10. 实时生态水波纹事件阵列（无涟漪时 uRippleCount==0 零循环开销！）
+        if (uRippleCount > 0 && camDist < 130.0) {
           for (int ri = 0; ri < ${MAX_RIPPLES}; ri++) {
+            if (ri >= uRippleCount) break;
             vec4 rp = uRipples[ri];
             if (rp.w <= 0.01) continue;
             float rd = length(xz - rp.xy);
@@ -305,14 +312,43 @@ export function createLakeWater(scene) {
 
   const geo = new THREE.PlaneGeometry(2100, 1000, 128, 72);
   geo.rotateX(-Math.PI / 2);
+  // 裁剪掉纯陆地深处（离最近水体 > 14m）的水面三角形，消除陆地片元 discard 对 Early-Z 的破坏并减半水面顶点！
+  const posAttr = geo.attributes.position;
+  const srcIdx = geo.index.array;
+  const keptIdx = [];
+  const ox = 30;
+  const oz = -50;
+  for (let i = 0; i < srcIdx.length; i += 3) {
+    const a = srcIdx[i], b = srcIdx[i + 1], c = srcIdx[i + 2];
+    const ax = posAttr.getX(a) + ox, az = posAttr.getZ(a) + oz;
+    const bx = posAttr.getX(b) + ox, bz = posAttr.getZ(b) + oz;
+    const cx = posAttr.getX(c) + ox, cz = posAttr.getZ(c) + oz;
+    const mx = (ax + bx + cx) / 3, mz = (az + bz + cz) / 3;
+    if (
+      getWaterSignedDist(ax, az) > -14 ||
+      getWaterSignedDist(bx, bz) > -14 ||
+      getWaterSignedDist(cx, cz) > -14 ||
+      getWaterSignedDist(mx, mz) > -14
+    ) {
+      keptIdx.push(a, b, c);
+    }
+  }
+  geo.setIndex(new THREE.BufferAttribute(new Uint16Array(keptIdx), 1));
+  geo.computeBoundingSphere();
+
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(30, 0.05, -50);
+  mesh.position.set(ox, 0.05, oz);
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
   mesh.renderOrder = 2;
   scene.add(mesh);
 
   return {
     mesh,
     uniforms,
+    setQuality(level) {
+      uniforms.uWaterQuality.value = level === 'low' ? 0 : (level === 'medium' ? 1 : 2);
+    },
     setWaterPosts(posts) {
       const n = Math.min(MAX_POSTS, posts.length);
       uniforms.uPostCount.value = n;
@@ -341,15 +377,13 @@ export function createLakeWater(scene) {
         }
       }
 
-      for (let ri = 0; ri < MAX_RIPPLES; ri++) {
+      const activeRipples = Math.min(MAX_RIPPLES, rippleEvents.length);
+      uniforms.uRippleCount.value = activeRipples;
+      for (let ri = 0; ri < activeRipples; ri++) {
         const ev = rippleEvents[ri];
-        if (ev) {
-          const prog = ev.age / ev.life;
-          const fade = (1.0 - prog) * (ev.strength || 1.0);
-          uniforms.uRipples.value[ri].set(ev.x, ev.z, prog, Math.max(0, fade));
-        } else {
-          uniforms.uRipples.value[ri].set(99999, 99999, 99, 0);
-        }
+        const prog = ev.age / ev.life;
+        const fade = (1.0 - prog) * (ev.strength || 1.0);
+        uniforms.uRipples.value[ri].set(ev.x, ev.z, prog, Math.max(0, fade));
       }
     },
   };

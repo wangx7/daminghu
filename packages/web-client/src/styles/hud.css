@@ -2604,3 +2604,20 @@ body,
   background: conic-gradient(rgba(10, 18, 27, 0.62) var(--cd-deg, 0deg), transparent 0deg);
   pointer-events: none;
 }
+
+/* 中低画质与移动端触控按键：关闭叠加在 60fps WebGL 上的重度 backdrop-filter 模糊合成，换取更稳帧率与更低发热（桌面极致光影保持原版磨砂质感！） */
+.game-stage.quality-low .hud-tl,
+.game-stage.quality-low .minimap-card,
+.game-stage.quality-low .modal-backdrop,
+.game-stage.quality-low .mp-entry-btn,
+.game-stage.quality-medium .hud-tl,
+.game-stage.quality-medium .minimap-card,
+.game-stage.quality-medium .mp-entry-btn,
+.m-joy-base,
+.m-chip-btn,
+.m-circle-btn,
+.m-drive-btn {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(11, 21, 26, 0.86);
+}

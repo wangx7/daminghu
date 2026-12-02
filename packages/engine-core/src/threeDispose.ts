@@ -12,7 +12,11 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined, options
 
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
-    if (mesh.geometry && !seenGeos.has(mesh.geometry)) {
+    if (
+      mesh.geometry &&
+      !seenGeos.has(mesh.geometry) &&
+      !(mesh.geometry.userData as { keepAlive?: boolean } | undefined)?.keepAlive
+    ) {
       seenGeos.add(mesh.geometry);
       mesh.geometry.dispose();
     }

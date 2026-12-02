@@ -516,6 +516,68 @@ function buildBroadleafProto(style = 'dome') {
   };
 }
 
+// 5. 远景低面数 LOD 原型（>130~175m 自动无缝切换，单棵树仅 ~120~210 三角形，保留真实树冠轮廓与四季色彩！）
+function buildLodProtos() {
+  // 通用简化树干（按树高缩放）
+  const wood = new Vox();
+  for (let y = 0; y <= 6; y++) {
+    wood.set(0, y, 0, (y & 1) ? BARK_DARK : BARK_MID);
+  }
+  const woodGeo = scaleAndFinalizeGeo(wood, 0.72, 0.02);
+
+  // 垂柳远景伞冠 + 垂丝轮廓（约 ~160 tris）
+  const wLeaf = new Vox();
+  for (let dx = -3; dx <= 3; dx++) {
+    for (let dz = -3; dz <= 3; dz++) {
+      const d = Math.hypot(dx, dz - 0.5);
+      if (d > 3.2) continue;
+      const dome = Math.round(Math.cos((d / 3.4) * Math.PI * 0.5) * 2.0);
+      wLeaf.set(dx, 7 + dome, dz + 1, dome >= 1 ? LEAF_HI : LEAF_MID);
+      if (d >= 1.8 && ((dx + dz) & 1) === 0) {
+        wLeaf.set(dx, 6 + dome, dz + 1, LEAF_MID);
+        wLeaf.set(dx, 5 + dome, dz + 1, LEAF_LO);
+      }
+    }
+  }
+
+  // 常绿针叶（雪松/桧柏）宝塔轮廓（约 ~130 tris）
+  const cLeaf = new Vox();
+  for (let y = 3; y <= 11; y++) {
+    const t = (y - 3) / 8;
+    const r = Math.max(0.5, (1 - t) * 3.1);
+    const ri = Math.ceil(r);
+    for (let dx = -ri; dx <= ri; dx++) {
+      for (let dz = -ri; dz <= ri; dz++) {
+        const d = Math.hypot(dx, dz);
+        if (d > r) continue;
+        if (d < r * 0.4 && y > 4 && y < 10) continue;
+        cLeaf.set(dx, y, dz, d > r * 0.65 ? LEAF_HI : LEAF_MID);
+      }
+    }
+  }
+  cLeaf.set(0, 12, 0, LEAF_HI);
+
+  // 阔叶/银杏/水杉/春花云团轮廓（约 ~140 tris）
+  const bLeaf = new Vox();
+  for (let dx = -3; dx <= 3; dx++) {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const d = Math.hypot(dx / 3.1, dy / 2.2, dz / 3.1);
+        if (d > 1.0 || d < 0.45) continue;
+        bLeaf.set(dx, 8 + dy, dz, dy > 0 ? LEAF_HI : (dy === 0 ? LEAF_MID : LEAF_LO));
+      }
+    }
+  }
+
+  return {
+    woodGeo,
+    willowLeafGeo: scaleAndFinalizeGeo(wLeaf, 0.85, 0.03),
+    coniferLeafGeo: scaleAndFinalizeGeo(cLeaf, 0.82, 0.03),
+    broadleafLeafGeo: scaleAndFinalizeGeo(bLeaf, 0.88, 0.03),
+    baseHeight: 8.6,
+  };
+}
+
 // 为树叶材质注入微风轻拂顶点着色器（唯一 customProgramCacheKey 防材质复用冲突）
 function createSwayLeafMaterial(colorHex, swayAmp, keyTag, sharedTimeUniform) {
   const mat = new THREE.MeshStandardMaterial({
@@ -550,6 +612,30 @@ transformed.z += cos(uVegTime * 1.15 + vegPhase * 1.2 + position.x * 0.3) * uSwa
   return mat;
 }
 
+const QUALITY_VEG_CONFIG = {
+  low: { nearDist: 92, shadowDist: 0, farDist: 360, castShadow: false },
+  medium: { nearDist: 132, shadowDist: 102, farDist: 490, castShadow: true },
+  high: { nearDist: 175, shadowDist: 132, farDist: 600, castShadow: true },
+};
+
+const _tmpColor = new THREE.Color();
+const _tmpMat4 = new THREE.Matrix4();
+const _tmpFrustum = new THREE.Frustum();
+const _tmpCamDir = new THREE.Vector3();
+
+function copyMat16(dst, dstOffset, src, srcOffset) {
+  for (let i = 0; i < 16; i++) dst[dstOffset + i] = src[srcOffset + i];
+}
+
+function uploadRange(attr, count) {
+  if (!attr || count <= 0) return;
+  if (typeof attr.clearUpdateRanges === 'function') {
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, count);
+  }
+  attr.needsUpdate = true;
+}
+
 export class VegetationSystem {
   constructor(scene, collider) {
     this.scene = scene;
@@ -560,15 +646,27 @@ export class VegetationSystem {
 
     this.uTime = { value: 0 };
     this.season = 'summer';
+    this.quality = 'high';
     this.placements = [];
     this.ancientCount = 0;
     this.islandWillowCount = 0;
+    this.visibleTreeCount = 0;
 
     this._geos = [];
     this._mats = [];
     this._meshes = [];
     this._speciesMats = {};
     this._snowMeshes = [];
+    this._nearBuckets = [];
+    this._lodWoodMesh = null;
+    this._lodLeafMeshes = null;
+    this._cells = [];
+    this._cullDirty = true;
+    this._hasCameraCull = false;
+    this._lastCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
+    this._lastCamDir = new THREE.Vector3(0, 0, 1);
+    this._lastFocusPos = new THREE.Vector3(1e9, 1e9, 1e9);
+    this._speciesRgb = {};
 
     this._buildAll();
     this.setSeason('summer');
@@ -638,10 +736,12 @@ export class VegetationSystem {
       this._geos.push(p.woodGeo, p.leafGeo, p.snowGeo);
     }
 
-    // 2. 共享树干、冬雪与按物种分色的微风树叶材质
+    // 2. 共享树干、冬雪与按物种分色的微风树叶材质（broadleaf+ginkgo 与远景阔叶 LOD 使用白底+instanceColor 合桶）
     const woodMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.0 });
     const snowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.02 });
-    this._mats.push(woodMat, snowMat);
+    const instLeafMat = createSwayLeafMaterial(0xffffff, 0.07, 'instBroadleaf', this.uTime);
+    const lodLeafMat = createSwayLeafMaterial(0xffffff, 0.05, 'lodLeaf', this.uTime);
+    this._mats.push(woodMat, snowMat, instLeafMat, lodLeafMat);
 
     this._speciesMats = {
       willow: createSwayLeafMaterial(0x4ca838, 0.14, 'willow', this.uTime),
@@ -653,7 +753,7 @@ export class VegetationSystem {
     };
     this._mats.push(...Object.values(this._speciesMats));
 
-    // 按 (protoKey, speciesKey) 分桶收集实例矩阵
+    // 按原型分桶（broadleaf 与 ginkgo 共享同一 broadleaf 原型，通过 instanceColor 染色，总桶数 <= 8！）
     const buckets = new Map();
     const occupied = new Map();
     const CELL = 6;
@@ -681,13 +781,13 @@ export class VegetationSystem {
       const proto = protos[protoKey];
       const scaleY = Math.max(0.62, Math.min(2.15, targetH / proto.baseHeight));
       const scaleXZ = scaleY * (0.90 + hash(x * 1.7, z * 2.3, 41) * 0.20);
-      const key = `${protoKey}|${speciesKey}`;
-      let list = buckets.get(key);
+      const bucketKey = protoKey === 'broadleaf' ? 'broadleaf|multi' : `${protoKey}|${speciesKey}`;
+      let list = buckets.get(bucketKey);
       if (!list) {
         list = [];
-        buckets.set(key, list);
+        buckets.set(bucketKey, list);
       }
-      list.push({ x, y, z, scaleXZ, scaleY, yaw });
+      list.push({ x, y, z, scaleXZ, scaleY, yaw, speciesKey, targetH });
 
       const gx = Math.floor(x / CELL);
       const gz = Math.floor(z / CELL);
@@ -852,17 +952,40 @@ export class VegetationSystem {
       }
     }
 
-    // 3. 将每个分桶实例化为高效 InstancedMesh（树干 + 树叶 + 冬雪，每桶仅 3 个 DrawCall，远景全程可见！）
+    // 3. 构建远景 LOD 原型与空间网格动态打包结构（128m Cell 视锥+距离+阴影盒裁剪，DrawCall <= 20，GPU 三角形降 95%+！）
+    const lodProtos = buildLodProtos();
+    this._geos.push(lodProtos.woodGeo, lodProtos.willowLeafGeo, lodProtos.coniferLeafGeo, lodProtos.broadleafLeafGeo);
+
     const dummy = new THREE.Object3D();
+    const cellMap = new Map();
+    const CULL_CELL = 128;
+    const totalCount = this.placements.length;
+
+    let lodWillowCap = 0;
+    let lodConiferCap = 0;
+    let lodBroadleafCap = 0;
+
+    let bucketIdx = 0;
     for (const [key, list] of buckets.entries()) {
       if (list.length === 0) continue;
-      const [protoKey, speciesKey] = key.split('|');
+      const [protoKey, speciesTag] = key.split('|');
       const proto = protos[protoKey];
-      const leafMat = this._speciesMats[speciesKey];
+      const useInstanceColor = speciesTag === 'multi';
+      const leafMat = useInstanceColor ? instLeafMat : this._speciesMats[speciesTag];
+      const isDeciduous = speciesTag !== 'conifer';
+      const lodKind =
+        protoKey === 'willow0' || protoKey === 'willow1' || protoKey === 'shouxing'
+          ? 'willow'
+          : (protoKey === 'conifer0' || protoKey === 'conifer1' ? 'conifer' : 'broadleaf');
 
-      const woodMesh = new THREE.InstancedMesh(proto.woodGeo, woodMat, list.length);
-      const leafMesh = new THREE.InstancedMesh(proto.leafGeo, leafMat, list.length);
-      const snowMesh = new THREE.InstancedMesh(proto.snowGeo, snowMat, list.length);
+      const cap = list.length;
+      if (lodKind === 'willow') lodWillowCap += cap;
+      else if (lodKind === 'conifer') lodConiferCap += cap;
+      else lodBroadleafCap += cap;
+
+      const woodMesh = new THREE.InstancedMesh(proto.woodGeo, woodMat, cap);
+      const leafMesh = new THREE.InstancedMesh(proto.leafGeo, leafMat, cap);
+      const snowMesh = new THREE.InstancedMesh(proto.snowGeo, snowMat, cap);
       woodMesh.castShadow = true;
       woodMesh.receiveShadow = true;
       leafMesh.castShadow = true;
@@ -873,25 +996,141 @@ export class VegetationSystem {
       leafMesh.frustumCulled = false;
       snowMesh.frustumCulled = false;
 
-      for (let i = 0; i < list.length; i++) {
+      if (useInstanceColor) {
+        leafMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+      }
+
+      const preMat = new Float32Array(cap * 16);
+      const lodMat = new Float32Array(cap * 16);
+      for (let i = 0; i < cap; i++) {
         const it = list[i];
         dummy.position.set(it.x, it.y, it.z);
         dummy.rotation.set(0, it.yaw, 0);
         dummy.scale.set(it.scaleXZ, it.scaleY, it.scaleXZ);
         dummy.updateMatrix();
+        preMat.set(dummy.matrix.elements, i * 16);
         woodMesh.setMatrixAt(i, dummy.matrix);
         leafMesh.setMatrixAt(i, dummy.matrix);
         snowMesh.setMatrixAt(i, dummy.matrix);
+
+        // 远景 LOD 统一按目标树高缩放，保持远景天际线比例一致
+        const lSy = Math.max(0.65, Math.min(2.4, it.targetH / lodProtos.baseHeight));
+        const lSxz = lSy * (it.scaleXZ / Math.max(0.01, it.scaleY));
+        dummy.scale.set(lSxz, lSy, lSxz);
+        dummy.updateMatrix();
+        lodMat.set(dummy.matrix.elements, i * 16);
+
+        const gx = Math.floor(it.x / CULL_CELL);
+        const gz = Math.floor(it.z / CULL_CELL);
+        const ck = `${gx},${gz}`;
+        let cell = cellMap.get(ck);
+        if (!cell) {
+          cell = {
+            cx: (gx + 0.5) * CULL_CELL,
+            cz: (gz + 0.5) * CULL_CELL,
+            sphere: new THREE.Sphere(
+              new THREE.Vector3((gx + 0.5) * CULL_CELL, 10, (gz + 0.5) * CULL_CELL),
+              CULL_CELL * 0.78 + 18,
+            ),
+            items: [],
+          };
+          cellMap.set(ck, cell);
+        }
+        cell.items.push({
+          x: it.x,
+          z: it.z,
+          bucketIdx,
+          localIdx: i,
+          speciesKey: it.speciesKey,
+          lodKind,
+          isDeciduous,
+        });
       }
+
       woodMesh.instanceMatrix.needsUpdate = true;
       leafMesh.instanceMatrix.needsUpdate = true;
       snowMesh.instanceMatrix.needsUpdate = true;
-      leafMesh.userData.species = speciesKey;
+      leafMesh.userData.species = useInstanceColor ? 'broadleaf' : speciesTag;
 
       this.group.add(woodMesh, leafMesh, snowMesh);
       this._meshes.push(woodMesh, leafMesh, snowMesh);
       this._snowMeshes.push(snowMesh);
+
+      this._nearBuckets.push({
+        protoKey,
+        speciesTag,
+        useInstanceColor,
+        isDeciduous,
+        woodMesh,
+        leafMesh,
+        snowMesh,
+        preMat,
+        lodMat,
+        list,
+        writeCount: cap,
+      });
+      bucketIdx++;
     }
+
+    // 4. 远景 LOD 共享 InstancedMesh（1 树干 + 3 树冠 = 4 个 DrawCall，默认 count=0 不影响静态测试与近景！）
+    const makeLodMesh = (geo, mat, cap, withColor) => {
+      const m = new THREE.InstancedMesh(geo, mat, Math.max(1, cap));
+      m.castShadow = false;
+      m.receiveShadow = false;
+      m.frustumCulled = false;
+      m.count = 0;
+      m.visible = false;
+      if (withColor) {
+        m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap) * 3), 3);
+      }
+      this.group.add(m);
+      this._meshes.push(m);
+      return m;
+    };
+
+    this._lodWoodMesh = makeLodMesh(lodProtos.woodGeo, woodMat, totalCount, false);
+    this._lodLeafMeshes = {
+      willow: makeLodMesh(lodProtos.willowLeafGeo, this._speciesMats.willow, lodWillowCap, false),
+      conifer: makeLodMesh(lodProtos.coniferLeafGeo, this._speciesMats.conifer, lodConiferCap, false),
+      broadleaf: makeLodMesh(lodProtos.broadleafLeafGeo, lodLeafMat, lodBroadleafCap, true),
+    };
+    this._lodLeafMeshes.willow.userData.species = 'willow';
+    this._lodLeafMeshes.conifer.userData.species = 'conifer';
+    this._lodLeafMeshes.broadleaf.userData.species = 'broadleaf';
+
+    this._cells = Array.from(cellMap.values());
+    this.visibleTreeCount = totalCount;
+  }
+
+  _refreshSpeciesColors(cfg) {
+    for (const [sp, sc] of Object.entries(cfg)) {
+      if (!sc || typeof sc !== 'object' || typeof sc.color !== 'number') continue;
+      _tmpColor.setHex(sc.color);
+      this._speciesRgb[sp] = [_tmpColor.r, _tmpColor.g, _tmpColor.b];
+    }
+    // 刷新使用 per-instance 颜色的近景桶（broadleaf + ginkgo）初始颜色
+    for (const b of this._nearBuckets) {
+      if (!b.useInstanceColor || !b.leafMesh.instanceColor) continue;
+      const arr = b.leafMesh.instanceColor.array;
+      for (let i = 0; i < b.list.length; i++) {
+        const rgb = this._speciesRgb[b.list[i].speciesKey] || this._speciesRgb.broadleaf;
+        arr[i * 3] = rgb[0];
+        arr[i * 3 + 1] = rgb[1];
+        arr[i * 3 + 2] = rgb[2];
+      }
+      b.leafMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  setQuality(level) {
+    if (!QUALITY_VEG_CONFIG[level] || this.quality === level) return;
+    this.quality = level;
+    const cast = QUALITY_VEG_CONFIG[level].castShadow;
+    for (const b of this._nearBuckets) {
+      b.woodMesh.castShadow = cast;
+      b.leafMesh.castShadow = cast;
+    }
+    this._cullDirty = true;
   }
 
   setSeason(seasonKey) {
@@ -903,27 +1142,206 @@ export class VegetationSystem {
       if (!sc) continue;
       mat.color.setHex(sc.color);
     }
-    for (const m of this._meshes) {
-      const sp = m.userData?.species;
-      if (sp && cfg[sp]) {
-        m.visible = cfg[sp].visible;
+    this._refreshSpeciesColors(cfg);
+    if (!this._hasCameraCull) {
+      for (const b of this._nearBuckets) {
+        const leafVis = b.useInstanceColor ? cfg.broadleaf.visible : (cfg[b.speciesTag]?.visible ?? true);
+        b.woodMesh.visible = true;
+        b.leafMesh.visible = leafVis;
+        b.snowMesh.visible = !!cfg.snowVisible;
+      }
+      if (this._lodWoodMesh) this._lodWoodMesh.visible = false;
+      if (this._lodLeafMeshes) {
+        this._lodLeafMeshes.willow.visible = false;
+        this._lodLeafMeshes.conifer.visible = false;
+        this._lodLeafMeshes.broadleaf.visible = false;
       }
     }
-    for (const sm of this._snowMeshes) {
-      sm.visible = !!cfg.snowVisible;
-    }
+    this._cullDirty = true;
   }
 
-  update(elapsed) {
+  _repackVisibleInstances(camera, focusPos) {
+    const cfg = SEASON_SPECIES_STYLE[this.season] || SEASON_SPECIES_STYLE.summer;
+    const qCfg = QUALITY_VEG_CONFIG[this.quality] || QUALITY_VEG_CONFIG.high;
+    const fx = focusPos ? focusPos.x : camera.position.x;
+    const fz = focusPos ? focusPos.z : camera.position.z;
+    const nearDistSq = qCfg.nearDist * qCfg.nearDist;
+    const shadowDistSq = qCfg.shadowDist * qCfg.shadowDist;
+    const farDistSq = qCfg.farDist * qCfg.farDist;
+    const useShadow = qCfg.castShadow && qCfg.shadowDist > 0;
+    const isWinter = !!cfg.snowVisible;
+
+    camera.updateMatrixWorld();
+    _tmpMat4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _tmpFrustum.setFromProjectionMatrix(_tmpMat4);
+
+    for (let bi = 0; bi < this._nearBuckets.length; bi++) {
+      this._nearBuckets[bi].writeCount = 0;
+    }
+    let lodWoodCount = 0;
+    let lodWillowCount = 0;
+    let lodConiferCount = 0;
+    let lodBroadleafCount = 0;
+
+    const lodWoodArr = this._lodWoodMesh.instanceMatrix.array;
+    const lodWillowArr = this._lodLeafMeshes.willow.instanceMatrix.array;
+    const lodConiferArr = this._lodLeafMeshes.conifer.instanceMatrix.array;
+    const lodBroadleafArr = this._lodLeafMeshes.broadleaf.instanceMatrix.array;
+    const lodBroadleafColArr = this._lodLeafMeshes.broadleaf.instanceColor.array;
+
+    let visibleTrees = 0;
+    const cells = this._cells;
+    for (let ci = 0; ci < cells.length; ci++) {
+      const cell = cells[ci];
+      const cdx = cell.cx - fx;
+      const cdz = cell.cz - fz;
+      const cellDistSq = cdx * cdx + cdz * cdz;
+      const maxCellFar = qCfg.farDist + cell.sphere.radius;
+      if (cellDistSq > maxCellFar * maxCellFar) continue;
+
+      const inFrustum = _tmpFrustum.intersectsSphere(cell.sphere);
+      const maxCellShadow = qCfg.shadowDist + cell.sphere.radius;
+      const inShadow = useShadow && cellDistSq <= maxCellShadow * maxCellShadow;
+      if (!inFrustum && !inShadow) continue;
+
+      const items = cell.items;
+      for (let ii = 0; ii < items.length; ii++) {
+        const item = items[ii];
+        const dx = item.x - fx;
+        const dz = item.z - fz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > farDistSq) continue;
+
+        const wantNear = (inFrustum && d2 <= nearDistSq) || (inShadow && d2 <= shadowDistSq);
+        const b = this._nearBuckets[item.bucketIdx];
+        const srcOff = item.localIdx * 16;
+
+        if (wantNear) {
+          const w = b.writeCount++;
+          const dstOff = w * 16;
+          copyMat16(b.woodMesh.instanceMatrix.array, dstOff, b.preMat, srcOff);
+          if (!isWinter || !b.isDeciduous) {
+            copyMat16(b.leafMesh.instanceMatrix.array, dstOff, b.preMat, srcOff);
+            if (b.useInstanceColor) {
+              const rgb = this._speciesRgb[item.speciesKey] || this._speciesRgb.broadleaf;
+              const colArr = b.leafMesh.instanceColor.array;
+              colArr[w * 3] = rgb[0];
+              colArr[w * 3 + 1] = rgb[1];
+              colArr[w * 3 + 2] = rgb[2];
+            }
+          }
+          if (isWinter) {
+            copyMat16(b.snowMesh.instanceMatrix.array, dstOff, b.preMat, srcOff);
+          }
+          visibleTrees++;
+        } else if (inFrustum) {
+          copyMat16(lodWoodArr, lodWoodCount * 16, b.lodMat, srcOff);
+          lodWoodCount++;
+          if (!isWinter || !item.isDeciduous) {
+            if (item.lodKind === 'willow') {
+              copyMat16(lodWillowArr, lodWillowCount * 16, b.lodMat, srcOff);
+              lodWillowCount++;
+            } else if (item.lodKind === 'conifer') {
+              copyMat16(lodConiferArr, lodConiferCount * 16, b.lodMat, srcOff);
+              lodConiferCount++;
+            } else {
+              copyMat16(lodBroadleafArr, lodBroadleafCount * 16, b.lodMat, srcOff);
+              const rgb = this._speciesRgb[item.speciesKey] || this._speciesRgb.broadleaf;
+              lodBroadleafColArr[lodBroadleafCount * 3] = rgb[0];
+              lodBroadleafColArr[lodBroadleafCount * 3 + 1] = rgb[1];
+              lodBroadleafColArr[lodBroadleafCount * 3 + 2] = rgb[2];
+              lodBroadleafCount++;
+            }
+          }
+          visibleTrees++;
+        }
+      }
+    }
+
+    for (let bi = 0; bi < this._nearBuckets.length; bi++) {
+      const b = this._nearBuckets[bi];
+      const w = b.writeCount;
+      const leafEnabled = b.useInstanceColor ? cfg.broadleaf.visible : (cfg[b.speciesTag]?.visible ?? true);
+      b.woodMesh.count = w;
+      b.woodMesh.visible = w > 0;
+      b.leafMesh.count = leafEnabled ? w : 0;
+      b.leafMesh.visible = leafEnabled && w > 0;
+      b.snowMesh.count = isWinter ? w : 0;
+      b.snowMesh.visible = isWinter && w > 0;
+
+      if (w > 0) {
+        uploadRange(b.woodMesh.instanceMatrix, w * 16);
+        if (leafEnabled) {
+          uploadRange(b.leafMesh.instanceMatrix, w * 16);
+          if (b.useInstanceColor) uploadRange(b.leafMesh.instanceColor, w * 3);
+        }
+        if (isWinter) {
+          uploadRange(b.snowMesh.instanceMatrix, w * 16);
+        }
+      }
+    }
+
+    this._lodWoodMesh.count = lodWoodCount;
+    this._lodWoodMesh.visible = lodWoodCount > 0;
+    uploadRange(this._lodWoodMesh.instanceMatrix, lodWoodCount * 16);
+
+    const willowVis = !isWinter && lodWillowCount > 0;
+    this._lodLeafMeshes.willow.count = willowVis ? lodWillowCount : 0;
+    this._lodLeafMeshes.willow.visible = willowVis;
+    if (willowVis) uploadRange(this._lodLeafMeshes.willow.instanceMatrix, lodWillowCount * 16);
+
+    const coniferVis = lodConiferCount > 0;
+    this._lodLeafMeshes.conifer.count = coniferVis ? lodConiferCount : 0;
+    this._lodLeafMeshes.conifer.visible = coniferVis;
+    if (coniferVis) uploadRange(this._lodLeafMeshes.conifer.instanceMatrix, lodConiferCount * 16);
+
+    const broadVis = !isWinter && lodBroadleafCount > 0;
+    this._lodLeafMeshes.broadleaf.count = broadVis ? lodBroadleafCount : 0;
+    this._lodLeafMeshes.broadleaf.visible = broadVis;
+    if (broadVis) {
+      uploadRange(this._lodLeafMeshes.broadleaf.instanceMatrix, lodBroadleafCount * 16);
+      uploadRange(this._lodLeafMeshes.broadleaf.instanceColor, lodBroadleafCount * 3);
+    }
+
+    this.visibleTreeCount = visibleTrees;
+  }
+
+  /**
+   * @param {number} elapsed
+   * @param {THREE.Camera | null} [camera]
+   * @param {THREE.Vector3 | null} [focusPos]
+   */
+  update(elapsed, camera = null, focusPos = null) {
     this.uTime.value = elapsed;
+    if (!camera) return;
+    this._hasCameraCull = true;
+
+    camera.getWorldDirection(_tmpCamDir);
+    const fx = focusPos ? focusPos.x : camera.position.x;
+    const fz = focusPos ? focusPos.z : camera.position.z;
+    const camMoved = this._lastCamPos.distanceToSquared(camera.position) > 2.25;
+    const camTurned = this._lastCamDir.dot(_tmpCamDir) < 0.9993;
+    const focusMoved =
+      (fx - this._lastFocusPos.x) * (fx - this._lastFocusPos.x) +
+        (fz - this._lastFocusPos.z) * (fz - this._lastFocusPos.z) >
+      2.25;
+
+    if (this._cullDirty || camMoved || camTurned || focusMoved) {
+      this._cullDirty = false;
+      this._lastCamPos.copy(camera.position);
+      this._lastCamDir.copy(_tmpCamDir);
+      this._lastFocusPos.set(fx, 0, fz);
+      this._repackVisibleInstances(camera, focusPos);
+    }
   }
 
   getStats() {
     return {
       totalTrees: this.placements.length,
+      visibleTrees: this.visibleTreeCount,
       ancientTrees: this.ancientCount,
       islandWillows: this.islandWillowCount,
-      drawCalls: this._meshes.filter((m) => m.visible).length,
+      drawCalls: this._meshes.filter((m) => m.visible && (!m.isInstancedMesh || m.count > 0)).length,
     };
   }
 
@@ -935,5 +1353,7 @@ export class VegetationSystem {
     this._mats.length = 0;
     this._meshes.length = 0;
     this._snowMeshes.length = 0;
+    this._nearBuckets.length = 0;
+    this._cells.length = 0;
   }
 }

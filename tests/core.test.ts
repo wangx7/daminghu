@@ -29,7 +29,7 @@ import {
   type BallisticTarget,
 } from '../packages/engine-core/src/combatBallistics.ts';
 import { computeSeatWorldPos, computeVehicleSeatOffset, sampleMotionBuffer } from '../packages/engine-core/src/remotePlayerManager.ts';
-import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
+import { WorldCollider, ensureSnowMeshesBuilt } from '../packages/engine-core/src/legacy/collider.js';
 import { Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
 import {
   BRIDGES,
@@ -43,11 +43,14 @@ import {
   getWaterSignedDist,
   sampleTerrain,
 } from '../packages/engine-core/src/legacy/map_data.js';
-import { HERO_LOTUS_SPOTS } from '../packages/engine-core/src/legacy/world.js';
+import { ChunkWorld, HERO_LOTUS_SPOTS } from '../packages/engine-core/src/legacy/world.js';
 import { ANCIENT_TREES, VegetationSystem } from '../packages/engine-core/src/legacy/vegetation.js';
+import { createLakeWater } from '../packages/engine-core/src/legacy/water.js';
+import { LivingWorld } from '../packages/engine-core/src/legacy/living.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
 import { MinghuShow } from '../packages/engine-core/src/legacy/show.js';
 import { FortuneTellerNpc } from '../packages/engine-core/src/fortuneNpc.ts';
+import { bakeStaticBatches } from '../packages/engine-core/src/staticBatcher.ts';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
 import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
 import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
@@ -1259,4 +1262,82 @@ test('divination & quiz fixes: moving-line topicAdvice consistency, BaZi date cl
   const exclude = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'];
   const picked = pickQuizQuestion('poetry', exclude);
   assert.equal(picked.id, 'p12');
+});
+
+test('rendering performance architecture: static batching, lazy snow, vegetation frustum/LOD, pruned water, instanced living', () => {
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).document = {
+    fonts: { ready: Promise.resolve() },
+    createElement: () => ({
+      width: 256,
+      height: 256,
+      getContext: () => ({
+        save() {}, restore() {}, translate() {}, scale() {}, clip() {}, setTransform() {},
+        beginPath() {}, rect() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {}, fill() {},
+        fillRect() {}, strokeRect() {}, fillText() {}, strokeText() {},
+        measureText: (t: string) => ({ width: (t?.length || 1) * 18 }),
+        createLinearGradient: () => ({ addColorStop() {} }),
+      }),
+    }),
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+
+    // 1) 水体网格深陆剔除：原始 64,800 三角形应裁剪至 < 15,000，并支持画质分级
+    const water = createLakeWater(scene);
+    const waterTris = (water.mesh.geometry.index?.count ?? 0) / 3;
+    assert.ok(waterTris > 3000 && waterTris < 15000, `Pruned water tris should be in (3000, 15000), got ${waterTris}`);
+    water.setQuality?.('low');
+    assert.equal(water.uniforms.uWaterQuality.value, 0.0);
+    water.setQuality?.('high');
+    assert.equal(water.uniforms.uWaterQuality.value, 2.0);
+
+    // 2) 核心片区合批 + 懒构建积雪：合批应合并大量静态网格且不冻结动态画舫/摩天轮
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    const refs: any = districts.mountCore();
+    assert.ok(refs.districtGroup, 'mountCore must expose districtGroup for static batching');
+    const batchResult = bakeStaticBatches(refs.districtGroup, 256);
+    assert.ok(batchResult.mergedMeshes >= 150, `Expected >=150 merged meshes, got ${batchResult.mergedMeshes}`);
+    assert.ok(batchResult.createdBatches > 0 && batchResult.createdBatches < batchResult.mergedMeshes);
+    assert.equal(refs.cruise.group.matrixAutoUpdate, true, 'Dynamic cruise boat must stay unbatched and auto-updating');
+
+    assert.ok(snowMeshes.length >= 100, `Expected >=100 lazy snow caps, got ${snowMeshes.length}`);
+    ensureSnowMeshesBuilt(snowMeshes);
+    const builtCaps = snowMeshes.filter((m: any) => (m.geometry?.attributes?.position?.count ?? 0) > 0).length;
+    assert.ok(builtCaps >= 80, `Expected >=80 materialized snow caps on winter switch, got ${builtCaps}`);
+
+    // 3) 植被视锥剔除 + 远景 LOD + 画质档位
+    const veg = new VegetationSystem(scene, collider);
+    const cam = new THREE.PerspectiveCamera(56, 16 / 9, 0.5, 2600);
+    const focusPos = new THREE.Vector3(-217, 3, 298);
+    cam.position.set(-217, 10, 298);
+    cam.lookAt(0, 4, 0);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+
+    veg.setQuality('high');
+    veg.update(0.1, cam, focusPos);
+    const hiStats = veg.getStats();
+    assert.ok(hiStats.visibleTrees > 50 && hiStats.visibleTrees < hiStats.totalTrees * 0.6, `Frustum+distance culling should cull >40% trees, got ${hiStats.visibleTrees}/${hiStats.totalTrees}`);
+    assert.ok(hiStats.drawCalls <= 24);
+
+    veg.setQuality('low');
+    veg.update(0.2, cam, focusPos);
+    const loStats = veg.getStats();
+    assert.ok(loStats.visibleTrees <= hiStats.visibleTrees);
+    veg.dispose();
+
+    // 4) 实例化活态世界 + 分块稳态更新零异常
+    const world = new ChunkWorld(scene, voxelMat, collider);
+    world.primeAround(-217, 298, 2);
+    world.update(-217, 298, 2);
+    const living = new LivingWorld(scene, voxelMat, collider);
+    living.update(0.016, 1.0, { pos: new THREE.Vector3(-217, 3, 298), speed: 0 }, true);
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
 });

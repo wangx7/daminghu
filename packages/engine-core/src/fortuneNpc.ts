@@ -337,7 +337,13 @@ function buildDivinationStall(solidMat: THREE.Material): {
   stallGroup: THREE.Group;
   bannerMesh: THREE.Mesh;
   lanternMat: THREE.MeshStandardMaterial;
-  lanternLight: THREE.PointLight;
+  lanternLight: {
+    anchor: THREE.Object3D;
+    color: THREE.Color;
+    intensity: number;
+    distance: number;
+    decay: number;
+  };
 } {
   const stallGroup = new THREE.Group();
   const v = new Vox();
@@ -403,9 +409,16 @@ function buildDivinationStall(solidMat: THREE.Material): {
   lantern.position.set(-1.35, 2.9, -0.54);
   stallGroup.add(lantern);
 
-  const lanternLight = new THREE.PointLight(0xffaa33, 0, 12, 1.8);
-  lanternLight.position.set(-1.35, 2.8, -0.54);
-  stallGroup.add(lanternLight);
+  const lanternAnchor = new THREE.Object3D();
+  lanternAnchor.position.set(-1.35, 2.8, -0.54);
+  stallGroup.add(lanternAnchor);
+  const lanternLight = {
+    anchor: lanternAnchor,
+    color: new THREE.Color(0xffaa33),
+    intensity: 0,
+    distance: 12,
+    decay: 1.8,
+  };
 
   return { stallGroup, bannerMesh, lanternMat, lanternLight };
 }
@@ -423,7 +436,13 @@ export class FortuneTellerNpc {
   private auraMotes: THREE.Object3D[];
   private bannerMesh: THREE.Mesh;
   private lanternMat: THREE.MeshStandardMaterial;
-  private lanternLight: THREE.PointLight;
+  public readonly lanternLight: {
+    anchor: THREE.Object3D;
+    color: THREE.Color;
+    intensity: number;
+    distance: number;
+    decay: number;
+  };
   private nameplate: THREE.Sprite;
   private currentYaw = 0;
   private castPulse = 0;
@@ -484,6 +503,21 @@ export class FortuneTellerNpc {
   }
 
   update(elapsed: number, dt: number, playerX: number, playerZ: number, nightFactor: number, inDialogue = false) {
+    const dx = playerX - this.x;
+    const dz = playerZ - this.z;
+    const dist = Math.hypot(dx, dz);
+
+    // 5. 夜晚自动点亮暖黄灯笼（远距仍同步发光材质，避免远观熄灯）
+    const glow = Math.max(0.2, nightFactor * 1.6);
+    this.lanternMat.emissiveIntensity = glow;
+    this.lanternLight.intensity = nightFactor > 0.2 && dist < 48 ? nightFactor * 4.2 : 0;
+
+    // 远距 (>90m 且非对话状态) 跳过逐部件呼吸/微粒动画更新，零视觉感知差
+    if (!inDialogue && dist > 90) {
+      this.nameplate.visible = false;
+      return;
+    }
+
     // 1. 道长轻呼吸、拂尘轻摇、浮空八卦盘自转、仙袂飘动与灵气微粒
     if (this.castPulse > 0) {
       this.castPulse = Math.max(0, this.castPulse - dt * 1.45);
@@ -513,9 +547,6 @@ export class FortuneTellerNpc {
     });
 
     // 2. 玩家靠近 15m 内时，道长温和转向玩家
-    const dx = playerX - this.x;
-    const dz = playerZ - this.z;
-    const dist = Math.hypot(dx, dz);
     let targetLocalYaw = 0;
     if (inDialogue) {
       targetLocalYaw = -0.12; // 对话特写时正对镜头微笑
@@ -537,11 +568,6 @@ export class FortuneTellerNpc {
     // 4. 铭牌微浮 & 对话特写时隐藏头顶铭牌让画面更像电影
     this.nameplate.position.y = 4.75 + Math.sin(elapsed * 1.7) * 0.12;
     this.nameplate.visible = !inDialogue && dist < 55;
-
-    // 5. 夜晚自动点亮暖黄灯笼
-    const glow = Math.max(0.2, nightFactor * 1.6);
-    this.lanternMat.emissiveIntensity = glow;
-    this.lanternLight.intensity = nightFactor > 0.2 ? nightFactor * 4.2 : 0;
   }
 
   dispose() {

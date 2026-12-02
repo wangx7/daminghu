@@ -6,6 +6,39 @@
 // 5. 环湖 & 湖心十大名亭（天心水面亭、环波亭、浩然亭、九曲亭、百花亭、月下亭、水香亭、一竿亭、玉涵亭、悠然亭）
 import * as THREE from 'three';
 import { Vox } from './voxel/vox.js';
+
+function mergeSimpleGeos(geos) {
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (const g of geos) {
+    totalVerts += g.attributes.position.count;
+    totalIdx += g.index ? g.index.count : g.attributes.position.count;
+  }
+  const pos = new Float32Array(totalVerts * 3);
+  const nor = new Float32Array(totalVerts * 3);
+  const idx = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx);
+  let vOff = 0;
+  let iOff = 0;
+  for (const g of geos) {
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    pos.set(p.array, vOff * 3);
+    nor.set(n.array, vOff * 3);
+    if (g.index) {
+      const src = g.index.array;
+      for (let i = 0; i < src.length; i++) idx[iOff++] = src[i] + vOff;
+    } else {
+      for (let i = 0; i < p.count; i++) idx[iOff++] = i + vOff;
+    }
+    vOff += p.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  return out;
+}
 import { buildSnowCap, createSignboard } from './collider.js';
 import { sampleTerrain, DOCKS, XIAODONGHU_BOARDWALKS } from './map_data.js';
 
@@ -70,8 +103,9 @@ function buildFerrisWheel(solidMat, collider, snowMeshes) {
   const baseGrp = placeVox(baseV, null, solidMat, null, -757, 2, -241, collider, snowMeshes, 18);
   wheelGrp.add(baseGrp);
 
-  // 动态旋转大轮盘（连续双环结构 + 12 根细钢索辐条 + 12 个全通透全景观景座舱！）
+  // 动态旋转大轮盘（连续双环结构 + 12 根细钢索辐条 + 12 个全通透全景观景座舱！合并静钢架与单吊篮部件将 105 DC -> 26 DC）
   const wheelPivot = new THREE.Group();
+  wheelPivot.userData.noStaticBatch = true;
   wheelPivot.position.set(-757, 21.5, -241);
   const R = 14;
 
@@ -83,45 +117,49 @@ function buildFerrisWheel(solidMat, collider, snowMeshes) {
     roughness: 0.3,
   });
 
-  // 双层连续大轮圈 + 中央发光霓虹灯环（彻底告别断开悬浮方块！）
-  const rimF = new THREE.Mesh(new THREE.TorusGeometry(R, 0.28, 8, 48), steelMat);
-  rimF.position.z = 1.25;
-  const rimB = new THREE.Mesh(new THREE.TorusGeometry(R, 0.28, 8, 48), steelMat);
-  rimB.position.z = -1.25;
-  const rimNeon = new THREE.Mesh(new THREE.TorusGeometry(R - 0.55, 0.16, 8, 48), wheelGlowMat);
-  wheelPivot.add(rimF, rimB, rimNeon);
-
-  // 12 根连贯辐条
-  const spokeGeo = new THREE.CylinderGeometry(0.11, 0.11, R * 2, 6);
+  // 双层连续大轮圈 + 12 根连贯辐条合批为单 Mesh（8 DC -> 1 DC）
+  const steelParts = [];
+  const rimFGeo = new THREE.TorusGeometry(R, 0.28, 8, 48);
+  rimFGeo.translate(0, 0, 1.25);
+  const rimBGeo = new THREE.TorusGeometry(R, 0.28, 8, 48);
+  rimBGeo.translate(0, 0, -1.25);
+  steelParts.push(rimFGeo, rimBGeo);
   for (let k = 0; k < 6; k++) {
-    const sp = new THREE.Mesh(spokeGeo, steelMat);
-    sp.rotation.z = (k / 6) * Math.PI;
-    wheelPivot.add(sp);
+    const spGeo = new THREE.CylinderGeometry(0.11, 0.11, R * 2, 6);
+    spGeo.rotateZ((k / 6) * Math.PI);
+    steelParts.push(spGeo);
   }
+  const mergedSteelGeo = mergeSimpleGeos(steelParts);
+  for (const g of steelParts) g.dispose();
+  const rimNeon = new THREE.Mesh(new THREE.TorusGeometry(R - 0.55, 0.16, 8, 48), wheelGlowMat);
+  wheelPivot.add(new THREE.Mesh(mergedSteelGeo, steelMat), rimNeon);
 
-  // 12 个四面通透全景观景吊篮（彩底 + 四角细柱 + 彩顶，团团坐进去清清楚楚看得见！）
+  // 12 个四面通透全景观景吊篮（彩底+彩顶+前后栏合为 1 几何体、4 根钢柱合为 1 几何体，共享 6 色材质：96 DC -> 24 DC！）
   const cabinColors = [0xff595e, 0xffca3a, 0x8ac926, 0x1982c4, 0x8b5cf6, 0xff924c];
-  const cabins = [];
-  const floorGeo = new THREE.BoxGeometry(2.3, 0.26, 2.3);
-  const roofGeo = new THREE.BoxGeometry(2.4, 0.22, 2.4);
-  const railGeo = new THREE.BoxGeometry(2.2, 0.55, 0.12);
-  const postGeo = new THREE.BoxGeometry(0.14, 2.2, 0.14);
+  const cabinMats = cabinColors.map(
+    (col) => new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.18, roughness: 0.4 }),
+  );
+  const bodyParts = [
+    new THREE.BoxGeometry(2.3, 0.26, 2.3).translate(0, -1.05, 0),
+    new THREE.BoxGeometry(2.4, 0.22, 2.4).translate(0, 1.15, 0),
+    new THREE.BoxGeometry(2.2, 0.55, 0.12).translate(0, -0.68, 1.08),
+    new THREE.BoxGeometry(2.2, 0.55, 0.12).translate(0, -0.68, -1.08),
+  ];
+  const cabinBodyGeo = mergeSimpleGeos(bodyParts);
+  for (const g of bodyParts) g.dispose();
 
+  const postParts = [
+    [-1.05, -1.05], [1.05, -1.05], [-1.05, 1.05], [1.05, 1.05],
+  ].map(([px, pz]) => new THREE.BoxGeometry(0.14, 2.2, 0.14).translate(px, 0.05, pz));
+  const cabinPostsGeo = mergeSimpleGeos(postParts);
+  for (const g of postParts) g.dispose();
+
+  const cabins = [];
   for (let k = 0; k < 12; k++) {
     const rad = (k / 12) * Math.PI * 2;
-    const col = cabinColors[k % cabinColors.length];
-    const cMat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.18, roughness: 0.4 });
+    const cMat = cabinMats[k % cabinMats.length];
     const cg = new THREE.Group();
-    const fl = new THREE.Mesh(floorGeo, cMat); fl.position.y = -1.05;
-    const rf = new THREE.Mesh(roofGeo, cMat); rf.position.y = 1.15;
-    const rF = new THREE.Mesh(railGeo, cMat); rF.position.set(0, -0.68, 1.08);
-    const rB = new THREE.Mesh(railGeo, cMat); rB.position.set(0, -0.68, -1.08);
-    cg.add(fl, rf, rF, rB);
-    for (const [px, pz] of [[-1.05, -1.05], [1.05, -1.05], [-1.05, 1.05], [1.05, 1.05]]) {
-      const p = new THREE.Mesh(postGeo, steelMat);
-      p.position.set(px, 0.05, pz);
-      cg.add(p);
-    }
+    cg.add(new THREE.Mesh(cabinBodyGeo, cMat), new THREE.Mesh(cabinPostsGeo, steelMat));
     cg.position.set(Math.cos(rad) * R, Math.sin(rad) * R, 0);
     wheelPivot.add(cg);
     cabins.push(cg);
@@ -184,6 +222,7 @@ function buildCarousel(solidMat, collider, snowMeshes) {
   root.add(placeVox(baseV, null, solidMat, null, -778, 2, -280, collider, snowMeshes, 8));
 
   const spinGrp = new THREE.Group();
+  spinGrp.userData.noStaticBatch = true;
   spinGrp.position.set(-778, 4.0, -280);
   const canopyV = new Vox();
   const cGlow = new Vox();

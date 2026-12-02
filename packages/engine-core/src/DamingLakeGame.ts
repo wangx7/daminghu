@@ -14,6 +14,7 @@ import {
   type LandmarkSummary,
   type MatchResultSummary,
   type P2PNetworkOptions,
+  type PerfStats,
   type RoomConfig,
   type RoomSnapshot,
   type SeasonKey,
@@ -32,9 +33,10 @@ import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { RemotePlayerManager } from './remotePlayerManager';
 import { applySkinToPlayer } from './skinRenderer';
+import { bakeStaticBatches } from './staticBatcher';
 import { disposeObject3D } from './threeDispose';
 
-import { WorldCollider, refreshSignboardsOnFontsReady } from './legacy/collider.js';
+import { WorldCollider, ensureSnowMeshesBuilt, refreshSignboardsOnFontsReady } from './legacy/collider.js';
 import { ChunkWorld, SEASON_PALETTES } from './legacy/world.js';
 import { VegetationSystem } from './legacy/vegetation.js';
 import { createLakeWater } from './legacy/water.js';
@@ -148,6 +150,13 @@ export class DamingLakeGame {
   private _tmpAimTarget = new THREE.Vector3();
   private _tmpMuzzle = new THREE.Vector3();
   private _tmpAimDir = new THREE.Vector3();
+  private perfFrameTimes = new Float32Array(60);
+  private perfFrameIdx = 0;
+  private perfFrameCount = 0;
+  private perfLastNow = 0;
+  private perfSortedScratch = new Float32Array(60);
+  private visitedIdsCache: string[] = [];
+  private lastHudKey = '';
 
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
@@ -169,6 +178,7 @@ export class DamingLakeGame {
       for (const id of options.initialVisitedIds) {
         this.visitedIds.add(id);
       }
+      this.visitedIdsCache = Array.from(this.visitedIds);
     }
 
     this.renderer = new THREE.WebGLRenderer({
@@ -180,6 +190,7 @@ export class DamingLakeGame {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    this.renderer.info.autoReset = false;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -203,6 +214,9 @@ export class DamingLakeGame {
       snowMeshes: this.snowMeshes,
     });
     this.coreRefs = this.districts.mountCore();
+    if (this.coreRefs?.districtGroup) {
+      bakeStaticBatches(this.coreRefs.districtGroup, 256);
+    }
     this.water.setWaterPosts(this.coreRefs.waterPosts);
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
     this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider);
@@ -221,6 +235,11 @@ export class DamingLakeGame {
     this.sky = new SkyAndLighting(this.scene, this.renderer, this.camera, this.water.uniforms, this.coreRefs.chaoran);
     this.weather = new SeasonWeather(this.scene);
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
+    this.sky.registerDynamicLight(this.player.car?.headLight);
+    this.sky.registerDynamicLight(this.fortuneNpc.lanternLight);
+    for (const fl of this.chaoranFireworks.getVirtualLights()) {
+      this.sky.registerDynamicLight(fl);
+    }
     this.director = new DirectorMode({
       camera: this.camera,
       world: this.world,
@@ -535,8 +554,45 @@ export class DamingLakeGame {
   /** 暂停主循环时（如打开景观设置面板）立即刷新单帧背景预览 */
   renderSingleFrame() {
     this.world.setNightFactor(this.sky.nightFactor);
+    this.vegetation.update(this.elapsed, this.camera, this.player.pos);
+    this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
+    this.sky.invalidateShadow();
     this.sky.update(0.016, this.player.pos);
+    this.renderer.info.reset();
     this.sky.render();
+  }
+
+  getPerfStats(): PerfStats {
+    const n = this.perfFrameCount;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const v = this.perfFrameTimes[i];
+      sum += v;
+      this.perfSortedScratch[i] = v;
+    }
+    const avgMs = n > 0 ? sum / n : 16.67;
+    let p95Ms = avgMs;
+    if (n > 0) {
+      const slice = this.perfSortedScratch.subarray(0, n);
+      slice.sort();
+      p95Ms = slice[Math.min(n - 1, Math.floor(n * 0.95))];
+    }
+    const mem = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
+    const vegStats = this.vegetation?.getStats?.();
+    return {
+      fps: avgMs > 0.1 ? Math.round(1000 / avgMs) : 0,
+      frameMs: +avgMs.toFixed(1),
+      p95Ms: +p95Ms.toFixed(1),
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      programs: this.renderer.info.programs?.length ?? 0,
+      quality: this.quality,
+      bloomActive: !!(this.sky as unknown as { isBloomActive?: () => boolean }).isBloomActive?.(),
+      visibleTrees: vegStats?.visibleTrees ?? vegStats?.totalTrees ?? 0,
+      jsHeapMB: mem?.usedJSHeapSize ? +(mem.usedJSHeapSize / (1024 * 1024)).toFixed(1) : null,
+    };
   }
 
   private releasePointerLock() {
@@ -572,6 +628,8 @@ export class DamingLakeGame {
     const maxDpr = level === 'low' ? 1.0 : level === 'medium' ? 1.5 : 2.0;
     this.renderer.setPixelRatio(Math.min(this.platform.getDevicePixelRatio(), maxDpr));
     this.world.viewRadius = level === 'low' ? 3 : level === 'medium' ? 4 : 5;
+    this.vegetation.setQuality(level);
+    this.water.setQuality?.(level);
     this.sky.setQuality?.(level);
     this.resize();
   }
@@ -816,7 +874,11 @@ export class DamingLakeGame {
     this.weather.setSeason(season);
     const isWinter = season === 'winter';
     this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
+    if (isWinter) {
+      ensureSnowMeshesBuilt(this.snowMeshes);
+    }
     for (const sm of this.snowMeshes) sm.visible = isWinter;
+    this.sky.invalidateShadow();
     if (this.renderPaused) this.renderSingleFrame();
     this.emitHud();
     return season;
@@ -1132,9 +1194,13 @@ export class DamingLakeGame {
     this.world.primeAround(this.player.pos.x, this.player.pos.z, 5);
     const focusPos = opts.camPos ? this.camera.position : this.player.pos;
     this.world.setNightFactor(this.sky.nightFactor);
+    this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.districts.update(0.5, this.elapsed, this.sky.nightFactor, focusPos);
+    this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
+    this.sky.invalidateShadow();
     this.sky.update(1.0, focusPos);
+    this.renderer.info.reset();
     this.sky.render();
 
     const src = this.renderer.domElement;
@@ -1197,8 +1263,12 @@ export class DamingLakeGame {
     this.player.velY = 0;
     this.player.velZ = 0;
     this.world.primeAround(x, z, 5);
-    this.sky.update(0.5, this.player.pos);
     this.player.updateCamera(this.camera, 0.5);
+    this.vegetation.update(this.elapsed, this.camera, this.player.pos);
+    this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
+    this.sky.invalidateShadow();
+    this.sky.update(0.5, this.player.pos);
+    this.renderer.info.reset();
     this.sky.render();
   }
 
@@ -1362,6 +1432,7 @@ export class DamingLakeGame {
       if (this.visitedIds.has(lm.id)) continue;
       if (Math.hypot(this.player.pos.x - lm.x, this.player.pos.z - lm.z) < 28) {
         this.visitedIds.add(lm.id);
+        this.visitedIdsCache = Array.from(this.visitedIds);
         this.sound.playChime();
         this.callbacks.onNotice?.(`打卡印章 · ${lm.name}`, lm.poem || '四面荷花三面柳，一城山色半城湖。');
       }
@@ -1506,31 +1577,51 @@ export class DamingLakeGame {
     };
   }
 
-  private emitHud() {
+  private emitHud(force = true) {
     const seasonKey = SEASONS[this.seasonIdx];
     const palette = SEASON_PALETTES[seasonKey];
     const actionInfo = this.resolveActionInfo();
     const mergedTargets = [...this.combat.getMinimapTargets(), ...this.remotePlayers.getMinimapDots()];
     const aimTarget = !this.director.active ? (this.resolveAimRaycast()?.target ?? null) : null;
 
+    const rx = Math.round(this.player.pos.x);
+    const ry = Math.round(this.player.pos.y);
+    const rz = Math.round(this.player.pos.z);
+    const yawQ = Math.round(this.player.yaw * 20);
+    const speedKmh = Math.round((this.player.speed || 0) * 3.6);
+    const altitude = Math.max(0, ry);
+    const nitroQ = Math.round(this.player.nitro ?? 75);
+    const vehicle = this.getVehicleMode();
+    const statusText = this.room.currentPassengerOf ? '🤝 同乘好友载具中' : this.player.getStatusText?.() || '🐾 漫步中';
+    const hp = this.room.isCombatMatch ? Math.round(this.room.currentHp) : Math.round(this.combat.playerHp);
+    const cdQ = Math.round(this.combat.getCooldownRatio() * 50);
+    const hasMovingTargets = mergedTargets.length > 0 || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team' || this.room.inPlayingMatch;
+
+    // 静止且无移动目标/对局计时时跳过冗余 Vue 推送与小地图重绘（15Hz -> 0Hz，零体验变化！）
+    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
+    if (!force && !hasMovingTargets && hudKey === this.lastHudKey) {
+      return;
+    }
+    this.lastHudKey = hudKey;
+
     this.callbacks.onHudUpdate?.({
-      x: Math.round(this.player.pos.x),
-      y: Math.round(this.player.pos.y),
-      z: Math.round(this.player.pos.z),
+      x: rx,
+      y: ry,
+      z: rz,
       yaw: this.player.yaw,
-      speedKmh: Math.round((this.player.speed || 0) * 3.6),
-      altitude: Math.max(0, Math.round(this.player.pos.y)),
+      speedKmh,
+      altitude,
       nitroRatio: (this.player.nitro ?? 75) / 100,
-      vehicle: this.getVehicleMode(),
+      vehicle,
       isPassenger: !!this.room.currentPassengerOf,
       passengerVehicle: this.room.currentPassengerVehicle,
       vehicleHp: this.room.currentVehicleHp,
       vehicleMaxHp: this.room.currentVehicleMaxHp,
-      statusText: this.room.currentPassengerOf ? '🤝 同乘好友载具中' : this.player.getStatusText?.() || '🐾 漫步中',
+      statusText,
       nearPrompt: actionInfo.nearPrompt,
       actionLabel: actionInfo.actionLabel,
       actionCanAct: actionInfo.actionCanAct,
-      hp: this.room.isCombatMatch ? Math.round(this.room.currentHp) : Math.round(this.combat.playerHp),
+      hp,
       maxHp: this.combat.playerMaxHp,
       skinId: this.skinId,
       weaponId: this.combat.weaponId,
@@ -1547,7 +1638,7 @@ export class DamingLakeGame {
       bgmEnabled: this.bgm.bgmEnabled,
       sfxEnabled: this.bgm.sfxEnabled,
       quality: this.quality,
-      visitedIds: Array.from(this.visitedIds),
+      visitedIds: this.visitedIdsCache,
       totalLandmarks: LANDMARKS.length,
       scoreboard: { ...this.combat.scoreboard },
       targets: mergedTargets,
@@ -1556,6 +1647,16 @@ export class DamingLakeGame {
 
   private loop = () => {
     this.rafId = this.platform.requestAnimationFrame(this.loop);
+    const now = performance.now();
+    if (this.perfLastNow > 0 && !this.renderPaused) {
+      const rawMs = now - this.perfLastNow;
+      if (rawMs > 0.5 && rawMs < 500) {
+        this.perfFrameTimes[this.perfFrameIdx] = rawMs;
+        this.perfFrameIdx = (this.perfFrameIdx + 1) % this.perfFrameTimes.length;
+        if (this.perfFrameCount < this.perfFrameTimes.length) this.perfFrameCount++;
+      }
+    }
+    this.perfLastNow = now;
     const dt = Math.min(0.05, this.clock.getDelta());
     this.elapsed += dt;
 
@@ -1654,13 +1755,14 @@ export class DamingLakeGame {
     }
     this.world.updateHeroLotuses(this.elapsed, dt, this.player);
     this.world.setNightFactor(this.sky.nightFactor);
-    this.vegetation.update(this.elapsed);
-    this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     const focusPos = inDirector ? this.camera.position : this.player.pos;
+    this.vegetation.update(this.elapsed, this.camera, focusPos);
+    this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.districts.update(dt, this.elapsed, this.sky.nightFactor, focusPos);
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
     this.minghuShow.update(dt, this.elapsed);
     this.chaoranFireworks.update(dt);
+    this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
     this.sky.update(dt, focusPos);
     this.sound.update(this.player);
     this.combat.update(dt, this.elapsed, this.player.pos, this.camera);
@@ -1687,9 +1789,10 @@ export class DamingLakeGame {
     this.hudEmitAcc += dt;
     if (this.hudEmitAcc >= 0.066) {
       this.hudEmitAcc = 0;
-      this.emitHud();
+      this.emitHud(false);
     }
 
+    this.renderer.info.reset();
     this.sky.render();
   };
 

@@ -119,6 +119,15 @@ function buildVoxelKoiGeo(mainHex, accentHex, finHex) {
   return v.geometry(0.018);
 }
 
+function uploadInstRange(attr, count) {
+  if (!attr || count <= 0) return;
+  if (typeof attr.clearUpdateRanges === 'function') {
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, count);
+  }
+  attr.needsUpdate = true;
+}
+
 export class LivingWorld {
   /**
    * @param {THREE.Scene} scene
@@ -130,6 +139,13 @@ export class LivingWorld {
     this.collider = collider;
     this.road = buildClosedPathSampler(RING_ROAD);
     this.fastBus = false;
+    this._frameTick = 0;
+
+    this._m4 = new THREE.Matrix4();
+    this._p3 = new THREE.Vector3();
+    this._q4 = new THREE.Quaternion();
+    this._s3 = new THREE.Vector3();
+    this._e3 = new THREE.Euler();
 
     // 活跃水面涟漪事件队列（传给 water.js 渲染扩散白波纹圈！）
     this.rippleEvents = [];
@@ -154,34 +170,54 @@ export class LivingWorld {
       return busObj;
     });
 
-    // 2. 48 位环湖行人（实时校验水岸与墙体碰撞，绝不下水、绝不穿墙！）
+    // 2. 48 位环湖行人（7 套穿搭 InstancedMesh 合批：48 DC -> 7 DC，按距离分级碰撞降耗！）
     const shirts = [0xe85d75, 0x4ea8de, 0xf4a261, 0x52b788, 0xb5838d, 0xf9c74f, 0xffffff];
     const hats = [0xe9c46a, 0xffffff, null, null];
     const pedGeos = shirts.map((sh, i) => buildPedestrianGeo(sh, hats[i % hats.length], solidMat));
+    const pedCounts = new Array(pedGeos.length).fill(0);
+    for (let i = 0; i < 48; i++) pedCounts[i % pedGeos.length]++;
+    this.pedInstMeshes = pedGeos.map((geo, vi) => {
+      const im = new THREE.InstancedMesh(geo, solidMat, pedCounts[vi]);
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.frustumCulled = false;
+      im.count = 0;
+      scene.add(im);
+      return im;
+    });
     this.pedestrians = [];
     for (let i = 0; i < 48; i++) {
-      const m = new THREE.Mesh(pedGeos[i % pedGeos.length], solidMat);
-      m.scale.setScalar(0.18);
-      m.castShadow = true;
-      scene.add(m);
       const side = i % 2 === 0 ? -1 : 1;
       const baseLane = (i % 10 === 0) ? side * 2.8 : side * (4.8 + hash(i, 3, 9) * 1.2);
+      const dist = (i / 48) * this.road.total;
+      const initS = this.road.sample(dist);
       this.pedestrians.push({
-        mesh: m,
-        dist: (i / 48) * this.road.total,
+        variant: i % pedGeos.length,
+        dist,
         dir: i % 2 === 0 ? 1 : -1,
         baseLane,
         curLane: baseLane,
-        x: 0, z: 0,
+        x: initS.x,
+        z: initS.z,
+        y: 2,
+        yaw: initS.yaw,
         spd: 2.1 + hash(i, 4, 9) * 1.3,
         phase: hash(i, 5, 9) * 10,
         yielding: false,
       });
     }
 
-    // 3. 7 组湖面野鸭家族（全部校准至深水区，彻底修复第 6 组近岸搁浅！）
+    // 3. 7 组湖面野鸭家族（母鸭 + 小鸭合批为 2 个 InstancedMesh：28 DC -> 2 DC！）
     const momGeo = buildDuckGeo(false, solidMat);
     const babyGeo = buildDuckGeo(true, solidMat);
+    this.momDuckMesh = new THREE.InstancedMesh(momGeo, solidMat, 7);
+    this.momDuckMesh.frustumCulled = false;
+    this.momDuckMesh.count = 0;
+    this.babyDuckMesh = new THREE.InstancedMesh(babyGeo, solidMat, 21);
+    this.babyDuckMesh.frustumCulled = false;
+    this.babyDuckMesh.count = 0;
+    scene.add(this.momDuckMesh, this.babyDuckMesh);
+
     this.duckFamilies = [];
     const duckSpots = [
       { cx: -218, cz: 112, r: 19, spd: 0.22 },  // 南门码头前开阔水域
@@ -193,20 +229,10 @@ export class LivingWorld {
       { cx: 348,  cz: -148, r: 16, spd: -0.18 },// 超然楼西北开阔水域（远离东岸与曾堤！）
     ];
     for (const sp of duckSpots) {
-      const mom = new THREE.Mesh(momGeo, solidMat);
-      mom.scale.setScalar(0.22);
-      scene.add(mom);
-      const babies = [];
-      for (let k = 0; k < 3; k++) {
-        const b = new THREE.Mesh(babyGeo, solidMat);
-        b.scale.setScalar(0.14);
-        scene.add(b);
-        babies.push(b);
-      }
-      this.duckFamilies.push({ ...sp, homeX: sp.cx, homeZ: sp.cz, mom, babies, ph: Math.random() * 6 });
+      this.duckFamilies.push({ ...sp, homeX: sp.cx, homeZ: sp.cz, ph: Math.random() * 6 });
     }
 
-    // 4. 28 条 3D 立体体素锦鲤（红白丹顶、黄金锦鲤、三色锦鲤、朱砂鲤，浅水区成群清晰可见！）
+    // 4. 28 条 3D 立体体素锦鲤（4 花色 InstancedMesh 合批：28 DC -> 4 DC！）
     const koiMat = charMaterial(0.22);
     const koiGeos = [
       buildVoxelKoiGeo(0xf8f9fa, 0xff3b30, 0xffffff), // 丹顶红白锦鲤
@@ -214,6 +240,13 @@ export class LivingWorld {
       buildVoxelKoiGeo(0xff595e, 0xffffff, 0xffca3a), // 大正三色锦鲤
       buildVoxelKoiGeo(0xff6d00, 0xff9e00, 0xfff0f3), // 绯红锦鲤
     ];
+    this.koiInstMeshes = koiGeos.map((geo) => {
+      const im = new THREE.InstancedMesh(geo, koiMat, 7);
+      im.frustumCulled = false;
+      im.count = 0;
+      scene.add(im);
+      return im;
+    });
     this.kois = [];
     const koiSpots = [
       [-212, 148], // 南门码头清澈浅水荷塘（参考图右下角同款岸边观鱼！）
@@ -226,11 +259,8 @@ export class LivingWorld {
     ];
     for (const [kx, kz] of koiSpots) {
       for (let i = 0; i < 4; i++) {
-        const m = new THREE.Mesh(koiGeos[i % 4], koiMat);
-        m.scale.setScalar(0.16);
-        scene.add(m);
         this.kois.push({
-          mesh: m,
+          variant: i % 4,
           cx: kx + (i - 1.5) * 3.2,
           cz: kz + ((i & 1) ? 2.5 : -2.5),
           r: 2.8 + i * 0.9,
@@ -242,17 +272,17 @@ export class LivingWorld {
       }
     }
 
-    // 5. 荷塘大荷叶上的 3D 体素小青蛙「呱呱」（《池上》同款萌系青蛙，蹲在荷叶边歪头轻跳！）
+    // 5. 荷塘大荷叶上的 3D 体素小青蛙「呱呱」（InstancedMesh 合批：6 DC -> 1 DC！）
     const frogGeo = frog('happy').geometry(0.018);
     this.frogs = [];
     const frogPads = HERO_LOTUS_SPOTS.filter((s) => s.kind === 'pad');
+    this.frogInstMesh = new THREE.InstancedMesh(frogGeo, koiMat, Math.max(1, frogPads.length));
+    this.frogInstMesh.castShadow = true;
+    this.frogInstMesh.frustumCulled = false;
+    this.frogInstMesh.count = 0;
+    scene.add(this.frogInstMesh);
     frogPads.forEach((fp, idx) => {
-      const fm = new THREE.Mesh(frogGeo, koiMat);
-      fm.scale.setScalar(0.105);
-      fm.castShadow = true;
-      scene.add(fm);
       this.frogs.push({
-        mesh: fm,
         x: fp.x + 0.55,
         z: fp.z - 0.45,
         yaw: idx * 1.9,
@@ -260,44 +290,43 @@ export class LivingWorld {
       });
     });
 
-    // 6. 物理感动态 3D 浮萍微群落（520 片精巧圆叶小浮萍，划船或游泳经过真实向两侧推开！）
+    // 6. 物理感动态 3D 浮萍微群落（按 5 大荷塘分区剔除：仅玩家 <140m 荷塘更新上传，划船经过照常「浮萍一道开」！）
     this.duckweedCount = 520;
     const dwGeo = new THREE.CylinderGeometry(0.24, 0.22, 0.08, 6);
     const dwMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 });
     this.duckweedMesh = new THREE.InstancedMesh(dwGeo, dwMat, this.duckweedCount);
     this.duckweedMesh.frustumCulled = false;
+    this.duckweedMesh.count = 0;
+    this.duckweedMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.duckweedCount * 3), 3);
     scene.add(this.duckweedMesh);
     this.duckweeds = [];
     const dwCols = [0x6fd44e, 0x58bd3e, 0x82df5c, 0x4aaa36, 0x94e56a];
     const _c = new THREE.Color();
-    const dwZones = [
-      { cx: -214, cz: 146, r: 22 },
-      { cx: 10,   cz: 124, r: 20 },
-      { cx: 444,  cz: -64, r: 20 },
-      { cx: -478, cz: -242, r: 22 },
-      { cx: 726,  cz: -112, r: 18 },
+    this.dwZones = [
+      { cx: -214, cz: 146, r: 22, items: [] },
+      { cx: 10,   cz: 124, r: 20, items: [] },
+      { cx: 444,  cz: -64, r: 20, items: [] },
+      { cx: -478, cz: -242, r: 22, items: [] },
+      { cx: 726,  cz: -112, r: 18, items: [] },
     ];
     for (let i = 0; i < this.duckweedCount; i++) {
-      const zn = dwZones[i % dwZones.length];
+      const zn = this.dwZones[i % this.dwZones.length];
       const ang = hash(i, 1, 61) * Math.PI * 2;
       const rad = Math.sqrt(hash(i, 2, 61)) * zn.r;
       let bx = zn.cx + Math.cos(ang) * rad;
       let bz = zn.cz + Math.sin(ang) * rad;
       if (getWaterSignedDist(bx, bz) < 1.2) { bx = zn.cx; bz = zn.cz; }
-      this.duckweeds.push({
+      _c.setHex(dwCols[i % dwCols.length]);
+      const item = {
         bx, bz, ox: 0, oz: 0,
         sz: 0.65 + hash(i, 3, 61) * 0.75,
         rot: hash(i, 4, 61) * Math.PI * 2,
         ph: hash(i, 5, 61) * Math.PI * 2,
-      });
-      this.duckweedMesh.setColorAt(i, _c.setHex(dwCols[i % dwCols.length]));
+        r: _c.r, g: _c.g, b: _c.b,
+      };
+      this.duckweeds.push(item);
+      zn.items.push(item);
     }
-    this.duckweedMesh.instanceColor.needsUpdate = true;
-    this._m4 = new THREE.Matrix4();
-    this._p3 = new THREE.Vector3();
-    this._q4 = new THREE.Quaternion();
-    this._s3 = new THREE.Vector3();
-    this._e3 = new THREE.Euler();
 
     // 7. 众泉汇流 · 湖底涌泉气泡点 & 荷塘红蜻蜓
     this.springSpots = [
@@ -398,6 +427,10 @@ export class LivingWorld {
   }
 
   update(dt, t, player, showLotus = true) {
+    this._frameTick++;
+    const px = player ? player.pos.x : 0;
+    const pz = player ? player.pos.z : 0;
+
     // 0. 更新水面扩散涟漪队列生命周期
     for (let i = this.rippleEvents.length - 1; i >= 0; i--) {
       this.rippleEvents[i].age += dt;
@@ -447,13 +480,32 @@ export class LivingWorld {
       b.mesh.rotation.y = s.yaw;
     }
 
-    // 2. 行人漫步 + 水陆/墙体碰撞自适应避让（绝不踏入水中，绝不穿进建筑景墙！）
-    for (const p of this.pedestrians) {
+    // 2. 行人漫步（距离分级：<145m 全碰撞避让、145~250m 轻量推进、>250m 休眠且不写入 InstancedMesh！）
+    const pedWriteCounts = new Int32Array(this.pedInstMeshes.length);
+    for (let pi = 0; pi < this.pedestrians.length; pi++) {
+      const p = this.pedestrians[pi];
+      const pdx = p.x - px;
+      const pdz = p.z - pz;
+      const distSq = pdx * pdx + pdz * pdz;
+
+      // > 250m 远距行人每 4 帧同步一次沿路位置（供观光车礼让与靠近时无缝现身），跳过碰撞和 GPU 渲染
+      if (distSq > 250 * 250) {
+        if ((this._frameTick + pi) % 4 === 0) {
+          p.dist = (p.dist + p.dir * p.spd * dt * 4 + this.road.total) % this.road.total;
+          const sFar = this.road.sample(p.dist);
+          p.x = sFar.x;
+          p.z = sFar.z;
+          p.yaw = p.dir > 0 ? sFar.yaw : sFar.yaw + Math.PI;
+        }
+        continue;
+      }
+
       let needYield = false;
       for (const b of this.buses) {
-        if (Math.hypot(p.x - b.x, p.z - b.z) < 14) { needYield = true; break; }
+        const bx = p.x - b.x, bz = p.z - b.z;
+        if (bx * bx + bz * bz < 196) { needYield = true; break; }
       }
-      if (!needYield && player && player.inCar && Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < 16) {
+      if (!needYield && player && player.inCar && distSq < 256) {
         needYield = true;
       }
       p.yielding = needYield;
@@ -465,22 +517,23 @@ export class LivingWorld {
       const rightX = Math.cos(s.yaw), rightZ = -Math.sin(s.yaw);
       const desiredLane = needYield ? Math.sign(p.baseLane || 1) * Math.max(5.8, Math.abs(p.baseLane) + 1.8) : p.baseLane;
 
-      // 检查目标偏移车道是否为安全陆地/桥面且无建筑墙体阻挡；否则自动向路肩或对侧步道平滑收敛！
-      const isSafePedPos = (lane) => {
-        const tx = s.x + rightX * lane;
-        const tz = s.z + rightZ * lane;
-        const bh = getBridgeHeight(tx, tz);
-        if (bh !== null) return true;
-        if (sampleTerrain(tx, tz).isWater || getWaterSignedDist(tx, tz) > -0.6) return false;
-        if (this.collider && this.collider.collidesBox(tx, 2.25, tz, 0.35, 1.35)) return false;
-        return true;
-      };
-
       let chosenLane = desiredLane;
-      if (!isSafePedPos(chosenLane)) {
-        const fallbacks = [p.baseLane * 0.65, -p.baseLane * 0.75, p.baseLane * 0.3, 0];
-        for (const fb of fallbacks) {
-          if (isSafePedPos(fb)) { chosenLane = fb; break; }
+      // 仅对玩家 145m 内近中景行人执行逐格 3D 碰撞探测，彻底消灭 800m 外无意义 isSolid 热点！
+      if (distSq <= 145 * 145) {
+        const isSafePedPos = (lane) => {
+          const tx = s.x + rightX * lane;
+          const tz = s.z + rightZ * lane;
+          const bh = getBridgeHeight(tx, tz);
+          if (bh !== null) return true;
+          if (sampleTerrain(tx, tz).isWater || getWaterSignedDist(tx, tz) > -0.6) return false;
+          if (this.collider && this.collider.collidesBox(tx, 2.25, tz, 0.35, 1.35)) return false;
+          return true;
+        };
+        if (!isSafePedPos(chosenLane)) {
+          const fallbacks = [p.baseLane * 0.65, -p.baseLane * 0.75, p.baseLane * 0.3, 0];
+          for (const fb of fallbacks) {
+            if (isSafePedPos(fb)) { chosenLane = fb; break; }
+          }
         }
       }
 
@@ -493,8 +546,23 @@ export class LivingWorld {
       const bh = getBridgeHeight(nx, nz);
       const pedY = bh !== null ? bh : Math.max(2, terr.height);
       const hop = needYield ? 0 : Math.abs(Math.sin(t * 7 + p.phase)) * 0.16;
-      p.mesh.position.set(nx, pedY + hop, nz);
-      p.mesh.rotation.y = p.dir > 0 ? s.yaw : s.yaw + Math.PI;
+      const yaw = p.dir > 0 ? s.yaw : s.yaw + Math.PI;
+      p.y = pedY + hop;
+      p.yaw = yaw;
+
+      const vIdx = p.variant;
+      const wIdx = pedWriteCounts[vIdx]++;
+      this._e3.set(0, yaw, 0);
+      this._q4.setFromEuler(this._e3);
+      this._m4.compose(this._p3.set(nx, p.y, nz), this._q4, this._s3.set(0.18, 0.18, 0.18));
+      this.pedInstMeshes[vIdx].setMatrixAt(wIdx, this._m4);
+    }
+    for (let vi = 0; vi < this.pedInstMeshes.length; vi++) {
+      const im = this.pedInstMeshes[vi];
+      const cnt = pedWriteCounts[vi];
+      im.count = cnt;
+      im.visible = cnt > 0;
+      if (cnt > 0) uploadInstRange(im.instanceMatrix, cnt * 16);
     }
 
     for (let i = this.foodSpots.length - 1; i >= 0; i--) {
@@ -502,7 +570,9 @@ export class LivingWorld {
       if (this.foodSpots[i].age >= this.foodSpots[i].life) this.foodSpots.splice(i, 1);
     }
 
-    // 3. 野鸭家族（全程水岸距离场守护，追逐鱼食遇到半岛/浅滩自动绕水而行！）
+    // 3. 野鸭家族（InstancedMesh 打包，240m 外跳过近距碰撞与渲染！）
+    let momCount = 0;
+    let babyCount = 0;
     for (const fam of this.duckFamilies) {
       let nearFood = null, nearFD = 90;
       for (const fs of this.foodSpots) {
@@ -521,6 +591,10 @@ export class LivingWorld {
         fam.cz = THREE.MathUtils.lerp(fam.cz, fam.homeZ, Math.min(1, dt * 0.15));
       }
 
+      const fdx = fam.cx - px;
+      const fdz = fam.cz - pz;
+      if (fdx * fdx + fdz * fdz > 240 * 240) continue;
+
       const curR = nearFood ? Math.min(fam.r, 5.5) : fam.r;
       const a = t * fam.spd + fam.ph;
       const rawMx = fam.cx + Math.cos(a) * curR;
@@ -530,17 +604,28 @@ export class LivingWorld {
       const rawNz = fam.cz + Math.sin(a + Math.sign(fam.spd) * 0.08) * curR;
       const safeN = this._clampToSafeWater(rawNx, rawNz, 2.8);
 
-      fam.mom.position.set(safeM.x, 0.06 + Math.sin(t * 4 + fam.ph) * 0.04, safeM.z);
-      fam.mom.rotation.y = Math.atan2(safeN.x - safeM.x, safeN.z - safeM.z);
-      fam.babies.forEach((b, idx) => {
+      const momYaw = Math.atan2(safeN.x - safeM.x, safeN.z - safeM.z);
+      this._e3.set(0, momYaw, 0);
+      this._q4.setFromEuler(this._e3);
+      this._m4.compose(this._p3.set(safeM.x, 0.06 + Math.sin(t * 4 + fam.ph) * 0.04, safeM.z), this._q4, this._s3.set(0.22, 0.22, 0.22));
+      this.momDuckMesh.setMatrixAt(momCount++, this._m4);
+
+      for (let idx = 0; idx < 3; idx++) {
         const ba = a - Math.sign(fam.spd) * (idx + 1) * 0.15;
         const sb = this._clampToSafeWater(fam.cx + Math.cos(ba) * curR, fam.cz + Math.sin(ba) * curR, 2.5);
-        b.position.set(sb.x, 0.05 + Math.sin(t * 5 + idx) * 0.035, sb.z);
-        b.rotation.y = fam.mom.rotation.y;
-      });
+        this._m4.compose(this._p3.set(sb.x, 0.05 + Math.sin(t * 5 + idx) * 0.035, sb.z), this._q4, this._s3.set(0.14, 0.14, 0.14));
+        this.babyDuckMesh.setMatrixAt(babyCount++, this._m4);
+      }
     }
+    this.momDuckMesh.count = momCount;
+    this.momDuckMesh.visible = momCount > 0;
+    if (momCount > 0) uploadInstRange(this.momDuckMesh.instanceMatrix, momCount * 16);
+    this.babyDuckMesh.count = babyCount;
+    this.babyDuckMesh.visible = babyCount > 0;
+    if (babyCount > 0) uploadInstRange(this.babyDuckMesh.instanceMatrix, babyCount * 16);
 
-    // 4. 3D 体素锦鲤（清澈浅水摆尾畅游 + 跃出水面激起扩散涟漪环 + 严守水界！）
+    // 4. 3D 体素锦鲤（InstancedMesh 打包，180m 外休眠跳过水岸查表与渲染！）
+    const koiWriteCounts = new Int32Array(this.koiInstMeshes.length);
     for (const k of this.kois) {
       let nearFood = null, nearFD = 85;
       for (const fs of this.foodSpots) {
@@ -553,6 +638,11 @@ export class LivingWorld {
         if (getWaterSignedDist(nx, nz) >= 3.2) { k.cx = nx; k.cz = nz; }
         k.jumpTimer = Math.min(k.jumpTimer, 1.8);
       }
+
+      const kdx = k.cx - px;
+      const kdz = k.cz - pz;
+      if (!nearFood && kdx * kdx + kdz * kdz > 180 * 180) continue;
+
       const curR = nearFood ? Math.min(k.r, 2.4) : k.r;
       const a = t * (nearFood ? k.spd * 1.45 : k.spd) + k.ph;
       const rawX = k.cx + Math.cos(a) * curR;
@@ -582,48 +672,86 @@ export class LivingWorld {
         }
       }
       const swimYaw = Math.atan2(nextK.x - safeK.x, nextK.z - safeK.z) + Math.sin(t * 9.5 + k.ph) * 0.12;
-      k.mesh.position.set(safeK.x, y, safeK.z);
-      k.mesh.rotation.set(pitch, swimYaw, 0);
+      const wIdx = koiWriteCounts[k.variant]++;
+      this._e3.set(pitch, swimYaw, 0);
+      this._q4.setFromEuler(this._e3);
+      this._m4.compose(this._p3.set(safeK.x, y, safeK.z), this._q4, this._s3.set(0.16, 0.16, 0.16));
+      this.koiInstMeshes[k.variant].setMatrixAt(wIdx, this._m4);
+    }
+    for (let vi = 0; vi < this.koiInstMeshes.length; vi++) {
+      const im = this.koiInstMeshes[vi];
+      const cnt = koiWriteCounts[vi];
+      im.count = cnt;
+      im.visible = cnt > 0;
+      if (cnt > 0) uploadInstRange(im.instanceMatrix, cnt * 16);
     }
 
-    // 5. 3D 荷叶小青蛙「呱呱」歪头呼吸与偶发开心小蹦跳
-    for (const fg of this.frogs) {
-      fg.mesh.visible = showLotus;
-      if (!showLotus) continue;
-      const cycle = (t * 0.45 + fg.ph) % 4.0;
-      const hop = cycle < 0.45 ? Math.sin((cycle / 0.45) * Math.PI) * 0.55 : 0;
-      const wave = Math.sin(t * 2.1 + fg.ph) * 0.045;
-      fg.mesh.position.set(fg.x, 0.34 + wave + hop, fg.z);
-      fg.mesh.rotation.set(0, fg.yaw + Math.sin(t * 1.4 + fg.ph) * 0.18, Math.sin(t * 2.8 + fg.ph) * 0.05);
-    }
-
-    // 6. 动态 3D 浮萍海（「浮萍一道开」：团团划船或游泳经过时浮萍真实向两侧推开并缓慢回拢！）
-    this.duckweedMesh.visible = showLotus;
+    // 5. 3D 荷叶小青蛙「呱呱」（InstancedMesh 打包，160m 外休眠）
+    let frogCount = 0;
     if (showLotus) {
-      const px = player ? player.pos.x : 99999;
-      const pz = player ? player.pos.z : 99999;
-      const inWaterAct = player && (player.inBoat || player.swimming);
-      for (let i = 0; i < this.duckweedCount; i++) {
-        const d = this.duckweeds[i];
-        if (inWaterAct) {
-          const dx = (d.bx + d.ox) - px;
-          const dz = (d.bz + d.oz) - pz;
-          const dist = Math.hypot(dx, dz);
-          if (dist < 4.8 && dist > 0.01) {
-            const push = (4.8 - dist) * dt * 3.8;
-            d.ox = THREE.MathUtils.clamp(d.ox + (dx / dist) * push, -4.5, 4.5);
-            d.oz = THREE.MathUtils.clamp(d.oz + (dz / dist) * push, -4.5, 4.5);
-          }
-        }
-        d.ox = THREE.MathUtils.lerp(d.ox, 0, Math.min(1, dt * 0.35));
-        d.oz = THREE.MathUtils.lerp(d.oz, 0, Math.min(1, dt * 0.35));
-        const wy = 0.09 + Math.sin(t * 2.2 + d.ph) * 0.035;
-        this._e3.set(0, d.rot + d.ox * 0.18, 0);
+      for (const fg of this.frogs) {
+        const dx = fg.x - px, dz = fg.z - pz;
+        if (dx * dx + dz * dz > 160 * 160) continue;
+        const cycle = (t * 0.45 + fg.ph) % 4.0;
+        const hop = cycle < 0.45 ? Math.sin((cycle / 0.45) * Math.PI) * 0.55 : 0;
+        const wave = Math.sin(t * 2.1 + fg.ph) * 0.045;
+        this._e3.set(0, fg.yaw + Math.sin(t * 1.4 + fg.ph) * 0.18, Math.sin(t * 2.8 + fg.ph) * 0.05);
         this._q4.setFromEuler(this._e3);
-        this._m4.compose(this._p3.set(d.bx + d.ox, wy, d.bz + d.oz), this._q4, this._s3.set(d.sz, 1, d.sz));
-        this.duckweedMesh.setMatrixAt(i, this._m4);
+        this._m4.compose(this._p3.set(fg.x, 0.34 + wave + hop, fg.z), this._q4, this._s3.set(0.105, 0.105, 0.105));
+        this.frogInstMesh.setMatrixAt(frogCount++, this._m4);
       }
-      this.duckweedMesh.instanceMatrix.needsUpdate = true;
+    }
+    this.frogInstMesh.count = frogCount;
+    this.frogInstMesh.visible = showLotus && frogCount > 0;
+    if (frogCount > 0) uploadInstRange(this.frogInstMesh.instanceMatrix, frogCount * 16);
+
+    // 6. 动态 3D 浮萍海（按 5 大荷塘中心做 140m 距离剔除：无近距荷塘时 0 矩阵计算、0 GPU 上传！）
+    let dwCount = 0;
+    if (showLotus) {
+      const inWaterAct = player && (player.inBoat || player.swimming);
+      const dwColArr = this.duckweedMesh.instanceColor.array;
+      for (let zi = 0; zi < this.dwZones.length; zi++) {
+        const zn = this.dwZones[zi];
+        const zdx = zn.cx - px;
+        const zdz = zn.cz - pz;
+        if (zdx * zdx + zdz * zdz > 140 * 140) continue;
+        const items = zn.items;
+        for (let i = 0; i < items.length; i++) {
+          const d = items[i];
+          if (inWaterAct) {
+            const dx = (d.bx + d.ox) - px;
+            const dz = (d.bz + d.oz) - pz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < 4.8 * 4.8 && d2 > 0.0001) {
+              const dist = Math.sqrt(d2);
+              const push = (4.8 - dist) * dt * 3.8;
+              d.ox = THREE.MathUtils.clamp(d.ox + (dx / dist) * push, -4.5, 4.5);
+              d.oz = THREE.MathUtils.clamp(d.oz + (dz / dist) * push, -4.5, 4.5);
+            }
+          }
+          if (d.ox !== 0 || d.oz !== 0) {
+            d.ox = THREE.MathUtils.lerp(d.ox, 0, Math.min(1, dt * 0.35));
+            d.oz = THREE.MathUtils.lerp(d.oz, 0, Math.min(1, dt * 0.35));
+            if (Math.abs(d.ox) < 0.002) d.ox = 0;
+            if (Math.abs(d.oz) < 0.002) d.oz = 0;
+          }
+          const wy = 0.09 + Math.sin(t * 2.2 + d.ph) * 0.035;
+          this._e3.set(0, d.rot + d.ox * 0.18, 0);
+          this._q4.setFromEuler(this._e3);
+          this._m4.compose(this._p3.set(d.bx + d.ox, wy, d.bz + d.oz), this._q4, this._s3.set(d.sz, 1, d.sz));
+          this.duckweedMesh.setMatrixAt(dwCount, this._m4);
+          dwColArr[dwCount * 3] = d.r;
+          dwColArr[dwCount * 3 + 1] = d.g;
+          dwColArr[dwCount * 3 + 2] = d.b;
+          dwCount++;
+        }
+      }
+    }
+    this.duckweedMesh.count = dwCount;
+    this.duckweedMesh.visible = showLotus && dwCount > 0;
+    if (dwCount > 0) {
+      uploadInstRange(this.duckweedMesh.instanceMatrix, dwCount * 16);
+      uploadInstRange(this.duckweedMesh.instanceColor, dwCount * 3);
     }
 
     // 7. 粒子池合并渲染：鱼食颗粒 + 水花飞沫 + 众泉汇流晶莹气泡 + 荷塘振翅红蜻蜓

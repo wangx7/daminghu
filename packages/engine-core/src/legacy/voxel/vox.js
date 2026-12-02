@@ -74,7 +74,8 @@ export class Builder {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.pos), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.nor), 3));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.col), 3));
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(this.idx), 1));
+    const IndexArr = this.n <= 65535 ? Uint16Array : Uint32Array;
+    g.setIndex(new THREE.BufferAttribute(new IndexArr(this.idx), 1));
     g.computeBoundingSphere();
     return g;
   }

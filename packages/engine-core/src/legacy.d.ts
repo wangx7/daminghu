@@ -40,6 +40,7 @@ declare module './legacy/collider.js' {
   }
 
   export function refreshSignboardsOnFontsReady(): void;
+  export function ensureSnowMeshesBuilt(snowMeshes: unknown[]): void;
 }
 
 declare module './legacy/world.js' {
@@ -87,8 +88,15 @@ declare module './legacy/vegetation.js' {
   export class VegetationSystem {
     constructor(scene: THREE.Scene, collider?: WorldCollider | null);
     setSeason(seasonKey: string): void;
-    update(elapsed: number): void;
-    getStats(): { totalTrees: number; ancientTrees: number; islandWillows: number; drawCalls: number };
+    setQuality(level: 'low' | 'medium' | 'high'): void;
+    update(elapsed: number, camera?: THREE.Camera | null, focusPos?: THREE.Vector3 | null): void;
+    getStats(): {
+      totalTrees: number;
+      visibleTrees?: number;
+      ancientTrees: number;
+      islandWillows: number;
+      drawCalls: number;
+    };
     dispose(): void;
   }
 }
@@ -98,6 +106,7 @@ declare module './legacy/water.js' {
 
   export interface LakeWaterHandle {
     uniforms: Record<string, { value: any }>;
+    setQuality?(level: 'low' | 'medium' | 'high'): void;
     setWaterPosts(posts: unknown): void;
     update(elapsed: number, player: unknown, cruises: unknown, rippleEvents: unknown): void;
   }
@@ -125,6 +134,10 @@ declare module './legacy/sky.js' {
     cycleMode(): string;
     setChaoranLit(lit: boolean): void;
     setQuality(level: 'low' | 'medium' | 'high'): void;
+    registerDynamicLight(source: unknown): void;
+    setFxBloomActive(active: boolean): void;
+    invalidateShadow(): void;
+    isBloomActive(): boolean;
     update(dt: number, focusPos: THREE.Vector3): void;
     render(): void;
     dispose(): void;

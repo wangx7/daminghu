@@ -306,6 +306,14 @@ function buildGrandChoreography(): ScheduledShot[] {
 
 const CYCLE_DURATION = 44.5;
 
+export interface VirtualFireworkLight {
+  position: THREE.Vector3;
+  color: THREE.Color;
+  intensity: number;
+  distance: number;
+  decay: number;
+}
+
 export class ChaoranFireworksShow {
   public active = false;
 
@@ -313,22 +321,23 @@ export class ChaoranFireworksShow {
   private sound: { enabled?: boolean; ctx?: AudioContext | null; master?: GainNode | null; unlock?: () => void } | null;
 
   private group: THREE.Group;
+  private initialized = false;
 
-  // 图层 1：连续丝绒拖尾线（LineSegments）
-  private lineGeo: THREE.BufferGeometry;
-  private lineMat: THREE.LineBasicMaterial;
-  private linePositions: Float32Array;
-  private lineColors: Float32Array;
+  // 图层 1：连续丝绒拖尾线（LineSegments，首次开启烟花秀时惰性分配 ~3.2MB 缓冲）
+  private lineGeo!: THREE.BufferGeometry;
+  private lineMat!: THREE.LineBasicMaterial;
+  private linePositions!: Float32Array;
+  private lineColors!: Float32Array;
 
   // 图层 2：星头 + 漫天微星雨（Points ShaderMaterial）
-  private ptsGeo: THREE.BufferGeometry;
-  private ptsMat: THREE.ShaderMaterial;
-  private ptsPositions: Float32Array;
-  private ptsColors: Float32Array;
-  private ptsSizes: Float32Array;
+  private ptsGeo!: THREE.BufferGeometry;
+  private ptsMat!: THREE.ShaderMaterial;
+  private ptsPositions!: Float32Array;
+  private ptsColors!: Float32Array;
+  private ptsSizes!: Float32Array;
 
-  // 三点动态暖光：同步照亮超然楼飞檐与大明湖湖面
-  private flashLights: THREE.PointLight[] = [];
+  // 三点虚拟动态暖光：由 SkyAndLighting 全局 2 盏动态 PointLight 池接管，避免常驻 3 盏闲置 PointLight 污染全场景 PBR Shader！
+  private flashLights: VirtualFireworkLight[] = [];
   private flashIntensities: number[] = [0, 0, 0];
 
   private stars: Star[] = [];
@@ -339,7 +348,7 @@ export class ChaoranFireworksShow {
 
   private shells: Shell[] = [];
 
-  private schedule: ScheduledShot[];
+  private schedule: ScheduledShot[] = [];
   private scheduleIdx = 0;
   private cycleTime = 0;
   private totalTime = 0;
@@ -353,11 +362,36 @@ export class ChaoranFireworksShow {
   constructor(scene: THREE.Scene, sound: any = null) {
     this.scene = scene;
     this.sound = sound;
-    this.schedule = buildGrandChoreography();
 
     this.group = new THREE.Group();
     this.group.visible = false;
     this.scene.add(this.group);
+
+    // 虚拟三点暖光（零 scene PointLight，开演时由 SkyAndLighting 动态点光源池自动接管）
+    const lightOffsets: Array<[number, number, number]> = [
+      [CHAORAN_FIREWORKS_CENTER.x - 10, 88, CHAORAN_FIREWORKS_CENTER.z - 60],
+      [CHAORAN_FIREWORKS_CENTER.x - 5, 96, CHAORAN_FIREWORKS_CENTER.z],
+      [CHAORAN_FIREWORKS_CENTER.x - 10, 88, CHAORAN_FIREWORKS_CENTER.z + 60],
+    ];
+    for (const [lx, ly, lz] of lightOffsets) {
+      this.flashLights.push({
+        position: new THREE.Vector3(lx, ly, lz),
+        color: new THREE.Color(0xffd28a),
+        intensity: 0,
+        distance: 280,
+        decay: 1.4,
+      });
+    }
+  }
+
+  getVirtualLights(): VirtualFireworkLight[] {
+    return this.flashLights;
+  }
+
+  private ensureInitialized() {
+    if (this.initialized) return;
+    this.initialized = true;
+    this.schedule = buildGrandChoreography();
 
     // ---- 1. 连续历史轨迹丝线层 ----
     this.linePositions = new Float32Array(TOTAL_LINE_VERTS * 3);
@@ -436,19 +470,6 @@ export class ChaoranFireworksShow {
     pts.frustumCulled = false;
     this.group.add(pts);
 
-    // ---- 3. 三点暖光映照超然楼与大明湖面（常驻 scene 且未激活时 intensity=0，彻底避免切换 K 键触发全场景 Shader 重编译卡顿！） ----
-    const lightOffsets: Array<[number, number, number]> = [
-      [CHAORAN_FIREWORKS_CENTER.x - 10, 88, CHAORAN_FIREWORKS_CENTER.z - 60],
-      [CHAORAN_FIREWORKS_CENTER.x - 5, 96, CHAORAN_FIREWORKS_CENTER.z],
-      [CHAORAN_FIREWORKS_CENTER.x - 10, 88, CHAORAN_FIREWORKS_CENTER.z + 60],
-    ];
-    for (const [lx, ly, lz] of lightOffsets) {
-      const pl = new THREE.PointLight(0xffd28a, 0, 280, 1.4);
-      pl.position.set(lx, ly, lz);
-      this.scene.add(pl);
-      this.flashLights.push(pl);
-    }
-
     // 初始化对象池
     for (let i = 0; i < MAX_STARS; i++) {
       this.stars.push({
@@ -511,7 +532,9 @@ export class ChaoranFireworksShow {
   }
 
   toggle(forceState?: boolean): boolean {
-    this.active = typeof forceState === 'boolean' ? forceState : !this.active;
+    const next = typeof forceState === 'boolean' ? forceState : !this.active;
+    if (next) this.ensureInitialized();
+    this.active = next;
     this.group.visible = this.active;
     if (this.active) {
       this.cycleTime = 0;
@@ -527,7 +550,7 @@ export class ChaoranFireworksShow {
       this.shells = [];
       this.flashIntensities.fill(0);
       for (const fl of this.flashLights) fl.intensity = 0;
-      this.clearBuffers();
+      if (this.initialized) this.clearBuffers();
     }
     return this.active;
   }
@@ -1330,11 +1353,17 @@ export class ChaoranFireworksShow {
 
     this.lineGeo.setDrawRange(0, maxActiveLineVert);
     this.ptsGeo.setDrawRange(0, maxActivePt);
-    (this.lineGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.lineGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
-    (this.ptsGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.ptsGeo.attributes.aColor as THREE.BufferAttribute).needsUpdate = true;
-    (this.ptsGeo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
+    const uploadAttr = (attr: THREE.BufferAttribute, count: number) => {
+      if (count <= 0) return;
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0, count);
+      attr.needsUpdate = true;
+    };
+    uploadAttr(this.lineGeo.attributes.position as THREE.BufferAttribute, maxActiveLineVert * 3);
+    uploadAttr(this.lineGeo.attributes.color as THREE.BufferAttribute, maxActiveLineVert * 3);
+    uploadAttr(this.ptsGeo.attributes.position as THREE.BufferAttribute, maxActivePt * 3);
+    uploadAttr(this.ptsGeo.attributes.aColor as THREE.BufferAttribute, maxActivePt * 3);
+    uploadAttr(this.ptsGeo.attributes.aSize as THREE.BufferAttribute, maxActivePt);
 
     // 5. 三点高空暖光衰减
     const lightDecay = Math.pow(0.87, dragPow);
@@ -1351,15 +1380,15 @@ export class ChaoranFireworksShow {
 
   dispose() {
     this.group.parent?.remove(this.group);
-    for (const fl of this.flashLights) {
-      fl.parent?.remove(fl);
-    }
     this.flashLights.length = 0;
-    this.lineGeo.dispose();
-    this.lineMat.dispose();
-    this.ptsGeo.dispose();
-    this.ptsMat.uniforms.uMap.value?.dispose?.();
-    this.ptsMat.dispose();
+    if (this.initialized) {
+      this.lineGeo.dispose();
+      this.lineMat.dispose();
+      this.ptsGeo.dispose();
+      this.ptsMat.uniforms.uMap.value?.dispose?.();
+      this.ptsMat.dispose();
+      this.initialized = false;
+    }
     if (this.audioCtx) {
       this.audioCtx.close().catch(() => {});
       this.audioCtx = null;

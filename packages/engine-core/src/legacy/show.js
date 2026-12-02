@@ -29,23 +29,17 @@ export class MinghuShow {
     this.permanentGroup = new THREE.Group();
     scene.add(this.permanentGroup);
 
-    // 演出特效层（开启「明湖秀」时启动：水幕、喷泉、荷形升降浮台、激光、烟花）
+    // 演出特效层（开启「明湖秀」时惰性构建：水幕、喷泉、荷形升降浮台、激光、烟花，首屏零开销！）
     this.group = new THREE.Group();
     this.group.position.set(SHOW_CENTER.x, 0, SHOW_CENTER.z);
     this.group.visible = false;
     scene.add(this.group);
+    this._fxBuilt = false;
+    this.bursts = [];
+    this.fwBits = null;
 
     this._buildViewingStand();
     this._buildStageBoats();
-    this._buildLotusPlatforms();
-    this._buildFountains();
-    this._buildForegroundJets();
-    this._buildFlankArches();
-    this._buildSwingFountains();
-    this._buildWaterScreen();
-    this._buildWaterReflection();
-    this._buildLasers();
-    this._buildFireworks(scene);
 
     // 实景原声配音与交响伴奏（提取自泉城夜宴·明湖秀实拍视频，2分37秒完整同步！）
     this.showAudio = null;
@@ -1619,13 +1613,31 @@ export class MinghuShow {
     this.boatTex.needsUpdate = true;
   }
 
+  _ensureShowFxBuilt() {
+    if (this._fxBuilt) return;
+    this._fxBuilt = true;
+    this._buildLotusPlatforms();
+    this._buildFountains();
+    this._buildForegroundJets();
+    this._buildFlankArches();
+    this._buildSwingFountains();
+    this._buildWaterScreen();
+    this._buildWaterReflection();
+    this._buildLasers();
+    this._buildFireworks(this.scene);
+  }
+
   toggle(forceState) {
-    this.active = typeof forceState === 'boolean' ? forceState : !this.active;
+    const next = typeof forceState === 'boolean' ? forceState : !this.active;
+    if (next) this._ensureShowFxBuilt();
+    this.active = next;
     this.group.visible = this.active;
     if (!this.active) {
       this.bursts = [];
-      this.fwBits.begin();
-      this.fwBits.end();
+      if (this.fwBits) {
+        this.fwBits.begin();
+        this.fwBits.end();
+      }
       this.boatUniforms.uOpacity.value = 0;
       this.boatTrimMat.emissiveIntensity = 0.15;
       if (this.videoEl) this.videoEl.pause();
@@ -1769,8 +1781,8 @@ export class MinghuShow {
       l.mat.uniforms.uColor.value.lerp(this._colC, lerpRate);
     }
 
-    // 6. 水幕与大船投影屏实时绘制（24fps 丝滑动画）
-    if (Math.floor(this.time * 24) !== Math.floor((this.time - dt) * 24)) {
+    // 6. 水幕与大船投影屏实时绘制（15fps 流畅动画，降低 38% Canvas2D 纹理上传带宽）
+    if (Math.floor(this.time * 15) !== Math.floor((this.time - dt) * 15)) {
       this._drawScreens(this.time);
     }
 
@@ -1829,7 +1841,7 @@ export class MinghuShow {
       this.audioCtx = null;
     }
     this.boatTex?.dispose?.();
-    this.waterTex?.dispose?.();
+    this.screenTex?.dispose?.();
     this.sideTex?.dispose?.();
     this.videoTex?.dispose?.();
     this.scene.remove(this.group);

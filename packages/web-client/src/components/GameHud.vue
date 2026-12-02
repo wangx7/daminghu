@@ -10,6 +10,7 @@ import {
   type EquippedWeaponId,
   type GameMode,
   type GraphicsQuality,
+  type PerfStats,
   type QuizCategory,
   type SkinId,
 } from '@daminghu/shared';
@@ -60,6 +61,26 @@ function saveAimSensitivity() {
 }
 const quickChatOpen = ref(false);
 const portraitDismissed = ref(false);
+const perfVisible = ref(
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('perf') === '1',
+);
+const perfStats = ref<PerfStats | null>(null);
+let perfTimer: number | null = null;
+
+function syncPerfPolling() {
+  if (perfTimer !== null) {
+    window.clearInterval(perfTimer);
+    perfTimer = null;
+  }
+  if (!perfVisible.value) {
+    perfStats.value = null;
+    return;
+  }
+  perfStats.value = props.game?.getPerfStats() ?? null;
+  perfTimer = window.setInterval(() => {
+    perfStats.value = props.game?.getPerfStats() ?? null;
+  }, 250);
+}
 
 // QQ 飞车车库左侧 3D 展台预览状态（可先 3D 预览再决定解锁/穿戴）
 const previewSkinId = ref<SkinId>(store.hud.skinId);
@@ -193,6 +214,12 @@ function redrawMaps() {
 }
 
 function handleGlobalEsc(e: KeyboardEvent) {
+  if (e.code === 'F3' && !e.isComposing) {
+    e.preventDefault();
+    perfVisible.value = !perfVisible.value;
+    syncPerfPolling();
+    return;
+  }
   if (e.code !== 'Escape' || e.isComposing) return;
   if (store.divinationOpen || store.activeQuiz) return;
   if (store.matchResult) {
@@ -218,6 +245,7 @@ onMounted(() => {
   window.addEventListener('resize', redrawMaps, { passive: true });
   window.addEventListener('orientationchange', redrawMaps, { passive: true });
   window.addEventListener('keydown', handleGlobalEsc);
+  syncPerfPolling();
   guardianTimer = window.setInterval(() => {
     if (document.hidden || !store.antiAddictionEnabled || store.activeQuiz) return;
     playSeconds++;
@@ -241,6 +269,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('orientationchange', redrawMaps);
   window.removeEventListener('keydown', handleGlobalEsc);
   stopDesktopFire();
+  if (perfTimer !== null) window.clearInterval(perfTimer);
   if (guardianTimer !== null) window.clearInterval(guardianTimer);
 });
 
@@ -484,6 +513,13 @@ function downloadPostcard() {
           {{ store.hud.seasonLabel }} · 印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}
         </div>
       </div>
+    </div>
+
+    <!-- F3 / ?perf=1 轻量无毛玻璃性能监测条 -->
+    <div v-if="perfVisible && perfStats" class="perf-hud">
+      <span>FPS {{ perfStats.fps }} ({{ perfStats.frameMs }}ms · P95 {{ perfStats.p95Ms }}ms)</span>
+      <span>DC {{ perfStats.calls }} · Tris {{ (perfStats.triangles / 1000).toFixed(0) }}k · Trees {{ perfStats.visibleTrees }}</span>
+      <span>Geo {{ perfStats.geometries }} · Tex {{ perfStats.textures }} · Bloom {{ perfStats.bloomActive ? 'ON' : 'OFF' }}{{ perfStats.jsHeapMB !== null ? ` · Heap ${perfStats.jsHeapMB}MB` : '' }}</span>
     </div>
 
     <!-- 顶部中央：自由漫游时留空；联机对战 / 打鸟抓鱼 / AI 演练时显示轻量化计分条与聊天气泡 -->
@@ -1126,5 +1162,21 @@ function downloadPostcard() {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;
+}
+.perf-hud {
+  position: fixed;
+  top: 66px;
+  left: 12px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: rgba(8, 14, 18, 0.84);
+  border: 1px solid rgba(217, 180, 104, 0.35);
+  color: #d8f3dc;
+  font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  pointer-events: none;
 }
 </style>

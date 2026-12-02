@@ -111,6 +111,7 @@ export function buildSprings(scene, solidMat, collider, snowMeshes) {
     // 循环上浮泉水气泡（圆井收敛于井口中心，扇面池散落池心）
     for (let k = 0; k < 4; k++) {
       const m = new THREE.Mesh(bubbleGeo, bubbleMat);
+      m.userData.noStaticBatch = true;
       const bx = isShanmian ? (k - 1.5) * 0.9 : 0.5 + (k % 2 === 0 ? -0.15 : 0.15);
       const bz = isGanying ? -0.5 : (isShanmian ? 1.2 + (k % 2) * 0.8 : 0.5);
       m.position.set(bx, 1.0, bz);

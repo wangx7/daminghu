@@ -122,7 +122,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="game-stage">
+  <div class="game-stage" :class="`quality-${store.hud.quality}`">
     <div ref="stageRef" class="webgl-host" />
     <GameHud v-if="initState === 'ready'" :game="game" />
     <div v-else-if="initState === 'error'" class="modal-backdrop" role="alertdialog" aria-modal="true">

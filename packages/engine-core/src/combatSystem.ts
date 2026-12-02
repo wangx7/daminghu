@@ -40,8 +40,15 @@ interface SplashRing {
 }
 
 interface ImpactSpark {
-  mesh: THREE.Mesh;
-  vel: THREE.Vector3;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  color: number;
   age: number;
   maxAge: number;
 }
@@ -158,18 +165,39 @@ function buildBotMesh(team: TeamId): { root: THREE.Group; bodyMat: THREE.MeshSta
   return { root, bodyMat, hpBarGroup, hpBarFill };
 }
 
+const SHARED_WILDLIFE_GEOS = {
+  birdBody: new THREE.BoxGeometry(0.75, 0.55, 1.25),
+  birdBeak: new THREE.BoxGeometry(0.24, 0.2, 0.42),
+  birdWing: new THREE.BoxGeometry(1.15, 0.12, 0.62),
+  fishBody: new THREE.BoxGeometry(0.62, 0.52, 1.45),
+  fishStripe: new THREE.BoxGeometry(0.66, 0.44, 0.38),
+  fishTail: new THREE.BoxGeometry(0.18, 0.58, 0.62),
+};
+for (const g of Object.values(SHARED_WILDLIFE_GEOS)) {
+  g.userData.keepAlive = true;
+}
+const SHARED_WILDLIFE_MATS = new Map<string, THREE.MeshStandardMaterial>();
+function getSharedWildlifeMat(key: string, colorHex: number, roughness: number): THREE.MeshStandardMaterial {
+  let mat = SHARED_WILDLIFE_MATS.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness });
+    mat.userData.keepAlive = true;
+    SHARED_WILDLIFE_MATS.set(key, mat);
+  }
+  return mat;
+}
+
 function buildBirdTargetMesh(colorHex: number): { root: THREE.Group; wingL: THREE.Mesh; wingR: THREE.Mesh } {
   const root = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6 });
-  const beakMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 });
+  const bodyMat = getSharedWildlifeMat(`bird_${colorHex}`, colorHex, 0.6);
+  const beakMat = getSharedWildlifeMat('bird_beak', 0xf59e0b, 0.5);
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 1.25), bodyMat);
-  const beak = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.42), beakMat);
+  const body = new THREE.Mesh(SHARED_WILDLIFE_GEOS.birdBody, bodyMat);
+  const beak = new THREE.Mesh(SHARED_WILDLIFE_GEOS.birdBeak, beakMat);
   beak.position.set(0, 0.04, 0.78);
-  const wingGeo = new THREE.BoxGeometry(1.15, 0.12, 0.62);
-  const wingL = new THREE.Mesh(wingGeo, bodyMat);
+  const wingL = new THREE.Mesh(SHARED_WILDLIFE_GEOS.birdWing, bodyMat);
   wingL.position.set(-0.85, 0.1, 0);
-  const wingR = new THREE.Mesh(wingGeo, bodyMat);
+  const wingR = new THREE.Mesh(SHARED_WILDLIFE_GEOS.birdWing, bodyMat);
   wingR.position.set(0.85, 0.1, 0);
   root.add(body, beak, wingL, wingR);
   return { root, wingL, wingR };
@@ -177,13 +205,13 @@ function buildBirdTargetMesh(colorHex: number): { root: THREE.Group; wingL: THRE
 
 function buildFishTargetMesh(colorHex: number): { root: THREE.Group; tail: THREE.Mesh } {
   const root = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35 });
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xfff8eb, roughness: 0.4 });
+  const bodyMat = getSharedWildlifeMat(`fish_${colorHex}`, colorHex, 0.35);
+  const stripeMat = getSharedWildlifeMat('fish_stripe', 0xfff8eb, 0.4);
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.52, 1.45), bodyMat);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.44, 0.38), stripeMat);
+  const body = new THREE.Mesh(SHARED_WILDLIFE_GEOS.fishBody, bodyMat);
+  const stripe = new THREE.Mesh(SHARED_WILDLIFE_GEOS.fishStripe, stripeMat);
   stripe.position.z = 0.15;
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.58, 0.62), bodyMat);
+  const tail = new THREE.Mesh(SHARED_WILDLIFE_GEOS.fishTail, bodyMat);
   tail.position.z = -0.95;
   root.add(body, stripe, tail);
   return { root, tail };
@@ -203,12 +231,19 @@ export class CombatSystem {
   private recoilOffset = 0;
   private muzzleFlashTimer = 0;
   private sparkGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+  private sparkInstMesh: THREE.InstancedMesh;
+  private splashPool: THREE.Mesh[] = [];
   private splashRingGeo = (() => {
     const g = new THREE.RingGeometry(0.45, 0.85, 18);
     g.rotateX(-Math.PI / 2);
     return g;
   })();
-  private sparkMatCache = new Map<number, THREE.MeshBasicMaterial>();
+  private _sparkMat4 = new THREE.Matrix4();
+  private _sparkPos = new THREE.Vector3();
+  private _sparkQuat = new THREE.Quaternion();
+  private _sparkEuler = new THREE.Euler();
+  private _sparkScale = new THREE.Vector3();
+  private _sparkColor = new THREE.Color();
   private practiceMatchEnded = false;
 
   /** 默认空手（无武器、无对战状态） */
@@ -249,6 +284,16 @@ export class CombatSystem {
     this.scene = scene;
     this.bgm = bgm;
     this.collider = collider ?? null;
+    this.sparkInstMesh = new THREE.InstancedMesh(
+      this.sparkGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      64,
+    );
+    this.sparkInstMesh.frustumCulled = false;
+    this.sparkInstMesh.count = 0;
+    this.sparkInstMesh.visible = false;
+    this.sparkInstMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3);
+    this.scene.add(this.sparkInstMesh);
     this.spawnWildlife(-210, 210);
   }
 
@@ -645,34 +690,46 @@ export class CombatSystem {
   }
 
   private spawnSplash(pos: THREE.Vector3, color: number, radius: number) {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.splashRingGeo, mat);
+    let mesh = this.splashPool.pop();
+    if (!mesh) {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      });
+      mesh = new THREE.Mesh(this.splashRingGeo, mat);
+    } else {
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(color);
+      mat.opacity = 0.78;
+      mesh.visible = true;
+    }
+    mesh.scale.setScalar(0.4);
     mesh.position.set(pos.x, pos.y + 0.25, pos.z);
-    this.scene.add(mesh);
+    if (!mesh.parent) this.scene.add(mesh);
     this.splashes.push({ mesh, age: 0, maxAge: 0.42, maxRadius: Math.max(1.6, radius) });
     this.spawnImpactSparks(pos, color, radius >= 5 ? 9 : 5);
   }
 
   private spawnImpactSparks(pos: THREE.Vector3, color: number, count = 5) {
-    let mat = this.sparkMatCache.get(color);
-    if (!mat) {
-      mat = new THREE.MeshBasicMaterial({ color });
-      this.sparkMatCache.set(color, mat);
-    }
     for (let i = 0; i < count; i++) {
       if (this.sparks.length >= 64) break;
-      const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.position.set(pos.x, pos.y + 0.3, pos.z);
       const ang = Math.random() * Math.PI * 2;
       const spd = 4 + Math.random() * 7;
-      const vel = new THREE.Vector3(Math.cos(ang) * spd, 4.5 + Math.random() * 5.5, Math.sin(ang) * spd);
-      this.scene.add(mesh);
-      this.sparks.push({ mesh, vel, age: 0, maxAge: 0.34 + Math.random() * 0.16 });
+      this.sparks.push({
+        x: pos.x,
+        y: pos.y + 0.3,
+        z: pos.z,
+        vx: Math.cos(ang) * spd,
+        vy: 4.5 + Math.random() * 5.5,
+        vz: Math.sin(ang) * spd,
+        rx: 0,
+        ry: 0,
+        color,
+        age: 0,
+        maxAge: 0.34 + Math.random() * 0.16,
+      });
     }
   }
 
@@ -742,7 +799,8 @@ export class CombatSystem {
       }
     }
 
-    // 0. 更新湖畔飞鸟与大锦鲤动画
+    // 0. 更新湖畔飞鸟与大锦鲤动画（空手漫游且距离 >120m 自动隐藏跳过更新，靠近或持枪 100% 展现！）
+    const cullFarWildlife = this.mode === 'roam' && this.weaponId === null;
     for (const w of this.wildlife) {
       if (!w.alive) {
         w.respawnTimer -= dt;
@@ -752,6 +810,15 @@ export class CombatSystem {
         }
         continue;
       }
+      if (cullFarWildlife) {
+        const wdx = w.center.x - playerPos.x;
+        const wdz = w.center.z - playerPos.z;
+        if (wdx * wdx + wdz * wdz > 125 * 125) {
+          w.root.visible = false;
+          continue;
+        }
+      }
+      w.root.visible = true;
       const a = elapsed * w.speed + w.phase;
       const nx = w.center.x + Math.cos(a) * w.radius;
       const nz = w.center.z + Math.sin(a) * w.radius;
@@ -1022,14 +1089,19 @@ export class CombatSystem {
       }
     }
 
-    // 3. 更新水花扩散环与受击飞溅粒子
+    // 3. 更新水花扩散环（对象池零材质创建/销毁）与受击飞溅火花（单 InstancedMesh 合批！）
     for (let i = this.splashes.length - 1; i >= 0; i--) {
       const s = this.splashes[i];
       s.age += dt;
       const ratio = s.age / s.maxAge;
       if (ratio >= 1) {
-        this.scene.remove(s.mesh);
-        (s.mesh.material as THREE.Material).dispose();
+        s.mesh.visible = false;
+        if (this.splashPool.length < 16) {
+          this.splashPool.push(s.mesh);
+        } else {
+          this.scene.remove(s.mesh);
+          (s.mesh.material as THREE.Material).dispose();
+        }
         this.splashes.splice(i, 1);
       } else {
         const scale = 0.4 + ratio * (s.maxRadius * 0.65);
@@ -1038,19 +1110,45 @@ export class CombatSystem {
       }
     }
 
+    let sparkCount = 0;
+    const sparkColArr = this.sparkInstMesh.instanceColor!.array as Float32Array;
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const sp = this.sparks[i];
       sp.age += dt;
       if (sp.age >= sp.maxAge) {
-        this.scene.remove(sp.mesh);
         this.sparks.splice(i, 1);
       } else {
-        sp.vel.y -= 18 * dt;
-        sp.mesh.position.addScaledVector(sp.vel, dt);
-        sp.mesh.rotation.x += dt * 7;
-        sp.mesh.rotation.y += dt * 9;
-        sp.mesh.scale.setScalar(Math.max(0.05, 1 - sp.age / sp.maxAge));
+        sp.vy -= 18 * dt;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.z += sp.vz * dt;
+        sp.rx += dt * 7;
+        sp.ry += dt * 9;
+        const sc = Math.max(0.05, 1 - sp.age / sp.maxAge);
+        this._sparkEuler.set(sp.rx, sp.ry, 0);
+        this._sparkQuat.setFromEuler(this._sparkEuler);
+        this._sparkMat4.compose(
+          this._sparkPos.set(sp.x, sp.y, sp.z),
+          this._sparkQuat,
+          this._sparkScale.setScalar(sc),
+        );
+        this.sparkInstMesh.setMatrixAt(sparkCount, this._sparkMat4);
+        this._sparkColor.setHex(sp.color);
+        sparkColArr[sparkCount * 3] = this._sparkColor.r;
+        sparkColArr[sparkCount * 3 + 1] = this._sparkColor.g;
+        sparkColArr[sparkCount * 3 + 2] = this._sparkColor.b;
+        sparkCount++;
       }
+    }
+    this.sparkInstMesh.count = sparkCount;
+    this.sparkInstMesh.visible = sparkCount > 0;
+    if (sparkCount > 0) {
+      this.sparkInstMesh.instanceMatrix.clearUpdateRanges();
+      this.sparkInstMesh.instanceMatrix.addUpdateRange(0, sparkCount * 16);
+      this.sparkInstMesh.instanceMatrix.needsUpdate = true;
+      this.sparkInstMesh.instanceColor!.clearUpdateRanges();
+      this.sparkInstMesh.instanceColor!.addUpdateRange(0, sparkCount * 3);
+      this.sparkInstMesh.instanceColor!.needsUpdate = true;
     }
 
     if (this.playerHp < this.playerMaxHp) {
@@ -1151,14 +1249,16 @@ export class CombatSystem {
       (s.mesh.material as THREE.Material).dispose();
     }
     this.splashes = [];
-    this.splashRingGeo.dispose();
-    for (const sp of this.sparks) {
-      this.scene.remove(sp.mesh);
+    for (const pm of this.splashPool) {
+      this.scene.remove(pm);
+      (pm.material as THREE.Material).dispose();
     }
+    this.splashPool = [];
+    this.splashRingGeo.dispose();
     this.sparks = [];
+    this.scene.remove(this.sparkInstMesh);
+    (this.sparkInstMesh.material as THREE.Material).dispose();
     this.sparkGeo.dispose();
-    for (const mat of this.sparkMatCache.values()) mat.dispose();
-    this.sparkMatCache.clear();
     for (const geo of this.projGeoCache.values()) geo.dispose();
     this.projGeoCache.clear();
     for (const mat of this.projMatCache.values()) mat.dispose();

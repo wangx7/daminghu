@@ -83,11 +83,23 @@ export function detectCurrentTimePeriod() {
   return 'night';
 }
 
+const _tmpLightPos = new THREE.Vector3();
+
 export class SkyAndLighting {
   constructor(scene, renderer, camera, waterUniforms, chaoran) {
     this.scene = scene;
     this.waterUniforms = waterUniforms;
     this.chaoran = chaoran;
+    this.quality = 'high';
+    this.fxBloomActive = false;
+    this._dynamicLights = [];
+    this._shadowFrame = 0;
+    this._lastSunX = 1e9;
+    this._lastSunY = 1e9;
+    this._lastSunZ = 1e9;
+    this._lastPlayerX = 1e9;
+    this._lastPlayerZ = 1e9;
+    this._forceShadowUpdate = true;
 
     scene.background = new THREE.Color(TIME_PRESETS.morning.skyMid);
     scene.fog = new THREE.Fog(TIME_PRESETS.morning.fog, 180, 540);
@@ -210,32 +222,23 @@ export class SkyAndLighting {
     scene.add(this.sun);
     scene.add(this.sun.target);
 
+    // 全局 2 盏共享常驻动态 PointLight 池（取代原 6 盏常驻点光，零 Shader 重编译且 PBR 每像素点光计算降 67%！）
+    const pl0 = new THREE.PointLight(0xffb84d, 0, 175, 1.35);
+    const pl1 = new THREE.PointLight(0xfff0b0, 0, 28, 1.4);
+    scene.add(pl0, pl1);
+    this.poolLights = [pl0, pl1];
+    if (chaoran?.light) {
+      this.registerDynamicLight(chaoran.light);
+    }
+
     this.renderer = renderer;
     this.camera = camera;
     this.bloomEnabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
 
-    const initSize = new THREE.Vector2();
-    renderer.getSize(initSize);
-    const fullW = Math.max(1, Math.floor(initSize.x || 1280));
-    const fullH = Math.max(1, Math.floor(initSize.y || 720));
-    const initW = Math.max(1, Math.floor(fullW / 2));
-    const initH = Math.max(1, Math.floor(fullH / 2));
-
-    // WebGL2 开启 4x MSAA 离屏 RenderTarget，避免 EffectComposer 覆盖掉默认帧缓冲的抗锯齿！
-    const rtSamples = renderer.capabilities?.isWebGL2 ? 4 : 0;
-    const renderTarget = new THREE.WebGLRenderTarget(fullW, fullH, {
-      type: THREE.HalfFloatType,
-      samples: rtSamples,
-    });
-    this.composer = new EffectComposer(renderer, renderTarget);
-    this.composer.setPixelRatio(renderer.getPixelRatio());
-    this.composer.addPass(new RenderPass(scene, camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(initW, initH),
-      0.2, 0.55, 0.82,
-    );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    this._rtSamples = renderer.capabilities?.isWebGL2 ? 4 : 0;
+    this._buildComposer(this._rtSamples);
 
     this.mode = detectCurrentTimePeriod();
     this.nightFactor = 0;
@@ -243,6 +246,57 @@ export class SkyAndLighting {
     this.chaoranGlowVal = this.chaoranLit ? 1.0 : 0.0;
 
     this.setMode(this.mode);
+  }
+
+  _buildComposer(rtSamples) {
+    const initSize = new THREE.Vector2();
+    this.renderer.getSize(initSize);
+    const fullW = Math.max(1, Math.floor(initSize.x || 1280));
+    const fullH = Math.max(1, Math.floor(initSize.y || 720));
+    const initW = Math.max(1, Math.floor(fullW / 2));
+    const initH = Math.max(1, Math.floor(fullH / 2));
+
+    if (this.bloomPass) this.bloomPass.dispose();
+    if (this.composer) this.composer.dispose();
+
+    const renderTarget = new THREE.WebGLRenderTarget(fullW, fullH, {
+      type: THREE.HalfFloatType,
+      samples: rtSamples,
+    });
+    this.composer = new EffectComposer(this.renderer, renderTarget);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(initW, initH),
+      TIME_PRESETS[this.mode]?.bloomStrength ?? 0.2,
+      0.55,
+      0.82,
+    );
+    this.bloomPass.enabled = this.bloomEnabled;
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+    this._rtSamples = rtSamples;
+  }
+
+  registerDynamicLight(source) {
+    if (source && !this._dynamicLights.includes(source)) {
+      this._dynamicLights.push(source);
+    }
+  }
+
+  setFxBloomActive(active) {
+    this.fxBloomActive = !!active;
+  }
+
+  invalidateShadow() {
+    this._forceShadowUpdate = true;
+  }
+
+  isBloomActive() {
+    if (!this.bloomEnabled) return false;
+    // 晨曦/晚照/夜景，或超然楼亮灯/明湖秀/烟花秀时启用 Bloom；晴朗白天无夜景特效时旁路后处理直出（画面更锐利、带宽减半）
+    if (this.fxBloomActive || this.chaoranLit || this.chaoranGlowVal > 0.02) return true;
+    return this.mode === 'dawn' || this.mode === 'sunset' || this.mode === 'night';
   }
 
   resize(w, h) {
@@ -283,6 +337,7 @@ export class SkyAndLighting {
     this.waterUniforms.uDeepColor.value.setHex(p.waterDeep);
 
     this.bloomPass.strength = p.bloomStrength;
+    this._forceShadowUpdate = true;
   }
 
   cycleMode() {
@@ -295,6 +350,64 @@ export class SkyAndLighting {
     this.chaoranLit = lit;
   }
 
+  _syncDynamicPointLights(focusPos) {
+    let best0 = null;
+    let score0 = 0;
+    let best1 = null;
+    let score1 = 0;
+
+    const fx = focusPos ? focusPos.x : 0;
+    const fy = focusPos ? focusPos.y : 0;
+    const fz = focusPos ? focusPos.z : 0;
+
+    for (let i = 0; i < this._dynamicLights.length; i++) {
+      const src = this._dynamicLights[i];
+      if (!src || src.intensity <= 0.02) continue;
+      if (src.anchor) {
+        src.anchor.getWorldPosition(_tmpLightPos);
+      } else if (src.position) {
+        _tmpLightPos.copy(src.position);
+      } else {
+        continue;
+      }
+      const dx = _tmpLightPos.x - fx;
+      const dy = _tmpLightPos.y - fy;
+      const dz = _tmpLightPos.z - fz;
+      const dist = Math.hypot(dx, dy, dz);
+      const reach = (src.distance || 40) + 140;
+      if (dist > reach) continue;
+      const score = src.intensity / (1 + dist * 0.05);
+      if (score > score0) {
+        best1 = best0;
+        score1 = score0;
+        best0 = src;
+        score0 = score;
+      } else if (score > score1) {
+        best1 = src;
+        score1 = score;
+      }
+    }
+
+    const chosen = [best0, best1];
+    for (let k = 0; k < 2; k++) {
+      const pl = this.poolLights[k];
+      const src = chosen[k];
+      if (!src) {
+        pl.intensity = 0;
+        continue;
+      }
+      if (src.anchor) {
+        src.anchor.getWorldPosition(pl.position);
+      } else {
+        pl.position.copy(src.position);
+      }
+      pl.color.copy(src.color);
+      pl.intensity = src.intensity;
+      pl.distance = src.distance;
+      pl.decay = src.decay;
+    }
+  }
+
   update(dt, playerPos) {
     this.skyUniforms.uTime.value += dt;
     this.skyDome.position.copy(playerPos);
@@ -302,22 +415,69 @@ export class SkyAndLighting {
     const sx = Math.round(playerPos.x * 0.5) * 2;
     const sy = Math.round(playerPos.y * 0.5) * 2;
     const sz = Math.round(playerPos.z * 0.5) * 2;
-    this.sun.target.position.set(sx, sy, sz);
-    this.sun.position.set(sx, sy, sz).add(this.sunOffset);
+    const sunMoved = sx !== this._lastSunX || sy !== this._lastSunY || sz !== this._lastSunZ;
+    if (sunMoved) {
+      this._lastSunX = sx;
+      this._lastSunY = sy;
+      this._lastSunZ = sz;
+      this.sun.target.position.set(sx, sy, sz);
+      this.sun.position.set(sx, sy, sz).add(this.sunOffset);
+    }
+
+    const playerMoved =
+      (playerPos.x - this._lastPlayerX) * (playerPos.x - this._lastPlayerX) +
+        (playerPos.z - this._lastPlayerZ) * (playerPos.z - this._lastPlayerZ) >
+      0.01;
+    this._lastPlayerX = playerPos.x;
+    this._lastPlayerZ = playerPos.z;
+
+    // 阴影智能刷新：太阳/玩家移动或按画质节流周期更新，静止观景时大幅降低阴影 Pass 负载
+    this._shadowFrame++;
+    const interval = this.quality === 'low' ? 3 : (this.quality === 'medium' ? 2 : (playerMoved ? 1 : 3));
+    if (this._forceShadowUpdate || sunMoved || this._shadowFrame >= interval) {
+      this._forceShadowUpdate = false;
+      this._shadowFrame = 0;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     const targetGlow = this.chaoranLit ? 1.0 : 0.0;
     this.chaoranGlowVal = THREE.MathUtils.lerp(this.chaoranGlowVal, targetGlow, Math.min(1, dt * 6));
     this.chaoran.glowMat.emissiveIntensity = 0.04 + this.chaoranGlowVal * 0.68;
     this.chaoran.light.intensity = this.chaoranGlowVal * 135;
     this.waterUniforms.uChaoranGlow.value = this.chaoranGlowVal;
+
+    this._syncDynamicPointLights(playerPos);
   }
 
   setQuality(level) {
+    this.quality = level;
     const shadowSize = level === 'low' ? 512 : level === 'medium' ? 1024 : 2048;
+    const shadowD = level === 'low' ? 72 : level === 'medium' ? 96 : 120;
     const enableBloom = level !== 'low';
+    const isWebGL2 = !!this.renderer.capabilities?.isWebGL2;
+    const targetSamples = !isWebGL2 || level === 'low' ? 0 : (level === 'medium' ? 2 : 4);
+
     this.bloomEnabled = enableBloom;
-    this.bloomPass.enabled = enableBloom;
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    if (targetSamples !== this._rtSamples && enableBloom) {
+      this._buildComposer(targetSamples);
+    } else {
+      this.bloomPass.enabled = enableBloom;
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    }
+
+    const targetShadowType = level === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (this.renderer.shadowMap.type !== targetShadowType) {
+      this.renderer.shadowMap.type = targetShadowType;
+    }
+
+    if (this.sun.shadow.camera.right !== shadowD) {
+      this.sun.shadow.camera.left = -shadowD;
+      this.sun.shadow.camera.right = shadowD;
+      this.sun.shadow.camera.top = shadowD;
+      this.sun.shadow.camera.bottom = -shadowD;
+      this.sun.shadow.camera.updateProjectionMatrix();
+    }
+
     if (this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
       if (this.sun.shadow.map) {
@@ -326,10 +486,11 @@ export class SkyAndLighting {
       }
       this.sun.shadow.needsUpdate = true;
     }
+    this._forceShadowUpdate = true;
   }
 
   render() {
-    if (this.bloomEnabled) {
+    if (this.isBloomActive()) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -342,5 +503,8 @@ export class SkyAndLighting {
     this.skyDome?.geometry?.dispose?.();
     this.skyDome?.material?.dispose?.();
     this.sun?.shadow?.map?.dispose?.();
+    if (this.poolLights) {
+      for (const pl of this.poolLights) this.scene.remove(pl);
+    }
   }
 }

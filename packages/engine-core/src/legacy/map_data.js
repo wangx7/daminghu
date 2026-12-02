@@ -403,9 +403,12 @@ export function distToSegment(x, z, x1, z1, x2, z2) {
   return { dist: Math.hypot(x - px, z - pz), t: clamped, rawT: t };
 }
 
-// 桥梁 32m 空间网格索引（将 getBridgeHeight 从 O(37) 降至 O(1)！）
+// 桥梁 32m 空间网格索引（整数键 O(1) 查询，零字符串/临时对象分配！）
 const BRIDGE_CELL = 32;
 const BRIDGE_GRID = new Map();
+function bridgeCellKey(cx, cz) {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
 for (let i = 0; i < BRIDGES.length; i++) {
   const b = BRIDGES[i];
   const halfW = Math.max(2, Math.floor(b.width / 2)) + 0.55;
@@ -416,7 +419,7 @@ for (let i = 0; i < BRIDGES.length; i++) {
   const z1 = Math.floor((Math.max(b.z1, b.z2) + pad) / BRIDGE_CELL);
   for (let cx = x0; cx <= x1; cx++) {
     for (let cz = z0; cz <= z1; cz++) {
-      const k = `${cx},${cz}`;
+      const k = bridgeCellKey(cx, cz);
       let arr = BRIDGE_GRID.get(k);
       if (!arr) { arr = []; BRIDGE_GRID.set(k, arr); }
       arr.push(b);
@@ -425,14 +428,23 @@ for (let i = 0; i < BRIDGES.length; i++) {
 }
 
 export function getBridgeHeight(x, z) {
-  const bucket = BRIDGE_GRID.get(`${Math.floor(x / BRIDGE_CELL)},${Math.floor(z / BRIDGE_CELL)}`);
+  const bucket = BRIDGE_GRID.get(bridgeCellKey(Math.floor(x / BRIDGE_CELL), Math.floor(z / BRIDGE_CELL)));
   if (!bucket) return null;
   for (let i = 0; i < bucket.length; i++) {
     const b = bucket[i];
-    const { dist, t, rawT } = distToSegment(x, z, b.x1, b.z1, b.x2, b.z2);
+    const dx = b.x2 - b.x1;
+    const dz = b.z2 - b.z1;
+    const len2 = dx * dx + dz * dz + 1e-9;
+    const rawT = ((x - b.x1) * dx + (z - b.z1) * dz) / len2;
+    if (rawT < -0.02 || rawT > 1.02) continue;
+    const clamped = rawT < 0 ? 0 : (rawT > 1 ? 1 : rawT);
+    const px = b.x1 + clamped * dx;
+    const pz = b.z1 + clamped * dz;
     const halfW = Math.max(2, Math.floor(b.width / 2)) + 0.55;
-    if (rawT >= -0.02 && rawT <= 1.02 && dist <= halfW) {
-      return 2.0 + Math.sin(t * Math.PI) * b.arch;
+    const ox = x - px;
+    const oz = z - pz;
+    if (ox * ox + oz * oz <= halfW * halfW) {
+      return 2.0 + Math.sin(clamped * Math.PI) * b.arch;
     }
   }
   return null;

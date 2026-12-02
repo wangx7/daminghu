@@ -184,8 +184,16 @@ function buildSportsCar(solidMat) {
   hL.position.set(-0.78, 0.92, 2.36);
   const hR = hL.clone();
   hR.position.x = 0.78;
-  const headLight = new THREE.PointLight(0xfff0b0, 0, 28, 1.4);
-  headLight.position.set(0, 1.3, 4.5);
+  // 虚拟前照大灯锚点（交由 SkyAndLighting 动态点光源池复用，减少 PBR Shader 点光数量）
+  const headLightAnchor = new THREE.Object3D();
+  headLightAnchor.position.set(0, 1.3, 4.5);
+  const headLight = {
+    anchor: headLightAnchor,
+    color: new THREE.Color(0xfff0b0),
+    intensity: 0,
+    distance: 28,
+    decay: 1.4,
+  };
 
   // 红色刹车尾灯（严格左右对称贴合车尾）
   const tailMat = new THREE.MeshBasicMaterial({ color: 0x660000 });
@@ -194,7 +202,6 @@ function buildSportsCar(solidMat) {
   const tR = tL.clone();
   tR.position.x = 0.78;
 
-  // 注意：headLight 单独挂载在 player.root 上而非 car.group（其 visible 会随 R 键切换），避免触发全场景 Shader 重编译卡顿！
   group.add(hL, hR, tL, tR);
   group.visible = false;
   return { group, wheels, tailMat, headLight };
@@ -225,7 +232,7 @@ export class TuanPlayer {
 
     this.car = buildSportsCar(solidMat);
     this.root.add(this.car.group);
-    this.root.add(this.car.headLight);
+    this.root.add(this.car.headLight.anchor);
 
     this.fxBits = new Bits(110);
     scene.add(this.fxBits.mesh);

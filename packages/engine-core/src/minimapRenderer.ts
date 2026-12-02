@@ -40,6 +40,21 @@ const FEATURED_LANDMARK_IDS: ReadonlyArray<string> = [
 
 // 静态底图离屏缓存（避免 15~30Hz 重复绘制数百条 OSM 湖泊/岛屿/道路矢量路径！）
 const BASEMAP_CACHE = new Map<string, HTMLCanvasElement>();
+// Canvas CSS 尺寸缓存（通过 ResizeObserver 自动同步，消除每帧读取 clientWidth/clientHeight 导致的强制同步布局回流！）
+const CANVAS_CSS_SIZE = new WeakMap<HTMLCanvasElement, { w: number; h: number }>();
+const CANVAS_RESIZE_OBS =
+  typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const el = entry.target as HTMLCanvasElement;
+          const cr = entry.contentRect;
+          if (cr.width > 0 && cr.height > 0) {
+            CANVAS_CSS_SIZE.set(el, { w: cr.width, h: cr.height });
+          }
+        }
+      })
+    : null;
 
 // 启动时裁剪伸出景区围界外的断头道路，南界延至 z<=306 完整保留正南门入口主干道
 const SCENIC_ROAD_LINES: number[][][] = (() => {
@@ -265,10 +280,22 @@ export function renderDamingMinimap(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // 自适应 Retina 高分屏 DPR
+  // 自适应 Retina 高分屏 DPR（优先读 ResizeObserver 缓存，避免 15Hz 强制同步布局回流）
   const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2.5) : 1;
-  const cssW = (canvas as { clientWidth?: number }).clientWidth ?? 0;
-  const cssH = (canvas as { clientHeight?: number }).clientHeight ?? 0;
+  let cachedCss = CANVAS_CSS_SIZE.get(canvas);
+  if (!cachedCss) {
+    const rawW = (canvas as { clientWidth?: number }).clientWidth ?? 0;
+    const rawH = (canvas as { clientHeight?: number }).clientHeight ?? 0;
+    if (rawW > 0 && rawH > 0) {
+      cachedCss = { w: rawW, h: rawH };
+      CANVAS_CSS_SIZE.set(canvas, cachedCss);
+      if (CANVAS_RESIZE_OBS && typeof Element !== 'undefined' && canvas instanceof Element) {
+        CANVAS_RESIZE_OBS.observe(canvas);
+      }
+    }
+  }
+  const cssW = cachedCss?.w ?? 0;
+  const cssH = cachedCss?.h ?? 0;
   let w: number;
   let h: number;
   let effectiveDpr = 1;
