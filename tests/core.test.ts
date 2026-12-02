@@ -19,6 +19,7 @@ import {
   textToDivinationNumbers,
 } from '../packages/shared/src/index.ts';
 import { P2PRoomClient, compute3DRayHit } from '../packages/engine-core/src/p2pRoomClient.ts';
+import { PublicRideRegistry, createEmptySeatPose } from '../packages/engine-core/src/rides/rideRegistry.ts';
 import type { PlatformAdapter } from '../packages/engine-core/src/platformAdapter.ts';
 import {
   computeSplashFalloff,
@@ -1215,6 +1216,62 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
       assert.equal(collider.isSolidInStaticStructures(at.x, st.height + 2.5, at.z), false, `Ancient tree ${at.id} embedded in solid building`);
     }
 
+    // 垂柳形态升级 + GPU 风摆性能校验（全量垂柳叶网格含 aSway 属性、无 NaN、单株低面数、零新增 DrawCall）
+    const willowLeafMeshes: any[] = [];
+    veg.group.traverse((obj: any) => {
+      if (obj.isInstancedMesh && obj.userData?.species === 'willow') {
+        willowLeafMeshes.push(obj);
+      }
+    });
+    assert.ok(willowLeafMeshes.length >= 4, `Expected >=4 willow leaf instanced meshes (near + LOD), got ${willowLeafMeshes.length}`);
+    for (const wm of willowLeafMeshes) {
+      const geo = wm.geometry;
+      const swayAttr = geo.getAttribute('aSway');
+      const posAttr = geo.getAttribute('position');
+      assert.ok(swayAttr && swayAttr.itemSize === 2, 'Every willow leaf geometry must provide vec2 aSway attribute');
+      assert.equal(swayAttr.count, posAttr.count, 'aSway count must match vertex count');
+      let maxFlex = 0;
+      for (let i = 0; i < swayAttr.count; i++) {
+        const fx = swayAttr.getX(i);
+        const py = posAttr.getY(i);
+        assert.ok(Number.isFinite(fx) && Number.isFinite(py), 'Willow geometry must have finite vertices and sway weights');
+        if (fx > maxFlex) maxFlex = fx;
+      }
+      assert.ok(maxFlex >= 0.7, `Willow hanging frond tips should have strong flex >=0.7, got ${maxFlex}`);
+      const tris = geo.index ? geo.index.count / 3 : posAttr.count / 3;
+      assert.ok(tris <= 1800, `Willow leaf proto triangle count must stay lean <=1800 for performance, got ${tris}`);
+      assert.ok(
+        String(wm.material?.customProgramCacheKey?.() || '').includes('vegWillowSway'),
+        'Willow leaf material must use dedicated GPU wind-sway shader',
+      );
+    }
+
+    // 冬季垂柳零悬空雪校验：每个垂柳积雪顶点都必须紧贴实木枝干（距离 <= 0.65m）
+    for (const b of (veg as any)._nearBuckets) {
+      if (b.speciesTag !== 'willow') continue;
+      const woodPos = b.woodMesh.geometry.getAttribute('position');
+      const snowPos = b.snowMesh.geometry.getAttribute('position');
+      assert.ok(snowPos && snowPos.count > 0, `Willow bucket ${b.protoKey} must retain winter branch snow`);
+      let maxDistToWood = 0;
+      for (let si = 0; si < snowPos.count; si++) {
+        const sx = snowPos.getX(si), sy = snowPos.getY(si), sz = snowPos.getZ(si);
+        let bestSq = Infinity;
+        for (let wi = 0; wi < woodPos.count; wi++) {
+          const dx = sx - woodPos.getX(wi);
+          const dy = sy - woodPos.getY(wi);
+          const dz = sz - woodPos.getZ(wi);
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < bestSq) bestSq = d2;
+        }
+        const d = Math.sqrt(bestSq);
+        if (d > maxDistToWood) maxDistToWood = d;
+      }
+      assert.ok(
+        maxDistToWood <= 0.65,
+        `Winter snow on willow ${b.protoKey} must sit directly on wood branches (maxDist=${maxDistToWood.toFixed(2)}m)`,
+      );
+    }
+
     // 四季切换与清理无异常
     for (const s of ['spring', 'summer', 'autumn', 'winter']) {
       veg.setSeason(s);
@@ -1342,6 +1399,158 @@ test('rendering performance architecture: static batching, lazy snow, vegetation
     world.update(-217, 298, 2);
     const living = new LivingWorld(scene, voxelMat, collider);
     living.update(0.016, 1.0, { pos: new THREE.Vector3(-217, 3, 298), speed: 0 }, true);
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+
+test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruises (10/8-seat), and 4-person boat', () => {
+  // 1) 自驾小木船 / 天鹅脚踏船 3 个乘客座（加船长共 4 人）互不重叠
+  const boatSeats = [0, 1, 2].map((s) => computeSeatWorldPos(0, 0.1, 0, 0, 'boat', s));
+  for (let i = 0; i < boatSeats.length; i++) {
+    for (let j = i + 1; j < boatSeats.length; j++) {
+      const d = Math.hypot(boatSeats[i].x - boatSeats[j].x, boatSeats[i].z - boatSeats[j].z);
+      assert.ok(d >= 0.9, `Boat seats ${i} and ${j} too close: ${d.toFixed(2)}m`);
+    }
+  }
+
+  // 2) 游乐园码头在 DOCKS 中存在且水陆合法
+  const pgDock = (DOCKS as Array<{ id: string; x: number; z: number; boatX: number; boatZ: number }>).find(
+    (d) => d.id === 'playground_dock',
+  );
+  assert.ok(pgDock, 'playground_dock must exist in DOCKS');
+  assert.equal(sampleTerrain(pgDock.boatX, pgDock.boatZ).isWater, true);
+  assert.ok(getWaterSignedDist(pgDock.boatX, pgDock.boatZ) >= 10, 'playground_dock boat spawn must be in open deep water');
+
+  // 3) 挂载完整大明湖与 LivingWorld，注册全部 11 项多人公共设施并校验座位、发车、滑行与 P2P 同步
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).document = {
+    createElement: () => ({
+      width: 256,
+      height: 256,
+      getContext: () => ({
+        save() {}, restore() {}, translate() {}, scale() {}, clip() {}, setTransform() {},
+        beginPath() {}, rect() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {}, fill() {},
+        fillRect() {}, strokeRect() {}, fillText() {}, strokeText() {},
+        measureText: (t: string) => ({ width: (t?.length || 1) * 18 }),
+        createLinearGradient: () => ({ addColorStop() {} }),
+      }),
+    }),
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    const refs: any = districts.mountCore();
+    const living = new LivingWorld(scene, voxelMat, collider);
+    const registry = new PublicRideRegistry();
+
+    refs.playground.registerRides(registry);
+    for (const c of refs.cruises) c.registerRide(registry, collider);
+    living.registerRides(registry, collider);
+
+    // 校验 6 个游乐设施 + 2 艘画舫 + 3 辆泉水叮铛车 = 11 项公共多人设施全部注册
+    const expectedIds = [
+      'ferris_nw', 'carousel_nw', 'coaster_nw', 'slide_nw', 'pirate_nw', 'swing_nw',
+      'cruise_main', 'cruise_east', 'dingdang_0', 'dingdang_1', 'dingdang_2',
+    ];
+    for (const id of expectedIds) {
+      assert.ok(registry.get(id), `Expected public ride ${id} to be registered`);
+    }
+    assert.equal(registry.get('ferris_nw')!.seatCount, 48);
+    assert.equal(registry.get('carousel_nw')!.seatCount, 12);
+    assert.equal(registry.get('coaster_nw')!.seatCount, 12);
+    assert.equal(registry.get('slide_nw')!.seatCount, 8);
+    assert.equal(registry.get('pirate_nw')!.seatCount, 8);
+    assert.equal(registry.get('swing_nw')!.seatCount, 4);
+    assert.equal(registry.get('cruise_main')!.seatCount, 10);
+    assert.equal(registry.get('cruise_east')!.seatCount, 8);
+    assert.equal(registry.get('dingdang_0')!.seatCount, 8);
+    assert.equal(refs.playground.trampolines.length, 3);
+
+    // 推进一帧确保所有运动体矩阵已更新
+    districts.update(0.016, 1.5, 0, new THREE.Vector3(-757, 2, -241));
+    living.update(0.016, 1.5, { pos: new THREE.Vector3(-757, 2, -241) }, true, 0);
+
+    // 校验叮铛车 8 座、画舫 10 座、旋转木马 12 座、过山车 12 座、海盗船 8 座全部互不重叠
+    for (const rideId of ['dingdang_0', 'cruise_main', 'carousel_nw', 'coaster_nw', 'pirate_nw', 'swing_nw']) {
+      const ride = registry.get(rideId)!;
+      const poses: Array<{ x: number; y: number; z: number }> = [];
+      for (let s = 0; s < ride.seatCount; s++) {
+        const p = createEmptySeatPose();
+        assert.equal(ride.getSeatPose(s, p), true);
+        poses.push({ x: p.x, y: p.y, z: p.z });
+      }
+      for (let i = 0; i < poses.length; i++) {
+        for (let j = i + 1; j < poses.length; j++) {
+          const d = Math.hypot(poses[i].x - poses[j].x, poses[i].y - poses[j].y, poses[i].z - poses[j].z);
+          assert.ok(d >= 0.65, `Ride ${rideId} seats ${i} & ${j} overlap (dist=${d.toFixed(2)}m)`);
+        }
+      }
+    }
+
+    // 摩天轮好友同舱优先：两人先后上摩天轮应进入同一底部吊篮的不同座位
+    const r1 = registry.assignRider('p1', 'ferris_nw', -757, 2, -241);
+    const r2 = registry.assignRider('p2', 'ferris_nw', -757, 2, -241);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    if (r1.ok && r2.ok) {
+      assert.notEqual(r1.seatIndex, r2.seatIndex);
+      assert.equal(Math.floor(r1.seatIndex / 4), Math.floor(r2.seatIndex / 4), 'Friends boarding Ferris wheel together should share the same lowest cabin');
+    }
+
+    // 换座功能验证
+    const sw = registry.switchSeat('p1');
+    assert.equal(sw.ok, true);
+    if (sw.ok && r1.ok && r2.ok) {
+      assert.notEqual(sw.seatIndex, r1.seatIndex);
+      assert.notEqual(sw.seatIndex, r2.seatIndex);
+    }
+    registry.removeRider('p1');
+    registry.removeRider('p2');
+
+    // 过山车发车与高空俯冲（最高点 > 25m）及联机状态同步验证
+    const coaster = refs.playground.coaster;
+    const coasterRide = registry.get('coaster_nw')!;
+    assert.equal(coasterRide.canLaunchNow?.(), true, 'Coaster should allow early launch while boarding');
+    coaster.launchNow();
+    assert.equal(coasterRide.canLaunchNow?.(), false, 'Coaster should hide launch button once running');
+    let maxCoasterY = 0;
+    const pose = createEmptySeatPose();
+    for (let i = 0; i < 400; i++) {
+      coaster.update(0.05, 0, false);
+      coaster.getSeatWorldPose(0, pose);
+      if (pose.y > maxCoasterY) maxCoasterY = pose.y;
+    }
+    assert.ok(maxCoasterY >= 25.0, `Coaster should climb to >=25m overlooking the lake, got ${maxCoasterY.toFixed(1)}m`);
+    const syncedCoaster = coaster.getSyncedState();
+    coaster.applySyncedState(syncedCoaster);
+
+    // 彩虹滑滑梯多人并发滑行直至到达终点触发自动下梯
+    const sl1 = registry.assignRider('s1', 'slide_nw', -814, 2, -252, 0);
+    const sl2 = registry.assignRider('s2', 'slide_nw', -814, 2, -252, 2);
+    assert.equal(sl1.ok, true);
+    assert.equal(sl2.ok, true);
+    if (sl1.ok && sl2.ok) {
+      assert.notEqual(sl1.seatIndex, sl2.seatIndex);
+      const slideRide = registry.get('slide_nw')!;
+      for (let i = 0; i < 120; i++) {
+        refs.playground.slide.update(0.05);
+      }
+      assert.equal(slideRide.isSeatFinished?.(sl1.seatIndex), true, 'Slide rider 1 should reach landing mat');
+      assert.equal(slideRide.isSeatFinished?.(sl2.seatIndex), true, 'Slide rider 2 should reach landing mat');
+    }
+
+    // 泉水叮铛车 P2P 里程权威同步验证
+    const busStates = living.getSyncedBusStates();
+    assert.equal(busStates.length, 3);
+    busStates[0].dist = (busStates[0].dist + 120) % living.road.total;
+    living.applySyncedBusStates(busStates);
+    assert.ok(living.buses[0].dist > 0);
   } finally {
     (globalThis as any).document = prevDoc;
   }

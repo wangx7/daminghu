@@ -40,38 +40,162 @@ function buildClosedPathSampler(points) {
   };
 }
 
+const DINGDANG_SEATS = [
+  { lx: -0.62, ly: 1.56, lz: 1.38, label: '前排左座' },
+  { lx: 0.62, ly: 1.56, lz: 1.38, label: '前排右座' },
+  { lx: -0.62, ly: 1.56, lz: 0.28, label: '中前左座' },
+  { lx: 0.62, ly: 1.56, lz: 0.28, label: '中前右座' },
+  { lx: -0.62, ly: 1.56, lz: -0.82, label: '中后左座' },
+  { lx: 0.62, ly: 1.56, lz: -0.82, label: '中后右座' },
+  { lx: -0.62, ly: 1.56, lz: -1.92, label: '后排左观景座' },
+  { lx: 0.62, ly: 1.56, lz: -1.92, label: '后排右观景座' },
+];
+
+let _dingdangSideTex = null;
+function getDingdangSideTexture() {
+  if (_dingdangSideTex) return _dingdangSideTex;
+  if (typeof document === 'undefined') return null;
+  const cvs = document.createElement('canvas');
+  cvs.width = 512;
+  cvs.height = 128;
+  const ctx = cvs.getContext?.('2d');
+  if (ctx) {
+    ctx.fillStyle = '#195c4b';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#f0c24b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(6, 6, 500, 116);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 46px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('泉水叮铛车', 256, 54);
+    ctx.fillStyle = '#e6fff7';
+    ctx.font = 'bold 22px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText('泉水叮铛 · 泉水叮铛响', 256, 98);
+  }
+  _dingdangSideTex = new THREE.CanvasTexture(cvs);
+  _dingdangSideTex.needsUpdate = true;
+  return _dingdangSideTex;
+}
+
+// 复古加长 8 座「泉水叮铛车」（琉璃绿 + 奶油白 + 朱红雕栏 + 鎏金车顶摇摆铜铃铛 + 4 排实体座椅）
 function buildSightseeingBus(solidMat) {
   const v = new Vox();
-  const BODY = 0xc8372d, TRIM = 0xf0c24b, SEAT = 0x7c4f2b, DARK = 0x262930, ROOF = 0x3b444d;
-  v.box(-2, 1, -4, 2, 1, 4, BODY);
-  v.box(-2, 2, 3, 2, 3, 4, BODY);
-  v.box(-1, 2, 4, 1, 2, 4, TRIM);
-  v.box(-1, 2, -3, 1, 2, -2, SEAT);
-  v.box(-1, 2, 0, 1, 2, 1, SEAT);
-  for (const [px, pz] of [[-2, -4], [2, -4], [-2, 3], [2, 3]]) v.box(px, 2, pz, px, 4, pz, TRIM);
-  v.box(-2, 5, -4, 2, 5, 4, ROOF);
-  v.box(-1, 6, -3, 1, 6, 3, TRIM);
-  for (const [wx, wz] of [[-2, -3], [2, -3], [-2, 2], [2, 2]]) v.box(wx, 0, wz, wx, 1, wz, DARK);
+  const GREEN = 0x1e6f5c;
+  const GREEN_D = 0x154d40;
+  const CREAM = 0xf4ecd8;
+  const RED = 0xa82a24;
+  const TRIM = 0xf0c24b;
+  const SEAT = 0x8a5630;
+  const ROOF = 0x2f3b44;
+  const GLASS = 0x9be2f5;
+
+  // 加长底盘（宽 5 格 x∈[-2,2]，长 11 格 z∈[-5,5]）
+  v.box(-2, 1, -5, 2, 1, 5, GREEN_D);
+  // 车头复古驾驶室与挡风窗
+  v.box(-2, 2, 4, 2, 3, 5, GREEN);
+  v.box(-2, 2, 5, 2, 2, 5, CREAM);
+  v.box(-1, 2, 5, 1, 2, 5, TRIM); // 金色复古车头格栅
+  v.box(-2, 4, 4, 2, 4, 4, GLASS); // 挡风玻璃
+  // 车尾复古护板
+  v.box(-2, 2, -5, 2, 3, -5, GREEN);
+  v.box(-1, 3, -5, 1, 3, -5, CREAM);
+  // 两侧低矮复古车门腰线（留出通透大窗便于展示全部 8 位乘客！）
+  v.box(-2, 2, -4, -2, 2, 3, (x, y, z) => ((z & 1) ? CREAM : GREEN));
+  v.box(2, 2, -4, 2, 2, 3, (x, y, z) => ((z & 1) ? CREAM : GREEN));
+  // 车厢内 4 排实体木长椅
+  for (const sz of [2, 0, -2, -4]) {
+    v.box(-1, 2, sz, 1, 2, sz, SEAT);
+  }
+  // 两侧鎏金/朱红立柱
+  for (const pz of [-5, -2, 1, 4]) {
+    v.box(-2, 3, pz, -2, 5, pz, RED).box(2, 3, pz, 2, 5, pz, RED);
+    v.set(-2, 5, pz, TRIM).set(2, 5, pz, TRIM);
+  }
+  // 复古圆弧车顶 + 鎏金雕花顶框 + 顶部仿古电车受电弓造型
+  v.box(-2, 6, -5, 2, 6, 5, ROOF);
+  v.box(-1, 7, -4, 1, 7, 4, GREEN);
+  v.box(-1, 7, -4, -1, 7, 4, TRIM).box(1, 7, -4, 1, 7, 4, TRIM);
+  v.set(0, 8, -1, TRIM).set(0, 8, 1, TRIM).box(0, 9, -1, 0, 9, 1, TRIM);
 
   const grp = new THREE.Group();
+  const sc = 0.66;
   const mesh = v.mesh(solidMat, 0.025);
-  mesh.scale.setScalar(0.75);
+  mesh.scale.setScalar(sc);
+  // Vox 格点 [-2..2] 中心在 +0.5，补偿 -0.5*sc 居中对齐车轮与座椅
+  mesh.position.set(-0.5 * sc, 0.06, -0.5 * sc);
   grp.add(mesh);
 
+  // 4 个复古旋转车轮 + 金色轮毂
+  const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.28, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.31, 8);
+  hubGeo.rotateZ(Math.PI / 2);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.85 });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0xf0c24b, roughness: 0.35, metalness: 0.55 });
+  const wheels = [];
+  for (const [wx, wz] of [[-1.56, 2.25], [1.56, 2.25], [-1.56, -2.25], [1.56, -2.25]]) {
+    const wg = new THREE.Group();
+    wg.add(new THREE.Mesh(wheelGeo, wheelMat), new THREE.Mesh(hubGeo, hubMat));
+    wg.position.set(wx, 0.46, wz);
+    grp.add(wg);
+    wheels.push(wg);
+  }
+
+  // 车头顶部的可摇摆金色复古大铜铃铛（响铃与唱词时左右摇晃！）
+  const bellPivot = new THREE.Group();
+  bellPivot.position.set(0, 4.95, 3.05);
+  const bellMat = new THREE.MeshStandardMaterial({
+    color: 0xffd166,
+    emissive: new THREE.Color(0xffaa22),
+    emissiveIntensity: 0.35,
+    roughness: 0.25,
+    metalness: 0.72,
+  });
+  const bellCone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.38, 10), bellMat);
+  bellCone.position.y = -0.18;
+  const bellClapper = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), bellMat);
+  bellClapper.position.y = -0.38;
+  bellPivot.add(bellCone, bellClapper);
+  grp.add(bellPivot);
+
+  // 两侧高清「泉水叮铛车」复古招牌贴片（PlaneGeometry 仅 2 三角，零碰撞干扰）
+  const sideTex = getDingdangSideTexture();
+  if (sideTex) {
+    const decalMat = new THREE.MeshBasicMaterial({ map: sideTex });
+    const sideGeo = new THREE.PlaneGeometry(3.2, 0.78);
+    const sL = new THREE.Mesh(sideGeo, decalMat);
+    sL.position.set(-1.68, 1.48, -0.35);
+    sL.rotation.y = -Math.PI / 2;
+    const sR = new THREE.Mesh(sideGeo, decalMat);
+    sR.position.set(1.68, 1.48, -0.35);
+    sR.rotation.y = Math.PI / 2;
+    const frontGeo = new THREE.PlaneGeometry(1.75, 0.46);
+    const sF = new THREE.Mesh(frontGeo, decalMat);
+    sF.position.set(0, 3.85, 3.68);
+    grp.add(sL, sR, sF);
+  }
+
+  // 复古暖黄前大灯 + 车厢夜景灯条 + 红色刹车灯
   const headMat = new THREE.MeshBasicMaterial({ color: 0xfff0a0 });
-  const lL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 0.2), headMat);
-  lL.position.set(-1.0, 1.6, 3.2);
+  const lL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.18), headMat);
+  lL.position.set(-0.98, 1.45, 3.62);
   const lR = lL.clone();
-  lR.position.x = 1.0;
+  lR.position.x = 0.98;
+
+  const cabinGlowMat = new THREE.MeshBasicMaterial({ color: 0xffdf88, transparent: true, opacity: 0.35 });
+  const cabinLamp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 4.6), cabinGlowMat);
+  cabinLamp.position.set(0, 3.72, -0.3);
 
   const brakeMat = new THREE.MeshBasicMaterial({ color: 0x550000 });
-  const bL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.2), brakeMat);
-  bL.position.set(-1.0, 1.5, -3.2);
+  const bL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.18), brakeMat);
+  bL.position.set(-0.98, 1.4, -3.62);
   const bR = bL.clone();
-  bR.position.x = 1.0;
+  bR.position.x = 0.98;
 
-  grp.add(lL, lR, bL, bR);
-  return { grp, brakeMat };
+  grp.add(lL, lR, cabinLamp, bL, bR);
+  return { grp, brakeMat, bellPivot, bellMat, wheels, cabinGlowMat };
 }
 
 function buildPedestrianGeo(shirtHex, hatHex, solidMat) {
@@ -150,23 +274,66 @@ export class LivingWorld {
     // 活跃水面涟漪事件队列（传给 water.js 渲染扩散白波纹圈！）
     this.rippleEvents = [];
 
-    // 1. 3 辆环湖观光车
+    // 1. 3 辆 8 座复古「泉水叮铛车」（支持多人同乘、摇摆铜铃、P2P 里程权威同步）
+    this.onBusYieldBell = null;
     this.buses = [0, 0.33, 0.66].map((frac, idx) => {
-      const { grp, brakeMat } = buildSightseeingBus(solidMat);
+      const { grp, brakeMat, bellPivot, bellMat, wheels, cabinGlowMat } = buildSightseeingBus(solidMat);
       scene.add(grp);
       const busObj = {
         id: idx,
+        rideId: `dingdang_${idx}`,
+        name: `泉水叮铛车 ${idx + 1} 号`,
         mesh: grp,
         brakeMat,
+        bellPivot,
+        bellMat,
+        wheels,
+        cabinGlowMat,
+        bellTimer: 0,
         dist: frac * this.road.total,
-        currentSpeed: 9.0,
+        currentSpeed: 6.5,
         braking: false,
-        x: 0, z: 0, yaw: 0,
-        getSeatPose: () => ({
-          pos: new THREE.Vector3(busObj.x, 3.35, busObj.z),
-          yaw: busObj.yaw,
-        }),
+        wasBraking: false,
+        x: 0,
+        y: 2.05,
+        z: 0,
+        yaw: 0,
+        seatCount: DINGDANG_SEATS.length,
+        ringBell: () => {
+          busObj.bellTimer = 1.8;
+        },
+        getSeatLabel: (seatIndex) => DINGDANG_SEATS[seatIndex % DINGDANG_SEATS.length].label,
+        getSeatWorldPose: (seatIndex, out) => {
+          const seat = DINGDANG_SEATS[((seatIndex % DINGDANG_SEATS.length) + DINGDANG_SEATS.length) % DINGDANG_SEATS.length];
+          const sin = Math.sin(busObj.yaw);
+          const cos = Math.cos(busObj.yaw);
+          out.x = busObj.x + seat.lx * cos + seat.lz * sin;
+          out.y = busObj.y + seat.ly;
+          out.z = busObj.z - seat.lx * sin + seat.lz * cos;
+          out.yaw = busObj.yaw;
+          out.pitch = 0;
+          out.roll = 0;
+          out.sitting = true;
+          return true;
+        },
+        getSeatPose: (seatIndex = 0) => {
+          const tmp = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, sitting: true };
+          busObj.getSeatWorldPose(seatIndex, tmp);
+          return {
+            pos: new THREE.Vector3(tmp.x, tmp.y, tmp.z),
+            yaw: tmp.yaw,
+          };
+        },
       };
+      // 首帧定位在环湖路上，避免出生帧位于原点
+      const s0 = this.road.sample(busObj.dist);
+      busObj.x = s0.x;
+      busObj.z = s0.z;
+      busObj.yaw = s0.yaw;
+      const bh0 = getBridgeHeight(s0.x, s0.z);
+      busObj.y = (bh0 !== null ? bh0 : Math.max(2, sampleTerrain(s0.x, s0.z).height)) + 0.05;
+      grp.position.set(busObj.x, busObj.y, busObj.z);
+      grp.rotation.y = busObj.yaw;
       return busObj;
     });
 
@@ -390,10 +557,89 @@ export class LivingWorld {
   }
 
   findNearbyBus(px, pz, maxDist = 15) {
+    let best = null;
+    let bestD = maxDist;
     for (const b of this.buses) {
-      if (Math.hypot(px - b.x, pz - b.z) <= maxDist) return b;
+      const d = Math.hypot(px - b.x, pz - b.z);
+      if (d <= bestD) {
+        bestD = d;
+        best = b;
+      }
     }
-    return null;
+    return best;
+  }
+
+  getSyncedBusStates() {
+    return this.buses.map((b) => ({
+      id: b.id,
+      dist: Number(b.dist.toFixed(2)),
+      speed: Number(b.currentSpeed.toFixed(2)),
+      braking: !!b.braking,
+    }));
+  }
+
+  applySyncedBusStates(states) {
+    if (!Array.isArray(states)) return;
+    for (const st of states) {
+      const b = this.buses[st.id];
+      if (!b) continue;
+      let diff = st.dist - b.dist;
+      const half = this.road.total * 0.5;
+      if (diff > half) diff -= this.road.total;
+      if (diff < -half) diff += this.road.total;
+      b.dist = (b.dist + diff * 0.45 + this.road.total) % this.road.total;
+      b.currentSpeed = st.speed;
+      b.braking = !!st.braking;
+    }
+  }
+
+  registerRides(registry, collider) {
+    if (!registry) return;
+    for (const b of this.buses) {
+      registry.register({
+        id: b.rideId,
+        kind: 'bus',
+        name: b.name,
+        seatCount: b.seatCount,
+        interactRadius: 15,
+        deterministicRemoteSnap: true,
+        supportsSeatSwitch: true,
+        supportsBell: true,
+        getInteractAnchor(px, _py, pz) {
+          const dist = Math.hypot(px - b.x, pz - b.z);
+          return {
+            x: b.x,
+            y: b.y + 1.5,
+            z: b.z,
+            dist,
+            promptLabel: `靠近「${b.name}」· 按 E / F 上车同游（8 座）`,
+            actionLabel: '上叮铛车',
+          };
+        },
+        getSeatPose: (seatIndex, out) => b.getSeatWorldPose(seatIndex, out),
+        getSeatLabel: (seatIndex) => b.getSeatLabel(seatIndex),
+        getSpeed: () => b.currentSpeed,
+        onRideAction(action) {
+          if (action === 'bell') {
+            b.ringBell();
+            return '叮铛～叮铛～';
+          }
+        },
+        getExitPos(_seatIndex, cur) {
+          for (let r = 3.5; r <= 11; r += 2) {
+            for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+              const nx = b.x + Math.cos(a) * r;
+              const nz = b.z + Math.sin(a) * r;
+              const terr = sampleTerrain(nx, nz);
+              if (!terr.isWater && (!collider || !collider.collidesBox(nx, terr.height + 0.1, nz, 0.42, 1.45))) {
+                return { x: nx, y: terr.height, z: nz };
+              }
+            }
+          }
+          return { x: cur.x + 3.2, y: Math.max(2.1, cur.y - 1.2), z: cur.z + 3.2 };
+        },
+      });
+    }
   }
 
   toggleBusSpeed() {
@@ -426,7 +672,7 @@ export class LivingWorld {
     return { x, z, clamped: true };
   }
 
-  update(dt, t, player, showLotus = true) {
+  update(dt, t, player, showLotus = true, nightFactor = 0, remoteBusSynced = false) {
     this._frameTick++;
     const px = player ? player.pos.x : 0;
     const pz = player ? player.pos.z : 0;
@@ -437,46 +683,77 @@ export class LivingWorld {
       if (this.rippleEvents[i].age >= this.rippleEvents[i].life) this.rippleEvents.splice(i, 1);
     }
 
-    // 1. 观光车巡航（舒适景区游览车速 6.5 m/s ≈ 23 km/h，加速档 12 m/s ≈ 43 km/h）+ 智能礼让刹停
+    // 1. 泉水叮铛车巡航（舒适景区游览车速 6.5 m/s ≈ 23 km/h，加速档 12 m/s ≈ 43 km/h）+ 智能礼让刹停与铜铃摇摆
     const cruiseSpeed = this.fastBus ? 12 : 6.5;
     for (const b of this.buses) {
       const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
-      let blocked = false;
-
-      if (player && player.ridingBus !== b && !player.flying && player.pos.y < 5) {
-        const dx = player.pos.x - b.x, dz = player.pos.z - b.z;
-        const along = dx * fx + dz * fz;
-        const lateral = Math.abs(dx * fz - dz * fx);
-        if (along > 2.5 && along < 18 && lateral < 3.6) blocked = true;
-      }
-
-      if (!blocked) {
-        for (let i = 0; i < this.pedestrians.length; i++) {
-          const p = this.pedestrians[i];
-          const dx = p.x - b.x, dz = p.z - b.z;
+      if (!remoteBusSynced) {
+        let blocked = false;
+        const playerOnThisBus =
+          player && (player.ridingBus === b || player.activeRideId === b.rideId);
+        if (player && !playerOnThisBus && !player.flying && player.pos.y < 5) {
+          const dx = player.pos.x - b.x, dz = player.pos.z - b.z;
           const along = dx * fx + dz * fz;
           const lateral = Math.abs(dx * fz - dz * fx);
-          if (along > 2.5 && along < 15 && lateral < 3.0) {
-            blocked = true;
-            break;
+          if (along > 2.5 && along < 18 && lateral < 3.6) blocked = true;
+        }
+
+        if (!blocked) {
+          for (let i = 0; i < this.pedestrians.length; i++) {
+            const p = this.pedestrians[i];
+            const dx = p.x - b.x, dz = p.z - b.z;
+            const along = dx * fx + dz * fz;
+            const lateral = Math.abs(dx * fz - dz * fx);
+            if (along > 2.5 && along < 15 && lateral < 3.0) {
+              blocked = true;
+              break;
+            }
           }
+        }
+
+        if (blocked && !b.wasBraking && b.currentSpeed > 2.0) {
+          b.ringBell();
+          this.onBusYieldBell?.(b);
+        }
+        b.wasBraking = blocked;
+        b.braking = blocked;
+        const targetSpd = blocked ? 0 : cruiseSpeed;
+        b.currentSpeed = THREE.MathUtils.lerp(b.currentSpeed, targetSpd, Math.min(1, dt * (blocked ? 7.5 : 2.5)));
+        b.dist = (b.dist + b.currentSpeed * dt) % this.road.total;
+      } else {
+        b.dist = (b.dist + b.currentSpeed * dt) % this.road.total;
+      }
+
+      b.brakeMat.color.setHex(b.braking ? 0xff1e1e : 0x550000);
+      if (b.cabinGlowMat) {
+        b.cabinGlowMat.opacity = 0.22 + nightFactor * 0.68;
+      }
+      if (b.wheels) {
+        const wheelSpin = b.currentSpeed * dt * 2.15;
+        for (let wi = 0; wi < b.wheels.length; wi++) {
+          b.wheels[wi].rotation.x += wheelSpin;
+        }
+      }
+      if (b.bellPivot) {
+        if (b.bellTimer > 0) {
+          b.bellTimer = Math.max(0, b.bellTimer - dt);
+          b.bellPivot.rotation.z = Math.sin(t * 24) * 0.42 * Math.min(1, b.bellTimer);
+          if (b.bellMat) b.bellMat.emissiveIntensity = 0.55 + nightFactor * 0.8 + Math.abs(Math.sin(t * 16)) * 0.5;
+        } else {
+          b.bellPivot.rotation.z = Math.sin(t * 3.5) * 0.05;
+          if (b.bellMat) b.bellMat.emissiveIntensity = 0.25 + nightFactor * 0.9;
         }
       }
 
-      b.braking = blocked;
-      const targetSpd = blocked ? 0 : cruiseSpeed;
-      b.currentSpeed = THREE.MathUtils.lerp(b.currentSpeed, targetSpd, Math.min(1, dt * (blocked ? 7.5 : 2.5)));
-      b.brakeMat.color.setHex(blocked ? 0xff1e1e : 0x550000);
-
-      b.dist = (b.dist + b.currentSpeed * dt) % this.road.total;
       const s = this.road.sample(b.dist);
       b.x = s.x;
       b.z = s.z;
       b.yaw = s.yaw;
       const terr = sampleTerrain(s.x, s.z);
       const bh = getBridgeHeight(s.x, s.z);
-      const busY = bh !== null ? bh : Math.max(2, terr.height);
-      b.mesh.position.set(s.x, busY + 0.05, s.z);
+      const busY = (bh !== null ? bh : Math.max(2, terr.height)) + 0.05;
+      b.y = busY;
+      b.mesh.position.set(s.x, busY, s.z);
       b.mesh.rotation.y = s.yaw;
     }
 

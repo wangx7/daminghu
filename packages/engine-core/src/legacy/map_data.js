@@ -234,6 +234,7 @@ export const DOCKS = [
   { id: 'tiegong_dock', name: '铁公祠码头', x: -540, z: -262, boatX: -540, boatZ: -246 },
   { id: 'jiaxuan_dock', name: '稼轩祠码头', x: -478, z: 76, boatX: -478, boatZ: 60 },
   { id: 'huxi_dock', name: '湖西码头', x: -790, z: -48, boatX: -772, boatZ: -48 },
+  { id: 'playground_dock', name: '游乐园码头', x: -738, z: -205, boatX: -724, boatZ: -205 },
   { id: 'east_dock', name: '小东湖游船码头', x: 706, z: 25, boatX: 692, boatZ: 18 },
 ];
 
@@ -306,9 +307,9 @@ export const LANDMARKS = [
     built: true,
   },
   {
-    id: 'ferris', name: '大明湖游乐园', tag: '怀旧摩天轮',
+    id: 'ferris', name: '大明湖游乐园', tag: '多人欢乐乐园',
     x: -757, z: -241, spawnX: -742, spawnZ: -241, spawnYaw: -Math.PI / 2,
-    poem: '西北岸海底世界与开放共享绿地畔的经典情怀地标，保留可乘旋转摩天轮俯瞰全湖晚照。',
+    poem: '西北岸集旋转摩天轮、梦幻旋转木马、彩虹三滑道滑滑梯、泉城飞龙过山车与明湖海盗船于一体的多人欢乐游乐园，紧邻游乐园码头与泉水叮铛车站。',
     built: true,
   },
   {

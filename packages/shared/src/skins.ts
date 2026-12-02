@@ -5,7 +5,22 @@ export type EquippedWeaponId = WeaponId | null;
 export type BgmScene = 'day' | 'night' | 'battle' | 'ceremony';
 export type GameMode = 'roam' | 'hunt' | 'practice_solo' | 'practice_team';
 export type TeamId = 'none' | 'red' | 'blue';
-export type VehicleMode = 'foot' | 'swim' | 'boat' | 'car' | 'heli' | 'parachute' | 'bus' | 'ferris' | 'cruise';
+export type BoatStyle = 'rowboat' | 'swan';
+export type VehicleMode =
+  | 'foot'
+  | 'swim'
+  | 'boat'
+  | 'car'
+  | 'heli'
+  | 'parachute'
+  | 'bus'
+  | 'ferris'
+  | 'cruise'
+  | 'carousel'
+  | 'coaster'
+  | 'slide'
+  | 'pirate'
+  | 'swing';
 
 export interface SkinPalette {
   body: number;

@@ -27,6 +27,7 @@ const FEATURED_LANDMARK_IDS: ReadonlyArray<string> = [
   'southgate',
   'beijige',
   'tiegongci',
+  'ferris',
   'jiaxuan',
   'huibolou',
   'minghuju',

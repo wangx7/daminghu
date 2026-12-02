@@ -2,6 +2,7 @@ import Peer, { type DataConnection, type PeerOptions } from 'peerjs';
 import {
   DEFAULT_ROOM_CONFIG,
   WEAPON_MAP,
+  type BoatStyle,
   type ChatBubbleEvent,
   type ClientToHostMsg,
   type EquippedWeaponId,
@@ -19,6 +20,7 @@ import {
   type TeamId,
   type VehicleMode,
   type WeaponId,
+  type WorldRidesSyncState,
 } from '@daminghu/shared';
 import {
   computeSplashFalloff,
@@ -29,6 +31,8 @@ import {
 import type { WorldCollider } from './legacy/collider.js';
 import { sampleTerrain, WORLD } from './legacy/map_data.js';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
+import { computeVehicleSeatOffset } from './remotePlayerManager';
+import { createEmptySeatPose, rideKindToVehicleMode, type PublicRideRegistry } from './rides/rideRegistry';
 
 export interface LocalPlayerNetState {
   x: number;
@@ -36,6 +40,7 @@ export interface LocalPlayerNetState {
   z: number;
   yaw: number;
   vehicle: VehicleMode;
+  boatStyle?: BoatStyle;
   skinId: SkinId;
   weaponId: EquippedWeaponId;
 }
@@ -48,9 +53,18 @@ export interface PassengerSyncInfo {
   ejectReason?: string;
 }
 
+export interface RideSyncInfo {
+  rideId: string | null;
+  seatIndex: number;
+  reason?: string;
+}
+
 export interface P2PRoomCallbacks {
   onRoomUpdate?: (snapshot: RoomSnapshot) => void;
   onWorldSnapshot?: (entities: NetEntitySnapshot[], localPlayerId: string) => void;
+  onWorldRidesSync?: (state: WorldRidesSyncState) => void;
+  onRideSync?: (info: RideSyncInfo) => void;
+  onRideEvent?: (evt: { rideId: string; action: 'launch' | 'bell'; actorName?: string }) => void;
   onProjectileFx?: (shooterId: string, x: number, y: number, z: number, yaw: number, weaponId: WeaponId, pitch?: number) => void;
   onLocalRespawn?: (x: number, z: number, yaw: number) => void;
   onPassengerSync?: (info: PassengerSyncInfo) => void;
@@ -103,15 +117,15 @@ function getVehicleMaxHp(v: VehicleMode): number {
 }
 
 function getVehicleMaxPassengers(v: VehicleMode): number {
-  if (v === 'heli') return 3;
-  if (v === 'car' || v === 'boat') return 1;
+  if (v === 'heli' || v === 'boat') return 3;
+  if (v === 'car') return 1;
   return 0;
 }
 
 function getVehicleCnName(v: VehicleMode): string {
   if (v === 'car') return '敞篷跑车';
   if (v === 'heli') return '体素直升机';
-  if (v === 'boat') return '双人小木船';
+  if (v === 'boat') return '四人游湖船';
   return '载具';
 }
 
@@ -191,7 +205,22 @@ function generateRoomCode(): string {
 }
 
 const VALID_TEAMS = new Set<TeamId>(['red', 'blue', 'none']);
-const VALID_VEHICLES = new Set<VehicleMode>(['foot', 'car', 'heli', 'parachute', 'boat', 'bus', 'ferris', 'cruise', 'swim']);
+const VALID_VEHICLES = new Set<VehicleMode>([
+  'foot',
+  'car',
+  'heli',
+  'parachute',
+  'boat',
+  'bus',
+  'ferris',
+  'cruise',
+  'swim',
+  'carousel',
+  'coaster',
+  'slide',
+  'pirate',
+  'swing',
+]);
 const GUEST_INACTIVITY_TIMEOUT_MS = 25000;
 const CHAT_MIN_INTERVAL_MS = 800;
 const VEHICLE_REPAIR_COOLDOWN_MS = 15000;
@@ -252,6 +281,11 @@ export class P2PRoomClient {
   private localPassengerOf: string | null = null;
   private localSeatIndex = -1;
   private localPassengerVehicle: VehicleMode | null = null;
+  private localRideId: string | null = null;
+  private localRideSeatIndex = -1;
+  private rideRegistry: PublicRideRegistry | null = null;
+  private getWorldRidesState: (() => WorldRidesSyncState | undefined) | null = null;
+  private tmpRidePose = createEmptySeatPose();
 
   private syncAcc = 0;
   private msgSeq = 1;
@@ -294,6 +328,26 @@ export class P2PRoomClient {
 
   get active(): boolean {
     return this.status === 'connected';
+  }
+
+  get isHostAuthority(): boolean {
+    return this.status === 'connected' && this.isHost;
+  }
+
+  get currentRideId(): string | null {
+    return this.localRideId;
+  }
+
+  get currentRideSeatIndex(): number {
+    return this.localRideSeatIndex;
+  }
+
+  setRideHooks(
+    registry: PublicRideRegistry | null,
+    getWorldRidesState?: () => WorldRidesSyncState | undefined,
+  ) {
+    this.rideRegistry = registry;
+    this.getWorldRidesState = getWorldRidesState ?? null;
   }
 
   get currentPlayerId(): string {
@@ -526,8 +580,11 @@ export class P2PRoomClient {
         z: localState.z,
         yaw: localState.yaw,
         vehicle: localState.vehicle,
+        boatStyle: localState.boatStyle ?? 'rowboat',
         passengerOf: null,
         seatIndex: -1,
+        rideId: null,
+        rideSeatIndex: -1,
         vehicleHp: getVehicleMaxHp(localState.vehicle),
         vehicleMaxHp: getVehicleMaxHp(localState.vehicle),
         skinId: localState.skinId,
@@ -593,6 +650,7 @@ export class P2PRoomClient {
       this.guestConns.delete(guestId);
       if (entity) {
         this.ejectPassengersOf(guestId, entity.vehicle === 'heli' && entity.y > 5.5, '司机已离开房间');
+        this.rideRegistry?.removeRider(guestId);
         this.hostEntities.delete(guestId);
         this.callbacks.onNotice?.('好友离开', `「${entity.name}」已退出房间`);
         this.broadcastRoomSync();
@@ -783,7 +841,14 @@ export class P2PRoomClient {
       this.broadcastToGuests({ type: 'room_closed', reason: '房主已解散房间' });
     }
     const wasPassenger = this.localPassengerOf !== null;
+    const wasRidingPublic = this.localRideId !== null;
     this.cleanupPeerOnly();
+    for (const id of this.hostEntities.keys()) {
+      this.rideRegistry?.removeRider(id);
+    }
+    if (this.localPlayerId) {
+      this.rideRegistry?.removeRider(this.localPlayerId);
+    }
     this.hostEntities.clear();
     this.hostProjectiles = [];
     this.matchEndAt = 0;
@@ -803,9 +868,14 @@ export class P2PRoomClient {
     this.localPassengerOf = null;
     this.localSeatIndex = -1;
     this.localPassengerVehicle = null;
+    this.localRideId = null;
+    this.localRideSeatIndex = -1;
     // 仅在确实处于乘客状态时才通知引擎离座，避免建房/进房误清除正在驾驶的载具
     if (wasPassenger) {
       this.callbacks.onPassengerSync?.({ driverId: null, seatIndex: -1, driverVehicle: null, autoParachute: false });
+    }
+    if (wasRidingPublic) {
+      this.callbacks.onRideSync?.({ rideId: null, seatIndex: -1 });
     }
     this.callbacks.onWorldSnapshot?.([], this.localPlayerId);
     this.emitRoom();
@@ -883,6 +953,12 @@ export class P2PRoomClient {
           e.passengerOf = null;
           e.seatIndex = -1;
           this.emitPassengerSync(e.id, null, -1, null, false);
+        }
+        if (e.rideId) {
+          this.rideRegistry?.removeRider(e.id);
+          e.rideId = null;
+          e.rideSeatIndex = -1;
+          this.emitRideSync(e.id, null, -1);
         }
         e.vehicle = 'foot';
         e.vehicleHp = 0;
@@ -988,8 +1064,11 @@ export class P2PRoomClient {
       z: sp.z,
       yaw: sp.yaw,
       vehicle: 'foot',
+      boatStyle: 'rowboat',
       passengerOf: null,
       seatIndex: -1,
+      rideId: null,
+      rideSeatIndex: -1,
       vehicleHp: 0,
       vehicleMaxHp: 0,
       skinId: BOT_SKINS[idx % BOT_SKINS.length],
@@ -1051,6 +1130,154 @@ export class P2PRoomClient {
     } else {
       this.sendToHost({ type: 'leave_vehicle', wantParachute });
     }
+  }
+
+  requestBoardRide(rideId: string, preferredSeat?: number) {
+    if (this.status !== 'connected' || !this.localAlive) return;
+    if (this.isHost) {
+      this.processBoardRide(this.localPlayerId, rideId, preferredSeat);
+    } else {
+      this.sendToHost({ type: 'board_ride', rideId, preferredSeat });
+    }
+  }
+
+  requestSwitchRideSeat(rideId: string) {
+    if (this.status !== 'connected' || !this.localAlive) return;
+    if (this.isHost) {
+      this.processSwitchRideSeat(this.localPlayerId, rideId);
+    } else {
+      this.sendToHost({ type: 'switch_ride_seat', rideId });
+    }
+  }
+
+  requestLeaveRide() {
+    if (this.status !== 'connected' || !this.localRideId) return;
+    if (this.isHost) {
+      this.processLeaveRide(this.localPlayerId);
+    } else {
+      this.sendToHost({ type: 'leave_ride' });
+    }
+  }
+
+  requestRideAction(rideId: string, action: 'launch' | 'bell') {
+    if (this.status !== 'connected' || !this.localAlive) return;
+    if (this.isHost) {
+      this.processRideAction(this.localPlayerId, rideId, action);
+    } else {
+      this.sendToHost({ type: 'ride_action', rideId, action });
+    }
+  }
+
+  private emitRideSync(targetId: string, rideId: string | null, seatIndex: number, reason?: string) {
+    if (targetId === this.localPlayerId) {
+      this.localRideId = rideId;
+      this.localRideSeatIndex = seatIndex;
+      this.callbacks.onRideSync?.({ rideId, seatIndex, reason });
+      if (reason) this.callbacks.onNotice?.('同乘提示', reason);
+    } else {
+      const conn = this.guestConns.get(targetId);
+      if (conn?.open) {
+        conn.send({
+          type: 'ride_sync',
+          targetId,
+          rideId,
+          seatIndex,
+          reason,
+        } satisfies HostToClientMsg);
+      }
+    }
+  }
+
+  private processBoardRide(playerId: string, rideId: string, preferredSeat?: number) {
+    if (!this.rideRegistry) return;
+    const entity = this.hostEntities.get(playerId);
+    if (!entity || !entity.alive) return;
+    if (this.phase === 'playing' && this.config.mode !== 'coop_roam') {
+      this.emitRideSync(playerId, null, -1, '联机对战进行中不可乘坐公共游乐设施！');
+      return;
+    }
+    const ride = this.rideRegistry.get(rideId);
+    if (!ride) return;
+
+    // 校验玩家确实在设施合理邻近范围内（叮铛车允许一键呼车，故放宽）
+    if (ride.kind !== 'bus') {
+      const anchor = ride.getInteractAnchor(entity.x, entity.y, entity.z);
+      if (!anchor || anchor.dist > Math.max(28, ride.interactRadius + 10)) {
+        return;
+      }
+    }
+
+    if (entity.passengerOf) {
+      this.processLeaveVehicle(playerId, false);
+    }
+    if (getVehicleMaxPassengers(entity.vehicle) > 0) {
+      this.ejectPassengersOf(playerId, entity.vehicle === 'heli' && entity.y > 5.5, '司机已下车');
+      entity.vehicleHp = 0;
+      entity.vehicleMaxHp = 0;
+    }
+
+    const res = this.rideRegistry.assignRider(playerId, rideId, entity.x, entity.y, entity.z, preferredSeat);
+    if (!res.ok) {
+      this.emitRideSync(playerId, entity.rideId ?? null, entity.rideSeatIndex ?? -1, res.reason);
+      return;
+    }
+    entity.rideId = rideId;
+    entity.rideSeatIndex = res.seatIndex;
+    entity.vehicle = rideKindToVehicleMode(ride.kind);
+    if (ride.getSeatPose(res.seatIndex, this.tmpRidePose)) {
+      entity.x = this.tmpRidePose.x;
+      entity.y = this.tmpRidePose.y;
+      entity.z = this.tmpRidePose.z;
+      entity.yaw = this.tmpRidePose.yaw;
+    }
+    this.emitRideSync(playerId, rideId, res.seatIndex);
+    this.broadcastWorldSnapshot();
+  }
+
+  private processSwitchRideSeat(playerId: string, rideId: string) {
+    if (!this.rideRegistry) return;
+    const entity = this.hostEntities.get(playerId);
+    if (!entity || !entity.alive || entity.rideId !== rideId) return;
+    const res = this.rideRegistry.switchSeat(playerId);
+    if (!res.ok) {
+      this.emitRideSync(playerId, entity.rideId, entity.rideSeatIndex ?? -1, res.reason);
+      return;
+    }
+    entity.rideSeatIndex = res.seatIndex;
+    this.emitRideSync(playerId, res.rideId, res.seatIndex);
+    this.broadcastWorldSnapshot();
+  }
+
+  private processLeaveRide(playerId: string, reason?: string) {
+    const entity = this.hostEntities.get(playerId);
+    if (!entity || !entity.rideId) return;
+    const prevRideId = entity.rideId;
+    const prevSeat = entity.rideSeatIndex ?? -1;
+    const ride = this.rideRegistry?.get(prevRideId);
+    this.rideRegistry?.removeRider(playerId);
+    entity.rideId = null;
+    entity.rideSeatIndex = -1;
+    entity.vehicle = 'foot';
+    if (ride && prevSeat >= 0) {
+      const exit = ride.getExitPos(prevSeat, { x: entity.x, y: entity.y, z: entity.z });
+      entity.x = exit.x;
+      entity.y = exit.y;
+      entity.z = exit.z;
+      if (typeof exit.yaw === 'number') entity.yaw = exit.yaw;
+    }
+    this.emitRideSync(playerId, null, -1, reason);
+    this.broadcastWorldSnapshot();
+  }
+
+  private processRideAction(playerId: string, rideId: string, action: 'launch' | 'bell') {
+    if (!this.rideRegistry) return;
+    const entity = this.hostEntities.get(playerId);
+    const ride = this.rideRegistry.get(rideId);
+    if (!entity || !ride) return;
+    ride.onRideAction?.(action);
+    this.callbacks.onRideEvent?.({ rideId, action, actorName: entity.name });
+    this.broadcastToGuests({ type: 'ride_event', rideId, action, actorName: entity.name });
+    this.broadcastWorldSnapshot();
   }
 
   private emitPassengerSync(
@@ -1216,8 +1443,11 @@ export class P2PRoomClient {
         z: sp.z,
         yaw: sp.yaw,
         vehicle: 'foot',
+        boatStyle: 'rowboat',
         passengerOf: null,
         seatIndex: -1,
+        rideId: null,
+        rideSeatIndex: -1,
         vehicleHp: 0,
         vehicleMaxHp: 0,
         skinId: msg.skinId,
@@ -1288,6 +1518,9 @@ export class P2PRoomClient {
           this.ejectPassengersOf(guestId, prevVehicle === 'heli' && entity.y > 5.5, '司机已离开载具');
         }
       }
+      if (msg.boatStyle === 'rowboat' || msg.boatStyle === 'swan') {
+        entity.boatStyle = msg.boatStyle;
+      }
       entity.skinId = msg.skinId;
       entity.weaponId = msg.weaponId;
     } else if (msg.type === 'fire') {
@@ -1314,6 +1547,16 @@ export class P2PRoomClient {
       if (typeof msg.driverId === 'string') this.processBoardVehicle(guestId, msg.driverId);
     } else if (msg.type === 'leave_vehicle') {
       this.processLeaveVehicle(guestId, !!msg.wantParachute);
+    } else if (msg.type === 'board_ride') {
+      if (typeof msg.rideId === 'string') this.processBoardRide(guestId, msg.rideId, msg.preferredSeat);
+    } else if (msg.type === 'switch_ride_seat') {
+      if (typeof msg.rideId === 'string') this.processSwitchRideSeat(guestId, msg.rideId);
+    } else if (msg.type === 'leave_ride') {
+      this.processLeaveRide(guestId);
+    } else if (msg.type === 'ride_action') {
+      if (typeof msg.rideId === 'string' && (msg.action === 'launch' || msg.action === 'bell')) {
+        this.processRideAction(guestId, msg.rideId, msg.action);
+      }
     }
   }
 
@@ -1343,6 +1586,25 @@ export class P2PRoomClient {
       this.timeRemainingSec = msg.timeRemainingSec;
       this.emitRoom();
     } else if (msg.type === 'world_snapshot') {
+      if (msg.worldRides) {
+        this.callbacks.onWorldRidesSync?.(msg.worldRides);
+      }
+      if (this.rideRegistry) {
+        const present = new Set<string>();
+        for (const ent of msg.entities) {
+          present.add(ent.id);
+          this.rideRegistry.forceSyncRider(ent.id, ent.rideId ?? null, ent.rideSeatIndex ?? -1);
+        }
+        // 清理已离房玩家在本地设施座位表中的残留占用
+        for (const ride of this.rideRegistry.getAll()) {
+          for (const seatIdx of this.rideRegistry.getOccupiedSeats(ride.id)) {
+            const poseCheck = this.guestMembers.find((m) => this.rideRegistry?.getRiderAssignment(m.id)?.rideId === ride.id && this.rideRegistry?.getRiderAssignment(m.id)?.seatIndex === seatIdx);
+            if (poseCheck && !present.has(poseCheck.id)) {
+              this.rideRegistry.removeRider(poseCheck.id);
+            }
+          }
+        }
+      }
       const prevSec = Math.ceil(this.timeRemainingSec);
       const prevScore = this.redScore * 1000 + this.blueScore;
       this.redScore = msg.redScore;
@@ -1368,6 +1630,17 @@ export class P2PRoomClient {
       if (Math.ceil(this.timeRemainingSec) !== prevSec || this.redScore * 1000 + this.blueScore !== prevScore) {
         this.emitRoom();
       }
+    } else if (msg.type === 'ride_sync') {
+      if (msg.targetId === this.localPlayerId) {
+        this.localRideId = msg.rideId;
+        this.localRideSeatIndex = msg.seatIndex;
+        this.rideRegistry?.forceSyncRider(this.localPlayerId, msg.rideId, msg.seatIndex);
+        this.callbacks.onRideSync?.({ rideId: msg.rideId, seatIndex: msg.seatIndex, reason: msg.reason });
+        if (msg.reason) this.callbacks.onNotice?.('同乘提示', msg.reason);
+      }
+    } else if (msg.type === 'ride_event') {
+      this.rideRegistry?.get(msg.rideId)?.onRideAction?.(msg.action);
+      this.callbacks.onRideEvent?.({ rideId: msg.rideId, action: msg.action, actorName: msg.actorName });
     } else if (msg.type === 'passenger_sync') {
       if (msg.targetId === this.localPlayerId) {
         this.localPassengerOf = msg.driverId;
@@ -1706,6 +1979,12 @@ export class P2PRoomClient {
         target.seatIndex = -1;
         this.emitPassengerSync(target.id, null, -1, null, false);
       }
+      if (target.rideId) {
+        this.rideRegistry?.removeRider(target.id);
+        target.rideId = null;
+        target.rideSeatIndex = -1;
+        this.emitRideSync(target.id, null, -1);
+      }
 
       if (target.id === this.localPlayerId) {
         this.localAlive = false;
@@ -1905,31 +2184,34 @@ export class P2PRoomClient {
           this.localVehicleHp = drv?.vehicleHp ?? 0;
           this.localVehicleMaxHp = drv?.vehicleMaxHp ?? 0;
         }
+        hostEntity.boatStyle = localState.boatStyle ?? 'rowboat';
         hostEntity.skinId = localState.skinId;
         hostEntity.weaponId = localState.weaponId;
       }
 
-      // 房主权威对齐所有同乘乘客坐标与速度至司机座位，确保高速行车时命中判定与第三视角不滞后
+      // 房主权威对齐所有同乘乘客与公共设施乘客坐标，确保高速行车/过山车时命中判定与第三视角不滞后
       for (const e of this.hostEntities.values()) {
+        if (e.rideId && (e.rideSeatIndex ?? -1) >= 0 && e.alive && this.rideRegistry) {
+          const ride = this.rideRegistry.get(e.rideId);
+          if (ride && ride.isSeatFinished?.(e.rideSeatIndex!)) {
+            this.processLeaveRide(e.id);
+            continue;
+          }
+          if (ride && ride.deterministicRemoteSnap !== false && ride.getSeatPose(e.rideSeatIndex!, this.tmpRidePose)) {
+            e.x = this.tmpRidePose.x;
+            e.y = this.tmpRidePose.y;
+            e.z = this.tmpRidePose.z;
+            e.yaw = this.tmpRidePose.yaw;
+            e.vx = 0;
+            e.vy = 0;
+            e.vz = 0;
+            continue;
+          }
+        }
         if (!e.passengerOf || e.seatIndex < 0 || !e.alive) continue;
         const drv = this.hostEntities.get(e.passengerOf);
         if (!drv || !drv.alive) continue;
-        let lx = 0;
-        let ly = 0;
-        let lz = 0;
-        if (drv.vehicle === 'car') {
-          lx = 0.72;
-          ly = 0.75;
-          lz = -0.05;
-        } else if (drv.vehicle === 'heli') {
-          lx = e.seatIndex === 0 ? -1.05 : e.seatIndex === 1 ? 1.05 : 0;
-          ly = 1.05;
-          lz = e.seatIndex === 2 ? -1.15 : 0.25;
-        } else if (drv.vehicle === 'boat') {
-          lx = 0;
-          ly = 0.48;
-          lz = 1.25;
-        }
+        const { lx, ly, lz } = computeVehicleSeatOffset(drv.vehicle, e.seatIndex);
         const sin = Math.sin(drv.yaw);
         const cos = Math.cos(drv.yaw);
         e.x = drv.x + lx * cos + lz * sin;
@@ -1998,6 +2280,7 @@ export class P2PRoomClient {
             const staleConn = this.guestConns.get(gid);
             this.guestConns.delete(gid);
             this.ejectPassengersOf(gid, ent.vehicle === 'heli' && ent.y > 5.5, '司机已断线');
+            this.rideRegistry?.removeRider(gid);
             this.hostEntities.delete(gid);
             try {
               staleConn?.close();
@@ -2045,6 +2328,7 @@ export class P2PRoomClient {
             vy: Number(vy.toFixed(2)),
             vz: Number(vz.toFixed(2)),
             vehicle: localState.vehicle,
+            boatStyle: localState.boatStyle ?? 'rowboat',
             skinId: localState.skinId,
             weaponId: localState.weaponId,
           });
@@ -2072,8 +2356,11 @@ export class P2PRoomClient {
       vy: Number((e.vy ?? 0).toFixed(2)),
       vz: Number((e.vz ?? 0).toFixed(2)),
       vehicle: e.vehicle,
+      boatStyle: e.boatStyle ?? 'rowboat',
       passengerOf: e.passengerOf,
       seatIndex: e.seatIndex,
+      rideId: e.rideId ?? null,
+      rideSeatIndex: e.rideSeatIndex ?? -1,
       vehicleHp: Math.round(e.vehicleHp),
       vehicleMaxHp: e.vehicleMaxHp,
       skinId: e.skinId,
@@ -2085,6 +2372,7 @@ export class P2PRoomClient {
       deaths: e.deaths,
     }));
 
+    const worldRides = this.getWorldRidesState?.();
     this.callbacks.onWorldSnapshot?.(entities, this.localPlayerId);
     const snapshotMsg: HostToClientMsg = {
       type: 'world_snapshot',
@@ -2092,6 +2380,7 @@ export class P2PRoomClient {
       redScore: this.redScore,
       blueScore: this.blueScore,
       timeRemainingSec: this.timeRemainingSec,
+      ...(worldRides ? { worldRides } : {}),
     };
     for (const conn of this.guestConns.values()) {
       // 弱网拥塞时跳过旧位置快照，避免 DataChannel 队头阻塞雪崩

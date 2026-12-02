@@ -644,7 +644,40 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 底部中央：靠近互动点时显示提示（可点击直接触发互动；手机端隐藏纯键盘快捷键提示） -->
+    <!-- 底部中央：乘骑专属快捷条（换座/第一人称/发车/叮铛摇铃/切船型）+ 靠近互动提示 -->
+    <div v-if="store.hud.activeRideId || store.hud.vehicle === 'boat'" class="ride-control-bar interactive">
+      <template v-if="store.hud.activeRideId">
+        <span class="ride-badge">
+          {{ store.hud.statusText }}
+          <b v-if="store.hud.activeRideSeatLabel"> · {{ store.hud.activeRideSeatLabel }}</b>
+          <em v-if="store.hud.activeRideCapacity"> {{ store.hud.activeRideOccupants }}/{{ store.hud.activeRideCapacity }}人</em>
+        </span>
+        <button v-if="store.hud.canSwitchRideSeat" class="ride-chip" @click="game?.switchRideSeat()">换座</button>
+        <button v-if="store.hud.canToggleRideCamera" class="ride-chip" @click="game?.toggleRideCamera()">
+          {{ store.hud.rideFirstPerson ? '全景视角' : '第一人称' }}
+        </button>
+        <button v-if="store.hud.canLaunchCoaster" class="ride-chip accent" @click="game?.launchRollerCoaster()">
+          立即发车
+        </button>
+        <button v-if="store.hud.canRingDingdangBell" class="ride-chip accent" @click="game?.ringDingdangBell()">
+          🔔 摇铃
+        </button>
+        <button v-if="store.hud.canRingDingdangBell" class="ride-chip" @click="game?.toggleDingdangVoice()">
+          {{ store.hud.dingdangVoiceEnabled ? '🔊 唱词开' : '🔇 唱词关' }}
+        </button>
+        <button class="ride-chip exit" @click="game?.leavePublicRide()">下来</button>
+      </template>
+      <template v-else-if="store.hud.vehicle === 'boat' && !store.hud.isPassenger">
+        <span class="ride-badge">
+          {{ store.hud.statusText }}
+          <em> {{ store.hud.activeRideOccupants || 1 }}/{{ store.hud.activeRideCapacity || 4 }}人</em>
+        </span>
+        <button class="ride-chip accent" @click="game?.toggleBoatStyle()">
+          {{ store.hud.boatStyle === 'swan' ? '🛶 换古典木船' : '🦢 换天鹅脚踏船' }}
+        </button>
+      </template>
+    </div>
+
     <div v-if="store.hud.nearPrompt" class="hud-bc" :class="{ 'desktop-only-hint': !store.hud.actionCanAct }">
       <button
         type="button"
@@ -865,7 +898,13 @@ function downloadPostcard() {
                 直升机 / 跳伞 (G)
               </button>
               <button class="guofeng-btn" :class="{ active: store.hud.vehicle === 'bus' }" @click="game?.toggleBus(); store.garageOpen = false">
-                环湖观光车 (F)
+                🚃 泉水叮铛车 (F)
+              </button>
+              <button class="guofeng-btn" @click="game?.toggleBoatStyle()">
+                {{ store.hud.boatStyle === 'swan' ? '🦢 当前：天鹅脚踏船(4人)' : '🛶 当前：古风小木船(4人)' }}
+              </button>
+              <button class="guofeng-btn" @click="game?.teleportTo('ferris'); store.garageOpen = false">
+                🎡 去西北游乐园
               </button>
               <button class="guofeng-btn" @click="game?.feedFish(); store.garageOpen = false">湖畔喂鱼 (H)</button>
               <button class="primary-btn" @click="takePostcard">📷 拍宣纸明信片</button>
@@ -997,7 +1036,8 @@ function downloadPostcard() {
                 <ul class="guide-list">
                   <li><b>敞篷跑车</b>：按 <kbd>R</kbd> 或点「跑车」上车；手机端自动切换左右转向 + 前进/加速/漂移/后退/复位专属驾驶按键！</li>
                   <li><b>体素直升机 & 跳伞</b>：按 <kbd>G</kbd> 或点「飞机」起飞，按住「爬升/下降」调高度，高空点「跳伞」开伞空降！</li>
-                  <li><b>划船 / 画舫 / 观光车</b>：靠近岸边、码头、画舫或摩天轮时，点击绿色互动键（或按 <kbd>E</kbd>）一键划船/登船！</li>
+                  <li><b>四人游湖船 / 双层画舫 / 泉水叮铛车</b>：靠近码头、画舫或「泉水叮铛车」时按 <kbd>E</kbd>/<kbd>F</kbd> 多人同乘！支持 <kbd>Tab</kbd> 换座、叮铛车按 <kbd>H</kbd> 摇铃，游湖船支持切换古风木船与白天鹅脚踏船！</li>
+                  <li><b>西北欢乐游乐园</b>：支持多人同玩大摩天轮（同舱 4 座）、起伏旋转木马（12 座）、泉城飞龙过山车（12 座，按 <kbd>V</kbd> 切第一人称）、彩虹三滑道滑滑梯、明湖海盗船、秋千与弹跳蹦床！</li>
                 </ul>
               </div>
 

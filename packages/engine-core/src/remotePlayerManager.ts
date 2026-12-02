@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   SKIN_MAP,
   WEAPON_MAP,
+  type BoatStyle,
   type EquippedWeaponId,
   type MinimapTargetDot,
   type NetEntitySnapshot,
@@ -14,6 +15,7 @@ import { selectBestAimTarget, type AimCandidate } from './combatBallistics';
 import { buildWeaponMesh } from './combatSystem';
 import type { WorldCollider } from './legacy/collider.js';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
+import { createEmptySeatPose, type PublicRideRegistry } from './rides/rideRegistry';
 import { buildSeasonalTuanMesh } from './skinRenderer';
 import { disposeObject3D } from './threeDispose';
 
@@ -44,7 +46,9 @@ export function computeVehicleSeatOffset(vehicle: VehicleMode, seatIndex: number
     return { lx: 0, ly: 1.05, lz: -1.15 };
   }
   if (vehicle === 'boat') {
-    return { lx: 0, ly: 0.48, lz: 1.25 };
+    if (seatIndex === 0) return { lx: 0, ly: 0.48, lz: 1.25 };
+    if (seatIndex === 1) return { lx: -0.72, ly: 0.48, lz: 0.15 };
+    return { lx: 0.72, ly: 0.48, lz: 0.15 };
   }
   return { lx: 0, ly: 0, lz: 0 };
 }
@@ -187,6 +191,7 @@ interface RemoteAvatar {
   heliShell: THREE.Group;
   heliRotor: THREE.Group;
   boatShell: THREE.Group;
+  swanBoatShell: THREE.Group;
   parachuteShell: THREE.Group;
   labelSprite: THREE.Sprite;
   labelCanvas: HTMLCanvasElement;
@@ -201,8 +206,11 @@ interface RemoteAvatar {
   maxHp: number;
   alive: boolean;
   vehicle: VehicleMode;
+  boatStyle: BoatStyle;
   passengerOf: string | null;
   seatIndex: number;
+  rideId: string | null;
+  rideSeatIndex: number;
   vehicleHp: number;
   vehicleMaxHp: number;
   chatText: string;
@@ -283,16 +291,41 @@ function buildMiniHeliShell(): { group: THREE.Group; rotor: THREE.Group } {
 function buildMiniBoatShell(): THREE.Group {
   const g = new THREE.Group();
   const hull = new THREE.Mesh(
-    new THREE.BoxGeometry(2.0, 0.65, 3.8),
+    new THREE.BoxGeometry(2.4, 0.65, 4.8),
     new THREE.MeshStandardMaterial({ color: 0x4da89b, roughness: 0.7 }),
   );
   hull.position.y = 0.2;
   const deck = new THREE.Mesh(
-    new THREE.BoxGeometry(1.5, 0.16, 3.1),
+    new THREE.BoxGeometry(1.9, 0.16, 4.1),
     new THREE.MeshStandardMaterial({ color: 0xa86b38, roughness: 0.8 }),
   );
   deck.position.y = 0.52;
-  g.add(hull, deck);
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.6 });
+  const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 4.6), trimMat);
+  rimL.position.set(-1.14, 0.58, 0);
+  const rimR = rimL.clone();
+  rimR.position.x = 1.14;
+  g.add(hull, deck, rimL, rimR);
+  g.visible = false;
+  return g;
+}
+
+function buildMiniSwanBoatShell(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfaf7f2, roughness: 0.5 });
+  const pinkMat = new THREE.MeshStandardMaterial({ color: 0xff8fab, roughness: 0.55 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xffb703, roughness: 0.45 });
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.72, 4.7), whiteMat);
+  hull.position.y = 0.26;
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.85, 0.55), whiteMat);
+  neck.position.set(0, 1.38, 2.25);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.55, 0.85), whiteMat);
+  head.position.set(0, 2.28, 2.45);
+  const beak = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.45), goldMat);
+  beak.position.set(0, 2.2, 2.98);
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, 2.8), pinkMat);
+  canopy.position.set(0, 2.55, -0.2);
+  g.add(hull, neck, head, beak, canopy);
   g.visible = false;
   return g;
 }
@@ -317,6 +350,7 @@ export class RemotePlayerManager {
   private projectiles: RemoteProjectile[] = [];
   private projGeoCache = new Map<string, THREE.BufferGeometry>();
   private projMatCache = new Map<string, THREE.MeshBasicMaterial>();
+  private tmpRidePose = createEmptySeatPose();
 
   constructor(scene: THREE.Scene, collider?: WorldCollider | null, platform: PlatformAdapter = createBrowserPlatformAdapter()) {
     this.scene = scene;
@@ -345,8 +379,9 @@ export class RemotePlayerManager {
     const carShell = buildMiniCarShell(skin.palette.carPrimary);
     const heli = buildMiniHeliShell();
     const boatShell = buildMiniBoatShell();
+    const swanBoatShell = buildMiniSwanBoatShell();
     const parachuteShell = buildMiniParachuteShell();
-    root.add(carShell, heli.group, boatShell, parachuteShell);
+    root.add(carShell, heli.group, boatShell, swanBoatShell, parachuteShell);
 
     const labelCanvas = this.platform.createCanvas(320, 112);
     const labelCtx = labelCanvas.getContext('2d')!;
@@ -374,6 +409,7 @@ export class RemotePlayerManager {
       heliShell: heli.group,
       heliRotor: heli.rotor,
       boatShell,
+      swanBoatShell,
       parachuteShell,
       labelSprite,
       labelCanvas,
@@ -387,8 +423,11 @@ export class RemotePlayerManager {
       maxHp: snap.maxHp,
       alive: snap.alive,
       vehicle: snap.vehicle,
+      boatStyle: snap.boatStyle ?? 'rowboat',
       passengerOf: snap.passengerOf,
       seatIndex: snap.seatIndex,
+      rideId: snap.rideId ?? null,
+      rideSeatIndex: snap.rideSeatIndex ?? -1,
       vehicleHp: snap.vehicleHp,
       vehicleMaxHp: snap.vehicleMaxHp,
       chatText: '',
@@ -598,8 +637,11 @@ export class RemotePlayerManager {
       a.alive = snap.alive;
       a.root.visible = snap.alive;
       a.vehicle = snap.vehicle;
+      a.boatStyle = snap.boatStyle ?? 'rowboat';
       a.passengerOf = snap.passengerOf;
       a.seatIndex = snap.seatIndex;
+      a.rideId = snap.rideId ?? null;
+      a.rideSeatIndex = snap.rideSeatIndex ?? -1;
       a.vehicleHp = snap.vehicleHp;
       a.vehicleMaxHp = snap.vehicleMaxHp;
 
@@ -638,7 +680,8 @@ export class RemotePlayerManager {
 
       a.carShell.visible = snap.vehicle === 'car';
       a.heliShell.visible = snap.vehicle === 'heli';
-      a.boatShell.visible = snap.vehicle === 'boat';
+      a.boatShell.visible = snap.vehicle === 'boat' && a.boatStyle !== 'swan';
+      a.swanBoatShell.visible = snap.vehicle === 'boat' && a.boatStyle === 'swan';
       a.parachuteShell.visible = snap.vehicle === 'parachute';
       a.avatarHolder.position.y =
         snap.vehicle === 'heli' ? 1.0 : snap.vehicle === 'car' ? 0.72 : snap.vehicle === 'boat' ? 0.35 : 0;
@@ -695,6 +738,15 @@ export class RemotePlayerManager {
     const a = this.avatars.get(playerId);
     if (!a) return null;
     return { x: a.root.position.x, y: a.root.position.y, z: a.root.position.z };
+  }
+
+  getPassengerCountFor(driverId: string): number {
+    if (!driverId) return 0;
+    let count = 0;
+    for (const a of this.avatars.values()) {
+      if (a.passengerOf === driverId) count++;
+    }
+    return count;
   }
 
   /** 返回当前联机房内可被准星锁定的远端敌对目标候选列表 */
@@ -793,13 +845,20 @@ export class RemotePlayerManager {
       if (d < bestD) {
         bestD = d;
         const actionLabel = a.vehicle === 'car' ? '上副驾' : a.vehicle === 'heli' ? '登飞机' : '同乘船';
-        const vName = a.vehicle === 'car' ? '敞篷跑车' : a.vehicle === 'heli' ? '直升机' : '小木船';
+        const vName =
+          a.vehicle === 'car'
+            ? '敞篷跑车'
+            : a.vehicle === 'heli'
+              ? '直升机'
+              : a.boatStyle === 'swan'
+                ? '四人天鹅脚踏船'
+                : '四人游湖船';
         best = {
           driverId: a.id,
           driverName: a.name,
           vehicle: a.vehicle,
           actionLabel,
-          promptLabel: `按 E 或点「${actionLabel}」搭乘 ${a.name} 的${vName}（副驾可自由开火）`,
+          promptLabel: `按 E 或点「${actionLabel}」搭乘 ${a.name} 的${vName}（同乘可自由赏景/开火）`,
         };
       }
     }
@@ -819,6 +878,7 @@ export class RemotePlayerManager {
     let pushZ = 0;
     for (const a of this.avatars.values()) {
       if (!a.alive) continue;
+      if (a.rideId) continue;
       if (ignoreDriverId && a.id === ignoreDriverId) continue;
       if (localPlayerId && a.passengerOf === localPlayerId) continue;
       if (Math.abs(py - a.root.position.y) > 2.2) continue;
@@ -849,7 +909,12 @@ export class RemotePlayerManager {
     return dots;
   }
 
-  update(dt: number, elapsed: number, localDriver?: LocalDriverPose | null) {
+  update(
+    dt: number,
+    elapsed: number,
+    localDriver?: LocalDriverPose | null,
+    rideRegistry?: PublicRideRegistry | null,
+  ) {
     const now = this.platform.now();
     // 帧率无关指数平滑系数（30/60/120Hz 表现一致）
     const posBlend = 1 - Math.exp(-22 * dt);
@@ -858,7 +923,15 @@ export class RemotePlayerManager {
 
     // 第一遍：使用自适应快照插值 + 速度外推更新所有独立移动的远端角色/司机
     for (const a of this.avatars.values()) {
-      if (!a.passengerOf) {
+      const snappedRide =
+        a.rideId && a.rideSeatIndex >= 0 && rideRegistry ? rideRegistry.get(a.rideId) : undefined;
+      const useDeterministicRideSnap = !!(snappedRide && snappedRide.deterministicRemoteSnap !== false);
+
+      if (!a.passengerOf && !useDeterministicRideSnap) {
+        a.root.rotation.x = 0;
+        a.root.rotation.z = 0;
+        a.avatarHolder.scale.set(1, 1, 1);
+
         const targetDelay = Math.max(65, Math.min(190, a.avgIntervalMs * 1.15 + a.jitterMs * 1.5));
         a.interpDelayMs += (targetDelay - a.interpDelayMs) * delayBlend;
 
@@ -892,9 +965,26 @@ export class RemotePlayerManager {
       }
     }
 
-    // 第二遍：将同乘载具的乘客严格贴合在司机（本地司机或远端司机）当前帧的座位坐标，彻底消除延迟甩尾
+    // 第二遍：将同乘载具或公共设施的远端角色严格贴合到当前帧座椅坐标与姿态，彻底消除延迟甩尾
     for (const a of this.avatars.values()) {
+      if (a.rideId && a.rideSeatIndex >= 0 && rideRegistry) {
+        const ride = rideRegistry.get(a.rideId);
+        if (ride && ride.deterministicRemoteSnap !== false && ride.getSeatPose(a.rideSeatIndex, this.tmpRidePose)) {
+          a.root.position.set(this.tmpRidePose.x, this.tmpRidePose.y, this.tmpRidePose.z);
+          a.root.rotation.order = 'YXZ';
+          a.root.rotation.set(this.tmpRidePose.pitch, this.tmpRidePose.yaw, this.tmpRidePose.roll);
+          if (this.tmpRidePose.sitting) {
+            a.avatarHolder.scale.set(1.06, 0.88, 1.06);
+          } else {
+            a.avatarHolder.scale.set(1, 1, 1);
+          }
+          continue;
+        }
+      }
       if (!a.passengerOf || a.seatIndex < 0) continue;
+      a.root.rotation.x = 0;
+      a.root.rotation.z = 0;
+      a.avatarHolder.scale.set(1, 1, 1);
       if (localDriver && localDriver.id && a.passengerOf === localDriver.id) {
         const seat = computeSeatWorldPos(
           localDriver.x,

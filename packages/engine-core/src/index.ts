@@ -18,5 +18,14 @@ export { buildSeasonalTuanMesh, applySkinToPlayer } from './skinRenderer';
 export { renderDamingMinimap, getMinimapTransform, MINIMAP_BOUNDS, MINIMAP_ASPECT } from './minimapRenderer';
 export { P2PRoomClient, compute3DRayHit } from './p2pRoomClient';
 export { RemotePlayerManager, computeSeatWorldPos, computeVehicleSeatOffset } from './remotePlayerManager';
+export {
+  PublicRideRegistry,
+  createEmptySeatPose,
+  rideKindToVehicleMode,
+  type PublicRideKind,
+  type PublicRideProvider,
+  type RideInteractMatch,
+  type RideSeatPose,
+} from './rides/rideRegistry';
 export { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 export { disposeObject3D } from './threeDispose';

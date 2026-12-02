@@ -1,9 +1,29 @@
-import type { EquippedWeaponId, SkinId, TeamId, VehicleMode, WeaponId } from './skins';
+import type { BoatStyle, EquippedWeaponId, SkinId, TeamId, VehicleMode, WeaponId } from './skins';
 
 export type RoomMode = 'coop_roam' | 'ffa' | 'team';
 export type TeamSize = 1 | 2 | 3 | 4 | 5;
 export type RoomPhase = 'idle' | 'lobby' | 'playing' | 'ended';
 export type RoomConnectionStatus = 'disconnected' | 'creating' | 'joining' | 'connected' | 'error';
+
+export interface SyncedBusState {
+  id: number;
+  dist: number;
+  speed: number;
+  braking: boolean;
+}
+
+export interface SyncedCoasterState {
+  phase: 'boarding' | 'running';
+  phaseTime: number;
+  trackDist: number;
+  speed: number;
+}
+
+export interface WorldRidesSyncState {
+  simTime: number;
+  buses?: SyncedBusState[];
+  coaster?: SyncedCoasterState;
+}
 
 export interface RoomConfig {
   mode: RoomMode;
@@ -40,8 +60,11 @@ export interface NetEntitySnapshot {
   vy?: number;
   vz?: number;
   vehicle: VehicleMode;
+  boatStyle?: BoatStyle;
   passengerOf: string | null;
   seatIndex: number;
+  rideId?: string | null;
+  rideSeatIndex?: number;
   vehicleHp: number;
   vehicleMaxHp: number;
   skinId: SkinId;
@@ -98,9 +121,11 @@ export interface MatchResultSummary {
 
 export const QUICK_CHAT_PHRASES: readonly string[] = [
   '来超然楼集合！',
+  '来西北游乐园坐过山车！',
+  '一起坐泉水叮铛车！',
+  '湖畔多人划船走起～',
   '一起飙敞篷跑车！',
   '起飞看大明湖全景！',
-  '湖畔划船走起～',
   '掩护我，冲鸭！',
   '漂亮！再来一局！',
 ];
@@ -144,6 +169,7 @@ export type ClientToHostMsg =
       vy?: number;
       vz?: number;
       vehicle: VehicleMode;
+      boatStyle?: BoatStyle;
       skinId: SkinId;
       weaponId: EquippedWeaponId;
     }
@@ -171,6 +197,23 @@ export type ClientToHostMsg =
   | {
       type: 'leave_vehicle';
       wantParachute?: boolean;
+    }
+  | {
+      type: 'board_ride';
+      rideId: string;
+      preferredSeat?: number;
+    }
+  | {
+      type: 'switch_ride_seat';
+      rideId: string;
+    }
+  | {
+      type: 'leave_ride';
+    }
+  | {
+      type: 'ride_action';
+      rideId: string;
+      action: 'launch' | 'bell';
     };
 
 export type HostToClientMsg =
@@ -197,6 +240,7 @@ export type HostToClientMsg =
       redScore: number;
       blueScore: number;
       timeRemainingSec: number;
+      worldRides?: WorldRidesSyncState;
     }
   | {
       type: 'projectile_fx';
@@ -255,4 +299,17 @@ export type HostToClientMsg =
       damage: number;
       eliminated: boolean;
       kind: 'player' | 'vehicle';
+    }
+  | {
+      type: 'ride_sync';
+      targetId: string;
+      rideId: string | null;
+      seatIndex: number;
+      reason?: string;
+    }
+  | {
+      type: 'ride_event';
+      rideId: string;
+      action: 'launch' | 'bell';
+      actorName?: string;
     };

@@ -130,6 +130,7 @@ export class GuofengBgmEngine {
   public sfxEnabled = true;
   public bgmVolume = 0.26;
   public sfxVolume = 0.42;
+  private duckFactor = 1.0;
 
   private unlocked = false;
   private platform: PlatformAdapter;
@@ -209,7 +210,14 @@ export class GuofengBgmEngine {
   setBgmVolume(vol: number) {
     this.bgmVolume = Math.max(0, Math.min(1, vol));
     if (this.bgmGain && this.ctx && this.bgmEnabled) {
-      this.bgmGain.gain.setTargetAtTime(this.bgmVolume, this.ctx.currentTime, 0.05);
+      this.bgmGain.gain.setTargetAtTime(this.bgmVolume * this.duckFactor, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  setDuckFactor(factor: number) {
+    this.duckFactor = Math.max(0.2, Math.min(1, factor));
+    if (this.bgmGain && this.ctx && this.bgmEnabled) {
+      this.bgmGain.gain.setTargetAtTime(this.bgmVolume * this.duckFactor, this.ctx.currentTime, 0.12);
     }
   }
 

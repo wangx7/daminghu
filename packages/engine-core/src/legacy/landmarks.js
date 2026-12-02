@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { Vox } from './voxel/vox.js';
 import {
-  BRIDGES, CRUISE_MAIN_PATH, CRUISE_EAST_PATH, buildCatmullSpline, getWaterSignedDist, getWaterPushDir,
+  BRIDGES, CRUISE_MAIN_PATH, CRUISE_EAST_PATH, buildCatmullSpline, getWaterSignedDist, getWaterPushDir, sampleTerrain,
 } from './map_data.js';
 import { buildSnowCap, createSignboard } from './collider.js';
 import { buildGates } from './gates.js';
@@ -917,7 +917,7 @@ function buildBridges(solidMat, collider, snowMeshes) {
 }
 
 // ====== 5. 精雕 3D 双层古风「明湖画舫 / 鹊华画舫」大游船（可登船乘坐环游大明湖，100% 纯开阔深水航线！）======
-function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85) {
+function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85, rideId = 'cruise_main', seatCapacity = 10) {
   const v = new Vox(), glow = new Vox();
   // 1) 宽阔船体（长 24 格 x∈[-11,12]，宽 9 格 z∈[-4,4]）
   v.box(-10, 0, -4, 10, 1, 4, C.WOOD_D);
@@ -988,11 +988,46 @@ function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85) {
   sign.rotation.y = Math.PI / 2;
   group.add(sign);
 
+  const sRatio = scale / 0.85;
   const deckAnchor = new THREE.Object3D();
-  deckAnchor.position.set(6.8 * (scale / 0.85), 2.35 * (scale / 0.85), 0);
+  deckAnchor.position.set(6.8 * sRatio, 2.35 * sRatio, 0);
   group.add(deckAnchor);
 
+  // 多舱位观景锚点（一层船头 / 一层画舱 / 二层飞檐露天甲板，支持 8~10 人同船赏景！）
+  const seatDefs = seatCapacity >= 10
+    ? [
+        { x: 7.4, y: 2.35, z: -1.45, yawOff: Math.PI / 2, sitting: false, label: '一层船头左舷' },
+        { x: 7.4, y: 2.35, z: 1.45, yawOff: Math.PI / 2, sitting: false, label: '一层船头右舷' },
+        { x: 2.2, y: 7.35, z: -1.55, yawOff: Math.PI / 2, sitting: false, label: '二层前甲板左' },
+        { x: 2.2, y: 7.35, z: 1.55, yawOff: Math.PI / 2, sitting: false, label: '二层前甲板右' },
+        { x: -2.2, y: 7.35, z: -1.55, yawOff: Math.PI / 2, sitting: false, label: '二层后甲板左' },
+        { x: -2.2, y: 7.35, z: 1.55, yawOff: Math.PI / 2, sitting: false, label: '二层后甲板右' },
+        { x: 2.0, y: 2.85, z: -1.65, yawOff: Math.PI, sitting: true, label: '一层画舱左前座' },
+        { x: 2.0, y: 2.85, z: 1.65, yawOff: 0, sitting: true, label: '一层画舱右前座' },
+        { x: -2.2, y: 2.85, z: -1.65, yawOff: Math.PI, sitting: true, label: '一层画舱左后座' },
+        { x: -2.2, y: 2.85, z: 1.65, yawOff: 0, sitting: true, label: '一层画舱右后座' },
+      ]
+    : [
+        { x: 7.2, y: 2.35, z: -1.35, yawOff: Math.PI / 2, sitting: false, label: '一层船头左舷' },
+        { x: 7.2, y: 2.35, z: 1.35, yawOff: Math.PI / 2, sitting: false, label: '一层船头右舷' },
+        { x: 2.1, y: 7.35, z: -1.45, yawOff: Math.PI / 2, sitting: false, label: '二层前甲板左' },
+        { x: 2.1, y: 7.35, z: 1.45, yawOff: Math.PI / 2, sitting: false, label: '二层前甲板右' },
+        { x: -2.1, y: 7.35, z: -1.45, yawOff: Math.PI / 2, sitting: false, label: '二层后甲板左' },
+        { x: -2.1, y: 7.35, z: 1.45, yawOff: Math.PI / 2, sitting: false, label: '二层后甲板右' },
+        { x: 0.0, y: 2.85, z: -1.55, yawOff: Math.PI, sitting: true, label: '一层画舱左座' },
+        { x: 0.0, y: 2.85, z: 1.55, yawOff: 0, sitting: true, label: '一层画舱右座' },
+      ];
+
+  const seatAnchors = seatDefs.map((sd) => {
+    const a = new THREE.Object3D();
+    a.position.set(sd.x * sRatio, sd.y * sRatio, sd.z * sRatio);
+    group.add(a);
+    return { anchor: a, ...sd };
+  });
+  const _tmpPos = new THREE.Vector3();
+
   const state = {
+    id: rideId,
     name: boatTitle,
     group,
     glowMat,
@@ -1000,9 +1035,64 @@ function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85) {
     z: -120,
     yaw: 0,
     speed: 6.2,
+    seatCount: seatAnchors.length,
     getDeckWorldPos(outVec) {
       deckAnchor.getWorldPosition(outVec);
       return outVec;
+    },
+    getSeatLabel(seatIndex) {
+      return seatAnchors[((seatIndex % seatAnchors.length) + seatAnchors.length) % seatAnchors.length].label;
+    },
+    getSeatWorldPose(seatIndex, out) {
+      const s = seatAnchors[((seatIndex % seatAnchors.length) + seatAnchors.length) % seatAnchors.length];
+      s.anchor.getWorldPosition(_tmpPos);
+      out.x = _tmpPos.x;
+      out.y = _tmpPos.y;
+      out.z = _tmpPos.z;
+      out.yaw = state.yaw + s.yawOff;
+      out.pitch = 0;
+      out.roll = 0;
+      out.sitting = s.sitting;
+      return true;
+    },
+    registerRide(registry, collider) {
+      if (!registry) return;
+      registry.register({
+        id: rideId,
+        kind: 'cruise',
+        name: boatTitle,
+        seatCount: seatAnchors.length,
+        interactRadius: 24,
+        deterministicRemoteSnap: true,
+        supportsSeatSwitch: true,
+        getInteractAnchor(px, _py, pz) {
+          const dist = Math.hypot(px - state.x, pz - state.z);
+          return {
+            x: state.x,
+            y: 2.2,
+            z: state.z,
+            dist,
+            promptLabel: `按 E 键登上双层「${boatTitle}」（${seatAnchors.length} 座可多人同游）`,
+            actionLabel: '登画舫',
+          };
+        },
+        getSeatPose: (seatIndex, out) => state.getSeatWorldPose(seatIndex, out),
+        getSeatLabel: (seatIndex) => state.getSeatLabel(seatIndex),
+        getSpeed: () => state.speed,
+        getExitPos(_seatIndex, cur) {
+          for (let r = 4; r <= 16; r += 3) {
+            for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+              const nx = cur.x + Math.cos(a) * r;
+              const nz = cur.z + Math.sin(a) * r;
+              const t = sampleTerrain(nx, nz);
+              if (!t.isWater && (!collider || !collider.collidesBox(nx, t.height + 0.1, nz, 0.4, 1.4))) {
+                return { x: nx, y: t.height, z: nz, swimming: false };
+              }
+            }
+          }
+          return { x: cur.x, y: -0.35, z: cur.z, swimming: true };
+        },
+      });
     },
   };
   return state;
@@ -1024,11 +1114,11 @@ export function buildAllLandmarks(scene, solidMat, collider, snowMeshes) {
   const mainSpline = buildCatmullSpline(CRUISE_MAIN_PATH, 560);
   const eastSpline = buildCatmullSpline(CRUISE_EAST_PATH, 280);
 
-  const cruise = buildCruiseBoat(solidMat, '明湖画舫', 0.85);
+  const cruise = buildCruiseBoat(solidMat, '明湖画舫', 0.85, 'cruise_main', 10);
   cruise.group.userData.noStaticBatch = true;
   scene.add(cruise.group);
 
-  const eastCruise = buildCruiseBoat(solidMat, '鹊华画舫', 0.68);
+  const eastCruise = buildCruiseBoat(solidMat, '鹊华画舫', 0.68, 'cruise_east', 8);
   eastCruise.speed = 5.0;
   eastCruise.group.userData.noStaticBatch = true;
   scene.add(eastCruise.group);
@@ -1048,6 +1138,7 @@ export function buildAllLandmarks(scene, solidMat, collider, snowMeshes) {
     boat.yaw = s.yaw;
     boat.group.position.set(cx, 0.05 + Math.sin(t * 2.1) * 0.07, cz);
     boat.group.rotation.set(Math.sin(t * 1.6) * 0.015, s.yaw, Math.cos(t * 1.9) * 0.018);
+    boat.group.updateMatrixWorld(true);
   };
 
   const update = (t, nightFactor) => {

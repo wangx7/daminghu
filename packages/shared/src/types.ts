@@ -1,4 +1,4 @@
-import type { BgmScene, EquippedWeaponId, GameMode, SeasonKey, SkinId, TeamId, VehicleMode } from './skins';
+import type { BgmScene, BoatStyle, EquippedWeaponId, GameMode, SeasonKey, SkinId, TeamId, VehicleMode } from './skins';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -62,8 +62,20 @@ export interface HudSnapshot {
   altitude: number;
   nitroRatio: number;
   vehicle: VehicleMode;
+  boatStyle?: BoatStyle;
   isPassenger: boolean;
   passengerVehicle: VehicleMode | null;
+  activeRideId?: string | null;
+  activeRideName?: string;
+  activeRideSeatLabel?: string;
+  activeRideOccupants?: number;
+  activeRideCapacity?: number;
+  canSwitchRideSeat?: boolean;
+  canToggleRideCamera?: boolean;
+  rideFirstPerson?: boolean;
+  canRingDingdangBell?: boolean;
+  canLaunchCoaster?: boolean;
+  dingdangVoiceEnabled?: boolean;
   vehicleHp: number;
   vehicleMaxHp: number;
   statusText: string;

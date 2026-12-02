@@ -10,45 +10,45 @@ import {
   sampleTerrain, getBridgeHeight, getWaterSignedDist, getWaterPushDir, DOCKS, WORLD,
 } from './map_data.js';
 
-// 1. 参考海报同款精致双层色 3D 小木船（薄荷青绿下船体 + 奶白船舷包边 + 暖原木内舱坐板 + 双木桨！）
+// 1. 升级版 4 人古风游湖小木船（宽敞内舱可乘 1 船长 + 3 好友，薄荷青绿船底 + 奶白船舷 + 暖原木三排坐板 + 双木桨！）
 function buildRowboat(solidMat) {
   const v = new Vox();
   const HULL_MINT = 0x4da89b, HULL_WHITE = 0xf4f1ea, WOOD = 0xa86b38, WOOD_D = 0x7c4a24, GOLD = 0xe9b949;
-  for (let z = -4; z <= 4; z++) {
+  for (let z = -5; z <= 5; z++) {
     const az = Math.abs(z);
-    const hw = az === 4 ? 0 : (az === 3 ? 1 : 2);
+    const hw = az === 5 ? 0 : (az === 4 ? 1 : 2);
     for (let x = -hw; x <= hw; x++) {
-      v.set(x, 0, z, HULL_MINT); // 青绿吃水船底
-      if (Math.abs(x) === hw || az >= 3) {
+      v.set(x, 0, z, HULL_MINT);
+      if (Math.abs(x) === hw || az >= 4) {
         v.set(x, 1, z, HULL_MINT);
-        v.set(x, 2, z, HULL_WHITE); // 奶白立体船舷边
+        v.set(x, 2, z, HULL_WHITE);
       } else {
-        v.set(x, 1, z, ((x + z) & 1) ? WOOD : WOOD_D); // 暖原木内舱甲板
+        v.set(x, 1, z, ((x + z) & 1) ? WOOD : WOOD_D);
       }
     }
   }
-  v.box(-1, 1, -2, 1, 1, -2, WOOD).box(-1, 1, 1, 1, 1, 1, WOOD); // 前后原木坐板
-  v.set(0, 3, 4, GOLD).set(0, 3, -4, GOLD); // 船首船尾小铜饰
+  v.box(-1, 1, -3, 1, 1, -3, WOOD).box(-1, 1, 0, 1, 1, 0, WOOD).box(-1, 1, 2, 1, 1, 2, WOOD);
+  v.set(0, 3, 5, GOLD).set(0, 3, -5, GOLD);
 
   const group = new THREE.Group();
   const boatMesh = v.mesh(solidMat, 0.02);
-  boatMesh.scale.setScalar(0.52);
-  boatMesh.position.set(-0.26, -0.18, -0.26);
+  boatMesh.scale.setScalar(0.55);
+  boatMesh.position.set(-0.275, -0.18, -0.275);
   group.add(boatMesh);
 
   const makeOar = (side) => {
     const og = new THREE.Group();
     const shaft = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.11, 2.0),
+      new THREE.BoxGeometry(0.11, 0.11, 2.15),
       new THREE.MeshStandardMaterial({ color: 0xb87a42, roughness: 0.8 }),
     );
     const blade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.08, 0.72),
+      new THREE.BoxGeometry(0.34, 0.08, 0.76),
       new THREE.MeshStandardMaterial({ color: 0xe09f50, roughness: 0.75 }),
     );
-    blade.position.set(0, -0.05, -1.1);
+    blade.position.set(0, -0.05, -1.15);
     og.add(shaft, blade);
-    og.position.set(side * 1.28, 0.68, 0.15);
+    og.position.set(side * 1.4, 0.68, 0.15);
     og.rotation.z = -side * 0.28;
     return og;
   };
@@ -56,6 +56,53 @@ function buildRowboat(solidMat) {
   const oarR = makeOar(1);
   group.add(oarL, oarR);
   return { group, oarL, oarR };
+}
+
+// 1B. 大明湖公园经典「4 人白天鹅脚踏船」（洁白鹅身 + 优雅长颈金喙 + 粉白遮阳篷 + 旋转后水轮，支持 4 人同乘！）
+function buildSwanPedalBoat(solidMat) {
+  const v = new Vox();
+  const WHITE = 0xfaf7f2, SHADE = 0xe6e0d5, PINK = 0xff8fab, GOLD = 0xffb703, EYE = 0x221e26, SEAT = 0x5c9ead;
+  for (let z = -4; z <= 4; z++) {
+    const az = Math.abs(z);
+    const hw = az === 4 ? 1 : 2;
+    for (let x = -hw; x <= hw; x++) {
+      v.set(x, 0, z, SHADE);
+      if (Math.abs(x) === hw || az === 4) {
+        v.set(x, 1, z, WHITE);
+        v.set(x, 2, z, WHITE);
+      } else {
+        v.set(x, 1, z, SEAT);
+      }
+    }
+  }
+  // 两侧天鹅羽翼浮雕
+  v.box(-3, 2, -2, -3, 3, 1, WHITE).box(3, 2, -2, 3, 3, 1, WHITE);
+  // 船首昂扬天鹅长颈、头部与金喙
+  v.box(0, 2, 4, 0, 5, 4, WHITE);
+  v.set(0, 5, 5, WHITE).set(0, 6, 5, WHITE);
+  v.set(0, 5, 6, GOLD);
+  v.set(-1, 6, 5, EYE).set(1, 6, 5, EYE);
+  // 粉白条纹遮阳顶棚（四柱支撑）
+  for (const [px, pz] of [[-2, -3], [2, -3], [-2, 1], [2, 1]]) v.box(px, 3, pz, px, 5, pz, GOLD);
+  v.box(-2, 6, -3, 2, 6, 1, (x, y, z) => (((x + z) & 1) ? PINK : WHITE));
+
+  const group = new THREE.Group();
+  const mesh = v.mesh(solidMat, 0.02);
+  mesh.scale.setScalar(0.56);
+  mesh.position.set(-0.28, -0.16, -0.28);
+  group.add(mesh);
+
+  // 后置旋转脚踏水轮
+  const wheel = new THREE.Group();
+  wheel.position.set(0, 0.45, -2.55);
+  const paddleMat = new THREE.MeshStandardMaterial({ color: 0xffb703, roughness: 0.45 });
+  const b1 = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.14, 0.85), paddleMat);
+  const b2 = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 0.14), paddleMat);
+  wheel.add(b1, b2);
+  group.add(wheel);
+
+  group.visible = false;
+  return { group, wheel };
 }
 
 // 2. 体素迷你直升机（红白机身 + 透明座舱 + 高速主旋翼与尾桨 + 红绿航行灯）
@@ -224,6 +271,11 @@ export class TuanPlayer {
     this.boat.group.visible = false;
     this.root.add(this.boat.group);
 
+    this.swanBoat = buildSwanPedalBoat(solidMat);
+    this.swanBoat.group.visible = false;
+    this.root.add(this.swanBoat.group);
+    this.boatStyle = 'rowboat'; // 'rowboat' | 'swan'
+
     this.heli = buildHelicopter(solidMat);
     this.root.add(this.heli.group);
 
@@ -258,6 +310,14 @@ export class TuanPlayer {
     this.cruiseRef = null;
     this.cruisesRef = [];
     this.ridingCruise = null;    // 非空表示正在乘坐某艘双层画舫（明湖画舫 / 鹊华画舫）！
+    this.activeRideId = null;    // 统一公共乘骑设施 ID（摩天轮/木马/过山车/滑滑梯/海盗船/秋千/画舫/叮铛车）
+    this.activeRideKind = null;
+    this.activeRideName = '';
+    this.activeRideSeatIndex = -1;
+    this.activeRidePose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, sitting: true };
+    this.rideFirstPerson = false;
+    this.trampolines = [];
+    this.onTrampolineBounce = null;
     this.sittingSeat = null;     // 非空表示正坐在 3D 荷花花心 / 王莲 / 湖畔木长椅 / 石凳 / 名亭里！
     this.sitGraceTimer = 0;      // 刚坐下 0.35s 防误触起身保护
     this.smoothCamDist = 15;     // 相机防穿墙平滑距离
@@ -295,20 +355,94 @@ export class TuanPlayer {
   get flying() { return this.inHeli || this.parachuting; }
 
   getStatusText() {
+    if (this.activeRideId) {
+      const iconMap = {
+        coaster: '🎢',
+        carousel: '🎠',
+        ferris: '🎡',
+        slide: '🛝',
+        pirate: '⛵',
+        swing: '🪑',
+        bus: '🚃',
+        cruise: '🛥️',
+      };
+      return `${iconMap[this.activeRideKind] || '✨'} ${this.activeRideName || '同乘游玩中'}`;
+    }
     if (this.ridingCruise) return `🛥️ ${this.ridingCruise.name || '明湖画舫'}游湖中`;
     if (this.ridingFerrisCabin >= 0) return '🎡 乘坐大摩天轮';
-    if (this.ridingBus) return '🚌 观光车环游中';
+    if (this.ridingBus) return '🚃 泉水叮铛车环游中';
     if (this.sittingSeat) return this.sittingSeat.type === 'lotus' ? '🌸 坐 3D 荷花赏景中' : '🍵 湖畔闲坐赏景中';
     if (this.inHeli) return '🚁 驾驶直升机';
     if (this.parachuting) return '🪂 降落伞滑翔中';
     if (this.inCar) return '🏎️ 敞篷跑车狂飙';
-    if (this.inBoat) return '🛶 泛舟划桨中';
+    if (this.inBoat) return this.boatStyle === 'swan' ? '🦢 天鹅脚踏船游湖中' : '🛶 四人游湖船划桨中';
     if (this.swimming) return '🏊 湖中畅游中';
     return '🐾 漫步中';
   }
 
+  _syncBoatMeshVisibility() {
+    this.boat.group.visible = this.inBoat && this.boatStyle !== 'swan';
+    this.swanBoat.group.visible = this.inBoat && this.boatStyle === 'swan';
+  }
+
+  setBoatStyle(style) {
+    this.boatStyle = style === 'swan' ? 'swan' : 'rowboat';
+    this._syncBoatMeshVisibility();
+  }
+
+  toggleBoatStyle() {
+    this.setBoatStyle(this.boatStyle === 'swan' ? 'rowboat' : 'swan');
+    return this.boatStyle;
+  }
+
+  setActiveRide(id, kind, name, seatIndex) {
+    this._clearVehicles();
+    this.swimming = false;
+    this.activeRideId = id;
+    this.activeRideKind = kind;
+    this.activeRideName = name;
+    this.activeRideSeatIndex = seatIndex;
+    this.rideFirstPerson = false;
+    this.velX = this.velY = this.velZ = 0;
+  }
+
+  clearActiveRide() {
+    this.activeRideId = null;
+    this.activeRideKind = null;
+    this.activeRideName = '';
+    this.activeRideSeatIndex = -1;
+    this.rideFirstPerson = false;
+    this.root.rotation.order = 'XYZ';
+    this.root.rotation.set(0, this.yaw, 0);
+  }
+
+  applyRidePose(pose, speed, t, dt, camera, nightFactor = 0) {
+    this.pos.set(pose.x, pose.y, pose.z);
+    this.yaw = pose.yaw;
+    this.speed = speed || 0;
+    this.activeRidePose.x = pose.x;
+    this.activeRidePose.y = pose.y;
+    this.activeRidePose.z = pose.z;
+    this.activeRidePose.yaw = pose.yaw;
+    this.activeRidePose.pitch = pose.pitch || 0;
+    this.activeRidePose.roll = pose.roll || 0;
+    this.activeRidePose.sitting = !!pose.sitting;
+
+    if (camera) {
+      const targetFov = 56 + Math.min(18, this.speed * 0.35);
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 5);
+        camera.updateProjectionMatrix();
+      }
+    }
+    this._syncTransform(t, dt, nightFactor);
+    this._updateFx(dt);
+  }
+
   _clearVehicles() {
-    this.inBoat = false; this.boat.group.visible = false;
+    this.inBoat = false;
+    this.boat.group.visible = false;
+    this.swanBoat.group.visible = false;
     this.inHeli = false; this.heli.group.visible = false;
     this.parachuting = false; this.parachute.visible = false;
     this.inCar = false; this.car.group.visible = false;
@@ -316,8 +450,14 @@ export class TuanPlayer {
     this.ridingBus = null;
     this.ridingFerrisCabin = -1;
     this.ridingCruise = null;
+    this.activeRideId = null;
+    this.activeRideKind = null;
+    this.activeRideName = '';
+    this.activeRideSeatIndex = -1;
+    this.rideFirstPerson = false;
     this.sittingSeat = null;
     this.carSpeed = 0;
+    this.root.rotation.order = 'XYZ';
   }
 
   // 切换直升机 / 空中开降落伞
@@ -342,7 +482,7 @@ export class TuanPlayer {
       this.velY = 2.0;
       return true;
     }
-    if (this.ridingFerrisCabin >= 0 || this.ridingCruise || this.ridingBus) return false;
+    if (this.ridingFerrisCabin >= 0 || this.ridingCruise || this.ridingBus || this.activeRideId) return false;
     // 室内或低矮屋檐下禁止强行召机穿模
     if (this.collider && this.collider.collidesBox(this.pos.x, this.pos.y + 0.65, this.pos.z, 1.0, 2.2)) {
       return false;
@@ -365,7 +505,7 @@ export class TuanPlayer {
       this.jumpCount = 1;
       return;
     }
-    if (this.inHeli || this.parachuting || this.inCar || this.inBoat || this.ridingBus || this.ridingCruise || this.ridingFerrisCabin >= 0) return;
+    if (this.inHeli || this.parachuting || this.inCar || this.inBoat || this.ridingBus || this.ridingCruise || this.ridingFerrisCabin >= 0 || this.activeRideId) return;
     if (this.swimming) {
       // 彻底修复水中跳不出来：直接抬出水面 + 强跃水初速度 + 0.38s 出水保护！
       this.swimming = false;
@@ -430,6 +570,7 @@ export class TuanPlayer {
       this.ridingBus ||
       this.ridingCruise ||
       this.ridingFerrisCabin >= 0 ||
+      this.activeRideId ||
       this.sittingSeat
     ) {
       return false;
@@ -592,11 +733,11 @@ export class TuanPlayer {
   }
 
   toggleBoat(hintOverride = null) {
-    if (this.ridingBus) return false;
+    if (this.ridingBus || this.activeRideId) return false;
     const hint = hintOverride || this.getActionHint();
     if (this.inBoat) {
       this.inBoat = false;
-      this.boat.group.visible = false;
+      this._syncBoatMeshVisibility();
       for (let r = 2; r <= 7; r += 2) {
         for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
           const nx = this.pos.x + Math.cos(a) * r, nz = this.pos.z + Math.sin(a) * r;
@@ -616,7 +757,7 @@ export class TuanPlayer {
       if (this.swimming) {
         this.swimming = false;
         this.inBoat = true;
-        this.boat.group.visible = true;
+        this._syncBoatMeshVisibility();
         this.pos.y = 0.08;
         return true;
       }
@@ -633,7 +774,7 @@ export class TuanPlayer {
         if (!placed) return false;
       }
       this.inBoat = true;
-      this.boat.group.visible = true;
+      this._syncBoatMeshVisibility();
       this.velY = 0;
       return true;
     }
@@ -1132,6 +1273,29 @@ export class TuanPlayer {
             else this.pos.y = nextY;
           }
         }
+
+        // 西北游乐园彩色弹跳蹦床：踏上自动触发高空弹跳 + 彩星粒子（天然支持多人同跳！）
+        if (this.trampolines && this.trampolines.length > 0 && this.velY <= 1.2) {
+          for (let ti = 0; ti < this.trampolines.length; ti++) {
+            const tr = this.trampolines[ti];
+            if (
+              Math.hypot(this.pos.x - tr.x, this.pos.z - tr.z) <= tr.r &&
+              this.pos.y >= tr.y - 1.1 &&
+              this.pos.y <= tr.y + 0.6
+            ) {
+              this.pos.y = tr.y + 0.12;
+              this.velY = 18.2;
+              this.onGround = false;
+              this.jumpCount = 1;
+              tr.triggerBounce?.();
+              this.onTrampolineBounce?.(tr);
+              for (let k = 0; k < 10; k++) {
+                this._spawnFx(tr.x, tr.y + 0.3, tr.z, k % 2 ? 0xffd166 : 0xff8fab, 3.2, 0.3);
+              }
+              break;
+            }
+          }
+        }
       }
     }
 
@@ -1162,14 +1326,27 @@ export class TuanPlayer {
 
   _syncTransform(t, dt, nightFactor = 0) {
     this.root.position.copy(this.pos);
-    this.root.rotation.set(0, this.yaw, 0);
+    if (this.activeRideId) {
+      this.root.rotation.order = 'YXZ';
+      this.root.rotation.set(this.activeRidePose.pitch, this.activeRidePose.yaw, this.activeRidePose.roll);
+    } else {
+      this.root.rotation.order = 'XYZ';
+      this.root.rotation.set(0, this.yaw, 0);
+    }
     this.tuanMesh.rotation.set(0, 0, 0);
     this.tuanMesh.scale.setScalar(0.115);
 
     if (this.car?.headLight) {
       this.car.headLight.intensity = (this.inCar && nightFactor > 0.2) ? 32 : 0;
     }
-    if (this.sittingSeat) {
+    if (this.activeRideId) {
+      if (this.activeRidePose.sitting) {
+        this.tuanMesh.position.y = 0.05;
+        this.tuanMesh.scale.set(0.122, 0.104, 0.122);
+      } else {
+        this.tuanMesh.position.y = 0.12;
+      }
+    } else if (this.sittingSeat) {
       // 萌系闲坐姿态：圆滚滚团子微压扁坐稳、身体惬意微仰、脑袋悠闲左右看湖景！
       this.tuanMesh.position.y = 0.04 + Math.sin(t * 2.2) * 0.025;
       this.tuanMesh.scale.set(0.124, 0.102, 0.124);
@@ -1191,11 +1368,15 @@ export class TuanPlayer {
       this.car.headLight.intensity = nightFactor > 0.2 ? 32 : 0;
       for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.8;
     } else if (this.inBoat) {
-      this.tuanMesh.position.y = 0.45;
+      this.tuanMesh.position.y = 0.48;
       this.tuanMesh.rotation.z = Math.sin(t * 2.1) * 0.04;
-      const swing = Math.sin(this.walkPhase) * Math.min(1, this.speed / 8) * 0.55;
-      this.boat.oarL.rotation.y = -0.35 + swing;
-      this.boat.oarR.rotation.y = 0.35 - swing;
+      if (this.boatStyle === 'swan') {
+        this.swanBoat.wheel.rotation.x += (1.2 + this.speed * 0.55) * dt;
+      } else {
+        const swing = Math.sin(this.walkPhase) * Math.min(1, this.speed / 8) * 0.55;
+        this.boat.oarL.rotation.y = -0.35 + swing;
+        this.boat.oarR.rotation.y = 0.35 - swing;
+      }
     } else if (this.swimming) {
       this.tuanMesh.position.y = -0.25;
       this.tuanMesh.rotation.x = 0.32;
@@ -1210,6 +1391,28 @@ export class TuanPlayer {
   }
 
   updateCamera(camera, dt = 0.016) {
+    // 过山车第一人称震撼前排视角：直接随轨道俯仰与弯道侧倾看大明湖！
+    if (this.activeRideId && this.activeRideKind === 'coaster' && this.rideFirstPerson) {
+      const eu = new THREE.Euler(this.activeRidePose.pitch, this.activeRidePose.yaw, this.activeRidePose.roll, 'YXZ');
+      const fwd = new THREE.Vector3(0, 0, 1).applyEuler(eu);
+      const up = new THREE.Vector3(0, 1, 0).applyEuler(eu);
+      camera.position.set(
+        this.pos.x + up.x * 1.65 + fwd.x * 0.35,
+        this.pos.y + up.y * 1.65 + fwd.y * 0.35,
+        this.pos.z + up.z * 1.65 + fwd.z * 0.35,
+      );
+      camera.up.copy(up);
+      camera.lookAt(
+        camera.position.x + fwd.x * 40,
+        camera.position.y + fwd.y * 40,
+        camera.position.z + fwd.z * 40,
+      );
+      return;
+    }
+    if (camera.up.y !== 1 || camera.up.x !== 0 || camera.up.z !== 0) {
+      camera.up.set(0, 1, 0);
+    }
+
     const canOverShoulder =
       this.armed &&
       !this.inCar &&
@@ -1217,6 +1420,7 @@ export class TuanPlayer {
       !this.ridingBus &&
       !this.ridingCruise &&
       this.ridingFerrisCabin < 0 &&
+      !this.activeRideId &&
       !this.sittingSeat;
     const blendTarget = canOverShoulder ? 1 : 0;
     this.aimBlend = THREE.MathUtils.lerp(this.aimBlend ?? 0, blendTarget, Math.min(1, dt * 9));

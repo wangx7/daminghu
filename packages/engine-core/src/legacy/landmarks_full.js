@@ -6,41 +6,9 @@
 // 5. 环湖 & 湖心十大名亭（天心水面亭、环波亭、浩然亭、九曲亭、百花亭、月下亭、水香亭、一竿亭、玉涵亭、悠然亭）
 import * as THREE from 'three';
 import { Vox } from './voxel/vox.js';
-
-function mergeSimpleGeos(geos) {
-  let totalVerts = 0;
-  let totalIdx = 0;
-  for (const g of geos) {
-    totalVerts += g.attributes.position.count;
-    totalIdx += g.index ? g.index.count : g.attributes.position.count;
-  }
-  const pos = new Float32Array(totalVerts * 3);
-  const nor = new Float32Array(totalVerts * 3);
-  const idx = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx);
-  let vOff = 0;
-  let iOff = 0;
-  for (const g of geos) {
-    const p = g.attributes.position;
-    const n = g.attributes.normal;
-    pos.set(p.array, vOff * 3);
-    nor.set(n.array, vOff * 3);
-    if (g.index) {
-      const src = g.index.array;
-      for (let i = 0; i < src.length; i++) idx[iOff++] = src[i] + vOff;
-    } else {
-      for (let i = 0; i < p.count; i++) idx[iOff++] = i + vOff;
-    }
-    vOff += p.count;
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setIndex(new THREE.BufferAttribute(idx, 1));
-  out.computeBoundingSphere();
-  return out;
-}
 import { buildSnowCap, createSignboard } from './collider.js';
 import { sampleTerrain, DOCKS, XIAODONGHU_BOARDWALKS } from './map_data.js';
+import { buildNorthwestPlayground } from './playground.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -85,113 +53,7 @@ function placeVox(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes, minSno
   return grp;
 }
 
-// 1. 大明湖游乐园 · 旋转体素大摩天轮 (-757, 2, -241)
-function buildFerrisWheel(solidMat, collider, snowMeshes) {
-  const baseV = new Vox();
-  // A 字形高大钢架底座（高 19 格）
-  baseV.box(-10, 0, -4, 10, 1, 4, C.STONE);
-  for (let i = 0; i <= 18; i++) {
-    const spread = Math.round(9 - i * 0.45);
-    baseV.box(-spread, i + 1, -2, -spread, i + 1, -2, C.MARBLE);
-    baseV.box(spread, i + 1, -2, spread, i + 1, -2, C.MARBLE);
-    baseV.box(-spread, i + 1, 2, -spread, i + 1, 2, C.MARBLE);
-    baseV.box(spread, i + 1, 2, spread, i + 1, 2, C.MARBLE);
-  }
-  baseV.box(-1, 19, -3, 1, 20, 3, C.GOLD);
-
-  const wheelGrp = new THREE.Group();
-  const baseGrp = placeVox(baseV, null, solidMat, null, -757, 2, -241, collider, snowMeshes, 18);
-  wheelGrp.add(baseGrp);
-
-  // 动态旋转大轮盘（连续双环结构 + 12 根细钢索辐条 + 12 个全通透全景观景座舱！合并静钢架与单吊篮部件将 105 DC -> 26 DC）
-  const wheelPivot = new THREE.Group();
-  wheelPivot.userData.noStaticBatch = true;
-  wheelPivot.position.set(-757, 21.5, -241);
-  const R = 14;
-
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0xedf2f7, roughness: 0.35, metalness: 0.45 });
-  const wheelGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xffb3d1,
-    emissive: new THREE.Color(0xff75a0),
-    emissiveIntensity: 0.5,
-    roughness: 0.3,
-  });
-
-  // 双层连续大轮圈 + 12 根连贯辐条合批为单 Mesh（8 DC -> 1 DC）
-  const steelParts = [];
-  const rimFGeo = new THREE.TorusGeometry(R, 0.28, 8, 48);
-  rimFGeo.translate(0, 0, 1.25);
-  const rimBGeo = new THREE.TorusGeometry(R, 0.28, 8, 48);
-  rimBGeo.translate(0, 0, -1.25);
-  steelParts.push(rimFGeo, rimBGeo);
-  for (let k = 0; k < 6; k++) {
-    const spGeo = new THREE.CylinderGeometry(0.11, 0.11, R * 2, 6);
-    spGeo.rotateZ((k / 6) * Math.PI);
-    steelParts.push(spGeo);
-  }
-  const mergedSteelGeo = mergeSimpleGeos(steelParts);
-  for (const g of steelParts) g.dispose();
-  const rimNeon = new THREE.Mesh(new THREE.TorusGeometry(R - 0.55, 0.16, 8, 48), wheelGlowMat);
-  wheelPivot.add(new THREE.Mesh(mergedSteelGeo, steelMat), rimNeon);
-
-  // 12 个四面通透全景观景吊篮（彩底+彩顶+前后栏合为 1 几何体、4 根钢柱合为 1 几何体，共享 6 色材质：96 DC -> 24 DC！）
-  const cabinColors = [0xff595e, 0xffca3a, 0x8ac926, 0x1982c4, 0x8b5cf6, 0xff924c];
-  const cabinMats = cabinColors.map(
-    (col) => new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.18, roughness: 0.4 }),
-  );
-  const bodyParts = [
-    new THREE.BoxGeometry(2.3, 0.26, 2.3).translate(0, -1.05, 0),
-    new THREE.BoxGeometry(2.4, 0.22, 2.4).translate(0, 1.15, 0),
-    new THREE.BoxGeometry(2.2, 0.55, 0.12).translate(0, -0.68, 1.08),
-    new THREE.BoxGeometry(2.2, 0.55, 0.12).translate(0, -0.68, -1.08),
-  ];
-  const cabinBodyGeo = mergeSimpleGeos(bodyParts);
-  for (const g of bodyParts) g.dispose();
-
-  const postParts = [
-    [-1.05, -1.05], [1.05, -1.05], [-1.05, 1.05], [1.05, 1.05],
-  ].map(([px, pz]) => new THREE.BoxGeometry(0.14, 2.2, 0.14).translate(px, 0.05, pz));
-  const cabinPostsGeo = mergeSimpleGeos(postParts);
-  for (const g of postParts) g.dispose();
-
-  const cabins = [];
-  for (let k = 0; k < 12; k++) {
-    const rad = (k / 12) * Math.PI * 2;
-    const cMat = cabinMats[k % cabinMats.length];
-    const cg = new THREE.Group();
-    cg.add(new THREE.Mesh(cabinBodyGeo, cMat), new THREE.Mesh(cabinPostsGeo, steelMat));
-    cg.position.set(Math.cos(rad) * R, Math.sin(rad) * R, 0);
-    wheelPivot.add(cg);
-    cabins.push(cg);
-  }
-  wheelGrp.add(wheelPivot);
-
-  const _tmpV = new THREE.Vector3();
-  return {
-    group: wheelGrp,
-    basePos: new THREE.Vector3(-757, 3, -241),
-    getNearestCabinIndex() {
-      let best = 0, bestY = Infinity;
-      for (let i = 0; i < cabins.length; i++) {
-        cabins[i].getWorldPosition(_tmpV);
-        if (_tmpV.y < bestY) { bestY = _tmpV.y; best = i; }
-      }
-      return best;
-    },
-    getCabinWorldPos(idx, outVec) {
-      const c = cabins[idx % cabins.length];
-      c.getWorldPosition(outVec);
-      outVec.y -= 0.92; // 团团稳稳坐在全景吊篮底板上，四面通透可见！
-      return outVec;
-    },
-    update(t, nightFactor) {
-      const ang = t * 0.16;
-      wheelPivot.rotation.z = ang;
-      for (const c of cabins) c.rotation.z = -ang; // 始终保持吊篮水平竖直！
-      wheelGlowMat.emissiveIntensity = 0.28 + nightFactor * 1.85;
-    },
-  };
-}
+// 1. 西北角游乐园已独立模块化迁至 ./playground.js（摩天轮2.0 + 旋转木马2.0 + 过山车 + 滑滑梯 + 海盗船 + 秋千蹦床）
 
 // 2. 大明湖海底世界 (-675, 2, -285，按 OSM 37×34m 真实体量升级)
 function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
@@ -209,54 +71,6 @@ function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
   sign.position.set(0.5, 6.85, 13.18);
   grp.add(sign);
   return grp;
-}
-
-// 2B. 大明湖游乐园 · 旋转木马 (-778, 2, -280，丰富西北游乐园真实天际线)
-function buildCarousel(solidMat, collider, snowMeshes) {
-  const baseV = new Vox();
-  for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) {
-    if (Math.hypot(x, z) <= 8.2) baseV.box(x, 0, z, x, 1, z, ((x + z) & 1) ? C.MARBLE : C.STONE);
-  }
-  baseV.box(-1, 2, -1, 1, 8, 1, C.GOLD);
-  const root = new THREE.Group();
-  root.add(placeVox(baseV, null, solidMat, null, -778, 2, -280, collider, snowMeshes, 8));
-
-  const spinGrp = new THREE.Group();
-  spinGrp.userData.noStaticBatch = true;
-  spinGrp.position.set(-778, 4.0, -280);
-  const canopyV = new Vox();
-  const cGlow = new Vox();
-  for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) {
-    const r = Math.hypot(x, z);
-    if (r <= 8.2) {
-      const ang = Math.atan2(z, x);
-      const stripe = Math.floor((ang + Math.PI) / (Math.PI / 6)) % 2 === 0;
-      const cy = Math.round(7 + (1 - r / 8.5) * 4);
-      canopyV.set(x, cy, z, stripe ? C.PINK : C.MARBLE);
-      if (r >= 7.2) cGlow.set(x, 6, z, C.GLOW_WARM);
-    }
-  }
-  canopyV.box(0, 11, 0, 0, 12, 0, C.GOLD);
-  // 8 匹环绕彩色旋转木马
-  const horseCols = [0xff595e, 0xffca3a, 0x8ac926, 0x4fc3f7, 0xff8fab, 0xc084fc, 0xff924c, 0xffffff];
-  for (let k = 0; k < 8; k++) {
-    const a = (k / 8) * Math.PI * 2;
-    const hx = Math.round(Math.cos(a) * 5.5);
-    const hz = Math.round(Math.sin(a) * 5.5);
-    const hy = (k % 2 === 0) ? 2 : 3;
-    canopyV.box(hx, 0, hz, hx, 6, hz, C.GOLD);
-    canopyV.box(hx - 1, hy, hz, hx + 1, hy + 1, hz, horseCols[k]);
-  }
-  const cGlowMat = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: new THREE.Color(0xffc952), emissiveIntensity: 0.45 });
-  spinGrp.add(canopyV.mesh(solidMat, 0.02), cGlow.mesh(cGlowMat, 0.01));
-  root.add(spinGrp);
-  return {
-    group: root,
-    update(t, nightFactor) {
-      spinGrp.rotation.y = t * 0.45;
-      cGlowMat.emissiveIntensity = 0.25 + nightFactor * 1.65;
-    },
-  };
 }
 
 // 3. 北岸精雕「夏雨荷像 · 湖畔雨荷」主题网红打卡广场 (32, 2, -339)
@@ -1582,11 +1396,9 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
     emissiveIntensity: 0.3,
   });
 
-  // 1. 西北角欢乐天际线（旋转大摩天轮 + 旋转木马 + 海底世界）
-  const ferris = buildFerrisWheel(solidMat, collider, snowMeshes);
-  scene.add(ferris.group);
-  const carousel = buildCarousel(solidMat, collider, snowMeshes);
-  scene.add(carousel.group);
+  // 1. 西北角「大明湖欢乐游乐园」（摩天轮2.0 + 旋转木马2.0 + 高空过山车 + 彩虹滑滑梯城堡 + 海盗船 + 秋千蹦床 + 叮铛车站）+ 海底世界
+  const playground = buildNorthwestPlayground(scene, solidMat, glowMat, collider, snowMeshes);
+  const ferris = playground.ferris;
   scene.add(buildOceanWorld(solidMat, glowMat, collider, snowMeshes));
 
   // 2. 北岸网红「湖畔雨荷」+ 明湖宝鼎
@@ -1646,9 +1458,9 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
 
   return {
     ferris,
-    update(t, nightFactor) {
-      ferris.update(t, nightFactor);
-      carousel.update(t, nightFactor);
+    playground,
+    update(t, nightFactor, dt = 0.016, remoteCoasterSynced = false) {
+      playground.update(dt, t, nightFactor, remoteCoasterSynced);
       glowMat.emissiveIntensity = 0.25 + nightFactor * 1.6;
       yuhe.glowMat.emissiveIntensity = 0.35 + nightFactor * 1.75;
     },

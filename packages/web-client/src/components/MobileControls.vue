@@ -20,7 +20,12 @@ const isPassiveRide = computed(
     store.hud.isPassenger ||
     store.hud.vehicle === 'bus' ||
     store.hud.vehicle === 'ferris' ||
-    store.hud.vehicle === 'cruise',
+    store.hud.vehicle === 'cruise' ||
+    store.hud.vehicle === 'carousel' ||
+    store.hud.vehicle === 'coaster' ||
+    store.hud.vehicle === 'slide' ||
+    store.hud.vehicle === 'pirate' ||
+    store.hud.vehicle === 'swing',
 );
 const hasWeapon = computed(() => store.hud.weaponId !== null);
 
@@ -256,14 +261,14 @@ onBeforeUnmount(() => {
           <button
             class="m-chip-btn"
             :class="{ active: isBus }"
-            aria-label="环湖观光车"
+            aria-label="泉水叮铛车"
             @pointerdown="(e) => onTap(() => game?.toggleBus(), e)"
           >
             <svg class="m-ico" viewBox="0 0 24 24">
               <rect x="4" y="5" width="16" height="12" rx="2" />
               <path d="M4 11h16M7 17v2m10-2v2" />
             </svg>
-            <span>观光车</span>
+            <span>叮铛车</span>
           </button>
         </div>
 

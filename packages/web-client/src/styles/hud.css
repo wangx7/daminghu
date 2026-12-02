@@ -2621,3 +2621,97 @@ body,
   -webkit-backdrop-filter: none !important;
   background-color: rgba(11, 21, 26, 0.86);
 }
+
+/* ===== 公共设施 / 泉水叮铛车 / 多人游船快捷乘骑条 ===== */
+.ride-control-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(92vw, 760px);
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(12, 24, 32, 0.86);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(217, 180, 104, 0.52);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+.ride-badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.ride-badge b {
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+.ride-badge em {
+  font-style: normal;
+  color: #6ee7b7;
+  margin-left: 2px;
+}
+
+.ride-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 180, 104, 0.42);
+  background: rgba(28, 48, 60, 0.82);
+  color: #f7f2e7;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s, background 0.15s, border-color 0.15s;
+}
+
+.ride-chip:hover {
+  background: rgba(45, 76, 94, 0.92);
+  border-color: #fde68a;
+}
+
+.ride-chip:active {
+  transform: scale(0.94);
+}
+
+.ride-chip.accent {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.88), rgba(180, 83, 9, 0.92));
+  border-color: #fde68a;
+  color: #fffbeb;
+}
+
+.ride-chip.exit {
+  background: rgba(168, 42, 36, 0.88);
+  border-color: rgba(252, 165, 165, 0.6);
+  color: #fff5f5;
+}
+
+@media (max-width: 960px), (max-height: 540px) {
+  .ride-control-bar {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 5px 8px;
+    gap: 5px;
+    border-radius: 16px;
+  }
+
+  .ride-badge {
+    font-size: 11px;
+  }
+
+  .ride-chip {
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+}

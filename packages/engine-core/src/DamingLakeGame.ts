@@ -4,6 +4,7 @@ import {
   WEAPON_MAP,
   type AimTargetInfo,
   type BgmScene,
+  type BoatStyle,
   type ChatBubbleEvent,
   type EquippedWeaponId,
   type GameMode,
@@ -21,17 +22,24 @@ import {
   type SkinId,
   type TeamId,
   type VehicleMode,
+  type WorldRidesSyncState,
 } from '@daminghu/shared';
 import { GuofengBgmEngine } from './bgmEngine';
 import { selectBestAimTarget, type AimCandidate } from './combatBallistics';
 import { ChaoranFireworksShow, CHAORAN_FIREWORKS_VIEW } from './chaoranFireworks';
 import { CombatSystem } from './combatSystem';
 import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
+import { DingdangAudioEngine } from './dingdangAudio';
 import { FortuneTellerNpc } from './fortuneNpc';
 import { MINIMAP_ASPECT, renderDamingMinimap } from './minimapRenderer';
 import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { RemotePlayerManager } from './remotePlayerManager';
+import {
+  PublicRideRegistry,
+  createEmptySeatPose,
+  rideKindToVehicleMode,
+} from './rides/rideRegistry';
 import { applySkinToPlayer } from './skinRenderer';
 import { bakeSnowCapBatches, bakeStaticBatches } from './staticBatcher';
 import { disposeObject3D } from './threeDispose';
@@ -94,6 +102,13 @@ export class DamingLakeGame {
   private living: any;
   private fortuneNpc: FortuneTellerNpc;
   private daoistVoice: DaoistVoiceEngine;
+  private dingdangAudio: DingdangAudioEngine;
+  private rideRegistry: PublicRideRegistry;
+  private localRideId: string | null = null;
+  private localRideSeatIndex = -1;
+  private tmpRidePose = createEmptySeatPose();
+  private simTime = 0;
+  private remoteTargetSimTime: number | null = null;
   private player: any;
   private sky: SkyAndLighting;
   private weather: any;
@@ -222,6 +237,20 @@ export class DamingLakeGame {
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
     this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider);
     this.daoistVoice = new DaoistVoiceEngine();
+    this.dingdangAudio = new DingdangAudioEngine();
+    this.rideRegistry = new PublicRideRegistry();
+    this.coreRefs.playground?.registerRides?.(this.rideRegistry);
+    for (const c of this.coreRefs.cruises || []) {
+      c.registerRide?.(this.rideRegistry, this.collider);
+    }
+    this.living.registerRides?.(this.rideRegistry, this.collider);
+    this.living.onBusYieldBell = (bus: { x: number; z: number }) => {
+      const d = Math.hypot(this.player.pos.x - bus.x, this.player.pos.z - bus.z);
+      if (d < 45) {
+        const vol = Math.pow(Math.max(0, 1 - d / 45), 1.4) * 0.78;
+        this.dingdangAudio.playTramBell(vol, true);
+      }
+    };
     // 在全部建筑与明湖秀看台注册碰撞后再构建全域植被，确保 0 树穿屋、0 树挡道！
     this.sound = new SoundEngine();
     this.bgm = new GuofengBgmEngine(this.platform);
@@ -232,6 +261,11 @@ export class DamingLakeGame {
     this.player.ferrisRef = this.coreRefs.ferris;
     this.player.cruiseRef = this.coreRefs.cruise;
     this.player.cruisesRef = this.coreRefs.cruises;
+    this.player.trampolines = this.coreRefs.playground?.trampolines || [];
+    this.player.onTrampolineBounce = () => {
+      this.boundUnlockAudio();
+      this.dingdangAudio.playTrampolineBoing();
+    };
 
     this.sky = new SkyAndLighting(this.scene, this.renderer, this.camera, this.water.uniforms, this.coreRefs.chaoran);
     this.weather = new SeasonWeather(this.scene);
@@ -309,6 +343,33 @@ export class DamingLakeGame {
       onWorldSnapshot: (entities, localPlayerId) => {
         this.remotePlayers.syncEntities(entities, localPlayerId);
       },
+      onWorldRidesSync: (worldRides) => {
+        if (!this.room.isHostAuthority) {
+          this.remoteTargetSimTime = worldRides.simTime;
+          if (worldRides.buses) this.living.applySyncedBusStates?.(worldRides.buses);
+          if (worldRides.coaster) this.coreRefs.playground?.coaster?.applySyncedState?.(worldRides.coaster);
+        }
+      },
+      onRideSync: (info) => {
+        this.applyLocalRideState(info.rideId, info.seatIndex);
+      },
+      onRideEvent: (evt) => {
+        if (evt.action === 'bell') {
+          const bus = this.living.buses?.find((b: any) => b.rideId === evt.rideId);
+          if (bus) {
+            bus.ringBell?.();
+            const d = Math.hypot(this.player.pos.x - bus.x, this.player.pos.z - bus.z);
+            if (d < 50 || this.localRideId === evt.rideId) {
+              this.dingdangAudio.playTramBell(this.localRideId === evt.rideId ? 0.95 : Math.max(0.2, 1 - d / 50), true);
+            }
+          }
+        } else if (evt.action === 'launch' && evt.rideId === 'coaster_nw') {
+          this.dingdangAudio.playCoasterClack(true);
+          if (this.localRideId === 'coaster_nw') {
+            this.callbacks.onNotice?.('过山车发车！', `${evt.actorName ? `${evt.actorName} 触发发车，` : ''}泉城飞龙全速出发！`);
+          }
+        }
+      },
       onProjectileFx: (_shooterId, x, y, z, yaw, weaponId, pitch) => {
         this.remotePlayers.spawnProjectileFx(x, y, z, yaw, weaponId, pitch ?? 0);
       },
@@ -318,10 +379,11 @@ export class DamingLakeGame {
       },
       onPassengerSync: (info) => {
         if (info.driverId) {
+          this.clearLocalRideSilent();
           this.player._clearVehicles();
           this.player.swimming = false;
-          const vLabel = info.driverVehicle === 'car' ? '敞篷跑车副驾' : info.driverVehicle === 'heli' ? '直升机舱位' : '小木船船头';
-          this.callbacks.onNotice?.('同乘成功', `已坐上${vLabel}，可 360° 自由开火赏景！`);
+          const vLabel = info.driverVehicle === 'car' ? '敞篷跑车副驾' : info.driverVehicle === 'heli' ? '直升机舱位' : '四人游湖船乘客座';
+          this.callbacks.onNotice?.('同乘成功', `已坐上${vLabel}，可 360° 自由赏景/开火！`);
         } else {
           this.player._clearVehicles();
           if (info.autoParachute && this.player.pos.y > 4.5) {
@@ -364,6 +426,11 @@ export class DamingLakeGame {
         this.callbacks.onPlayerDamaged?.(damage, remainingHp);
       },
     }, this.collider, this.platform, options.network);
+    this.room.setRideHooks(this.rideRegistry, (): WorldRidesSyncState => ({
+      simTime: Number(this.simTime.toFixed(3)),
+      buses: this.living.getSyncedBusStates?.(),
+      coaster: this.coreRefs.playground?.coaster?.getSyncedState?.(),
+    }));
 
     this.applyQualitySettings(this.quality);
     this.world.primeAround(this.player.pos.x, this.player.pos.z, this.quality === 'low' ? 2 : 3);
@@ -374,6 +441,7 @@ export class DamingLakeGame {
       const sharedCtx = this.bgm.unlock();
       this.sound.unlock(sharedCtx);
       this.daoistVoice.unlock(sharedCtx);
+      this.dingdangAudio.unlock(sharedCtx);
     };
     window.addEventListener('pointerdown', this.boundUnlockAudio, { once: true });
     window.addEventListener('keydown', this.boundUnlockAudio, { once: true });
@@ -759,7 +827,7 @@ export class DamingLakeGame {
     const firePitch = Math.asin(THREE.MathUtils.clamp(this._tmpAimDir.y, -0.92, 0.92));
 
     // 步行/游泳/划船/跳伞开火时自动面向准星方向（不再往侧面盲射）
-    if (!this.player.inCar && !this.player.inHeli && !this.player.ridingBus && !this.player.ridingCruise) {
+    if (!this.player.inCar && !this.player.inHeli && !this.player.ridingBus && !this.player.ridingCruise && !this.localRideId) {
       this.player.yaw = fireYaw;
       this.player.root.rotation.y = fireYaw;
     }
@@ -784,6 +852,7 @@ export class DamingLakeGame {
       z: this.player.pos.z,
       yaw: this.player.yaw,
       vehicle: this.getVehicleMode(),
+      boatStyle: this.player.boatStyle ?? 'rowboat',
       skinId: this.skinId,
       weaponId: this.combat.weaponId,
     };
@@ -800,6 +869,7 @@ export class DamingLakeGame {
   }
 
   leaveMultiplayerRoom() {
+    this.remoteTargetSimTime = null;
     this.room.leaveRoom(true);
     this.remotePlayers.clear();
     this.syncBgmScene();
@@ -830,6 +900,7 @@ export class DamingLakeGame {
     }
     const pos = this.remotePlayers.getPlayerPosition(playerId);
     if (!pos) return;
+    if (this.localRideId) this.leavePublicRide();
     this.director.stopTour();
     this.player.teleport(pos.x + 3.2, pos.z + 3.2, this.player.yaw);
     this.world.primeAround(pos.x, pos.z, 2);
@@ -998,7 +1069,208 @@ export class DamingLakeGame {
     return { dataUrl, filename: `大明湖明信片_${dateStr}.png` };
   }
 
+  private clearLocalRideSilent() {
+    if (this.localRideId) {
+      const localKey = this.room.active ? this.room.currentPlayerId : 'local_solo';
+      this.rideRegistry.removeRider(localKey);
+      this.localRideId = null;
+      this.localRideSeatIndex = -1;
+      this.player.clearActiveRide();
+    }
+  }
+
+  private applyLocalRideState(rideId: string | null, seatIndex: number) {
+    if (!rideId || seatIndex < 0) {
+      const prevId = this.localRideId;
+      const prevSeat = this.localRideSeatIndex;
+      this.localRideId = null;
+      this.localRideSeatIndex = -1;
+      this.player.clearActiveRide();
+      if (prevId) {
+        const ride = this.rideRegistry.get(prevId);
+        if (ride) {
+          const exit = ride.getExitPos(Math.max(0, prevSeat), {
+            x: this.player.pos.x,
+            y: this.player.pos.y,
+            z: this.player.pos.z,
+          });
+          this.player.pos.set(exit.x, exit.y, exit.z);
+          if (typeof exit.yaw === 'number') this.player.yaw = exit.yaw;
+          this.player.swimming = !!exit.swimming;
+          this.player.velX = this.player.velY = this.player.velZ = 0;
+        }
+      }
+      this.emitHud();
+      return;
+    }
+    const ride = this.rideRegistry.get(rideId);
+    if (!ride) return;
+    const isNewRide = this.localRideId !== rideId;
+    this.localRideId = rideId;
+    this.localRideSeatIndex = seatIndex;
+    this.player.setActiveRide(ride.id, ride.kind, ride.name, seatIndex);
+    if (ride.getSeatPose(seatIndex, this.tmpRidePose)) {
+      this.player.applyRidePose(this.tmpRidePose, ride.getSpeed?.() ?? 0, this.simTime, 0.016, this.camera, this.sky.nightFactor);
+      this.world.primeAround(this.tmpRidePose.x, this.tmpRidePose.z, 2);
+    }
+    if (isNewRide) {
+      if (ride.kind === 'ferris') {
+        // 摩天轮默认斜向全景机位，避开塔架立柱俯瞰整片大明湖
+        this.player.camYaw = 0.62;
+      }
+      if (ride.kind === 'slide') {
+        this.dingdangAudio.playSlideWhoosh();
+      } else if (ride.kind === 'bus') {
+        this.dingdangAudio.playTramBell(0.85, true);
+        this.dingdangAudio.triggerDingdangJingle(0.9);
+      } else {
+        this.bgm.playUiClick();
+      }
+      const seatName = ride.getSeatLabel?.(seatIndex);
+      this.callbacks.onNotice?.(
+        `已乘坐 · ${ride.name}`,
+        seatName ? `当前座位：${seatName}${ride.supportsSeatSwitch ? '（按 Tab 可换座）' : ''}` : '祝你游玩愉快！',
+      );
+    }
+    this.emitHud();
+  }
+
+  boardPublicRide(rideId: string, preferredSeat?: number) {
+    this.boundUnlockAudio();
+    if (this.room.isCombatMatch) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可乘坐公共游乐设施或叮铛车！');
+      return;
+    }
+    this.director.stopTour();
+    if (this.room.active) {
+      this.room.requestBoardRide(rideId, preferredSeat);
+      return;
+    }
+    const res = this.rideRegistry.assignRider(
+      'local_solo',
+      rideId,
+      this.player.pos.x,
+      this.player.pos.y,
+      this.player.pos.z,
+      preferredSeat,
+    );
+    if (!res.ok) {
+      this.callbacks.onNotice?.('提示', res.reason);
+      return;
+    }
+    this.applyLocalRideState(rideId, res.seatIndex);
+  }
+
+  switchRideSeat() {
+    this.boundUnlockAudio();
+    if (!this.localRideId) return;
+    if (this.room.active) {
+      this.room.requestSwitchRideSeat(this.localRideId);
+      return;
+    }
+    const res = this.rideRegistry.switchSeat('local_solo');
+    if (!res.ok) {
+      this.callbacks.onNotice?.('换座提示', res.reason);
+      return;
+    }
+    this.localRideSeatIndex = res.seatIndex;
+    this.player.activeRideSeatIndex = res.seatIndex;
+    const ride = this.rideRegistry.get(res.rideId);
+    const label = ride?.getSeatLabel?.(res.seatIndex) || `${res.seatIndex + 1}号座`;
+    this.bgm.playUiClick();
+    this.callbacks.onNotice?.('已换座', `切换至「${label}」`);
+    this.emitHud();
+  }
+
+  leavePublicRide(celebrateSlide = false) {
+    if (!this.localRideId) return;
+    const prevRideId = this.localRideId;
+    if (celebrateSlide) {
+      this.sound.playChime();
+      for (let k = 0; k < 14; k++) {
+        this.player._spawnFx(this.player.pos.x, this.player.pos.y + 0.5, this.player.pos.z, k % 2 ? 0xffd166 : 0xff8fab, 3.0, 0.32);
+      }
+    }
+    if (this.room.active) {
+      this.room.requestLeaveRide();
+      return;
+    }
+    this.rideRegistry.removeRider('local_solo');
+    this.applyLocalRideState(null, -1);
+    if (prevRideId === 'slide_nw' && celebrateSlide) {
+      this.callbacks.onNotice?.('彩虹滑滑梯', '稳稳滑落软垫，太好玩啦！');
+    }
+  }
+
+  toggleRideCamera() {
+    if (!this.localRideId || this.player.activeRideKind !== 'coaster') return;
+    this.player.rideFirstPerson = !this.player.rideFirstPerson;
+    this.bgm.playUiClick();
+    this.callbacks.onNotice?.(
+      '过山车视角',
+      this.player.rideFirstPerson ? '已切换至【刺激第一人称前排视角】' : '已切换至【360° 全景追尾视角】',
+    );
+    this.emitHud();
+  }
+
+  ringDingdangBell() {
+    this.boundUnlockAudio();
+    const targetRideId =
+      this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus'
+        ? this.localRideId
+        : this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 25)?.rideId;
+    if (!targetRideId) return;
+    if (this.room.active) {
+      this.room.requestRideAction(targetRideId, 'bell');
+    } else {
+      this.rideRegistry.get(targetRideId)?.onRideAction?.('bell');
+      this.dingdangAudio.playTramBell(0.95, true);
+      this.dingdangAudio.triggerDingdangJingle(0.92);
+    }
+    this.callbacks.onNotice?.('🔔 叮铛摇铃', '泉水叮铛，泉水叮铛响~');
+  }
+
+  launchRollerCoaster() {
+    this.boundUnlockAudio();
+    if (this.localRideId !== 'coaster_nw') return;
+    if (this.room.active) {
+      this.room.requestRideAction('coaster_nw', 'launch');
+    } else {
+      this.rideRegistry.get('coaster_nw')?.onRideAction?.('launch');
+      this.dingdangAudio.playCoasterClack(true);
+      this.callbacks.onNotice?.('过山车发车！', '泉城飞龙全速出发，扶好坐稳！');
+    }
+  }
+
+  toggleDingdangVoice(): boolean {
+    this.boundUnlockAudio();
+    const enabled = this.dingdangAudio.toggleVoice();
+    this.callbacks.onNotice?.('泉水叮铛车播报', enabled ? '已开启「泉水叮铛，泉水叮铛响」近场唱词' : '已静音叮铛车唱词（保留铜铃）');
+    this.emitHud();
+    return enabled;
+  }
+
+  setBoatStyle(style: BoatStyle) {
+    this.player.setBoatStyle(style);
+    this.bgm.playUiClick();
+    this.callbacks.onNotice?.(
+      '游湖船型切换',
+      style === 'swan' ? '已切换为【4人白天鹅脚踏船】（可邀 3 位好友同乘！）' : '已切换为【4人古风小木船】（可邀 3 位好友同乘！）',
+    );
+    this.emitHud();
+  }
+
+  toggleBoatStyle(): BoatStyle {
+    const next: BoatStyle = this.player.boatStyle === 'swan' ? 'rowboat' : 'swan';
+    this.setBoatStyle(next);
+    return next;
+  }
+
   toggleCar() {
+    if (this.localRideId) {
+      this.leavePublicRide();
+      return;
+    }
     if (this.room.currentPassengerOf) {
       this.room.requestLeaveVehicle(false);
       return;
@@ -1008,6 +1280,10 @@ export class DamingLakeGame {
   }
 
   toggleHeli() {
+    if (this.localRideId) {
+      this.leavePublicRide();
+      return;
+    }
     if (this.room.currentPassengerOf) {
       this.room.requestLeaveVehicle(true);
       return;
@@ -1017,34 +1293,18 @@ export class DamingLakeGame {
   }
 
   toggleBus() {
-    if (this.player.ridingBus) {
-      const b = this.player.ridingBus;
-      this.player.ridingBus = null;
-      // 寻找观光车周边无碰撞的坚实陆地安全下车点
-      let placed = false;
-      for (let r = 3.5; r <= 10 && !placed; r += 2) {
-        for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
-          const nx = b.x + Math.cos(a) * r;
-          const nz = b.z + Math.sin(a) * r;
-          const terr = sampleTerrain(nx, nz);
-          if (!terr.isWater && !this.collider.collidesBox(nx, terr.height + 0.1, nz, 0.42, 1.45)) {
-            this.player.pos.set(nx, terr.height, nz);
-            placed = true;
-            break;
-          }
-        }
-      }
-      if (!placed) {
-        this.player.pos.set(b.x + 3.5, Math.max(2.2, this.player.pos.y - 1), b.z + 3.5);
-      }
-      this.emitHud();
+    if (this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus') {
+      this.leavePublicRide();
       return;
+    }
+    if (this.localRideId) {
+      this.leavePublicRide();
     }
     if (this.room.isCombatMatch) {
-      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可乘坐景区观光车！');
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可乘坐泉水叮铛车！');
       return;
     }
-    let target = this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 22);
+    let target = this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 24);
     if (!target) {
       let bestD = Infinity;
       for (const b of this.living.buses) {
@@ -1056,22 +1316,23 @@ export class DamingLakeGame {
       }
     }
     if (!target) return;
-    this.player._clearVehicles();
-    this.player.swimming = false;
-    this.player.ridingBus = target;
-    this.world.primeAround(target.x, target.z, 2);
-    this.emitHud();
+    this.boardPublicRide(target.rideId);
   }
 
   triggerEAction() {
     this.boundUnlockAudio();
+    // 0. 公共设施/叮铛车/画舫同乘状态：按 E 键安全离开
+    if (this.localRideId) {
+      this.leavePublicRide();
+      return;
+    }
     // 1. 乘客状态：按 E / 点互动键下车或高空跳伞
     if (this.room.currentPassengerOf) {
       this.room.requestLeaveVehicle(this.room.currentPassengerVehicle === 'heli');
       this.emitHud();
       return;
     }
-    // 2. 联机靠近好友/队友载具：一键上副驾 / 登飞机 / 同乘船
+    // 2. 联机靠近好友/队友载具：一键上副驾 / 登飞机 / 同乘四人船
     if (this.room.active && !this.player.inCar && !this.player.inHeli && !this.player.inBoat) {
       const boardable = this.remotePlayers.findNearbyBoardableVehicle(
         this.player.pos.x,
@@ -1087,25 +1348,35 @@ export class DamingLakeGame {
         return;
       }
     }
-    if (this.player.ridingBus) {
-      this.toggleBus();
-      return;
-    }
     if (this.canInteractWithFortuneNpc()) {
       this.sound.playChime();
       this.callbacks.onOpenDivination?.();
       this.emitHud();
       return;
     }
-    const nearBus = !this.player.ridingBus && this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 15);
-    if (nearBus) this.toggleBus();
-    else this.player.triggerEAction();
+    // 3. 靠近任意多人公共游乐设施、双层画舫或泉水叮铛车 -> 统一多人分配座位登乘！
+    if (!this.player.inCar && !this.player.inHeli && !this.player.parachuting) {
+      const nearRide = this.rideRegistry.findNearestInteractable(
+        this.player.pos.x,
+        this.player.pos.y,
+        this.player.pos.z,
+      );
+      if (nearRide && (!this.player.inBoat || nearRide.ride.kind === 'cruise')) {
+        this.boardPublicRide(nearRide.ride.id, nearRide.preferredSeat);
+        return;
+      }
+    }
+    this.player.triggerEAction();
     this.emitHud();
   }
 
   triggerJump() {
     this.boundUnlockAudio();
-    if (!this.player.inCar && !this.player.inHeli && !this.player.parachuting) {
+    if (this.localRideId === 'coaster_nw') {
+      this.launchRollerCoaster();
+      return;
+    }
+    if (!this.player.inCar && !this.player.inHeli && !this.player.parachuting && !this.localRideId) {
       this.player.triggerJump();
     }
   }
@@ -1121,6 +1392,7 @@ export class DamingLakeGame {
     }
     const lm = LANDMARKS.find((item) => item.id === landmarkId);
     if (!lm) return;
+    if (this.localRideId) this.leavePublicRide();
     this.director.stopTour();
     const targetX = lm.spawnX ?? lm.x;
     const targetZ = lm.spawnZ ?? lm.z;
@@ -1143,6 +1415,7 @@ export class DamingLakeGame {
     const enabled = this.bgm.toggleSfx();
     if (this.sound.enabled !== enabled) this.sound.toggleMute();
     this.daoistVoice.setGlobalMuted(!enabled);
+    this.dingdangAudio.setGlobalMuted(!enabled);
     this.emitHud();
     return enabled;
   }
@@ -1395,6 +1668,11 @@ export class DamingLakeGame {
     this.keys[e.code] = true;
     if (e.repeat) return;
 
+    if (e.code === 'Tab' && this.localRideId) {
+      e.preventDefault();
+      this.switchRideSeat();
+      return;
+    }
     if (e.code === 'KeyJ') this.fireWeapon();
     if (e.code === 'Digit0') this.setWeapon(null);
     if (e.code === 'Digit1') this.callbacks.onWeaponSlotHotkey?.(1);
@@ -1404,14 +1682,34 @@ export class DamingLakeGame {
     if (e.code === 'KeyG') this.toggleHeli();
     if (e.code === 'KeyR') this.toggleCar();
     if (e.code === 'KeyF') this.toggleBus();
+    if (e.code === 'KeyB') {
+      if (this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus') {
+        const modeText = this.living.toggleBusSpeed();
+        this.callbacks.onNotice?.('泉水叮铛车车速', `已切换为「${modeText}」`);
+      } else if (this.player.inBoat) {
+        this.toggleBoatStyle();
+      }
+    }
     if (e.code === 'KeyX') this.resetCar();
     if (e.code === 'KeyT') this.cycleTime();
     if (e.code === 'KeyQ') this.cycleSeason();
     if (e.code === 'KeyM') this.toggleMinghuShow();
     if (e.code === 'KeyK') this.toggleChaoranFireworks();
     if (e.code === 'KeyL') this.toggleChaoranLight();
-    if (e.code === 'KeyH') this.feedFish();
-    if (e.code === 'KeyV') this.toggleDirector();
+    if (e.code === 'KeyH') {
+      if (this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus') {
+        this.ringDingdangBell();
+      } else {
+        this.feedFish();
+      }
+    }
+    if (e.code === 'KeyV') {
+      if (this.localRideId === 'coaster_nw') {
+        this.toggleRideCamera();
+      } else {
+        this.toggleDirector();
+      }
+    }
     if (e.code === 'Escape') {
       this.director.stopTour();
     }
@@ -1421,6 +1719,10 @@ export class DamingLakeGame {
   }
 
   private getVehicleMode(): VehicleMode {
+    if (this.localRideId) {
+      const ride = this.rideRegistry.get(this.localRideId);
+      if (ride) return rideKindToVehicleMode(ride.kind);
+    }
     if (this.player.inCar) return 'car';
     if (this.player.inHeli) return 'heli';
     if (this.player.parachuting) return 'parachute';
@@ -1485,6 +1787,7 @@ export class DamingLakeGame {
 
   private canInteractWithFortuneNpc(): boolean {
     if (
+      this.localRideId ||
       this.player.inCar ||
       this.player.inHeli ||
       this.player.parachuting ||
@@ -1499,6 +1802,24 @@ export class DamingLakeGame {
   }
 
   private resolveActionInfo(): { nearPrompt: string; actionLabel: string; actionCanAct: boolean } {
+    if (this.localRideId) {
+      const ride = this.rideRegistry.get(this.localRideId);
+      if (ride) {
+        const occ = this.rideRegistry.getOccupantCount(ride.id);
+        const seatLabel = ride.getSeatLabel?.(this.localRideSeatIndex);
+        const detail = ride.getStatusDetail?.(this.localRideSeatIndex);
+        const extras: string[] = [];
+        if (detail) extras.push(detail);
+        if (ride.supportsSeatSwitch) extras.push('Tab 换座');
+        if (ride.supportsBell) extras.push('H 摇铃 · B 切车速');
+        const extraStr = extras.length ? ` · ${extras.join(' · ')}` : '';
+        return {
+          nearPrompt: `正在乘坐「${ride.name}」${seatLabel ? `(${seatLabel})` : ''} [${occ}/${ride.seatCount}人]${extraStr} · 按 E 离开`,
+          actionLabel: '下来',
+          actionCanAct: true,
+        };
+      }
+    }
     if (this.room.currentPassengerOf) {
       const isHeliHigh = this.room.currentPassengerVehicle === 'heli' && this.player.pos.y > 5.5;
       return {
@@ -1533,9 +1854,19 @@ export class DamingLakeGame {
         actionCanAct: true,
       };
     }
-    const nearBus = !this.player.ridingBus && this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 15);
-    if (nearBus) {
-      return { nearPrompt: '靠近环湖观光车 · 按 E 或点击上车', actionLabel: '上车', actionCanAct: true };
+    if (!this.player.inCar && !this.player.inHeli && !this.player.parachuting) {
+      const nearRide = this.rideRegistry.findNearestInteractable(
+        this.player.pos.x,
+        this.player.pos.y,
+        this.player.pos.z,
+      );
+      if (nearRide && (!this.player.inBoat || nearRide.ride.kind === 'cruise')) {
+        return {
+          nearPrompt: nearRide.promptLabel,
+          actionLabel: nearRide.actionLabel,
+          actionCanAct: true,
+        };
+      }
     }
     const hint = this.player.getActionHint?.() || { type: null, canAct: false, label: '' };
     let actionLabel = '';
@@ -1597,13 +1928,24 @@ export class DamingLakeGame {
     const altitude = Math.max(0, ry);
     const nitroQ = Math.round(this.player.nitro ?? 75);
     const vehicle = this.getVehicleMode();
+    const activeRide = this.localRideId ? this.rideRegistry.get(this.localRideId) : undefined;
+    const isPersonalBoat = !activeRide && vehicle === 'boat' && !this.room.currentPassengerOf;
+    const activeRideOccupants = activeRide
+      ? this.rideRegistry.getOccupantCount(activeRide.id)
+      : isPersonalBoat
+        ? 1 + (this.room.active ? this.remotePlayers.getPassengerCountFor(this.room.currentPlayerId) : 0)
+        : 0;
+    const activeRideCapacity = activeRide ? activeRide.seatCount : isPersonalBoat ? 4 : 0;
+    const activeRideSeatLabel = activeRide && this.localRideSeatIndex >= 0 ? activeRide.getSeatLabel?.(this.localRideSeatIndex) ?? '' : '';
+    const canLaunchCoaster = !!activeRide?.supportsLaunch && (activeRide.canLaunchNow ? activeRide.canLaunchNow() : activeRide.id === 'coaster_nw');
+    const boatStyle: BoatStyle = this.player.boatStyle === 'swan' ? 'swan' : 'rowboat';
     const statusText = this.room.currentPassengerOf ? '🤝 同乘好友载具中' : this.player.getStatusText?.() || '🐾 漫步中';
     const hp = this.room.isCombatMatch ? Math.round(this.room.currentHp) : Math.round(this.combat.playerHp);
     const cdQ = Math.round(this.combat.getCooldownRatio() * 50);
-    const hasMovingTargets = mergedTargets.length > 0 || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team' || this.room.inPlayingMatch;
+    const hasMovingTargets = mergedTargets.length > 0 || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team' || this.room.inPlayingMatch || !!activeRide;
 
     // 静止且无移动目标/对局计时时跳过冗余 Vue 推送与小地图重绘（15Hz -> 0Hz，零体验变化！）
-    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
+    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${this.localRideId ?? ''},${this.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${this.player.rideFirstPerson ? 1 : 0},${this.dingdangAudio.isVoiceEnabled() ? 1 : 0},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
     if (!force && !hasMovingTargets && hudKey === this.lastHudKey) {
       return;
     }
@@ -1618,8 +1960,20 @@ export class DamingLakeGame {
       altitude,
       nitroRatio: (this.player.nitro ?? 75) / 100,
       vehicle,
+      boatStyle,
       isPassenger: !!this.room.currentPassengerOf,
       passengerVehicle: this.room.currentPassengerVehicle,
+      activeRideId: this.localRideId,
+      activeRideName: activeRide?.name ?? '',
+      activeRideSeatLabel,
+      activeRideOccupants,
+      activeRideCapacity,
+      canSwitchRideSeat: !!activeRide?.supportsSeatSwitch,
+      canToggleRideCamera: !!activeRide?.supportsFirstPerson,
+      rideFirstPerson: !!this.player.rideFirstPerson,
+      canRingDingdangBell: !!activeRide?.supportsBell,
+      canLaunchCoaster,
+      dingdangVoiceEnabled: this.dingdangAudio.isVoiceEnabled(),
       vehicleHp: this.room.currentVehicleHp,
       vehicleMaxHp: this.room.currentVehicleMaxHp,
       statusText,
@@ -1664,6 +2018,15 @@ export class DamingLakeGame {
     this.perfLastNow = now;
     const dt = Math.min(0.05, this.clock.getDelta());
     this.elapsed += dt;
+    const isGuestSynced = this.room.active && !this.room.isHostAuthority;
+    if (isGuestSynced && this.remoteTargetSimTime !== null) {
+      const targetNext = this.remoteTargetSimTime + dt;
+      const diff = targetNext - this.simTime;
+      this.simTime = Math.abs(diff) > 2.5 ? targetNext : this.simTime + dt + diff * Math.min(1, dt * 6);
+      this.remoteTargetSimTime = targetNext;
+    } else {
+      this.simTime += dt;
+    }
 
     // 3D 车库展台开启时暂停主场景重渲染（但保持联机房间心跳与同步不断线）
     if (this.renderPaused) {
@@ -1671,7 +2034,9 @@ export class DamingLakeGame {
       return;
     }
 
-    this.living.update(dt, this.elapsed, this.player, !!this.world.palette.showLotus);
+    // 先推进叮铛车、画舫与西北游乐园运动体，确保本帧同乘玩家与相机 0 帧滞后贴合！
+    this.living.update(dt, this.simTime, this.player, !!this.world.palette.showLotus, this.sky.nightFactor ?? 0, isGuestSynced);
+    this.districts.update(dt, this.simTime, this.sky.nightFactor, this.player.pos, isGuestSynced);
     this.fortuneNpc.update(
       this.elapsed,
       dt,
@@ -1684,9 +2049,25 @@ export class DamingLakeGame {
     let remoteUpdatedThisFrame = false;
     if (!inDirector) {
       const passengerDriverId = this.room.currentPassengerOf;
-      if (passengerDriverId) {
+      if (this.localRideId) {
+        const ride = this.rideRegistry.get(this.localRideId);
+        if (ride && ride.isSeatFinished?.(this.localRideSeatIndex)) {
+          this.leavePublicRide(ride.kind === 'slide');
+        } else if (ride && ride.getSeatPose(this.localRideSeatIndex, this.tmpRidePose)) {
+          this.player.applyRidePose(
+            this.tmpRidePose,
+            ride.getSpeed?.() ?? 0,
+            this.simTime,
+            dt,
+            this.camera,
+            this.sky.nightFactor,
+          );
+        }
+        this.player.updateCamera(this.camera, dt);
+        this.world.update(this.player.pos.x, this.player.pos.z, 3);
+      } else if (passengerDriverId) {
         // 本地为乘客时先推进远端司机插值，再将自身与相机对齐到当帧车体座位，消除 1 帧滞后错位
-        this.remotePlayers.update(dt, this.elapsed);
+        this.remotePlayers.update(dt, this.simTime, null, this.rideRegistry);
         remoteUpdatedThisFrame = true;
         const seat = this.remotePlayers.getDriverSeatWorldPos(passengerDriverId, this.room.currentSeatIndex);
         if (seat) {
@@ -1763,20 +2144,26 @@ export class DamingLakeGame {
     const focusPos = inDirector ? this.camera.position : this.player.pos;
     this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
-    this.districts.update(dt, this.elapsed, this.sky.nightFactor, focusPos);
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
     this.minghuShow.update(dt, this.elapsed);
     this.chaoranFireworks.update(dt);
     this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
     this.sky.update(dt, focusPos);
     this.sound.update(this.player);
+    this.dingdangAudio.update(dt, this.player.pos.x, this.player.pos.z, this.living.buses || [], {
+      ridingBus: !!(this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus'),
+      ridingCarousel: this.localRideId === 'carousel_nw',
+      coasterClimbing: this.localRideId === 'coaster_nw' && !!this.coreRefs.playground?.coaster?.isClimbing?.(),
+      carouselPos: this.coreRefs.playground?.carousel?.center,
+      bgm: this.bgm,
+    });
     this.combat.update(dt, this.elapsed, this.player.pos, this.camera);
     const localNetState = this.getLocalNetState();
     this.room.update(dt, localNetState);
     if (!remoteUpdatedThisFrame) {
       this.remotePlayers.update(
         dt,
-        this.elapsed,
+        this.simTime,
         this.room.active
           ? {
               id: this.room.currentPlayerId,
@@ -1787,6 +2174,7 @@ export class DamingLakeGame {
               vehicle: localNetState.vehicle,
             }
           : null,
+        this.rideRegistry,
       );
     }
     this.checkLandmarkDiscovery();
@@ -1821,9 +2209,11 @@ export class DamingLakeGame {
     this.renderer.domElement.removeEventListener('wheel', this.boundWheel);
     this.room.dispose();
     this.remotePlayers.dispose();
+    this.rideRegistry.clear();
     this.combat.dispose();
     this.fortuneNpc.dispose();
     this.daoistVoice.dispose();
+    this.dingdangAudio.dispose();
     this.minghuShow.dispose?.();
     this.chaoranFireworks.dispose();
     this.vegetation.dispose();
