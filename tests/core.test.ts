@@ -2106,3 +2106,85 @@ test('tabletop3d interaction: ddz/mahjong drag-select and gomoku settlement summ
   assert.equal(gm3D.getHudData().settlement?.matchKey, st!.matchKey, 'matchKey must be stable across reads');
   gm3D.dispose();
 });
+
+test('tabletop3d settlement: all 6 games build a complete, stable settlement card from a finished state', () => {
+  const noop = { onHudChange: () => {}, onBanter: () => {} };
+  const verify = (name: string, st: ReturnType<ReturnType<typeof createTabletop3DGame>['getHudData']>['settlement'], outcomes: string[]) => {
+    assert.ok(st, `${name}: finished state must produce settlement`);
+    assert.ok(outcomes.includes(st!.outcome), `${name}: outcome ${st!.outcome} not in ${outcomes}`);
+    assert.ok(st!.matchKey.startsWith(`${name}_`), `${name}: matchKey prefix`);
+    assert.ok(st!.stamp.length > 0 && st!.title.length > 0 && st!.subtitle.length > 0, `${name}: texts`);
+    assert.equal(typeof st!.scoreDelta, 'number');
+    assert.ok(st!.stats.length > 0, `${name}: stats`);
+  };
+  const unfinished = (g: ReturnType<typeof createTabletop3DGame>) => assert.equal(g.getHudData().settlement ?? null, null, `${g.kind}: no settlement mid-game`);
+
+  // 象棋：红方将死黑方（人机默认红方执）
+  const xq = createTabletop3DGame('xiangqi', noop);
+  unfinished(xq);
+  const xqs = createXiangqiState();
+  xqs.board = xqs.board.map((r) => r.map(() => null));
+  xqs.board[0][4] = { side: 'black', type: 'K' };
+  xqs.board[9][3] = { side: 'red', type: 'K' };
+  xqs.board[1][0] = { side: 'red', type: 'R' };
+  xqs.board[0][8] = { side: 'red', type: 'R' };
+  xq.importState!({ ...xqs, winner: 'red', winReason: '将死', inCheck: true, capturedPieces: [] });
+  verify('xiangqi', xq.getHudData().settlement, ['win', 'lose']);
+  xq.dispose();
+
+  // 跳棋：0 号角获胜
+  const ck = createTabletop3DGame('checkers', noop);
+  unfinished(ck);
+  const cks = createCheckersState(2);
+  ck.importState!({ ...cks, playerCount: 2, winnerCorner: 0 });
+  verify('checkers', ck.getHudData().settlement, ['win', 'lose']);
+  assert.equal(ck.getHudData().settlement?.matchKey, ck.getHudData().settlement?.matchKey);
+  ck.dispose();
+
+  // 斗地主：地主获胜 / 农民获胜
+  for (const role of ['landlord', 'farmers'] as const) {
+    const ddz = createTabletop3DGame('doudizhu', noop);
+    unfinished(ddz);
+    const ds = createDdzState(5, 0, 0);
+    ds.phase = 'ended';
+    ds.landlord = 0;
+    ds.multiplier = 4;
+    ds.winnerSeat = role === 'landlord' ? 0 : 1;
+    ds.winnerRole = role;
+    ddz.importState!(ds);
+    verify('doudizhu', ddz.getHudData().settlement, ['win', 'lose']);
+    ddz.dispose();
+  }
+
+  // 麻将：自摸胡牌 + 荒庄流局
+  const hu = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 9, 9];
+  assert.ok(canMahjongHu(hu, 0));
+  for (const kind of ['zimo', 'draw'] as const) {
+    const mj = createTabletop3DGame('mahjong', noop);
+    unfinished(mj);
+    const ms = createMahjongState(9);
+    ms.phase = 'ended';
+    if (kind === 'zimo') {
+      ms.winnerSeat = 0;
+      ms.winType = 'zimo';
+      ms.hands[0] = hu;
+      ms.fanResult = evaluateMahjongFans(hu, [], true, false, false);
+    } else {
+      ms.winnerSeat = null;
+      ms.winType = 'draw';
+    }
+    mj.importState!(ms);
+    verify('mahjong', mj.getHudData().settlement, kind === 'draw' ? ['draw'] : ['win']);
+    mj.dispose();
+  }
+
+  // 狮虎兽：红方获胜 / 和棋
+  for (const w of ['red', 'draw'] as const) {
+    const jg = createTabletop3DGame('jungle', noop);
+    unfinished(jg);
+    const js = createJungleState(() => 0.3);
+    jg.importState!({ ...js, seatSides: ['red', 'blue'], winner: w, winnerSeat: w === 'red' ? 0 : null, winReason: w === 'red' ? '全歼蓝兽' : '双方僵持' });
+    verify('jungle', jg.getHudData().settlement, w === 'draw' ? ['draw'] : ['win', 'lose']);
+    jg.dispose();
+  }
+});
