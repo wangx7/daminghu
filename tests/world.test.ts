@@ -1,0 +1,728 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { WEAPON_MAP } from '../packages/shared/src/index.ts';
+import { traceAuthoritativeBallistic, type BallisticTarget } from '../packages/engine-core/src/combatBallistics.ts';
+import { WorldCollider, ensureSnowMeshesBuilt } from '../packages/engine-core/src/legacy/collider.js';
+import { Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
+import {
+  BRIDGES,
+  CRUISE_EAST_PATH,
+  CRUISE_MAIN_PATH,
+  DOCKS,
+  ISLAND_POLYS,
+  LANDMARKS,
+  RING_ROAD,
+  getBridgeHeight,
+  getWaterSignedDist,
+  sampleTerrain,
+} from '../packages/engine-core/src/legacy/map_data.js';
+import { ChunkWorld, HERO_LOTUS_SPOTS } from '../packages/engine-core/src/legacy/world.js';
+import { ANCIENT_TREES, VegetationSystem } from '../packages/engine-core/src/legacy/vegetation.js';
+import { createLakeWater } from '../packages/engine-core/src/legacy/water.js';
+import { LivingWorld } from '../packages/engine-core/src/legacy/living.js';
+import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
+import { MinghuShow } from '../packages/engine-core/src/legacy/show.js';
+import { FortuneTellerNpc } from '../packages/engine-core/src/fortuneNpc.ts';
+import { bakeSnowCapBatches, bakeStaticBatches } from '../packages/engine-core/src/staticBatcher.ts';
+import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
+import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
+import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
+import * as THREE from 'three';
+
+test('WorldCollider: AABB volume, raycastSolid wall blocking, and scope cleanup', () => {
+  const collider = new WorldCollider();
+  collider.beginScope('test_wall');
+  // 在 x=10 处放一堵高墙 (x: 9..11, y: 0..10, z: -5..5)
+  collider.addBoxVolume(9, 0, -5, 11, 10, 5);
+  collider.endScope();
+
+  assert.equal(collider.isSolid(10, 3, 0), true);
+  assert.equal(collider.isSolid(5, 3, 0), false);
+
+  // 从 (0, 3, 0) 射向 (20, 3, 0) 必须在 x≈9 处被墙截停
+  const wallHit = collider.raycastSolid(0, 3, 0, 20, 3, 0, 0.4);
+  assert.ok(wallHit !== null);
+  assert.ok(wallHit.x >= 8.5 && wallHit.x <= 11.5);
+
+  // 清理作用域后墙体碰撞消失，射线畅通
+  collider.clearScope('test_wall');
+  assert.equal(collider.isSolid(10, 3, 0), false);
+  const clearHit = collider.raycastSolid(0, 3, 0, 20, 3, 0, 0.4);
+  assert.equal(clearHit, null);
+});
+
+test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque sightlines & uniform minimap', () => {
+  // 1) 1:1 等比小地图映射：无论画布比例如何，东西 100m 与南北 100m 像素长度严格相等（零水平拉伸挤压）
+  for (const [cw, ch] of [[254, 112], [220, 118], [760, 335]]) {
+    const tf = getMinimapTransform(cw, ch);
+    const dx100 = tf.toX(100) - tf.toX(0);
+    const dz100 = tf.toY(100) - tf.toY(0);
+    assert.ok(Math.abs(dx100 - dz100) < 1e-9, `aspect mismatch on ${cw}x${ch}`);
+    assert.ok(Math.abs(tf.toWorldX(tf.toX(503)) - 503) < 1e-6);
+    assert.ok(Math.abs(tf.toWorldZ(tf.toY(-70)) - -70) < 1e-6);
+  }
+
+  // 2) 全部可传送地标出生点均位于非水域陆地上，全部游船码头泊船点均位于真实水体内
+  for (const lm of LANDMARKS) {
+    const sx = lm.spawnX ?? lm.x;
+    const sz = lm.spawnZ ?? lm.z;
+    const t = sampleTerrain(sx, sz);
+    assert.equal(t.isWater, false, `Landmark ${lm.id} (${lm.name}) spawn (${sx},${sz}) fell in water`);
+  }
+  for (const dk of DOCKS as Array<{ id: string; boatX: number; boatZ: number }>) {
+    assert.equal(sampleTerrain(dk.boatX, dk.boatZ).isWater, true, `Dock ${dk.id} boat spawn not in water`);
+  }
+
+  // 3) 历下亭全岛高程一致性（北侧名士轩、西侧蔚蓝轩、西南御碑亭、东南寿星柳与西渡口无断层悬空）与 14 座湖心岛完整性
+  assert.equal(ISLAND_POLYS.length, 14);
+  assert.equal(sampleTerrain(0, 0).height, 3);
+  assert.equal(sampleTerrain(0, -28).height, 3);    // 北侧名士轩地基（纠偏后）
+  assert.equal(sampleTerrain(-26, -14).height, 3);  // 西侧蔚蓝轩地基（纠偏后）
+  assert.equal(sampleTerrain(-12, 14).height, 3);   // 西南乾隆御碑亭地基
+  assert.equal(sampleTerrain(18, 15).height, 3);    // 东南古树寿星柳地基
+  assert.equal(sampleTerrain(-26, 10).height, 3);   // 历下亭西侧步道
+
+  // 4) 构建真实 3D 地标场景，验证超然楼电梯落点零卡墙、全部 6 面铜匾与抱柱名联零遮挡/零穿模
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).document = {
+    createElement(tag: string) {
+      if (tag === 'canvas') {
+        const noop = () => {};
+        return {
+          width: 256,
+          height: 256,
+          getContext: () => ({
+            scale: noop,
+            createLinearGradient: () => ({ addColorStop: noop }),
+            fillRect: noop,
+            strokeRect: noop,
+            beginPath: noop,
+            moveTo: noop,
+            lineTo: noop,
+            arc: noop,
+            fill: noop,
+            stroke: noop,
+            save: noop,
+            restore: noop,
+            translate: noop,
+            fillText: noop,
+            strokeText: noop,
+          }),
+        };
+      }
+      return {};
+    },
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const mat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    buildAllLandmarks(scene, mat, collider, snowMeshes);
+    buildFullLakeBuildings(scene, mat, collider, snowMeshes);
+
+    // 超然楼电梯上下落点净空无碰撞且脚下有坚实楼板
+    assert.equal(collider.collidesBox(510.0, 43.02, -69.5, 0.42, 1.45), false, 'Chaoran top gallery collides');
+    assert.equal(collider.hasGroundSupport(510.0, 43.02, -69.5, 0.42), true, 'Chaoran top gallery lacks floor');
+    assert.equal(collider.collidesBox(518.5, 11.02, -69.5, 0.42, 1.45), false, 'Chaoran 1F porch collides');
+    assert.equal(collider.hasGroundSupport(518.5, 11.02, -69.5, 0.42), true, 'Chaoran 1F porch lacks floor');
+
+    // 验证超然楼东广场打卡点 (558, 4.7, -69.5) 与西湖岸打卡点 (448, 4.7, -69.5) 仰视东/西三层主铜匾与抱柱联 100% 无屋檐/柱体遮挡！
+    const eastTargets = [
+      [503 + 10.6, 3 + 44.55, -69.5, '东面顶层「超然楼」主匾'],
+      [503 + 11.6, 3 + 25.15, -69.5, '东面中层「超然致远」铜匾'],
+      [503 + 17.6, 3 + 12.68, -69.5, '东面底层抱厦「超然楼」大匾'],
+      [503 + 17.35, 3 + 11.2, -72.5, '东面北柱上联「寄兴超然物外」首字'],
+      [503 + 17.35, 3 + 11.2, -66.5, '东面南柱下联「承天德化心中」首字'],
+    ] as const;
+    for (const [tx, ty, tz, label] of eastTargets) {
+      assert.equal(collider.isSolid(tx, ty, tz), false, `${label} buried in solid voxel`);
+      const blocked = collider.raycastSolid(558, 4.7, -69.5, tx, ty, tz, 0.25);
+      assert.equal(blocked, null, `Sightline from East Plaza to ${label} blocked at (${blocked?.x.toFixed(1)}, ${blocked?.y.toFixed(1)}, ${blocked?.z.toFixed(1)})`);
+    }
+
+    const westTargets = [
+      [503 - 9.6, 3 + 44.55, -69.5, '西面顶层「超然楼」主匾'],
+      [503 - 10.6, 3 + 25.15, -69.5, '西面中层「湖光山色」铜匾'],
+      [503 - 16.6, 3 + 12.68, -69.5, '西面底层抱厦「超然楼」大匾'],
+      [503 - 16.35, 3 + 11.2, -66.5, '西面南柱上联「四面荷花三面柳」首字'],
+      [503 - 16.35, 3 + 11.2, -72.5, '西面北柱下联「一城山色半城湖」首字'],
+    ] as const;
+    for (const [tx, ty, tz, label] of westTargets) {
+      assert.equal(collider.isSolid(tx, ty, tz), false, `${label} buried in solid voxel`);
+      const blocked = collider.raycastSolid(448, 4.7, -69.5, tx, ty, tz, 0.25);
+      assert.equal(blocked, null, `Sightline from West Shore to ${label} blocked at (${blocked?.x.toFixed(1)}, ${blocked?.y.toFixed(1)}, ${blocked?.z.toFixed(1)})`);
+    }
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, water bridges, 200+ plaques', () => {
+  // 1) WorldCollider 旋转体素逆变换必须与 Three.js Object3D.rotation.y 严格一致（杜绝 ±2*rotY 镜像错位）
+  for (const rotY of [0.58, -0.42, Math.PI / 2, -Math.PI / 2]) {
+    const col = new WorldCollider();
+    const v = new Vox();
+    v.set(5, 3, 12, 0xffffff);
+    col.registerVox(v, 100, 2, 200, rotY);
+
+    const grp = new THREE.Group();
+    grp.position.set(100, 2, 200);
+    grp.rotation.y = rotY;
+    grp.updateMatrixWorld(true);
+    const hitWorld = new THREE.Vector3(5.5, 3.5, 12.5).applyMatrix4(grp.matrixWorld);
+    const mirroredMiss = new THREE.Vector3(5.5, 3.5, -12.5).applyMatrix4(grp.matrixWorld);
+    assert.equal(col.isSolid(hitWorld.x, hitWorld.y, hitWorld.z), true, `Rotated voxel missing at rotY=${rotY}`);
+    assert.equal(col.isSolid(mirroredMiss.x, mirroredMiss.y, mirroredMiss.z), false, `Mirrored ghost voxel at rotY=${rotY}`);
+  }
+
+  // 2) 全部可踩踏英雄荷叶与荷花宝座均位于真实水面，全部码头兼具陆岸通道与深水泊船位
+  for (const spot of HERO_LOTUS_SPOTS as Array<{ x: number; z: number; name?: string }>) {
+    assert.equal(sampleTerrain(spot.x, spot.z).isWater, true, `Hero lotus (${spot.x},${spot.z}) is on dry land`);
+  }
+  for (const dk of DOCKS as Array<{ id: string; x: number; z: number; boatX: number; boatZ: number }>) {
+    let hasLand = false;
+    for (let r = 0; r <= 7 && !hasLand; r++) {
+      for (let a = 0; a < 16; a++) {
+        if (!sampleTerrain(dk.x + Math.cos((a * Math.PI) / 8) * r, dk.z + Math.sin((a * Math.PI) / 8) * r).isWater) {
+          hasLand = true;
+          break;
+        }
+      }
+    }
+    assert.equal(hasLand, true, `Dock ${dk.id} lacks dry-land access`);
+    assert.equal(sampleTerrain(dk.boatX, dk.boatZ).isWater, true, `Dock ${dk.id} boat spawn not in water`);
+  }
+
+  // 3) 全部园内桥梁均真实跨水且两端接岸（无旱地重影廊桥）
+  for (const b of BRIDGES as Array<{ name?: string; x1: number; z1: number; x2: number; z2: number }>) {
+    const len = Math.hypot(b.x2 - b.x1, b.z2 - b.z1);
+    const steps = Math.max(6, Math.ceil(len));
+    let waterSamples = 0;
+    for (let i = 0; i <= steps; i++) {
+      const x = b.x1 + ((b.x2 - b.x1) * i) / steps;
+      const z = b.z1 + ((b.z2 - b.z1) * i) / steps;
+      if (sampleTerrain(x, z).isWater) waterSamples++;
+    }
+    assert.ok(waterSamples >= 2, `Bridge ${b.name || 'unnamed'} (${b.x1},${b.z1}) has no water underneath`);
+  }
+
+  // 4) 挂载完整大明湖片区（含城墙景墙、名泉、西区北区古建、明湖秀、青云道长）全量几何核验
+  const prevDoc = (globalThis as any).document;
+  const noop = () => {};
+
+  try {
+    const renderedTexts: string[] = [];
+    (globalThis as any).document = {
+      createElement(tag: string) {
+        if (tag === 'canvas') {
+          return {
+            width: 256,
+            height: 256,
+            getContext: () => ({
+              scale: noop, clearRect: noop, roundRect: noop,
+              createLinearGradient: () => ({ addColorStop: noop }),
+              createRadialGradient: () => ({ addColorStop: noop }),
+              fillRect: noop, strokeRect: noop, beginPath: noop, closePath: noop,
+              moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
+              arc: noop, ellipse: noop, fill: noop, stroke: noop,
+              save: noop, restore: noop, translate: noop, rotate: noop,
+              fillText: (txt: string) => { renderedTexts.push(String(txt)); },
+              strokeText: noop,
+              measureText: () => ({ width: 40 }),
+            }),
+          };
+        }
+        return {};
+      },
+    };
+
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    for (const dk of DOCKS as Array<{ id: string; x: number; z: number; boatX: number; boatZ: number }>) {
+      if (dk.id === 'huxi_dock') continue;
+      const ew = Math.abs(dk.boatX - dk.x) > Math.abs(dk.boatZ - dk.z);
+      const rx = ew ? 4 : 3;
+      const rz = ew ? 3 : 4;
+      collider.addBoxVolume(dk.x - rx - 0.2, -1.5, dk.z - rz - 0.2, dk.x + rx + 0.8, 2.0, dk.z + rz + 0.8);
+    }
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    districts.mountCore();
+    new MinghuShow(scene, null, voxelMat, collider);
+    new FortuneTellerNpc(scene, voxelMat, collider);
+    scene.updateMatrixWorld(true);
+
+    // 4A) 全部地标与大门出生点零碰撞卡墙、中心不落水、朝向正对主体
+    for (const lm of LANDMARKS as Array<any>) {
+      const sx = lm.spawnX ?? lm.x;
+      const sz = lm.spawnZ ?? lm.z;
+      const st = sampleTerrain(sx, sz);
+      const bh = getBridgeHeight(sx, sz);
+      const gy = bh !== null ? bh : st.height;
+      assert.equal(collider.collidesBox(sx, gy + 0.05, sz, 0.42, 1.45), false, `Landmark ${lm.id} spawn collides`);
+      assert.equal(sampleTerrain(lm.x, lm.z).isWater, false, `Landmark ${lm.id} center in water`);
+    }
+
+    // 4B) 环湖观光车道全程 0 无桥跨水、0 碰撞实体阻挡
+    for (let i = 0; i < RING_ROAD.length; i++) {
+      const a = RING_ROAD[i];
+      const b = RING_ROAD[(i + 1) % RING_ROAD.length];
+      const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const steps = Math.max(1, Math.ceil(segLen / 2));
+      for (let s = 0; s < steps; s++) {
+        const x = a[0] + ((b[0] - a[0]) * s) / steps;
+        const z = a[1] + ((b[1] - a[1]) * s) / steps;
+        const t = sampleTerrain(x, z);
+        const bh = getBridgeHeight(x, z);
+        assert.equal(t.isWater && bh === null, false, `RING_ROAD seg ${i} crosses water without bridge at (${x.toFixed(1)},${z.toFixed(1)})`);
+        const y = bh !== null ? bh : Math.max(2, t.height);
+        assert.equal(collider.collidesBox(x, y + 0.6, z, 0.8, 1.8), false, `RING_ROAD seg ${i} blocked at (${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)})`);
+      }
+    }
+
+    // 4C) 全园 200+ 块牌匾、对联与石碑正表面 100% 零埋墙
+    let signboardTotal = 0;
+    const wp = new THREE.Vector3();
+    const wq = new THREE.Quaternion();
+    scene.traverse((obj: any) => {
+      if (obj.isMesh && obj.geometry?.type === 'BoxGeometry' && Array.isArray(obj.material)) {
+        signboardTotal++;
+        obj.getWorldPosition(wp);
+        obj.getWorldQuaternion(wq);
+        const fn = new THREE.Vector3(0, 0, 1).applyQuaternion(wq);
+        const fp = wp.clone().addScaledVector(fn, 0.18);
+        assert.equal(collider.isSolid(wp.x, wp.y, wp.z), false, `Signboard center buried at (${wp.x.toFixed(1)},${wp.y.toFixed(1)},${wp.z.toFixed(1)})`);
+        assert.equal(collider.isSolid(fp.x, fp.y, fp.z), false, `Signboard front occluded at (${fp.x.toFixed(1)},${fp.y.toFixed(1)},${fp.z.toFixed(1)})`);
+      }
+    });
+    assert.ok(signboardTotal >= 195, `Expected >=195 signboards, got ${signboardTotal}`);
+
+    // 4D) 全部可坐交互点（历下亭石凳、15 名亭、湖畔茶座）零卡模
+    for (const [sid, seat] of (collider as any).seats.entries()) {
+      assert.equal(collider.collidesBox(seat.x, seat.y + 0.55, seat.z, 0.3, 1.0), false, `Seat ${sid} collides with solid geometry`);
+    }
+
+    // 4E) 实景审查择善修订专项核验：
+    //   - 陆地 edgeDist 真实离水米数生效（近湖草地 < 38m，远郊街区 > 80m，彻底根除常数 25 导致满城种柳）
+    assert.ok(sampleTerrain(-210, 175).edgeDist < 38, 'Lakeside grass should have near-lake edgeDist < 38m');
+    assert.ok(sampleTerrain(-880, 340).edgeDist > 80, 'Outer urban block should have real edgeDist > 80m');
+
+    //   - 桥梁桥头碰撞标高与 2.0m 岸地面无缝平接（消除 0.7m 踏空），北池桥单孔中心无误生落底桥墩
+    const beichi = (BRIDGES as Array<any>).find((b) => b.name === '北池桥');
+    assert.ok(beichi);
+    assert.ok(Math.abs(getBridgeHeight(beichi.x1, beichi.z1)! - 2.0) < 0.05, 'Bridgehead height must align with 2.0m shore');
+    const bcMidX = (beichi.x1 + beichi.x2) * 0.5;
+    const bcMidZ = (beichi.z1 + beichi.z2) * 0.5;
+    assert.equal(collider.isSolid(bcMidX, 0.5, bcMidZ), false, 'Single-arch 北池桥 must not spawn mid-channel pier');
+
+    //   - 历下亭正北中轴 (0, -16) 御碑亭迁离后畅通无阻，名士轩前设汉白玉踏步 (z=-23) 且南门敞开，西南御碑亭与南游廊屋檐留有净空 (z=16)
+    assert.equal(collider.isSolid(0.5, 4.5, -16), false, 'Lixia north central axis should be unobstructed');
+    assert.equal(collider.isSolid(0.5, 3.5, -22.5), true, 'Mingshixuan front marble step should exist at z=-23');
+    assert.equal(collider.isSolid(0.5, 5.5, -26), false, 'Mingshixuan south doorway should be open');
+    assert.equal(collider.isSolid(-12, 9.5, 16.2), false, 'Yubeiting roof and South Corridor roof must not overlap');
+
+    //   - 明昌钟亭东檐 (x<=364) 与藕神祠西院墙 (x>=366) 留有退让净空，消除穿插闪烁
+    assert.equal(collider.isSolid(365.2, 8.5, -335), false, 'Mingchang Bell eave and Oushenci west wall must have clearance');
+
+    //   - 奎虚书藏 (-454, 2, 176) 呈真实「山」字形平面（东向中翼外墙 x=10 与南北双翼外墙 x=8 为实，双翼间凹院为空）
+    assert.equal(collider.isSolid(-454 + 10.5, 5.5, 176 + 2.5), true, 'Kuixu central east wing solid');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 - 15.5), true, 'Kuixu north east wing solid');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 + 15.5), true, 'Kuixu south east wing solid');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 - 7.5), false, 'Kuixu north courtyard recess open');
+    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 + 8.5), false, 'Kuixu south courtyard recess open');
+
+    //   - 关键修订牌匾与名胜题刻均已真实渲染挂载（竖排石碑逐字 fillText，合并无分隔符复核）
+    const joinedText = renderedTexts.join('');
+    for (const expectedText of [
+      '众泉汇流', '鹊华烟雨', '汇波晚照', '湖心亭', '得月亭',
+      '寿星柳', '大眀湖', '济南战役国民党守军临时指挥部旧址', '乾隆御碑', '湖山佳境',
+    ]) {
+      assert.ok(joinedText.includes(expectedText), `Expected plaque/stele text "${expectedText}" to be rendered`);
+    }
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('Vox 14-bit K() large coordinates & reversed Vox.box() normalization', () => {
+  const v = new Vox();
+  const coords = [-1500, -900, -512, 0, 512, 900, 1500];
+  for (const x of coords) {
+    v.set(x, 4, -x, 0x336699);
+  }
+  let matched = 0;
+  v.each((x: number, y: number, z: number) => {
+    if (y === 4 && x === -z) matched++;
+  });
+  assert.equal(matched, coords.length, '14-bit voxel key should round-trip ±1500 coordinates without wrap-around');
+
+  // 反向 box 参数（x0 > x1 等）应自动归一化，不漏写体素
+  const rev = new Vox();
+  rev.box(4, 3, 2, 2, 1, 0, 0xabcdef);
+  let count = 0;
+  rev.each(() => { count++; });
+  assert.equal(count, 27, 'Reversed Vox.box(4,3,2 -> 2,1,0) should write 3x3x3 = 27 voxels');
+});
+
+test('WorldCollider: wide vehicle center-pillar probe, static-only boat check, and wall-blocked mortar splash', () => {
+  const collider = new WorldCollider();
+  collider.beginScope('pillar_wall');
+  // 一根 1m 细柱（x: 0..1, y: 0..8, z: 0..1）
+  collider.addBoxVolume(0, 0, 0, 1, 8, 1);
+  // 岸边树干 prop（x=10, y=0..6, z=0）
+  collider.addPropColumn(10, 0, 6, 0);
+  collider.endScope();
+
+  // 宽体跑车/直升机 (r=1.35) 居中压过细柱时，中心探针必须命中碰撞
+  assert.equal(collider.collidesBox(0.5, 2.0, 0.5, 1.35, 2.2), true, 'Wide vehicle collidesBox must detect thin center pillar');
+
+  // 静态结构判定应命中建筑/桥墩，但忽略树干 prop
+  assert.equal(collider.isSolidInStaticStructures(0.5, 2.5, 0.5), true);
+  assert.equal(collider.isSolidInStaticStructures(10.5, 2.5, 0.5), false);
+
+  // 荷花水炮隔墙溅射测试：一堵 10m 宽实心高墙在 z=20 处隔开落点与墙后目标
+  const wallCollider = new WorldCollider();
+  wallCollider.beginScope('splash_wall');
+  wallCollider.addBoxVolume(-10, 0, 19.5, 10, 12, 20.5);
+  wallCollider.endScope();
+  const mortar = WEAPON_MAP.lotus_mortar;
+  const targets: BallisticTarget[] = [
+    { id: 'front_target', x: 2.5, y: 2.2, z: 17.5, hitRadius: 1.5, splashX: 2.5, splashY: 2.2, splashZ: 17.5 },
+    { id: 'behind_wall', x: 0, y: 2.2, z: 22.0, hitRadius: 1.5, splashX: 0, splashY: 2.2, splashZ: 22.0 },
+  ];
+  const trace = traceAuthoritativeBallistic({
+    originX: 0,
+    originY: 3.0,
+    originZ: 0,
+    dirX: 0,
+    dirY: 0.1,
+    dirZ: 1,
+    weapon: mortar,
+    targets,
+    collider: wallCollider,
+    getGroundHeight: () => 2.0,
+  });
+  assert.equal(trace.hitType, 'wall');
+  const splashedIds = trace.splashHits.map((h) => h.targetId);
+  assert.ok(splashedIds.includes('front_target'), 'Target on same side of wall should take splash damage');
+  assert.equal(splashedIds.includes('behind_wall'), false, 'Target behind solid wall must be shielded from splash');
+});
+
+test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cruise clearance, Beijige steps, 2-slot signboards', () => {
+  // 1) 25 处地标 & 七桥风月完整名录
+  assert.equal(LANDMARKS.length, 25);
+  for (const name of ['鹊华桥', '百花桥', '芙蓉桥', '水西桥', '湖西桥', '北池桥', '秋柳桥']) {
+    assert.ok((BRIDGES as Array<{ name: string }>).some((b) => b.name === name), `Missing 七桥风月 bridge: ${name}`);
+  }
+
+  // 2) 主湖 & 小东湖画舫航线全程岸距 >= 11m，且贴靠目标码头 <= 22m
+  for (const [label, path, dockIds] of [
+    ['MAIN', CRUISE_MAIN_PATH as number[][], ['south_dock', 'sijia_dock', 'lixia_dock']],
+    ['EAST', CRUISE_EAST_PATH as number[][], ['chaoran_dock', 'east_dock']],
+  ] as const) {
+    for (let i = 0; i < path.length; i++) {
+      const p0 = path[i];
+      const p1 = path[(i + 1) % path.length];
+      for (let s = 0; s < 8; s++) {
+        const t = s / 8;
+        const x = p0[0] + (p1[0] - p0[0]) * t;
+        const z = p0[1] + (p1[1] - p0[1]) * t;
+        assert.ok(getWaterSignedDist(x, z) >= 11.0, `Cruise ${label} too close to shore at (${x.toFixed(1)},${z.toFixed(1)})`);
+      }
+    }
+    for (const did of dockIds) {
+      const dk = (DOCKS as Array<{ id: string; x: number; z: number }>).find((d) => d.id === did)!;
+      let minDist = Infinity;
+      for (const [x, z] of path) minDist = Math.min(minDist, Math.hypot(x - dk.x, z - dk.z));
+      assert.ok(minDist <= 22.0, `Cruise ${label} misses dock ${did} (minDist=${minDist.toFixed(1)}m)`);
+    }
+  }
+
+  // 3) 挂载全场景：零建筑重叠（wy >= 2）、北极阁 36 级石阶碰撞连续、牌匾双材质组优化
+  const prevDoc = (globalThis as any).document;
+  const noop = () => {};
+  (globalThis as any).document = {
+    createElement(tag: string) {
+      if (tag === 'canvas') {
+        return {
+          width: 256,
+          height: 256,
+          getContext: () => ({
+            scale: noop, clearRect: noop, roundRect: noop,
+            createLinearGradient: () => ({ addColorStop: noop }),
+            createRadialGradient: () => ({ addColorStop: noop }),
+            fillRect: noop, strokeRect: noop, beginPath: noop, closePath: noop,
+            moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
+            arc: noop, ellipse: noop, fill: noop, stroke: noop,
+            save: noop, restore: noop, translate: noop, rotate: noop,
+            fillText: noop, strokeText: noop,
+            measureText: () => ({ width: 40 }),
+          }),
+        };
+      }
+      return {};
+    },
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    const registered: Array<{
+      ox: number; oy: number; oz: number; count: number;
+      minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number;
+      cells: Set<string>;
+    }> = [];
+    const origRegister = (collider as any).registerVox.bind(collider);
+    (collider as any).registerVox = (vox: any, ox: number, oy: number, oz: number, rotY = 0) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      let count = 0;
+      const cells = new Set<string>();
+      const c = Math.cos(rotY), s = Math.sin(rotY);
+      vox.each((vx: number, vy: number, vz: number) => {
+        const lx = vx + 0.5, ly = vy + 0.5, lz = vz + 0.5;
+        const wx = Math.floor(ox + lx * c + lz * s);
+        const wy = Math.floor(oy + ly);
+        const wz = Math.floor(oz - lx * s + lz * c);
+        if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+        if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+        if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+        count++;
+        if (wy >= 2) cells.add(`${wx},${wy},${wz}`);
+      });
+      registered.push({ ox, oy, oz, count, minX, maxX, minY, maxY, minZ, maxZ, cells });
+      return origRegister(vox, ox, oy, oz, rotY);
+    };
+
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    districts.mountCore();
+    new MinghuShow(scene, null, voxelMat, collider);
+
+    // 成对体素重叠核验（wy >= 2）
+    let overlapPairs = 0;
+    for (let i = 0; i < registered.length; i++) {
+      const a = registered[i];
+      if (a.count < 15) continue;
+      for (let j = i + 1; j < registered.length; j++) {
+        const b = registered[j];
+        if (b.count < 15) continue;
+        if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY || a.maxZ < b.minZ || b.maxZ < a.minZ) continue;
+        const small = a.cells.size < b.cells.size ? a.cells : b.cells;
+        const big = a.cells.size < b.cells.size ? b.cells : a.cells;
+        for (const k of small) {
+          if (big.has(k)) { overlapPairs++; break; }
+        }
+      }
+    }
+    assert.equal(overlapPairs, 0, `Expected 0 overlapping building pairs, found ${overlapPairs}`);
+
+    // 北极阁 36 级石阶碰撞连续性
+    for (let z = -340; z <= -331; z += 1.0) {
+      assert.ok(collider.findGroundBelow(161.5, z, 11) >= 2.0, `Beijige staircase missing support at z=${z}`);
+    }
+
+    // 牌匾材质槽位 <= 2（DrawCall 降 67%）
+    scene.traverse((obj: any) => {
+      if (obj.isMesh && obj.geometry?.type === 'BoxGeometry' && Array.isArray(obj.material)) {
+        assert.ok(obj.material.length <= 2, `Signboard should use <=2 material groups, got ${obj.material.length}`);
+      }
+    });
+
+    // 生态植被与 18 株古树 + 43 株岛屿垂柳系统核验
+    const veg = new VegetationSystem(scene, collider);
+    const stats = veg.getStats();
+    assert.equal(stats.ancientTrees, ANCIENT_TREES.length, 'All 18 ANCIENT_TREES must be placed');
+    assert.equal(stats.islandWillows, 43, 'All 43 island willows (6 Lixia + 37 other islands) must be placed');
+    assert.ok(stats.totalTrees >= 1200, `Expected >=1200 ecological trees, got ${stats.totalTrees}`);
+    assert.ok(stats.drawCalls <= 24, `Expected <=24 vegetation draw calls, got ${stats.drawCalls}`);
+
+    for (const at of ANCIENT_TREES) {
+      const st = sampleTerrain(at.x, at.z);
+      assert.equal(st.isWater, false, `Ancient tree ${at.id} (${at.name}) fell in water`);
+      assert.equal(collider.isSolidInStaticStructures(at.x, st.height + 2.5, at.z), false, `Ancient tree ${at.id} embedded in solid building`);
+    }
+
+    // 垂柳形态升级 + GPU 风摆性能校验（全量垂柳叶网格含 aSway 属性、无 NaN、单株低面数、零新增 DrawCall）
+    const willowLeafMeshes: any[] = [];
+    veg.group.traverse((obj: any) => {
+      if (obj.isInstancedMesh && obj.userData?.species === 'willow') {
+        willowLeafMeshes.push(obj);
+      }
+    });
+    assert.ok(willowLeafMeshes.length >= 4, `Expected >=4 willow leaf instanced meshes (near + LOD), got ${willowLeafMeshes.length}`);
+    for (const wm of willowLeafMeshes) {
+      const geo = wm.geometry;
+      const swayAttr = geo.getAttribute('aSway');
+      const posAttr = geo.getAttribute('position');
+      assert.ok(swayAttr && swayAttr.itemSize === 2, 'Every willow leaf geometry must provide vec2 aSway attribute');
+      assert.equal(swayAttr.count, posAttr.count, 'aSway count must match vertex count');
+      let maxFlex = 0;
+      for (let i = 0; i < swayAttr.count; i++) {
+        const fx = swayAttr.getX(i);
+        const py = posAttr.getY(i);
+        assert.ok(Number.isFinite(fx) && Number.isFinite(py), 'Willow geometry must have finite vertices and sway weights');
+        if (fx > maxFlex) maxFlex = fx;
+      }
+      assert.ok(maxFlex >= 0.7, `Willow hanging frond tips should have strong flex >=0.7, got ${maxFlex}`);
+      const tris = geo.index ? geo.index.count / 3 : posAttr.count / 3;
+      assert.ok(tris <= 1800, `Willow leaf proto triangle count must stay lean <=1800 for performance, got ${tris}`);
+      assert.ok(
+        String(wm.material?.customProgramCacheKey?.() || '').includes('vegWillowSway'),
+        'Willow leaf material must use dedicated GPU wind-sway shader',
+      );
+    }
+
+    // 冬季垂柳零悬空雪校验：每个垂柳积雪顶点都必须紧贴实木枝干（距离 <= 0.65m）
+    for (const b of (veg as any)._nearBuckets) {
+      if (b.speciesTag !== 'willow') continue;
+      const woodPos = b.woodMesh.geometry.getAttribute('position');
+      const snowPos = b.snowMesh.geometry.getAttribute('position');
+      assert.ok(snowPos && snowPos.count > 0, `Willow bucket ${b.protoKey} must retain winter branch snow`);
+      let maxDistToWood = 0;
+      for (let si = 0; si < snowPos.count; si++) {
+        const sx = snowPos.getX(si), sy = snowPos.getY(si), sz = snowPos.getZ(si);
+        let bestSq = Infinity;
+        for (let wi = 0; wi < woodPos.count; wi++) {
+          const dx = sx - woodPos.getX(wi);
+          const dy = sy - woodPos.getY(wi);
+          const dz = sz - woodPos.getZ(wi);
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < bestSq) bestSq = d2;
+        }
+        const d = Math.sqrt(bestSq);
+        if (d > maxDistToWood) maxDistToWood = d;
+      }
+      assert.ok(
+        maxDistToWood <= 0.65,
+        `Winter snow on willow ${b.protoKey} must sit directly on wood branches (maxDist=${maxDistToWood.toFixed(2)}m)`,
+      );
+    }
+
+    // 全园树木单向可站立树冠踏板校验：树下步行/起跳不顶头，跳上树冠后可稳稳站立！
+    assert.ok(
+      (collider as any).canopyPads.length >= 3000,
+      `Expected >=3000 registered canopy pads across full park trees, got ${(collider as any).canopyPads.length}`,
+    );
+    const samplePad = (collider as any).canopyPads[0];
+    assert.equal(
+      (collider as any).getCanopyPadAt(samplePad.x, samplePad.z, samplePad.topY - 3.0),
+      null,
+      'Walking below a tree canopy must not hit an overhead canopy pad',
+    );
+    const landedPad = (collider as any).getCanopyPadAt(samplePad.x, samplePad.z, samplePad.topY + 0.05);
+    assert.ok(
+      landedPad && Math.abs(landedPad.topY - samplePad.topY) < 0.01,
+      'Player descending onto a tree canopy pad must receive exact topY standing support',
+    );
+
+    // 四季切换与清理无异常
+    for (const s of ['spring', 'summer', 'autumn', 'winter']) {
+      veg.setSeason(s);
+    }
+    veg.dispose();
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('rendering performance architecture: static batching, lazy snow, vegetation frustum/LOD, pruned water, instanced living', () => {
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).document = {
+    fonts: { ready: Promise.resolve() },
+    createElement: () => ({
+      width: 256,
+      height: 256,
+      getContext: () => ({
+        save() {}, restore() {}, translate() {}, scale() {}, clip() {}, setTransform() {},
+        beginPath() {}, rect() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {}, fill() {},
+        fillRect() {}, strokeRect() {}, fillText() {}, strokeText() {},
+        measureText: (t: string) => ({ width: (t?.length || 1) * 18 }),
+        createLinearGradient: () => ({ addColorStop() {} }),
+      }),
+    }),
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+
+    // 1) 水体网格深陆剔除：原始 64,800 三角形应裁剪至 < 15,000，并支持画质分级
+    const water = createLakeWater(scene);
+    const waterTris = (water.mesh.geometry.index?.count ?? 0) / 3;
+    assert.ok(waterTris > 3000 && waterTris < 15000, `Pruned water tris should be in (3000, 15000), got ${waterTris}`);
+    water.setQuality?.('low');
+    assert.equal(water.uniforms.uWaterQuality.value, 0.0);
+    water.setQuality?.('high');
+    assert.equal(water.uniforms.uWaterQuality.value, 2.0);
+
+    // 2) 核心片区合批 + 懒构建积雪：合批应合并大量静态网格且不冻结动态画舫/摩天轮
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    const refs: any = districts.mountCore();
+    assert.ok(refs.districtGroup, 'mountCore must expose districtGroup for static batching');
+    const batchResult = bakeStaticBatches(refs.districtGroup, 256);
+    assert.ok(batchResult.mergedMeshes >= 150, `Expected >=150 merged meshes, got ${batchResult.mergedMeshes}`);
+    assert.ok(batchResult.createdBatches > 0 && batchResult.createdBatches < batchResult.mergedMeshes);
+    assert.equal(refs.cruise.group.matrixAutoUpdate, true, 'Dynamic cruise boat must stay unbatched and auto-updating');
+
+    assert.ok(snowMeshes.length >= 100, `Expected >=100 lazy snow caps, got ${snowMeshes.length}`);
+    ensureSnowMeshesBuilt(snowMeshes);
+    const builtCaps = snowMeshes.filter((m: any) => (m.geometry?.attributes?.position?.count ?? 0) > 0).length;
+    assert.ok(builtCaps >= 80, `Expected >=80 materialized snow caps on winter switch, got ${builtCaps}`);
+    const snowBatchResult = bakeSnowCapBatches(refs.districtGroup, snowMeshes, 256);
+    assert.ok(snowBatchResult.mergedMeshes >= 80, `Expected >=80 merged snow caps, got ${snowBatchResult.mergedMeshes}`);
+    assert.ok(snowBatchResult.createdBatches > 0 && snowMeshes.length <= 35, `Expected <=35 batched snow meshes, got ${snowMeshes.length}`);
+    const totalBatchedSnowVerts = snowMeshes.reduce((acc, m: any) => acc + (m.geometry?.attributes?.position?.count ?? 0), 0);
+    assert.ok(totalBatchedSnowVerts > 5000, `Expected batched snow geometry to retain vertices, got ${totalBatchedSnowVerts}`);
+
+    // 3) 植被视锥剔除 + 远景 LOD + 画质档位
+    const veg = new VegetationSystem(scene, collider);
+    const cam = new THREE.PerspectiveCamera(56, 16 / 9, 0.5, 2600);
+    const focusPos = new THREE.Vector3(-217, 3, 298);
+    cam.position.set(-217, 10, 298);
+    cam.lookAt(0, 4, 0);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+
+    veg.setQuality('high');
+    veg.update(0.1, cam, focusPos);
+    const hiStats = veg.getStats();
+    assert.ok(hiStats.visibleTrees > 50 && hiStats.visibleTrees < hiStats.totalTrees * 0.6, `Frustum+distance culling should cull >40% trees, got ${hiStats.visibleTrees}/${hiStats.totalTrees}`);
+    assert.ok(hiStats.drawCalls <= 24);
+
+    veg.setQuality('low');
+    veg.update(0.2, cam, focusPos);
+    const loStats = veg.getStats();
+    assert.ok(loStats.visibleTrees <= hiStats.visibleTrees);
+    veg.dispose();
+
+    // 4) 实例化活态世界 + 分块稳态更新零异常
+    const world = new ChunkWorld(scene, voxelMat, collider);
+    world.primeAround(-217, 298, 2);
+    world.update(-217, 298, 2);
+    const living = new LivingWorld(scene, voxelMat, collider);
+    living.update(0.016, 1.0, { pos: new THREE.Vector3(-217, 3, 298), speed: 0 }, true);
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('Vox excludeVox eliminates coplanar Z-fighting between solid and glow meshes while preserving collision', () => {
+  const solid = new Vox();
+  const glow = new Vox();
+  solid.box(0, 0, 0, 2, 2, 0, 0x884422);
+  glow.set(1, 1, 0, 0xffcc44);
+
+  const gFull = solid.geometry(0);
+  const gDedup = solid.geometry(0, glow);
+  // 中心 (1,1,0) 有 2 个暴露面（±Z），扣除 glow 重叠格后应精准减少 2 个面（8 顶点 / 12 索引）且不生成隐藏内壁
+  assert.equal(gFull.getAttribute('position').count - gDedup.getAttribute('position').count, 8);
+  assert.equal(gFull.index!.count - gDedup.index!.count, 12);
+  // 原始 solid 数据表必须完整保留以供碰撞检测使用
+  assert.equal(solid.has(1, 1, 0), true);
+});

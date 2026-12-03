@@ -26,6 +26,7 @@ import {
 } from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
 import MobileControls from './MobileControls.vue';
+import { STORAGE_KEYS, readNumber, writeStorage } from '../utils/storage';
 
 const Showcase3D = defineAsyncComponent(() => import('./Showcase3D.vue'));
 const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
@@ -43,31 +44,17 @@ const minimapCanvas = ref<HTMLCanvasElement | null>(null);
 const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
 const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
 const bgmVol = ref(26);
-try {
-  const savedVol = Number(localStorage.getItem('daminghu.bgmVol'));
-  if (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 100) bgmVol.value = savedVol;
-} catch {
-  // ignore
-}
+bgmVol.value = readNumber(STORAGE_KEYS.bgmVolume, 0, 100) ?? bgmVol.value;
 watch(() => [props.game, bgmVol.value] as const, ([game, vol]) => {
   game?.setBgmVolume(vol / 100);
 }, { immediate: true });
 const aimSensitivity = ref(100);
-try {
-  const saved = Number(localStorage.getItem('daminghu.aimSensitivity'));
-  if (saved >= 40 && saved <= 240) aimSensitivity.value = saved;
-} catch {
-  // Storage may be disabled in private browsing.
-}
+aimSensitivity.value = readNumber(STORAGE_KEYS.aimSensitivity, 40, 240) ?? aimSensitivity.value;
 watch(() => [props.game, aimSensitivity.value] as const, ([game, percent]) => {
   game?.setAimSensitivity(percent / 100);
 }, { immediate: true });
 function saveAimSensitivity() {
-  try {
-    localStorage.setItem('daminghu.aimSensitivity', String(aimSensitivity.value));
-  } catch {
-    // The setting still applies to this session.
-  }
+  writeStorage(STORAGE_KEYS.aimSensitivity, String(aimSensitivity.value));
 }
 const chatDraft = ref('');
 const chatInputRef = ref<HTMLInputElement | null>(null);
@@ -536,11 +523,7 @@ function selectQuality(level: GraphicsQuality) {
 
 function onVolumeChange() {
   props.game?.setBgmVolume(bgmVol.value / 100);
-  try {
-    localStorage.setItem('daminghu.bgmVol', String(bgmVol.value));
-  } catch {
-    // ignore
-  }
+  writeStorage(STORAGE_KEYS.bgmVolume, String(bgmVol.value));
 }
 
 function takePostcard() {

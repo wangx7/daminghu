@@ -128,7 +128,7 @@ export class DamingLakeGame {
   private weather: any;
   private sound: SoundEngine;
   private bgm: GuofengBgmEngine;
-  private minghuShow: any;
+  private minghuShow: MinghuShow;
   private chaoranFireworks: ChaoranFireworksShow;
   private handheldFireworks: HandheldFireworksSystem;
   private huxinArena: HuxinMagicArena;
@@ -308,7 +308,7 @@ export class DamingLakeGame {
     // 在全部建筑与明湖秀看台注册碰撞后再构建全域植被，确保 0 树穿屋、0 树挡道！
     this.sound = new SoundEngine();
     this.bgm = new GuofengBgmEngine(this.platform);
-    this.minghuShow = new (MinghuShow as any)(this.scene, this.sound, voxelMat, this.collider);
+    this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider);
     this.vegetation = new VegetationSystem(this.scene, this.collider);
 
     this.player = new TuanPlayer(this.scene, voxelMat, this.collider);

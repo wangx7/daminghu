@@ -1,5 +1,8 @@
 node_modules/
 dist/
+.pnpm-store/
+*.tsbuildinfo
+coverage/
 .DS_Store
 *.log
 .env.local

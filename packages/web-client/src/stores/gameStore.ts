@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef, watch } from 'vue';
+import { STORAGE_KEYS, readJson, readStorage, writeJson, writeStorage } from '../utils/storage';
 import type { TabletopHudSnapshot } from '@daminghu/engine-core';
 import {
   DEFAULT_ROOM_CONFIG,
@@ -28,9 +29,9 @@ export interface ActiveQuizRequest {
   onSuccess: () => void;
 }
 
-const STORAGE_KEY = 'daminghu_unlocks_v1';
-const DIVINATION_STORAGE_KEY = 'daminghu_divination_v1';
-const PREFS_STORAGE_KEY = 'daminghu_prefs_v1';
+const STORAGE_KEY = STORAGE_KEYS.unlocks;
+const DIVINATION_STORAGE_KEY = STORAGE_KEYS.divination;
+const PREFS_STORAGE_KEY = STORAGE_KEYS.prefs;
 
 const VALID_SKIN_IDS = new Set<string>(SEASON_SKINS.map((s) => s.id));
 const VALID_WEAPON_IDS = new Set<string>(WEAPON_CATALOG.map((w) => w.id));
@@ -42,9 +43,8 @@ function loadPrefs(): {
   antiAddictionMinutes: number;
 } {
   try {
-    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
+    const parsed = readJson(PREFS_STORAGE_KEY);
+    if (parsed) {
       const cat = VALID_QUIZ_CATS.has(parsed?.quizCategory) ? (parsed.quizCategory as QuizCategory) : 'mixed';
       const enabled = typeof parsed?.antiAddictionEnabled === 'boolean' ? parsed.antiAddictionEnabled : true;
       const mins =
@@ -61,25 +61,22 @@ function loadPrefs(): {
 
 function loadDivinationHistory(): DivinationResult[] {
   try {
-    const raw = localStorage.getItem(DIVINATION_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed
-          .filter(
-            (item): item is DivinationResult =>
-              !!item &&
-              typeof item === 'object' &&
-              typeof item.id === 'string' &&
-              typeof item.method === 'string' &&
-              typeof item.title === 'string' &&
-              typeof item.fortune === 'string' &&
-              typeof item.poem === 'string' &&
-              Array.isArray(item.yi) &&
-              Array.isArray(item.ji),
-          )
-          .slice(0, 12);
-      }
+    const parsed = readJson(DIVINATION_STORAGE_KEY);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter(
+          (item): item is DivinationResult =>
+            !!item &&
+            typeof item === 'object' &&
+            typeof item.id === 'string' &&
+            typeof item.method === 'string' &&
+            typeof item.title === 'string' &&
+            typeof item.fortune === 'string' &&
+            typeof item.poem === 'string' &&
+            Array.isArray(item.yi) &&
+            Array.isArray(item.ji),
+        )
+        .slice(0, 12);
     }
   } catch {
     // ignore storage errors
@@ -89,9 +86,8 @@ function loadDivinationHistory(): DivinationResult[] {
 
 function loadUnlocks(): { skins: SkinId[]; weapons: WeaponId[]; solved: number; visitedIds: string[] } {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
+    const parsed = readJson(STORAGE_KEY);
+    if (parsed) {
       const skins: SkinId[] = Array.isArray(parsed.skins)
         ? Array.from(new Set(parsed.skins.filter((v: unknown): v is SkinId => typeof v === 'string' && VALID_SKIN_IDS.has(v))))
         : ['summer_lotus'];
@@ -202,18 +198,11 @@ export const useGameStore = defineStore('game', () => {
   const antiAddictionEnabled = ref(savedPrefs.antiAddictionEnabled);
   const antiAddictionMinutes = ref(savedPrefs.antiAddictionMinutes);
   watch([quizCategory, antiAddictionEnabled, antiAddictionMinutes], () => {
-    try {
-      localStorage.setItem(
-        PREFS_STORAGE_KEY,
-        JSON.stringify({
-          quizCategory: quizCategory.value,
-          antiAddictionEnabled: antiAddictionEnabled.value,
-          antiAddictionMinutes: antiAddictionMinutes.value,
-        }),
-      );
-    } catch {
-      // ignore storage errors
-    }
+    writeJson(PREFS_STORAGE_KEY, {
+      quizCategory: quizCategory.value,
+      antiAddictionEnabled: antiAddictionEnabled.value,
+      antiAddictionMinutes: antiAddictionMinutes.value,
+    });
   });
   const activeQuiz = ref<ActiveQuizRequest | null>(null);
   const divinationOpen = ref(false);
@@ -223,14 +212,7 @@ export const useGameStore = defineStore('game', () => {
   const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
 
   // WebRTC P2P 多人联机状态
-  const NICK_STORAGE_KEY = 'daminghu_nickname_v1';
-  const savedNick = (() => {
-    try {
-      return localStorage.getItem(NICK_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  })();
+  const savedNick = readStorage(STORAGE_KEYS.nickname) || '';
   const playerNickname = ref(savedNick || `团团${Math.floor(100 + Math.random() * 900)}`);
   const pendingInviteCode = ref('');
   const chatBubbles = ref<ChatBubbleEvent[]>([]);
@@ -254,11 +236,7 @@ export const useGameStore = defineStore('game', () => {
     const clean = name.trim().slice(0, 12);
     if (!clean) return;
     playerNickname.value = clean;
-    try {
-      localStorage.setItem(NICK_STORAGE_KEY, clean);
-    } catch {
-      // ignore
-    }
+    writeStorage(STORAGE_KEYS.nickname, clean);
   }
 
   function updateRoom(snap: RoomSnapshot) {
@@ -302,19 +280,12 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function persistUnlocks() {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          skins: unlockedSkins.value,
-          weapons: unlockedWeapons.value,
-          solved: totalQuizSolved.value,
-          visitedIds: visitedLandmarks.value,
-        }),
-      );
-    } catch {
-      // ignore
-    }
+    writeJson(STORAGE_KEY, {
+      skins: unlockedSkins.value,
+      weapons: unlockedWeapons.value,
+      solved: totalQuizSolved.value,
+      visitedIds: visitedLandmarks.value,
+    });
   }
 
   function unlockSkin(id: SkinId) {
@@ -352,11 +323,7 @@ export const useGameStore = defineStore('game', () => {
 
   function recordDivination(res: DivinationResult) {
     divinationHistory.value = [res, ...divinationHistory.value].slice(0, 12);
-    try {
-      localStorage.setItem(DIVINATION_STORAGE_KEY, JSON.stringify(divinationHistory.value));
-    } catch {
-      // ignore storage errors
-    }
+    writeJson(DIVINATION_STORAGE_KEY, divinationHistory.value);
   }
 
   function updateHud(snapshot: HudSnapshot) {

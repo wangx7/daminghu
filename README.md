@@ -10,9 +10,9 @@
 │   ├── shared/        # 双端共享类型定义、皮肤/武器/题库静态目录与联机协议
 │   ├── engine-core/   # Three.js 3D 引擎内核（地形建筑、载具、弹道碰撞、P2P 房间、国风 BGM）
 │   └── web-client/    # Vue 3 + Pinia + Vite Web 端与移动端 HUD（支持 PWA）
-├── tests/             # 核心弹道、碰撞、联机与共享目录单元测试
+├── tests/             # 按领域拆分的单元测试（shared / combat / multiplayer / world / social / boardgames / architecture）
 ├── scripts/           # 轻量测试运行脚本
-├── docs/              # 架构设计与分阶段开发路线图
+├── docs/              # 架构路线图、工程现状与技术债、棋牌模块结构、实景校准截图
 └── .github/workflows/ # GitHub Pages 自动构建、PR 校验与部署
 ```
 
@@ -33,6 +33,9 @@ pnpm dev:host
 # 全量类型检查
 pnpm typecheck
 
+# 提交前一键校验（类型检查 + 测试 + 构建，与 CI 一致）
+pnpm check
+
 # 运行单元测试
 pnpm test
 
@@ -49,4 +52,6 @@ pnpm build
 
 ## 架构文档
 
-详见 [架构与开发路线图](./docs/架构与开发路线图.md)。
+- [架构与开发路线图](./docs/架构与开发路线图.md)
+- [工程现状与技术债](./docs/工程现状与技术债.md)（分层约束、已知风险、下阶段优化清单）
+- [棋牌模块结构](./docs/棋牌模块结构.md)

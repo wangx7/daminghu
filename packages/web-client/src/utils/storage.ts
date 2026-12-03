@@ -1,0 +1,50 @@
+/** 统一的 localStorage 访问层：存储被禁用（隐私模式 / 配额满）时静默降级，不影响本次会话。 */
+
+export const STORAGE_KEYS = {
+  unlocks: 'daminghu_unlocks_v1',
+  divination: 'daminghu_divination_v1',
+  prefs: 'daminghu_prefs_v1',
+  nickname: 'daminghu_nickname_v1',
+  boardScore: 'daminghu_board_score_v1',
+  bgmVolume: 'daminghu.bgmVol',
+  aimSensitivity: 'daminghu.aimSensitivity',
+} as const;
+
+export function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // 存储不可用时忽略
+  }
+}
+
+// 返回值未经校验，调用方须自行验证结构。
+export function readJson(key: string): any {
+  const raw = readStorage(key);
+  if (raw === null) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeJson(key: string, value: unknown): void {
+  writeStorage(key, JSON.stringify(value));
+}
+
+/** 读取数字，缺失、非数字或超出 [min, max] 时返回 undefined。 */
+export function readNumber(key: string, min = -Infinity, max = Infinity): number | undefined {
+  const raw = readStorage(key);
+  if (raw === null || raw.trim() === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
+}

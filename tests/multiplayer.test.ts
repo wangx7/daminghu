@@ -1,0 +1,520 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { WEAPON_MAP } from '../packages/shared/src/index.ts';
+import { P2PRoomClient } from '../packages/engine-core/src/p2pRoomClient.ts';
+import { PublicRideRegistry, createEmptySeatPose } from '../packages/engine-core/src/rides/rideRegistry.ts';
+import {
+  computeSeatWorldPos,
+  computeVehicleSeatOffset,
+  sampleMotionBuffer,
+} from '../packages/engine-core/src/remotePlayerManager.ts';
+import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
+import { DOCKS, getWaterSignedDist, sampleTerrain } from '../packages/engine-core/src/legacy/map_data.js';
+import { LivingWorld } from '../packages/engine-core/src/legacy/living.js';
+import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
+import * as THREE from 'three';
+import { createFakePlatform } from './helpers/fakePlatform.ts';
+
+test('vehicle seats: computeSeatWorldPos rotates offsets correctly by driver yaw', () => {
+  const carOffset = computeVehicleSeatOffset('car', 0);
+  const pos0 = computeSeatWorldPos(10, 2, 20, 0, 'car', 0);
+  assert.ok(Math.abs(pos0.x - (10 + carOffset.lx)) < 1e-6);
+  assert.ok(Math.abs(pos0.y - (2 + carOffset.ly)) < 1e-6);
+  assert.ok(Math.abs(pos0.z - (20 + carOffset.lz)) < 1e-6);
+
+  // 旋转 180° 后本地偏移应取反
+  const posPi = computeSeatWorldPos(10, 2, 20, Math.PI, 'car', 0);
+  assert.ok(Math.abs(posPi.x - (10 - carOffset.lx)) < 1e-5);
+  assert.ok(Math.abs(posPi.z - (20 - carOffset.lz)) < 1e-5);
+
+  // 直升机 3 个乘客座应互不重叠
+  const s0 = computeSeatWorldPos(0, 30, 0, 0, 'heli', 0);
+  const s1 = computeSeatWorldPos(0, 30, 0, 0, 'heli', 1);
+  const s2 = computeSeatWorldPos(0, 30, 0, 0, 'heli', 2);
+  assert.notEqual(s0.x, s1.x);
+  assert.notEqual(s0.z, s2.z);
+});
+
+test('room leaveRoom: preserves driver vehicle when not a passenger, disembarks when actually a passenger', () => {
+  const passengerEvents: Array<{ driverId: string | null }> = [];
+  const { platform } = createFakePlatform();
+  const room = new P2PRoomClient(
+    {
+      onPassengerSync: (info) => passengerEvents.push({ driverId: info.driverId }),
+    },
+    null,
+    platform,
+  );
+
+  // 未处于乘客状态时离开/重置房间，不应触发离座回调（避免清除玩家正在驾驶的载具）
+  room.leaveRoom(false);
+  assert.equal(passengerEvents.length, 0);
+
+  // 实际作为乘客时离房，应正常通知离座
+  (room as any).localPassengerOf = 'driver-1';
+  room.leaveRoom(false);
+  assert.equal(passengerEvents.length, 1);
+  assert.equal(passengerEvents[0].driverId, null);
+});
+
+test('room host clock: match ends at the same wall-clock time across 10/30/60 FPS', () => {
+  for (const fps of [10, 30, 60]) {
+    const fake = createFakePlatform(10000);
+    let matchEnded = false;
+    const room = new P2PRoomClient(
+      {
+        onMatchEnd: () => {
+          matchEnded = true;
+        },
+      },
+      null,
+      fake.platform,
+    );
+
+    const r = room as any;
+    r.status = 'connected';
+    r.isHost = true;
+    r.localPlayerId = 'host-1';
+    r.config = { mode: 'ffa', teamSize: 2, matchDurationSec: 10, fillBots: false };
+    r.hostEntities.set('host-1', {
+      id: 'host-1',
+      name: '房主',
+      isHost: true,
+      isBot: false,
+      team: 'none',
+      x: 0,
+      y: 2,
+      z: 0,
+      yaw: 0,
+      vehicle: 'foot',
+      passengerOf: null,
+      seatIndex: -1,
+      vehicleHp: 0,
+      vehicleMaxHp: 0,
+      skinId: 'summer_lotus',
+      weaponId: 'spring_blaster',
+      hp: 100,
+      maxHp: 100,
+      alive: true,
+      kills: 0,
+      deaths: 0,
+      respawnTimer: 0,
+      respawnAt: 0,
+      lastFireAt: 0,
+      botHomeX: 0,
+      botHomeZ: 0,
+      botPhase: 0,
+      botFireCd: 0,
+    });
+    room.startMatch();
+
+    const frameMs = 1000 / fps;
+    const clampedDt = Math.min(0.05, 1 / fps);
+    const state = { x: 0, y: 2, z: 0, yaw: 0, vehicle: 'foot' as const, skinId: 'summer_lotus' as const, weaponId: 'spring_blaster' as const };
+
+    // 9.5 秒内不应提前结束
+    const steps95 = Math.floor(9500 / frameMs);
+    for (let i = 0; i < steps95; i++) {
+      fake.advanceMs(frameMs);
+      room.update(clampedDt, state);
+    }
+    assert.equal(matchEnded, false, `match should not end early at ${fps} FPS`);
+
+    // 再推进 1 秒（超过 10 秒墙钟），无论 10/30/60 FPS 都必须结束
+    const steps10 = Math.ceil(1000 / frameMs);
+    for (let i = 0; i < steps10; i++) {
+      fake.advanceMs(frameMs);
+      room.update(clampedDt, state);
+    }
+    assert.equal(matchEnded, true, `match should end on time at ${fps} FPS`);
+  }
+});
+
+test('room host mortar flight: hits moving target that enters impact zone during projectile flight', () => {
+  const fake = createFakePlatform(20000);
+  const hits: number[] = [];
+  const room = new P2PRoomClient(
+    {
+      onLocalHit: (dmg) => hits.push(dmg),
+    },
+    null,
+    fake.platform,
+  );
+
+  const r = room as any;
+  r.status = 'connected';
+  r.isHost = true;
+  r.phase = 'playing';
+  r.localPlayerId = 'host-1';
+  r.config = { mode: 'ffa', teamSize: 2, matchDurationSec: 180, fillBots: false };
+  r.matchEndAt = fake.platform.now() + 180000;
+  r.hostEntities.set('host-1', {
+    id: 'host-1',
+    name: '房主',
+    isHost: true,
+    isBot: false,
+    team: 'none',
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot',
+    passengerOf: null,
+    seatIndex: -1,
+    vehicleHp: 0,
+    vehicleMaxHp: 0,
+    skinId: 'summer_lotus',
+    weaponId: 'lotus_mortar',
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    kills: 0,
+    deaths: 0,
+    respawnTimer: 0,
+    respawnAt: 0,
+    lastFireAt: 0,
+    botHomeX: 0,
+    botHomeZ: 0,
+    botPhase: 0,
+    botFireCd: 0,
+  });
+  // 目标开火时在 x = -12（远离落点 x = 0, z = 40），随后横移进入落点
+  const movingTarget = {
+    id: 'guest-1',
+    name: '横移目标',
+    isHost: false,
+    isBot: false,
+    team: 'none' as const,
+    x: -12,
+    y: 2,
+    z: 40,
+    yaw: 0,
+    vehicle: 'foot' as const,
+    passengerOf: null,
+    seatIndex: -1,
+    vehicleHp: 0,
+    vehicleMaxHp: 0,
+    skinId: 'summer_lotus' as const,
+    weaponId: 'spring_blaster' as const,
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    kills: 0,
+    deaths: 0,
+    respawnTimer: 0,
+    respawnAt: 0,
+    lastFireAt: 0,
+    botHomeX: 0,
+    botHomeZ: 40,
+    botPhase: 0,
+    botFireCd: 0,
+  };
+  r.hostEntities.set('guest-1', movingTarget);
+
+  // 向 (0, 2, 40) 提前量位置发射荷花水炮
+  const mortar = WEAPON_MAP.lotus_mortar;
+  const dist = 38.6;
+  const tFlight = dist / mortar.projectileSpeed;
+  const compY = 2 + 0.5 * mortar.gravity * tFlight * tFlight;
+  const pitch = Math.asin((compY - 3.45) / Math.hypot(dist, compY - 3.45));
+  r.processAuthoritativeFire('host-1', 0, 2, 0, 0, 'lotus_mortar', pitch);
+
+  // 开火瞬间尚未撞击，不应提前扣血
+  assert.equal(hits.length, 0);
+  assert.equal(movingTarget.hp, 100);
+
+  // 逐帧推进 1 秒，期间目标匀速横移到 (0, 2, 40)
+  const dt = 1 / 60;
+  const state = { x: 0, y: 2, z: 0, yaw: 0, vehicle: 'foot' as const, skinId: 'summer_lotus' as const, weaponId: 'lotus_mortar' as const };
+  for (let i = 0; i < 65; i++) {
+    movingTarget.x = Math.min(0, movingTarget.x + 16 * dt);
+    fake.advanceMs(dt * 1000);
+    room.update(dt, state);
+  }
+
+  assert.ok(hits.length > 0, 'moving target entering mortar landing zone should be hit on arrival');
+  assert.ok(movingTarget.hp < 100, 'moving target HP should decrease upon impact');
+});
+
+test('room network options: default ICE includes TURN fallback and custom iceServers override defaults', () => {
+  const { platform } = createFakePlatform();
+  const defaultRoom = new P2PRoomClient({}, null, platform);
+  const defaultOpts = (defaultRoom as any).buildPeerOptions();
+  const defaultServers = defaultOpts.config?.iceServers ?? [];
+  assert.ok(
+    defaultServers.some((s: { urls?: string | string[] }) => String(s.urls).startsWith('turn:') || String(s.urls).startsWith('turns:')),
+    'default ICE servers should include at least one TURN relay for mobile NAT traversal',
+  );
+
+  const customIce = [{ urls: 'turn:custom.example.com:3478', username: 'u', credential: 'p' }];
+  const customRoom = new P2PRoomClient({}, null, platform, { iceServers: customIce });
+  const customOpts = (customRoom as any).buildPeerOptions();
+  assert.deepEqual(customOpts.config?.iceServers, customIce);
+});
+
+test('room host join: duplicate join message from same guest is idempotent and resends welcome', () => {
+  const { platform } = createFakePlatform();
+  const notices: string[] = [];
+  const room = new P2PRoomClient(
+    {
+      onNotice: (title) => notices.push(title),
+    },
+    null,
+    platform,
+  );
+
+  const r = room as any;
+  r.status = 'connected';
+  r.isHost = true;
+  r.roomCode = 'DMH123';
+  r.localPlayerId = 'host-1';
+  const sent: any[] = [];
+  const fakeConn = {
+    peer: 'guest-dup',
+    open: true,
+    send: (msg: any) => sent.push(msg),
+    close: () => {},
+  };
+
+  r.handleClientMessage(fakeConn, { type: 'join', name: '小游侠', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+  r.handleClientMessage(fakeConn, { type: 'join', name: '小游侠', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+
+  assert.equal(notices.filter((n) => n === '好友加入房间').length, 1);
+  assert.equal(sent.filter((m) => m.type === 'welcome').length, 2);
+});
+
+test('remote motion interpolation: Hermite interpolation, bounded dead reckoning, and teleport snap', () => {
+  const samples = [
+    { t: 1000, x: 0, y: 2, z: 0, yaw: 0, vx: 10, vy: 0, vz: 0 },
+    { t: 1100, x: 1, y: 2, z: 0, yaw: 0.4, vx: 10, vy: 0, vz: 0 },
+  ];
+
+  // 1) 区间内 50% 时刻应精确插值到中点 (0.5, 2, 0)，yaw = 0.2
+  const mid = sampleMotionBuffer(samples, 1050);
+  assert.ok(mid !== null);
+  assert.ok(Math.abs(mid.x - 0.5) < 1e-4);
+  assert.ok(Math.abs(mid.yaw - 0.2) < 1e-4);
+  assert.equal(mid.teleported, false);
+
+  // 2) 超出最新样本 100ms 应利用速度平滑外推，且超出上限 180ms 后停止继续发散
+  const extra100 = sampleMotionBuffer(samples, 1200, 180);
+  const extra500 = sampleMotionBuffer(samples, 1600, 180);
+  assert.ok(extra100 !== null && extra500 !== null);
+  assert.ok(extra100.x > 1.5 && extra100.x < 2.1);
+  assert.ok(extra500.x > extra100.x && extra500.x < 2.6);
+
+  // 3) >30m 传送应直接瞬移而非拉丝插值
+  const teleportSamples = [
+    { t: 1000, x: 0, y: 2, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0 },
+    { t: 1100, x: 80, y: 2, z: 0, yaw: 1.5, vx: 0, vy: 0, vz: 0 },
+  ];
+  const tp = sampleMotionBuffer(teleportSamples, 1050);
+  assert.ok(tp !== null);
+  assert.equal(tp.teleported, true);
+  assert.equal(tp.x, 80);
+});
+
+test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruises (10/8-seat), and 4-person boat', () => {
+  // 1) 自驾小木船 / 天鹅脚踏船 3 个乘客座（加船长共 4 人）互不重叠
+  const boatSeats = [0, 1, 2].map((s) => computeSeatWorldPos(0, 0.1, 0, 0, 'boat', s));
+  for (let i = 0; i < boatSeats.length; i++) {
+    for (let j = i + 1; j < boatSeats.length; j++) {
+      const d = Math.hypot(boatSeats[i].x - boatSeats[j].x, boatSeats[i].z - boatSeats[j].z);
+      assert.ok(d >= 0.9, `Boat seats ${i} and ${j} too close: ${d.toFixed(2)}m`);
+    }
+  }
+
+  // 2) 游乐园码头在 DOCKS 中存在且水陆合法
+  const pgDock = (DOCKS as Array<{ id: string; x: number; z: number; boatX: number; boatZ: number }>).find(
+    (d) => d.id === 'playground_dock',
+  );
+  assert.ok(pgDock, 'playground_dock must exist in DOCKS');
+  assert.equal(sampleTerrain(pgDock.boatX, pgDock.boatZ).isWater, true);
+  assert.ok(getWaterSignedDist(pgDock.boatX, pgDock.boatZ) >= 10, 'playground_dock boat spawn must be in open deep water');
+
+  // 3) 挂载完整大明湖与 LivingWorld，注册全部 11 项多人公共设施并校验座位、发车、滑行与 P2P 同步
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).document = {
+    createElement: () => ({
+      width: 256,
+      height: 256,
+      getContext: () => ({
+        save() {}, restore() {}, translate() {}, scale() {}, clip() {}, setTransform() {},
+        beginPath() {}, rect() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {}, fill() {},
+        fillRect() {}, strokeRect() {}, fillText() {}, strokeText() {},
+        measureText: (t: string) => ({ width: (t?.length || 1) * 18 }),
+        createLinearGradient: () => ({ addColorStop() {} }),
+      }),
+    }),
+  };
+
+  try {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    const collider = new WorldCollider();
+    const snowMeshes: THREE.Object3D[] = [];
+    const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });
+    const refs: any = districts.mountCore();
+    const living = new LivingWorld(scene, voxelMat, collider);
+    const registry = new PublicRideRegistry();
+
+    refs.playground.registerRides(registry);
+    for (const c of refs.cruises) c.registerRide(registry, collider);
+    living.registerRides(registry, collider);
+
+    // 校验 6 个游乐设施 + 2 艘画舫 + 3 辆泉水叮铛车 = 11 项公共多人设施全部注册
+    const expectedIds = [
+      'ferris_nw', 'carousel_nw', 'coaster_nw', 'slide_nw', 'pirate_nw', 'swing_nw',
+      'cruise_main', 'cruise_east', 'dingdang_0', 'dingdang_1', 'dingdang_2',
+    ];
+    for (const id of expectedIds) {
+      assert.ok(registry.get(id), `Expected public ride ${id} to be registered`);
+    }
+    assert.equal(registry.get('ferris_nw')!.seatCount, 48);
+    assert.equal(registry.get('carousel_nw')!.seatCount, 12);
+    assert.equal(registry.get('coaster_nw')!.seatCount, 12);
+    assert.equal(registry.get('slide_nw')!.seatCount, 8);
+    assert.equal(registry.get('pirate_nw')!.seatCount, 8);
+    assert.equal(registry.get('swing_nw')!.seatCount, 4);
+    assert.equal(registry.get('cruise_main')!.seatCount, 10);
+    assert.equal(registry.get('cruise_east')!.seatCount, 8);
+    assert.equal(registry.get('dingdang_0')!.seatCount, 8);
+    assert.equal(refs.playground.trampolines.length, 3);
+
+    // 推进一帧确保所有运动体矩阵已更新
+    districts.update(0.016, 1.5, 0, new THREE.Vector3(-757, 2, -241));
+    living.update(0.016, 1.5, { pos: new THREE.Vector3(-757, 2, -241) }, true, 0);
+
+    // 校验叮铛车 8 座、画舫 10 座、旋转木马 12 座、过山车 12 座、海盗船 8 座全部互不重叠
+    for (const rideId of ['dingdang_0', 'cruise_main', 'carousel_nw', 'coaster_nw', 'pirate_nw', 'swing_nw']) {
+      const ride = registry.get(rideId)!;
+      const poses: Array<{ x: number; y: number; z: number }> = [];
+      for (let s = 0; s < ride.seatCount; s++) {
+        const p = createEmptySeatPose();
+        assert.equal(ride.getSeatPose(s, p), true);
+        poses.push({ x: p.x, y: p.y, z: p.z });
+      }
+      for (let i = 0; i < poses.length; i++) {
+        for (let j = i + 1; j < poses.length; j++) {
+          const d = Math.hypot(poses[i].x - poses[j].x, poses[i].y - poses[j].y, poses[i].z - poses[j].z);
+          assert.ok(d >= 0.65, `Ride ${rideId} seats ${i} & ${j} overlap (dist=${d.toFixed(2)}m)`);
+        }
+      }
+    }
+
+    // 旋转木马朝向与转动方向严格同向校验（杜绝骏马倒转/倒着跑！）
+    {
+      const carouselRide = registry.get('carousel_nw')!;
+      const p0 = createEmptySeatPose();
+      const p1 = createEmptySeatPose();
+      districts.update(0.016, 2.0, 0, new THREE.Vector3(-778, 2, -280));
+      carouselRide.getSeatPose(0, p0);
+      districts.update(0.016, 2.05, 0, new THREE.Vector3(-778, 2, -280));
+      carouselRide.getSeatPose(0, p1);
+      const vx = p1.x - p0.x;
+      const vz = p1.z - p0.z;
+      const vLen = Math.hypot(vx, vz);
+      assert.ok(vLen > 0.01, 'Carousel seat must move when time advances');
+      const fx = Math.sin(p0.yaw);
+      const fz = Math.cos(p0.yaw);
+      const forwardDot = (vx * fx + vz * fz) / vLen;
+      assert.ok(forwardDot > 0.95, `Carousel horse should face forward along travel direction (dot=${forwardDot.toFixed(3)})`);
+    }
+
+    // 摩天轮好友同舱优先：两人先后上摩天轮应进入同一底部吊篮的不同座位
+    const r1 = registry.assignRider('p1', 'ferris_nw', -757, 2, -241);
+    const r2 = registry.assignRider('p2', 'ferris_nw', -757, 2, -241);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    if (r1.ok && r2.ok) {
+      assert.notEqual(r1.seatIndex, r2.seatIndex);
+      assert.equal(Math.floor(r1.seatIndex / 4), Math.floor(r2.seatIndex / 4), 'Friends boarding Ferris wheel together should share the same lowest cabin');
+    }
+
+    // 换座功能验证
+    const sw = registry.switchSeat('p1');
+    assert.equal(sw.ok, true);
+    if (sw.ok && r1.ok && r2.ok) {
+      assert.notEqual(sw.seatIndex, r1.seatIndex);
+      assert.notEqual(sw.seatIndex, r2.seatIndex);
+    }
+    registry.removeRider('p1');
+    registry.removeRider('p2');
+
+    // 过山车发车与高空俯冲（最高点 > 25m）、右手正交基四元数朝向及联机状态同步验证
+    const coaster = refs.playground.coaster;
+    const coasterRide = registry.get('coaster_nw')!;
+    assert.equal(coasterRide.canLaunchNow?.(), true, 'Coaster should allow early launch while boarding');
+    const stationPose = createEmptySeatPose();
+    coaster.getSeatWorldPose(0, stationPose);
+    assert.ok(typeof stationPose.qw === 'number', 'Coaster seat pose should include quaternion');
+    const stationQuat = new THREE.Quaternion(stationPose.qx, stationPose.qy, stationPose.qz, stationPose.qw);
+    const stationFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(stationQuat);
+    const stationUp = new THREE.Vector3(0, 1, 0).applyQuaternion(stationQuat);
+    assert.ok(stationFwd.x > 0.9, `Coaster station forward should point +X along track, got (${stationFwd.x.toFixed(2)},${stationFwd.y.toFixed(2)},${stationFwd.z.toFixed(2)})`);
+    assert.ok(stationUp.y > 0.9, `Coaster station up should point +Y, got ${stationUp.y.toFixed(2)}`);
+
+    coaster.launchNow();
+    assert.equal(coasterRide.canLaunchNow?.(), false, 'Coaster should hide launch button once running');
+    let maxCoasterY = 0;
+    const pose = createEmptySeatPose();
+    const prevPos = new THREE.Vector3(stationPose.x, stationPose.y, stationPose.z);
+    for (let i = 0; i < 400; i++) {
+      coaster.update(0.05, 0, false);
+      coaster.getSeatWorldPose(0, pose);
+      if (pose.y > maxCoasterY) maxCoasterY = pose.y;
+      const curPos = new THREE.Vector3(pose.x, pose.y, pose.z);
+      const disp = curPos.clone().sub(prevPos);
+      if (disp.length() > 0.15) {
+        disp.normalize();
+        const q = new THREE.Quaternion(pose.qx, pose.qy, pose.qz, pose.qw);
+        const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+        assert.ok(fwd.dot(disp) > 0.75, `Coaster FP forward must align with travel tangent at step ${i}, dot=${fwd.dot(disp).toFixed(2)}`);
+        assert.ok(up.y > 0.55, `Coaster FP up must stay upright at step ${i}, up.y=${up.y.toFixed(2)}`);
+      }
+      prevPos.copy(curPos);
+    }
+    assert.ok(maxCoasterY >= 25.0, `Coaster should climb to >=25m overlooking the lake, got ${maxCoasterY.toFixed(1)}m`);
+    const syncedCoaster = coaster.getSyncedState();
+    coaster.applySyncedState(syncedCoaster);
+
+    // 游乐设施可玩性增强核验：旋转木马直跳转盘/彩马随转 + 滑滑梯顶台走进自动滑下 + 过山车轨道可踩踏
+    refs.playground.carousel.update(1.0, 0);
+    refs.playground.carousel.update(1.05, 0);
+    const deckSurf = refs.playground.queryMovingSurface(-778 + 4.0, 4.05, -280, 0);
+    assert.ok(deckSurf && deckSurf.id === 'carousel_deck', 'Standing on carousel deck should return moving turntable surface');
+    assert.ok(Math.abs(deckSurf.dYaw) > 0.005 && Math.hypot(deckSurf.dx, deckSurf.dz) > 0.01, 'Carousel turntable should carry player rotationally');
+    const horsePose = createEmptySeatPose();
+    refs.playground.carousel.getSeatWorldPose(0, horsePose);
+    const horseSurf = refs.playground.queryMovingSurface(horsePose.x, horsePose.y + 0.05, horsePose.z, 0);
+    assert.ok(horseSurf && horseSurf.id.startsWith('carousel_horse_'), 'Jumping onto a carousel horse should return horse moving surface');
+    const autoSlideLane = refs.playground.findAutoSlideLane(-814 - 2.0, 10.2, -252 + 5.2);
+    assert.equal(autoSlideLane, 0, 'Walking into top slide mouth should auto-trigger matching slide lane');
+    assert.ok(collider.getCanopyPadAt(-654, -338, 27.6, 0.5, 0.6), 'Coaster peak track should have walkable canopy pad');
+
+    // 彩虹滑滑梯多人并发滑行直至到达终点触发自动下梯
+    const sl1 = registry.assignRider('s1', 'slide_nw', -814, 2, -252, 0);
+    const sl2 = registry.assignRider('s2', 'slide_nw', -814, 2, -252, 2);
+    assert.equal(sl1.ok, true);
+    assert.equal(sl2.ok, true);
+    if (sl1.ok && sl2.ok) {
+      assert.notEqual(sl1.seatIndex, sl2.seatIndex);
+      const slideRide = registry.get('slide_nw')!;
+      for (let i = 0; i < 120; i++) {
+        refs.playground.slide.update(0.05);
+      }
+      assert.equal(slideRide.isSeatFinished?.(sl1.seatIndex), true, 'Slide rider 1 should reach landing mat');
+      assert.equal(slideRide.isSeatFinished?.(sl2.seatIndex), true, 'Slide rider 2 should reach landing mat');
+    }
+
+    // 泉水叮铛车 P2P 里程权威同步验证
+    const busStates = living.getSyncedBusStates();
+    assert.equal(busStates.length, 3);
+    busStates[0].dist = (busStates[0].dist + 120) % living.road.total;
+    living.applySyncedBusStates(busStates);
+    assert.ok(living.buses[0].dist > 0);
+  } finally {
+    (globalThis as any).document = prevDoc;
+  }
+});

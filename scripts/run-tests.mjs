@@ -44,7 +44,7 @@ try {
     builtFiles.push(outFile);
   }
 
-  execFileSync(process.execPath, ['--test', ...builtFiles], { stdio: 'inherit' });
+  execFileSync(process.execPath, ['--test', ...builtFiles], { stdio: 'inherit', cwd: rootDir });
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

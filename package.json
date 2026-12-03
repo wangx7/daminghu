@@ -9,9 +9,16 @@
     "build": "pnpm --filter @daminghu/web-client build",
     "preview": "pnpm --filter @daminghu/web-client preview",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.tests.json",
-    "test": "node scripts/run-tests.mjs"
+    "test": "node scripts/run-tests.mjs",
+    "check": "pnpm typecheck && pnpm test && pnpm build"
   },
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=10"
+  },
+  "packageManager": "pnpm@10.6.2",
   "devDependencies": {
+    "@types/node": "^20",
     "typescript": "^5.7.3"
   }
 }

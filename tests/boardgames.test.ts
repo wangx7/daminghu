@@ -1,0 +1,531 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { BOARD_GAME_CATALOG } from '../packages/shared/src/index.ts';
+import { maskTableStateForSeat } from '../packages/engine-core/src/p2pRoomClient.ts';
+import { HuxinMagicArena, HUXIN_ARENA_CENTER } from '../packages/engine-core/src/boardgames/huxinMagicArena.ts';
+import {
+  JUNGLE_COLS,
+  JUNGLE_ROWS,
+  applyJungleAction,
+  applyJungleFlip,
+  applyJungleMove,
+  createJungleState,
+  getJunglePieceMoves,
+  pickJungleAiAction,
+  resolveJungleCombat,
+} from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
+import {
+  createXiangqiState,
+  getXiangqiLegalMoves,
+  applyXiangqiMove,
+  pickXiangqiAiMove,
+  undoXiangqiMove,
+  isSideInCheck,
+} from '../packages/engine-core/src/boardgames/engines/xiangqiEngine.ts';
+import {
+  createGomokuState,
+  applyGomokuMove,
+  undoGomokuMove,
+  pickGomokuAiMove,
+} from '../packages/engine-core/src/boardgames/engines/gomokuEngine.ts';
+import {
+  CHECKERS_HOLES,
+  createCheckersState,
+  getCheckersLegalMoves,
+  applyCheckersMove,
+  pickCheckersAiMove,
+} from '../packages/engine-core/src/boardgames/engines/checkersEngine.ts';
+import {
+  createDdzState,
+  classifyDoudizhuHand,
+  canBeatDoudizhu,
+  applyDdzBid,
+  applyDdzPlay,
+  findDoudizhuHints,
+  pickDdzAiPlay,
+  createDdzDeck,
+} from '../packages/engine-core/src/boardgames/engines/doudizhuEngine.ts';
+import {
+  createMahjongState,
+  canMahjongHu,
+  evaluateMahjongFans,
+  getMahjongTingList,
+  applyMahjongDiscard,
+  applyMahjongHumanClaim,
+  pickMahjongAiDiscard,
+} from '../packages/engine-core/src/boardgames/engines/mahjongEngine.ts';
+import { getAllJungleActions } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
+import { createTabletop3DGame } from '../packages/engine-core/src/boardgames/tabletop3d/index.ts';
+import { GuofengBgmEngine } from '../packages/engine-core/src/bgmEngine.ts';
+import * as THREE from 'three';
+import { createFakePlatform } from './helpers/fakePlatform.ts';
+
+test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle, Xiangqi, Gomoku, Checkers, Doudizhu, and 136-tile Mahjong', async () => {
+  assert.equal(BOARD_GAME_CATALOG.length, 6);
+
+  // 1) 湖心岛星核魔方与全岛流光变身系统
+  const scene = new THREE.Scene();
+  const arena = new HuxinMagicArena(scene, null);
+  assert.equal(arena.seats.length, 6);
+  assert.equal(arena.isPlayerNear(HUXIN_ARENA_CENTER.x + 2, HUXIN_ARENA_CENTER.y, HUXIN_ARENA_CENTER.z), true);
+  const testCam = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 1000);
+  arena.enterTableSession();
+  assert.equal(arena.stage, 'cube');
+  assert.equal(arena.updateTabletopCamera(testCam, 0.016, 16 / 9), true);
+  for (const g of BOARD_GAME_CATALOG) {
+    arena.launchGameOnTable(g.id);
+    assert.equal(arena.activeTheme, g.id);
+    assert.equal(arena.transforming, true);
+    assert.equal(arena.stage, 'transforming');
+    await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 36; i++) arena.update(0.05, i * 0.05);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(arena.transforming, false);
+    assert.equal(arena.stage, 'playing');
+    assert.equal(arena.getHudSnapshot().activeGame, g.id);
+    assert.equal(arena.updateTabletopCamera(testCam, 0.016, 16 / 9), true);
+    assert.equal(arena.updateTabletopCamera(testCam, 0.016, 390 / 844), true);
+    // 验证环视镜头时主角绝不消失（圆凳不空置！）
+    assert.equal(arena.shouldHideLocalAvatarBody(), true);
+    arena.orbitCamera(140, 0);
+    assert.equal(arena.shouldHideLocalAvatarBody(), false);
+    // 验证自由围观视角
+    arena.enterSpectatorSession();
+    assert.equal(arena.stage, 'spectating');
+    assert.equal(arena.shouldHideLocalAvatarBody(), false);
+  }
+  arena.leaveTableSession();
+  assert.equal(arena.stage, 'idle');
+  arena.triggerTransform(null, false);
+  assert.equal(arena.activeTheme, null);
+  arena.dispose();
+
+  // 2) 🦁 狮虎兽（4×4 十六格盲牌翻面斗兽暗棋）：全暗开局、首翻定色、暗牌阻挡、鼠吃象、同级同归于尽！
+  const jgInit = createJungleState();
+  assert.equal(JUNGLE_ROWS, 4);
+  assert.equal(JUNGLE_COLS, 4);
+  assert.deepEqual(jgInit.seatSides, [null, null]);
+  let darkCnt = 0;
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      if (jgInit.board[r][c] && !jgInit.board[r][c]!.revealed) darkCnt++;
+    }
+  }
+  assert.equal(darkCnt, 16, 'All 16 beast blocks must start face-down');
+
+  const jgFlipped = applyJungleFlip(jgInit, 0, 0)!;
+  assert.ok(jgFlipped && jgFlipped.board[0][0]?.revealed === true);
+  assert.equal(jgFlipped.seatSides[0], jgFlipped.board[0][0]!.side);
+  assert.equal(jgFlipped.seatSides[1], jgFlipped.board[0][0]!.side === 'red' ? 'blue' : 'red');
+
+  // 相克与同归于尽判定
+  assert.equal(resolveJungleCombat(1, 8), 'capture', 'Mouse (1) must eat Elephant (8)');
+  assert.equal(resolveJungleCombat(8, 1), 'illegal', 'Elephant (8) must NOT eat Mouse (1)');
+  assert.equal(resolveJungleCombat(7, 7), 'mutual', 'Same rank Lions (7 vs 7) must mutually perish');
+
+  const jgCustom = createJungleState();
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) jgCustom.board[r][c] = null;
+  jgCustom.turnSeat = 0;
+  jgCustom.seatSides = ['red', 'blue'];
+  jgCustom.board[1][1] = { id: 1, side: 'red', rank: 1, revealed: true }; // 红鼠
+  jgCustom.board[1][2] = { id: 2, side: 'blue', rank: 8, revealed: true }; // 蓝象（可吃）
+  jgCustom.board[0][1] = { id: 3, side: 'blue', rank: 2, revealed: false }; // 未翻暗牌（阻挡不可盲吃）
+  jgCustom.board[2][1] = { id: 4, side: 'blue', rank: 1, revealed: true }; // 蓝鼠（同级同归于尽）
+  const ratMoves = getJunglePieceMoves(jgCustom, 1, 1);
+  assert.ok(ratMoves.some((m) => m.toR === 1 && m.toC === 2 && m.outcome === 'capture'), 'Revealed mouse eats revealed elephant');
+  assert.equal(ratMoves.some((m) => m.toR === 0 && m.toC === 1), false, 'Dark tile must block movement & blind capture');
+  assert.ok(ratMoves.some((m) => m.toR === 2 && m.toC === 1 && m.outcome === 'mutual'), 'Equal rank mouse triggers mutual destruction');
+
+  const afterMutual = applyJungleMove(jgCustom, 1, 1, 2, 1)!;
+  assert.equal(afterMutual.board[1][1], null);
+  assert.equal(afterMutual.board[2][1], null);
+  assert.equal(afterMutual.deadRed.includes(1) && afterMutual.deadBlue.includes(1), true);
+
+  const jgAi = pickJungleAiAction(jgInit);
+  assert.ok(jgAi && applyJungleAction(jgInit, jgAi));
+
+  // 3) ♟️ 中国象棋：炮隔山打子 & 蹩马腿 & AI 合法走子
+  const xq = createXiangqiState();
+  const horseOpen = getXiangqiLegalMoves(xq, 9, 1);
+  assert.equal(horseOpen.length, 2, 'Initial horse has exactly 2 legal moves');
+  const xqAfterCannon = applyXiangqiMove(xq, 7, 1, 7, 4); // 红炮平中路
+  assert.ok(xqAfterCannon && xqAfterCannon.turn === 'black');
+  const xqAi = pickXiangqiAiMove(xqAfterCannon!);
+  assert.ok(xqAi && applyXiangqiMove(xqAfterCannon!, xqAi.fromR, xqAi.fromC, xqAi.toR, xqAi.toC));
+
+  // 4) ⚫ 五子棋：五连准确判胜 + AI 必堵四连
+  let gm = createGomokuState(15);
+  for (let i = 0; i < 4; i++) {
+    gm = applyGomokuMove(gm, 7, 3 + i)!; // 黑
+    gm = applyGomokuMove(gm, 0, i)!;     // 白
+  }
+  const gmWin = applyGomokuMove(gm, 7, 7)!;
+  assert.equal(gmWin.winner, 'black');
+  assert.equal(gmWin.winLine.length, 5);
+  assert.ok(pickGomokuAiMove(createGomokuState(15)));
+
+  // 5) ⭐ 中国跳棋：标准 121 孔六角星盘 & 连续多跳路径 & AI
+  assert.equal(CHECKERS_HOLES.length, 121, 'Chinese Checkers board must have exact 121 star holes');
+  const ck = createCheckersState(2);
+  const ckAi = pickCheckersAiMove(ck);
+  assert.ok(ckAi && applyCheckersMove(ck, ckAi.fromId, ckAi.toId));
+
+  // 6) 🃏 斗地主：54 张牌、顺子/炸弹/王炸牌型判定 & 叫分出牌闭环
+  const deck = createDdzDeck();
+  assert.equal(deck.length, 54);
+  const rocket = classifyDoudizhuHand([deck[52], deck[53]]);
+  assert.equal(rocket?.type, 'rocket');
+  const bomb3 = classifyDoudizhuHand([deck[0], deck[1], deck[2], deck[3]]);
+  assert.equal(bomb3?.type, 'bomb');
+  assert.equal(canBeatDoudizhu(rocket!, bomb3!), true);
+  assert.equal(canBeatDoudizhu(bomb3!, rocket!), false);
+  let ddz = createDdzState(42);
+  ddz = applyDdzBid(ddz, 0, 3)!;
+  assert.equal(ddz.phase, 'playing');
+  assert.equal(ddz.landlord, 0);
+  assert.equal(ddz.hands[0].length, 20);
+  const hints = findDoudizhuHints(ddz.hands[0], null);
+  assert.ok(hints.length > 0);
+  ddz = applyDdzPlay(ddz, 0, hints[0].map((c) => c.id))!;
+  const aiCards = pickDdzAiPlay(ddz, ddz.turn);
+  assert.ok(applyDdzPlay(ddz, ddz.turn, aiCards));
+
+  // 7) 🀄 136 张大众国标麻将：清一色/七小对/胡牌判定/听牌提示/打牌循环
+  const mj = createMahjongState(99);
+  assert.equal(mj.hands[0].length, 14);
+  assert.equal(mj.wall.length, 136 - 53);
+  const pureWanHu = [0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 2, 2, 4, 4];
+  assert.equal(canMahjongHu(pureWanHu, 0), true);
+  const fanRes = evaluateMahjongFans(pureWanHu, [], true, false, false);
+  assert.ok(fanRes.fans.some((f) => f.name === '清一色'), 'Must recognize 清一色');
+  assert.ok(fanRes.fans.some((f) => f.name === '一条龙'), 'Must recognize 一条龙');
+  const sevenPairs = [0, 0, 2, 2, 5, 5, 10, 10, 19, 19, 27, 27, 31, 31];
+  assert.equal(canMahjongHu(sevenPairs, 0), true);
+  assert.ok(evaluateMahjongFans(sevenPairs, [], false, false, false).fans.some((f) => f.name === '七小对'));
+  const tingList = getMahjongTingList([0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 2, 2, 4], [], new Int8Array(34));
+  assert.ok(tingList.some((x) => x.tile === 4 && x.remain === 4));
+  const aiDiscard = pickMahjongAiDiscard(mj, 0);
+  assert.ok(applyMahjongDiscard(mj, 0, aiDiscard));
+
+  // 8) 🛡️ 联机同桌与围观防窥脱敏校验（盲牌/底牌/对手手牌零泄露）
+  const maskedJg = maskTableStateForSeat('jungle', jgFlipped, 1) as typeof jgFlipped;
+  assert.equal(maskedJg.board[0][0]?.rank, jgFlipped.board[0][0]?.rank, 'Revealed tile rank stays visible');
+  assert.equal(maskedJg.board[1][1]?.rank, 1, 'Unrevealed blind tile rank is masked');
+
+  const maskedDdz = maskTableStateForSeat('doudizhu', ddz, 1) as typeof ddz;
+  assert.equal(maskedDdz.hands[1][0].id, ddz.hands[1][0].id, 'Recipient sees own hand');
+  assert.equal(maskedDdz.hands[0][0].label, '?', 'Opponent hand is masked');
+  assert.equal(maskedDdz.hands[0].length, ddz.hands[0].length, 'Opponent card count is preserved');
+
+  const maskedMjSpectator = maskTableStateForSeat('mahjong', mj, -1) as typeof mj;
+  assert.equal(maskedMjSpectator.hands[0].length, 14, 'Spectator sees exact tile count');
+  assert.ok(maskedMjSpectator.hands[0].every((t) => t === 0), 'Spectator cannot peek private tiles');
+});
+
+test('boardgames polish: 6 dedicated BGM scenes, frustum-fit portrait camera, Checkers magnetic snap, Doudizhu redeal & 4P Mahjong claim priority', () => {
+  // 1) 6 款棋牌专属国风音乐场景与音频引擎排程安全
+  const { platform } = createFakePlatform();
+  const bgm = new GuofengBgmEngine(platform);
+  bgm.setScene('board_cube');
+  assert.equal(bgm.scene, 'board_cube');
+  for (const g of BOARD_GAME_CATALOG) {
+    assert.ok(g.bgmScene.startsWith('board_'));
+    assert.ok(g.bgmTitle.length > 0);
+    bgm.setScene(g.bgmScene);
+    assert.equal(bgm.scene, g.bgmScene);
+  }
+  bgm.playBoardSfx('marble_hop', 2);
+  bgm.playBoardSfx('bomb');
+  bgm.playBoardSfx('win');
+  bgm.dispose();
+
+  // 2) 手机竖屏 (390x844) vs 桌面横屏 (16:9) 精确视锥包络镜头拉距 & 缩放
+  const scene = new THREE.Scene();
+  const arena = new HuxinMagicArena(scene, null);
+  const camWide = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 1000);
+  const camPortrait = new THREE.PerspectiveCamera(56, 390 / 844, 0.1, 1000);
+  arena.enterTableSession();
+  assert.equal(arena.getDesiredBgmScene(), 'board_cube');
+  for (let i = 0; i < 40; i++) {
+    arena.updateTabletopCamera(camWide, 0.05, 16 / 9);
+  }
+  const wideDist = camWide.position.distanceTo(new THREE.Vector3(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 1, HUXIN_ARENA_CENTER.z));
+  for (let i = 0; i < 40; i++) {
+    arena.updateTabletopCamera(camPortrait, 0.05, 390 / 844);
+  }
+  const portraitDist = camPortrait.position.distanceTo(new THREE.Vector3(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 1, HUXIN_ARENA_CENTER.z));
+  assert.ok(portraitDist > wideDist, `Portrait camera (${portraitDist.toFixed(2)}m) should pull back further than widescreen (${wideDist.toFixed(2)}m)`);
+  arena.zoomTabletopCamera(-0.15);
+  arena.dispose();
+
+  // 3) 跳棋 3D 磁吸选孔 + 支招提示
+  const sfxLog: string[] = [];
+  const checkers3D = createTabletop3DGame('checkers', {
+    onHudChange: () => {},
+    onBanter: () => {},
+    onPlaySfx: (k) => sfxLog.push(k),
+  });
+  const disc = checkers3D.getInteractiveObjects().find((o) => o.userData.isCheckersDisc);
+  assert.ok(disc, 'Checkers interactive objects must include discMesh for magnetic snap');
+  const firstCorner0Hole = CHECKERS_HOLES.find((h) => h.corner === 0)!;
+  checkers3D.handleRaycastHit(disc!, new THREE.Vector3(firstCorner0Hole.px * 0.195 + 0.05, 0.08, firstCorner0Hole.py * 0.195 - 0.04));
+  assert.ok(sfxLog.includes('card_select'), 'Magnetic snap near own marble should select it and trigger sfx');
+  checkers3D.performAction('hint');
+  assert.equal(checkers3D.getHudData().confirmLabel, '⚡ 确认连跳');
+  checkers3D.dispose();
+
+  // 4) 斗地主全不叫自动重发 + 3D 桌面 HUD 字段完整
+  let ddzRedeal = createDdzState(101, 0, 0);
+  ddzRedeal = applyDdzBid(ddzRedeal, 0, 0)!;
+  ddzRedeal = applyDdzBid(ddzRedeal, 1, 0)!;
+  ddzRedeal = applyDdzBid(ddzRedeal, 2, 0)!;
+  assert.equal(ddzRedeal.phase, 'bidding', 'All-pass should trigger redeal instead of forcing landlord on first pass');
+  assert.equal(ddzRedeal.redealCount, 1);
+
+  const ddz3D = createTabletop3DGame('doudizhu', { onHudChange: () => {}, onBanter: () => {} });
+  const ddzHud = ddz3D.getHudData();
+  assert.equal(typeof ddzHud.ddz?.selectedCount, 'number');
+  ddz3D.dispose();
+
+  // 5) 联机 4 人麻将鸣牌优先级（胡 > 碰/杠 > 下家吃，过牌顺延）
+  const mj4 = createMahjongState(77);
+  mj4.phase = 'playing';
+  mj4.turn = 0;
+  mj4.hands[0] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]; // seat 0 打出 13(五条)
+  mj4.hands[1] = [11, 12, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 18];       // seat 1(下家) 可吃 13
+  mj4.hands[2] = [13, 13, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19];      // seat 2(对家) 可碰 13（优先级高于下家吃！）
+  mj4.hands[3] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 20, 27];
+  const afterDisc = applyMahjongDiscard(mj4, 0, 13, [0, 1, 2, 3])!;
+  assert.equal(afterDisc.phase, 'claiming');
+  assert.equal(afterDisc.claimSeat, 2, 'Pong seat 2 must have higher priority than chow seat 1');
+  const afterPass2 = applyMahjongHumanClaim(afterDisc, null, [0, 1, 2, 3], 2);
+  assert.equal(afterPass2.phase, 'claiming');
+  assert.equal(afterPass2.claimSeat, 1, 'After seat 2 passes pong, priority must fall through to seat 1 chow');
+
+  const mj3D = createTabletop3DGame('mahjong', { onHudChange: () => {}, onBanter: () => {} });
+  assert.equal(typeof mj3D.getHudData().mj?.isMyClaim, 'boolean');
+  mj3D.dispose();
+});
+
+test('boardgame rules: xiangqi checkmate/undo, gomoku five-in-row, ddz pattern ranking, jungle combat & checkers jump paths', () => {
+  // 1) 象棋：双车杀（红方 R→(0,8) 将死黑将），悔棋可恢复
+  const xq = createXiangqiState();
+  xq.board = xq.board.map((row) => row.map(() => null));
+  xq.board[0][4] = { side: 'black', type: 'K' };
+  xq.board[9][3] = { side: 'red', type: 'K' };
+  xq.board[1][0] = { side: 'red', type: 'R' };
+  xq.board[5][8] = { side: 'red', type: 'R' };
+  xq.turn = 'red';
+  xq.winner = null;
+  xq.history = [];
+  const mated = applyXiangqiMove(xq, 5, 8, 0, 8)!;
+  assert.ok(mated, 'Rook move to the back rank must be legal');
+  assert.ok(isSideInCheck(mated.board, 'black'), 'Black king must be in check');
+  assert.equal(mated.winner, 'red', 'Black has no legal escape: checkmate');
+  const restored = undoXiangqiMove(mated, 1);
+  assert.equal(restored.winner, null);
+  assert.equal(restored.turn, 'red');
+  assert.equal(restored.board[5][8]?.type, 'R');
+  assert.equal(applyXiangqiMove(createXiangqiState(), 5, 0, 5, 1), null, 'Moving an empty square is illegal');
+
+  // 2) 五子棋：黑方横向连五获胜，之后禁止落子，悔棋恢复
+  let gm = createGomokuState();
+  for (let i = 0; i < 4; i++) {
+    gm = applyGomokuMove(gm, 7, 3 + i)!; // black
+    gm = applyGomokuMove(gm, 9, 3 + i)!; // white
+  }
+  assert.equal(gm.winner, null);
+  assert.equal(applyGomokuMove(gm, 7, 3), null, 'Occupied cell is illegal');
+  gm = applyGomokuMove(gm, 7, 7)!;
+  assert.equal(gm.winner, 'black');
+  assert.ok(gm.winLine.length >= 5);
+  assert.equal(applyGomokuMove(gm, 0, 0), null, 'No moves after game ends');
+  const gmUndo = undoGomokuMove(gm, 1);
+  assert.equal(gmUndo.winner, null);
+  assert.equal(gmUndo.board[7][7], null);
+
+  // 3) 斗地主：牌型识别与大小比较
+  const mk = (ranks: number[]) => ranks.map((rank, i) => ({
+    id: i, rank, suit: '♠' as const, label: String(rank), isRed: false,
+  }));
+  assert.equal(classifyDoudizhuHand(mk([5, 5, 5, 6, 6, 6, 8, 9]))?.type, 'airplane_singles');
+  assert.equal(classifyDoudizhuHand(mk([5, 5, 5, 6, 6, 6]))?.type, 'airplane');
+  assert.equal(classifyDoudizhuHand(mk([7, 7, 7, 7, 3, 4]))?.type, 'four_two_singles');
+  assert.equal(classifyDoudizhuHand(mk([3, 4, 5, 6, 7]))?.type, 'straight');
+  assert.equal(classifyDoudizhuHand(mk([3, 4, 5, 6, 8])), null, 'Broken straight is invalid');
+  assert.equal(classifyDoudizhuHand(mk([16, 17]))?.type, 'rocket');
+  const bomb = classifyDoudizhuHand(mk([9, 9, 9, 9]))!;
+  const pairKings = classifyDoudizhuHand(mk([13, 13]))!;
+  const rocket = classifyDoudizhuHand(mk([16, 17]))!;
+  assert.ok(canBeatDoudizhu(bomb, pairKings), 'Bomb beats any ordinary pattern');
+  assert.ok(!canBeatDoudizhu(pairKings, bomb));
+  assert.ok(canBeatDoudizhu(rocket, bomb), 'Rocket beats bomb');
+  assert.ok(canBeatDoudizhu(classifyDoudizhuHand(mk([8]))!, null), 'Any pattern can lead');
+  const hints = findDoudizhuHints(mk([3, 3, 9, 9, 9, 12]), classifyDoudizhuHand(mk([8, 8, 8, 4]))!);
+  assert.ok(hints.length > 0, 'Hints must find a higher triple_one');
+
+  // 4) 狮虎兽：鼠吃象、象不能吃鼠、同级同归于尽
+  assert.equal(resolveJungleCombat(1, 8), 'capture');
+  assert.equal(resolveJungleCombat(8, 1), 'illegal');
+  assert.equal(resolveJungleCombat(4, 4), 'mutual');
+  assert.equal(resolveJungleCombat(5, 3), 'capture');
+  assert.equal(resolveJungleCombat(3, 5), 'illegal');
+  const jg = createJungleState(() => 0.5);
+  assert.equal(getAllJungleActions(jg).filter((a) => a.kind === 'flip').length, 16, 'Opening: all 16 face-down cells flippable');
+
+  // 5) 跳棋：所有合法走法路径首尾一致且逐步相邻/跳跃合法
+  const ck = createCheckersState(2);
+  let anyMove = 0;
+  for (let id = 0; id < ck.occupants.length; id++) {
+    if (ck.occupants[id] !== ck.activeCorners[ck.turnIdx]) continue;
+    for (const m of getCheckersLegalMoves(ck, id)) {
+      anyMove++;
+      assert.equal(m.path[0], m.fromId);
+      assert.equal(m.path[m.path.length - 1], m.toId);
+      assert.equal(ck.occupants[m.toId], null, 'Destination must be empty');
+    }
+  }
+  assert.ok(anyMove > 0, 'Opening position must offer legal checkers moves');
+});
+
+test('tabletop3d interaction: ddz/mahjong drag-select and gomoku settlement summary', () => {
+  const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
+  const aimCamera = (game: ReturnType<typeof createTabletop3DGame>) => {
+    game.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const o of game.getInteractiveObjects()) box.expandByObject(o);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    cam.position.set(center.x, center.y + Math.max(size.x, size.z, 1) * 1.2, center.z + Math.max(size.x, size.z, 1) * 1.2);
+    cam.lookAt(center);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+  };
+  const ndcOf = (obj: THREE.Object3D) => {
+    const v = new THREE.Vector3();
+    obj.getWorldPosition(v);
+    v.project(cam);
+    return v;
+  };
+
+  for (const kind of ['doudizhu', 'mahjong'] as const) {
+    const game = createTabletop3DGame(kind, { onHudChange: () => {}, onBanter: () => {}, onPlaySfx: () => {} });
+    assert.equal(typeof game.beginDragSelect, 'function', `${kind} must support drag select`);
+    // 斗地主叫地主阶段/麻将均已发牌，手牌可交互
+    const hand = game.getInteractiveObjects().filter((o) => o.userData.handIdx !== undefined);
+    assert.ok(hand.length >= 13, `${kind} should expose >=13 hand tiles/cards, got ${hand.length}`);
+    aimCamera(game);
+    // 点在空白处不应接管拖拽
+    assert.equal(game.beginDragSelect!(0.99, 0.99, cam), false);
+    const first = ndcOf(hand[0]);
+    if (Math.abs(first.x) < 1 && Math.abs(first.y) < 1 && first.z < 1) {
+      const started = game.beginDragSelect!(first.x, first.y, cam);
+      if (started) {
+        const last = ndcOf(hand[Math.min(3, hand.length - 1)]);
+        game.updateDragSelect!(last.x, last.y, cam);
+        game.endDragSelect!();
+      }
+    }
+    game.dispose();
+  }
+
+  // 五子棋结算：导入已分胜负的盘面 → 结算卡字段完整，matchKey 稳定
+  const gm3D = createTabletop3DGame('gomoku', { onHudChange: () => {}, onBanter: () => {} });
+  const board = Array.from({ length: 15 }, () => Array<'black' | 'white' | null>(15).fill(null));
+  const winLine: Array<[number, number]> = [];
+  for (let c = 3; c < 8; c++) {
+    board[7][c] = 'black';
+    winLine.push([7, c]);
+  }
+  gm3D.importState!({ board, turn: 'white', winner: 'black', winLine, lastMove: [7, 7] });
+  const st = gm3D.getHudData().settlement;
+  assert.ok(st, 'Won position must produce a settlement summary');
+  assert.ok(['win', 'lose', 'draw'].includes(st!.outcome));
+  assert.ok(st!.matchKey.startsWith('gomoku_'));
+  assert.ok(st!.stamp.length > 0 && st!.title.length > 0);
+  assert.ok(st!.badges.length > 0 && st!.stats.length > 0);
+  assert.equal(gm3D.getHudData().settlement?.matchKey, st!.matchKey, 'matchKey must be stable across reads');
+  gm3D.dispose();
+});
+
+test('tabletop3d settlement: all 6 games build a complete, stable settlement card from a finished state', () => {
+  const noop = { onHudChange: () => {}, onBanter: () => {} };
+  const verify = (name: string, st: ReturnType<ReturnType<typeof createTabletop3DGame>['getHudData']>['settlement'], outcomes: string[]) => {
+    assert.ok(st, `${name}: finished state must produce settlement`);
+    assert.ok(outcomes.includes(st!.outcome), `${name}: outcome ${st!.outcome} not in ${outcomes}`);
+    assert.ok(st!.matchKey.startsWith(`${name}_`), `${name}: matchKey prefix`);
+    assert.ok(st!.stamp.length > 0 && st!.title.length > 0 && st!.subtitle.length > 0, `${name}: texts`);
+    assert.equal(typeof st!.scoreDelta, 'number');
+    assert.ok(st!.stats.length > 0, `${name}: stats`);
+  };
+  const unfinished = (g: ReturnType<typeof createTabletop3DGame>) => assert.equal(g.getHudData().settlement ?? null, null, `${g.kind}: no settlement mid-game`);
+
+  // 象棋：红方将死黑方（人机默认红方执）
+  const xq = createTabletop3DGame('xiangqi', noop);
+  unfinished(xq);
+  const xqs = createXiangqiState();
+  xqs.board = xqs.board.map((r) => r.map(() => null));
+  xqs.board[0][4] = { side: 'black', type: 'K' };
+  xqs.board[9][3] = { side: 'red', type: 'K' };
+  xqs.board[1][0] = { side: 'red', type: 'R' };
+  xqs.board[0][8] = { side: 'red', type: 'R' };
+  xq.importState!({ ...xqs, winner: 'red', winReason: '将死', inCheck: true, capturedPieces: [] });
+  verify('xiangqi', xq.getHudData().settlement, ['win', 'lose']);
+  xq.dispose();
+
+  // 跳棋：0 号角获胜
+  const ck = createTabletop3DGame('checkers', noop);
+  unfinished(ck);
+  const cks = createCheckersState(2);
+  ck.importState!({ ...cks, playerCount: 2, winnerCorner: 0 });
+  verify('checkers', ck.getHudData().settlement, ['win', 'lose']);
+  assert.equal(ck.getHudData().settlement?.matchKey, ck.getHudData().settlement?.matchKey);
+  ck.dispose();
+
+  // 斗地主：地主获胜 / 农民获胜
+  for (const role of ['landlord', 'farmers'] as const) {
+    const ddz = createTabletop3DGame('doudizhu', noop);
+    unfinished(ddz);
+    const ds = createDdzState(5, 0, 0);
+    ds.phase = 'ended';
+    ds.landlord = 0;
+    ds.multiplier = 4;
+    ds.winnerSeat = role === 'landlord' ? 0 : 1;
+    ds.winnerRole = role;
+    ddz.importState!(ds);
+    verify('doudizhu', ddz.getHudData().settlement, ['win', 'lose']);
+    ddz.dispose();
+  }
+
+  // 麻将：自摸胡牌 + 荒庄流局
+  const hu = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 9, 9];
+  assert.ok(canMahjongHu(hu, 0));
+  for (const kind of ['zimo', 'draw'] as const) {
+    const mj = createTabletop3DGame('mahjong', noop);
+    unfinished(mj);
+    const ms = createMahjongState(9);
+    ms.phase = 'ended';
+    if (kind === 'zimo') {
+      ms.winnerSeat = 0;
+      ms.winType = 'zimo';
+      ms.hands[0] = hu;
+      ms.fanResult = evaluateMahjongFans(hu, [], true, false, false);
+    } else {
+      ms.winnerSeat = null;
+      ms.winType = 'draw';
+    }
+    mj.importState!(ms);
+    verify('mahjong', mj.getHudData().settlement, kind === 'draw' ? ['draw'] : ['win']);
+    mj.dispose();
+  }
+
+  // 狮虎兽：红方获胜 / 和棋
+  for (const w of ['red', 'draw'] as const) {
+    const jg = createTabletop3DGame('jungle', noop);
+    unfinished(jg);
+    const js = createJungleState(() => 0.3);
+    jg.importState!({ ...js, seatSides: ['red', 'blue'], winner: w, winnerSeat: w === 'red' ? 0 : null, winReason: w === 'red' ? '全歼蓝兽' : '双方僵持' });
+    verify('jungle', jg.getHudData().settlement, w === 'draw' ? ['draw'] : ['win', 'lose']);
+    jg.dispose();
+  }
+});

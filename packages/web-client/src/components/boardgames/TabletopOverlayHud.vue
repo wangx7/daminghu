@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
 import { MJ_TILE_META, type DamingLakeGame, type TabletopHudSnapshot } from '@daminghu/engine-core';
 import { useGameStore } from '../../stores/gameStore';
+import { STORAGE_KEYS, readNumber, writeStorage } from '../../utils/storage';
 import '../../styles/boardgames.css';
 
 const props = defineProps<{
@@ -20,16 +21,7 @@ const banterDraft = ref('');
 const banterOpen = ref(false);
 const settlementCollapsed = ref(false);
 
-const SCORE_STORAGE_KEY = 'daminghu_board_score_v1';
-const yayiScore = ref<number>((() => {
-  try {
-    const raw = Number(localStorage.getItem(SCORE_STORAGE_KEY));
-    if (Number.isFinite(raw) && raw >= 0) return Math.round(raw);
-  } catch {
-    // ignore storage errors
-  }
-  return 1000;
-})());
+const yayiScore = ref<number>(Math.round(readNumber(STORAGE_KEYS.boardScore, 0) ?? 1000));
 const recordedMatchKeys = new Set<string>();
 
 const snap = computed<TabletopHudSnapshot>(() =>
@@ -57,11 +49,7 @@ watch(
     if (!snap.value.isSpectating && !recordedMatchKeys.has(key)) {
       recordedMatchKeys.add(key);
       yayiScore.value = Math.max(0, yayiScore.value + s.scoreDelta);
-      try {
-        localStorage.setItem(SCORE_STORAGE_KEY, String(yayiScore.value));
-      } catch {
-        // ignore storage errors
-      }
+      writeStorage(STORAGE_KEYS.boardScore, String(yayiScore.value));
     }
   },
   { immediate: true },

@@ -23,8 +23,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -42,7 +40,7 @@ jobs:
           VITE_PEER_PORT: ${{ vars.VITE_PEER_PORT }}
           VITE_PEER_PATH: ${{ vars.VITE_PEER_PATH }}
           VITE_PEER_SECURE: ${{ vars.VITE_PEER_SECURE }}
-        run: pnpm typecheck && pnpm test && pnpm build
+        run: pnpm check
 
       - name: Setup Pages
         if: github.event_name != 'pull_request'

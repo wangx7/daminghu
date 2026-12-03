@@ -16,6 +16,12 @@ export const MINGHU_SHOW_VIEW = {
 const SHOW_CENTER = { x: 75, z: -225 };
 
 export class MinghuShow {
+  /**
+   * @param {import('three').Scene} scene
+   * @param {{ enabled: boolean } | null} [sound]
+   * @param {import('three').Material | null} [solidMat]
+   * @param {import('./collider.js').WorldCollider | null} [collider]
+   */
   constructor(scene, sound = null, solidMat = null, collider = null) {
     this.scene = scene;
     this.sound = sound;
