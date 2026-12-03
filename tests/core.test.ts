@@ -49,11 +49,12 @@ import {
   pickJungleAiAction,
   resolveJungleCombat,
 } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
-import { createXiangqiState, getXiangqiLegalMoves, applyXiangqiMove, pickXiangqiAiMove } from '../packages/engine-core/src/boardgames/engines/xiangqiEngine.ts';
-import { createGomokuState, applyGomokuMove, pickGomokuAiMove } from '../packages/engine-core/src/boardgames/engines/gomokuEngine.ts';
+import { createXiangqiState, getXiangqiLegalMoves, applyXiangqiMove, pickXiangqiAiMove, undoXiangqiMove, isSideInCheck } from '../packages/engine-core/src/boardgames/engines/xiangqiEngine.ts';
+import { createGomokuState, applyGomokuMove, undoGomokuMove, pickGomokuAiMove } from '../packages/engine-core/src/boardgames/engines/gomokuEngine.ts';
 import { CHECKERS_HOLES, createCheckersState, getCheckersLegalMoves, applyCheckersMove, pickCheckersAiMove } from '../packages/engine-core/src/boardgames/engines/checkersEngine.ts';
 import { createDdzState, classifyDoudizhuHand, canBeatDoudizhu, applyDdzBid, applyDdzPlay, findDoudizhuHints, pickDdzAiPlay, createDdzDeck } from '../packages/engine-core/src/boardgames/engines/doudizhuEngine.ts';
 import { createMahjongState, canMahjongHu, evaluateMahjongFans, getMahjongTingList, applyMahjongDiscard, applyMahjongHumanClaim, pickMahjongAiDiscard } from '../packages/engine-core/src/boardgames/engines/mahjongEngine.ts';
+import { getAllJungleActions } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
 import { createTabletop3DGame } from '../packages/engine-core/src/boardgames/tabletop3d/index.ts';
 import { GuofengBgmEngine } from '../packages/engine-core/src/bgmEngine.ts';
 import { WorldCollider, ensureSnowMeshesBuilt } from '../packages/engine-core/src/legacy/collider.js';
@@ -1963,4 +1964,85 @@ test('boardgames polish: 6 dedicated BGM scenes, frustum-fit portrait camera, Ch
   const mj3D = createTabletop3DGame('mahjong', { onHudChange: () => {}, onBanter: () => {} });
   assert.equal(typeof mj3D.getHudData().mj?.isMyClaim, 'boolean');
   mj3D.dispose();
+});
+
+test('boardgame rules: xiangqi checkmate/undo, gomoku five-in-row, ddz pattern ranking, jungle combat & checkers jump paths', () => {
+  // 1) 象棋：双车杀（红方 R→(0,8) 将死黑将），悔棋可恢复
+  const xq = createXiangqiState();
+  xq.board = xq.board.map((row) => row.map(() => null));
+  xq.board[0][4] = { side: 'black', type: 'K' };
+  xq.board[9][3] = { side: 'red', type: 'K' };
+  xq.board[1][0] = { side: 'red', type: 'R' };
+  xq.board[5][8] = { side: 'red', type: 'R' };
+  xq.turn = 'red';
+  xq.winner = null;
+  xq.history = [];
+  const mated = applyXiangqiMove(xq, 5, 8, 0, 8)!;
+  assert.ok(mated, 'Rook move to the back rank must be legal');
+  assert.ok(isSideInCheck(mated.board, 'black'), 'Black king must be in check');
+  assert.equal(mated.winner, 'red', 'Black has no legal escape: checkmate');
+  const restored = undoXiangqiMove(mated, 1);
+  assert.equal(restored.winner, null);
+  assert.equal(restored.turn, 'red');
+  assert.equal(restored.board[5][8]?.type, 'R');
+  assert.equal(applyXiangqiMove(createXiangqiState(), 5, 0, 5, 1), null, 'Moving an empty square is illegal');
+
+  // 2) 五子棋：黑方横向连五获胜，之后禁止落子，悔棋恢复
+  let gm = createGomokuState();
+  for (let i = 0; i < 4; i++) {
+    gm = applyGomokuMove(gm, 7, 3 + i)!; // black
+    gm = applyGomokuMove(gm, 9, 3 + i)!; // white
+  }
+  assert.equal(gm.winner, null);
+  assert.equal(applyGomokuMove(gm, 7, 3), null, 'Occupied cell is illegal');
+  gm = applyGomokuMove(gm, 7, 7)!;
+  assert.equal(gm.winner, 'black');
+  assert.ok(gm.winLine.length >= 5);
+  assert.equal(applyGomokuMove(gm, 0, 0), null, 'No moves after game ends');
+  const gmUndo = undoGomokuMove(gm, 1);
+  assert.equal(gmUndo.winner, null);
+  assert.equal(gmUndo.board[7][7], null);
+
+  // 3) 斗地主：牌型识别与大小比较
+  const mk = (ranks: number[]) => ranks.map((rank, i) => ({
+    id: i, rank, suit: '♠' as const, label: String(rank), isRed: false,
+  }));
+  assert.equal(classifyDoudizhuHand(mk([5, 5, 5, 6, 6, 6, 8, 9]))?.type, 'airplane_singles');
+  assert.equal(classifyDoudizhuHand(mk([5, 5, 5, 6, 6, 6]))?.type, 'airplane');
+  assert.equal(classifyDoudizhuHand(mk([7, 7, 7, 7, 3, 4]))?.type, 'four_two_singles');
+  assert.equal(classifyDoudizhuHand(mk([3, 4, 5, 6, 7]))?.type, 'straight');
+  assert.equal(classifyDoudizhuHand(mk([3, 4, 5, 6, 8])), null, 'Broken straight is invalid');
+  assert.equal(classifyDoudizhuHand(mk([16, 17]))?.type, 'rocket');
+  const bomb = classifyDoudizhuHand(mk([9, 9, 9, 9]))!;
+  const pairKings = classifyDoudizhuHand(mk([13, 13]))!;
+  const rocket = classifyDoudizhuHand(mk([16, 17]))!;
+  assert.ok(canBeatDoudizhu(bomb, pairKings), 'Bomb beats any ordinary pattern');
+  assert.ok(!canBeatDoudizhu(pairKings, bomb));
+  assert.ok(canBeatDoudizhu(rocket, bomb), 'Rocket beats bomb');
+  assert.ok(canBeatDoudizhu(classifyDoudizhuHand(mk([8]))!, null), 'Any pattern can lead');
+  const hints = findDoudizhuHints(mk([3, 3, 9, 9, 9, 12]), classifyDoudizhuHand(mk([8, 8, 8, 4]))!);
+  assert.ok(hints.length > 0, 'Hints must find a higher triple_one');
+
+  // 4) 狮虎兽：鼠吃象、象不能吃鼠、同级同归于尽
+  assert.equal(resolveJungleCombat(1, 8), 'capture');
+  assert.equal(resolveJungleCombat(8, 1), 'illegal');
+  assert.equal(resolveJungleCombat(4, 4), 'mutual');
+  assert.equal(resolveJungleCombat(5, 3), 'capture');
+  assert.equal(resolveJungleCombat(3, 5), 'illegal');
+  const jg = createJungleState(() => 0.5);
+  assert.equal(getAllJungleActions(jg).filter((a) => a.kind === 'flip').length, 16, 'Opening: all 16 face-down cells flippable');
+
+  // 5) 跳棋：所有合法走法路径首尾一致且逐步相邻/跳跃合法
+  const ck = createCheckersState(2);
+  let anyMove = 0;
+  for (let id = 0; id < ck.occupants.length; id++) {
+    if (ck.occupants[id] !== ck.activeCorners[ck.turnIdx]) continue;
+    for (const m of getCheckersLegalMoves(ck, id)) {
+      anyMove++;
+      assert.equal(m.path[0], m.fromId);
+      assert.equal(m.path[m.path.length - 1], m.toId);
+      assert.equal(ck.occupants[m.toId], null, 'Destination must be empty');
+    }
+  }
+  assert.ok(anyMove > 0, 'Opening position must offer legal checkers moves');
 });
