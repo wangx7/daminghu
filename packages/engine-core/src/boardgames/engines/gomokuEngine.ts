@@ -52,6 +52,7 @@ function findWinLine(board: Array<Array<GomokuStone | null>>, r: number, c: numb
 
 export function applyGomokuMove(state: GomokuState, r: number, c: number): GomokuState | null {
   if (state.winner) return null;
+  if (!Number.isInteger(r) || !Number.isInteger(c)) return null;
   if (r < 0 || r >= state.size || c < 0 || c >= state.size) return null;
   if (state.board[r][c] !== null) return null;
 
@@ -147,7 +148,11 @@ function scoreLineDir(
     while (get(right + 2 + jumpRight) === 'same') jumpRight++;
   }
 
-  if (contig + jumpLeft >= 4 || contig + jumpRight >= 4) {
+  const jumpFourCount = (contig + jumpLeft >= 4 ? 1 : 0) + (contig + jumpRight >= 4 ? 1 : 0);
+  if (jumpFourCount >= 2) {
+    return { five: false, liveFour: false, rushFour: 2, liveThree: 0, score: 16000 };
+  }
+  if (jumpFourCount === 1) {
     return { five: false, liveFour: false, rushFour: 1, liveThree: 0, score: 3100 };
   }
 

@@ -147,6 +147,7 @@ export class JungleTable3D implements ITabletop3DGame {
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
   private matchSeq = 1;
+  private syncedMoveCount = 0;
   private startedAt = Date.now();
   private endedAt: number | null = null;
   private ratKillsElephant = false;
@@ -460,6 +461,7 @@ export class JungleTable3D implements ITabletop3DGame {
   }
 
   private scheduleAiIfNeeded() {
+    this.clearAiTimer();
     if (this.state.winner) return;
     if (this.mp?.enabled && !this.mp.isHost) return;
     if (this.isSeatHuman(this.state.turnSeat)) return;
@@ -468,6 +470,15 @@ export class JungleTable3D implements ITabletop3DGame {
     this.callbacks.onHudChange();
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
+      if (this.mp?.enabled && !this.mp.isHost) {
+        this.aiThinking = false;
+        return;
+      }
+      if (this.state.winner || this.isSeatHuman(this.state.turnSeat)) {
+        this.aiThinking = false;
+        this.callbacks.onHudChange();
+        return;
+      }
       const act = pickJungleAiAction(this.state);
       if (act) {
         const prevSides: [JungleSide | null, JungleSide | null] = [...this.state.seatSides] as [
@@ -611,8 +622,9 @@ export class JungleTable3D implements ITabletop3DGame {
             : '全歼'
           : '惜败';
 
+    const moveCount = Math.max(this.state.history.length, this.syncedMoveCount);
     return {
-      matchKey: `jungle_${this.matchSeq}_${this.state.history.length}_${this.state.winner}`,
+      matchKey: `jungle_${this.matchSeq}_${moveCount}_${this.state.winner}`,
       outcome,
       stamp,
       title: outcome === 'draw' ? '🤝 万兽僵持 · 握手言和' : `🏆 ${this.state.winReason}`,
@@ -620,7 +632,7 @@ export class JungleTable3D implements ITabletop3DGame {
       scoreDelta: outcome === 'win' ? 28 + (this.ratKillsElephant ? 8 : 0) : outcome === 'draw' ? 6 : -10,
       badges,
       stats: [
-        { label: '对局步数', value: `${this.state.history.length} 步` },
+        { label: '对局步数', value: `${moveCount} 步` },
         { label: '红兽存活', value: `${counts.redAlive} / 8`, highlight: this.state.winner === 'red' },
         { label: '蓝兽存活', value: `${counts.blueAlive} / 8`, highlight: this.state.winner === 'blue' },
         { label: '用时', value: formatMatchDuration(this.startedAt, this.endedAt ?? undefined) },
@@ -699,6 +711,7 @@ export class JungleTable3D implements ITabletop3DGame {
       this.selected = null;
       this.hintCell = null;
       this.matchSeq++;
+      this.syncedMoveCount = 0;
       this.startedAt = Date.now();
       this.endedAt = null;
       this.ratKillsElephant = false;
@@ -714,9 +727,10 @@ export class JungleTable3D implements ITabletop3DGame {
     }
   }
 
-  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext | null): void {
+    this.clearAiTimer();
     this.mp = ctx;
-    if (ctx.enabled && ctx.isHost) {
+    if (!ctx?.enabled || ctx.isHost) {
       this.scheduleAiIfNeeded();
     }
   }
@@ -733,13 +747,32 @@ export class JungleTable3D implements ITabletop3DGame {
       winnerSeat: this.state.winnerSeat,
       winReason: this.state.winReason,
       lastAction: this.state.lastAction,
+      _syncMeta: {
+        matchSeq: this.matchSeq,
+        moveCount: Math.max(this.state.history.length, this.syncedMoveCount),
+        startedAt: this.startedAt,
+        endedAt: this.endedAt,
+        ratKillsElephant: this.ratKillsElephant,
+        mutualCount: this.mutualCount,
+      },
     };
   }
 
   public importState(snapshot: unknown): void {
-    const s = snapshot as Partial<JungleState> | null;
+    this.clearAiTimer();
+    const s = snapshot as (Partial<JungleState> & {
+      _syncMeta?: {
+        matchSeq?: number;
+        moveCount?: number;
+        startedAt?: number;
+        endedAt?: number | null;
+        ratKillsElephant?: boolean;
+        mutualCount?: number;
+      };
+    }) | null;
     if (!s || !Array.isArray(s.board)) return;
     this.selected = null;
+    const prevWinner = this.state.winner;
     this.state = {
       board: s.board,
       turnSeat: s.turnSeat ?? 0,
@@ -753,6 +786,32 @@ export class JungleTable3D implements ITabletop3DGame {
       lastAction: s.lastAction ?? null,
       history: [],
     };
+    if (s._syncMeta) {
+      if (typeof s._syncMeta.matchSeq === 'number') this.matchSeq = s._syncMeta.matchSeq;
+      if (typeof s._syncMeta.moveCount === 'number') this.syncedMoveCount = s._syncMeta.moveCount;
+      if (typeof s._syncMeta.startedAt === 'number') this.startedAt = s._syncMeta.startedAt;
+      if (typeof s._syncMeta.ratKillsElephant === 'boolean') this.ratKillsElephant = s._syncMeta.ratKillsElephant;
+      if (typeof s._syncMeta.mutualCount === 'number') this.mutualCount = s._syncMeta.mutualCount;
+      this.endedAt = s._syncMeta.endedAt ?? (this.state.winner ? (this.endedAt ?? Date.now()) : null);
+    } else if (!prevWinner && this.state.winner) {
+      this.endedAt = Date.now();
+    } else if (!this.state.winner) {
+      this.endedAt = null;
+    }
+    if (this.state.lastAction) {
+      const la = this.state.lastAction;
+      if (la.kind === 'flip') this.callbacks.onPlaySfx?.('flip');
+      else if (la.outcome === 'mutual') this.callbacks.onPlaySfx?.('mutual');
+      else if (la.outcome === 'capture') this.callbacks.onPlaySfx?.('wood_capture');
+      else this.callbacks.onPlaySfx?.('wood_move');
+    }
+    if (!prevWinner && this.state.winner) {
+      const localSeat: 0 | 1 = this.mySeat === 1 ? 1 : 0;
+      const mySide = this.state.seatSides[localSeat];
+      this.callbacks.onPlaySfx?.(
+        this.state.winner === 'draw' ? 'draw' : mySide && this.state.winner === mySide ? 'win' : 'lose',
+      );
+    }
     this.rebuildPieces(this.state.lastAction);
   }
 

@@ -125,6 +125,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
   private matchSeq = 1;
+  private syncedMoveCount = 0;
   private startedAt = Date.now();
   private endedAt: number | null = null;
 
@@ -365,15 +366,32 @@ export class XiangqiTable3D implements ITabletop3DGame {
     }
   }
 
+  private isSideHuman(side: 'red' | 'black'): boolean {
+    if (this.mp?.enabled) {
+      return this.mp.humanSeats.includes(side === 'red' ? 0 : 1);
+    }
+    return side === 'red' ? true : !this.vsAi;
+  }
+
   private scheduleAiIfNeeded() {
-    if (this.state.winner || this.state.turn !== 'black') return;
+    this.clearAiTimer();
+    if (this.state.winner) return;
     if (this.mp?.enabled && !this.mp.isHost) return;
-    if (this.isBlackHuman()) return;
+    if (this.isSideHuman(this.state.turn)) return;
 
     this.aiThinking = true;
     this.callbacks.onHudChange();
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
+      if (this.mp?.enabled && !this.mp.isHost) {
+        this.aiThinking = false;
+        return;
+      }
+      if (this.state.winner || this.isSideHuman(this.state.turn)) {
+        this.aiThinking = false;
+        this.callbacks.onHudChange();
+        return;
+      }
       const mv = pickXiangqiAiMove(this.state);
       if (mv) {
         const next = applyXiangqiMove(this.state, mv.fromR, mv.fromC, mv.toR, mv.toC);
@@ -388,13 +406,14 @@ export class XiangqiTable3D implements ITabletop3DGame {
             this.callbacks.onBanter(`♟️ ${next.winReason}`);
           } else if (next.inCheck) {
             this.companion.say('看招 · 将军！');
-            this.callbacks.onBanter('⚔️ 黑方将军！');
+            this.callbacks.onBanter(`⚔️ ${this.state.turn === 'red' ? '黑方' : '红方'}将军！`);
           }
           this.pushMultiplayerIfHost();
         }
       }
       this.aiThinking = false;
       this.callbacks.onHudChange();
+      if (!this.state.winner) this.scheduleAiIfNeeded();
     }, 450);
   }
 
@@ -507,7 +526,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
     const redCaps = this.capturedPieces.filter((p) => p.side === 'black').length;
     const blkCaps = this.capturedPieces.filter((p) => p.side === 'red').length;
-    const rounds = Math.max(1, Math.ceil(this.state.history.length / 2));
+    const moveCount = Math.max(this.state.history.length, this.syncedMoveCount);
+    const rounds = Math.max(1, Math.ceil(moveCount / 2));
     const isMate = this.state.winReason.includes('绝杀');
 
     const badges: string[] = [];
@@ -520,11 +540,11 @@ export class XiangqiTable3D implements ITabletop3DGame {
     if (rounds <= 20 && outcome === 'win') badges.push('⚡ 霹雳快攻');
 
     return {
-      matchKey: `xiangqi_${this.matchSeq}_${this.state.history.length}_${this.state.winner}`,
+      matchKey: `xiangqi_${this.matchSeq}_${moveCount}_${this.state.winner}`,
       outcome,
       stamp: outcome === 'draw' ? '言和' : outcome === 'win' ? (isMate ? '绝杀' : '困杀') : '惜败',
       title: outcome === 'draw' ? `🤝 ${this.state.winReason}` : `🏆 ${this.state.winReason}`,
-      subtitle: `共战 ${rounds} 回合（${this.state.history.length} 步）· 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
+      subtitle: `共战 ${rounds} 回合（${moveCount} 步）· 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
       scoreDelta: outcome === 'win' ? (isMate ? 36 : 30) : outcome === 'draw' ? 8 : -14,
       badges,
       stats: [
@@ -606,6 +626,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.selected = null;
       this.hintTarget = null;
       this.matchSeq++;
+      this.syncedMoveCount = 0;
       this.startedAt = Date.now();
       this.endedAt = null;
       this.capturedPieces = [];
@@ -613,16 +634,18 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.rebuildPieces();
       this.pushMultiplayerIfHost();
       this.callbacks.onHudChange();
+      this.scheduleAiIfNeeded();
     } else if (action === 'toggleAi' && !this.mp?.enabled) {
       this.vsAi = !this.vsAi;
       this.performAction('restart');
     }
   }
 
-  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext | null): void {
+    this.clearAiTimer();
     this.mp = ctx;
     this.rebuildPieces();
-    if (ctx.enabled && ctx.isHost) {
+    if (!ctx?.enabled || ctx.isHost) {
       this.scheduleAiIfNeeded();
     }
   }
@@ -637,16 +660,27 @@ export class XiangqiTable3D implements ITabletop3DGame {
       winReason: this.state.winReason,
       lastMove: this.state.lastMove,
       capturedPieces: this.capturedPieces,
+      _syncMeta: {
+        matchSeq: this.matchSeq,
+        moveCount: Math.max(this.state.history.length, this.syncedMoveCount),
+        startedAt: this.startedAt,
+        endedAt: this.endedAt,
+      },
     };
   }
 
   public importState(snapshot: unknown): void {
-    const s = snapshot as (Partial<XiangqiState> & { capturedPieces?: XiangqiPiece[] }) | null;
+    this.clearAiTimer();
+    const s = snapshot as (Partial<XiangqiState> & {
+      capturedPieces?: XiangqiPiece[];
+      _syncMeta?: { matchSeq?: number; moveCount?: number; startedAt?: number; endedAt?: number | null };
+    }) | null;
     if (!s || !Array.isArray(s.board)) return;
     this.selected = null;
     this.hintTarget = null;
     this.capturedPieces = Array.isArray(s.capturedPieces) ? s.capturedPieces : [];
     const prevWinner = this.state.winner;
+    const prevLast = this.state.lastMove;
     this.state = {
       board: s.board,
       turn: s.turn ?? 'red',
@@ -657,8 +691,25 @@ export class XiangqiTable3D implements ITabletop3DGame {
       lastMove: s.lastMove ?? null,
       history: [],
     };
-    if (!prevWinner && this.state.winner) {
+    if (s._syncMeta) {
+      if (typeof s._syncMeta.matchSeq === 'number') this.matchSeq = s._syncMeta.matchSeq;
+      if (typeof s._syncMeta.moveCount === 'number') this.syncedMoveCount = s._syncMeta.moveCount;
+      if (typeof s._syncMeta.startedAt === 'number') this.startedAt = s._syncMeta.startedAt;
+      this.endedAt = s._syncMeta.endedAt ?? (this.state.winner ? (this.endedAt ?? Date.now()) : null);
+    } else if (!prevWinner && this.state.winner) {
       this.endedAt = Date.now();
+    } else if (!this.state.winner) {
+      this.endedAt = null;
+    }
+    const moved =
+      !!this.state.lastMove &&
+      (!prevLast ||
+        prevLast.fromR !== this.state.lastMove.fromR ||
+        prevLast.fromC !== this.state.lastMove.fromC ||
+        prevLast.toR !== this.state.lastMove.toR ||
+        prevLast.toC !== this.state.lastMove.toC);
+    if (moved && this.state.lastMove) {
+      this.playMoveSfx(this.state.lastMove, this.state);
     }
     this.rebuildPieces(this.state.lastMove ?? undefined);
   }

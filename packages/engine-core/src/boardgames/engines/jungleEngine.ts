@@ -413,19 +413,38 @@ const RANK_SCORE: Record<JungleRank, number> = {
   8: 132,
 };
 
-function isThreatenedAt(board: Array<Array<JunglePiece | null>>, r: number, c: number, piece: JunglePiece): boolean {
+function isThreatenedAt(
+  board: Array<Array<JunglePiece | null>>,
+  r: number,
+  c: number,
+  piece: JunglePiece,
+  includeMutual = false,
+): boolean {
   for (const [dr, dc] of DIRS) {
     const nr = r + dr;
     const nc = c + dc;
     const adj = board[nr]?.[nc];
     if (!adj || !adj.revealed || adj.side === piece.side) continue;
     const res = resolveJungleCombat(adj.rank, piece.rank);
-    if (res === 'capture') return true;
+    if (res === 'capture' || (includeMutual && res === 'mutual')) return true;
   }
   return false;
 }
 
-/** 智能斗兽暗棋 AI：兼顾吃大子、小鼠猎象、避开天敌、安全翻暗牌与兑子判断 */
+function evalMaterialBalance(board: Array<Array<JunglePiece | null>>, aiSide: JungleSide): number {
+  let diff = 0;
+  for (let r = 0; r < JUNGLE_ROWS; r++) {
+    for (let c = 0; c < JUNGLE_COLS; c++) {
+      const p = board[r][c];
+      if (!p || !p.revealed) continue;
+      const v = RANK_SCORE[p.rank];
+      diff += p.side === aiSide ? v : -v;
+    }
+  }
+  return diff;
+}
+
+/** 智能斗兽暗棋 AI：兼顾吃大子、小鼠猎象、避开天敌、安全翻暗牌、残局追猎与和棋权衡 */
 export function pickJungleAiAction(state: JungleState): JungleAction | null {
   const actions = getAllJungleActions(state);
   if (actions.length === 0) return null;
@@ -437,6 +456,7 @@ export function pickJungleAiAction(state: JungleState): JungleAction | null {
     return actions[Math.floor(Math.random() * actions.length)];
   }
 
+  const curBalance = evalMaterialBalance(state.board, aiSide);
   let best: JungleAction = actions[0];
   let bestScore = -Infinity;
 
@@ -447,7 +467,10 @@ export function pickJungleAiAction(state: JungleState): JungleAction | null {
       const next = applyJungleMove(state, act.fromR, act.fromC, act.toR, act.toC);
       if (!next) continue;
       if (next.winner === aiSide) return act;
-      if (next.winner && next.winner !== aiSide) {
+      if (next.winner === 'draw') {
+        // 劣势求稳逼和得分高，大优则尽量避免主动走成和棋
+        score += curBalance < -20 ? 180 : curBalance > 30 ? -120 : 12;
+      } else if (next.winner && next.winner !== aiSide) {
         score -= 50000;
       } else if (act.outcome === 'capture' && act.captured) {
         score += RANK_SCORE[act.captured.rank] * 1.45;
@@ -460,22 +483,31 @@ export function pickJungleAiAction(state: JungleState): JungleAction | null {
         const wasInDanger = isThreatenedAt(state.board, act.fromR, act.fromC, act.mover);
         score += wasInDanger ? 48 : act.mover.rank >= 7 ? 16 : 8;
       } else {
-        // 普通走步：若原位置正被天敌紧贴，优先逃跑！
+        // 普通走步：若原位置正被天敌紧贴，优先逃跑；也警觉同级兑子风险
         const wasInDanger = isThreatenedAt(state.board, act.fromR, act.fromC, act.mover);
         const nowInDanger = isThreatenedAt(next.board, act.toR, act.toC, act.mover);
+        const nowMutualRisk = isThreatenedAt(next.board, act.toR, act.toC, act.mover, true);
         if (wasInDanger && !nowInDanger) score += RANK_SCORE[act.mover.rank] * 0.95;
         if (!wasInDanger && nowInDanger) score -= RANK_SCORE[act.mover.rank] * 1.15;
+        else if (!wasInDanger && nowMutualRisk && curBalance > 30) score -= RANK_SCORE[act.mover.rank] * 0.25;
 
-        // 追击相邻较弱敌兽
-        for (const [dr, dc] of DIRS) {
-          const adj = next.board[act.toR + dr]?.[act.toC + dc];
-          if (adj && adj.revealed && adj.side !== aiSide) {
-            if (resolveJungleCombat(act.mover.rank, adj.rank) === 'capture') {
-              score += RANK_SCORE[adj.rank] * 0.34;
+        // 全盘曼哈顿追猎梯度：主动逼近可吃的敌兽，避免残局原地游荡至 40 步判和
+        let bestChaseGain = 0;
+        for (let r = 0; r < JUNGLE_ROWS; r++) {
+          for (let c = 0; c < JUNGLE_COLS; c++) {
+            const enemy = next.board[r][c];
+            if (!enemy || !enemy.revealed || enemy.side === aiSide) continue;
+            if (resolveJungleCombat(act.mover.rank, enemy.rank) === 'capture') {
+              const oldDist = Math.abs(act.fromR - r) + Math.abs(act.fromC - c);
+              const newDist = Math.abs(act.toR - r) + Math.abs(act.toC - c);
+              if (newDist < oldDist) {
+                const gain = (RANK_SCORE[enemy.rank] * (newDist === 1 ? 0.36 : 0.16)) / newDist;
+                if (gain > bestChaseGain) bestChaseGain = gain;
+              }
             }
           }
         }
-        score += 6;
+        score += bestChaseGain + 6;
       }
     } else {
       // 翻暗牌评估（注意：真实暗棋 AI 绝不偷看暗牌底面，仅根据周围已知明牌推理风险！）

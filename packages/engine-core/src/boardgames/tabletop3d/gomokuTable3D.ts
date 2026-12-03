@@ -98,6 +98,7 @@ export class GomokuTable3D implements ITabletop3DGame {
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
   private matchSeq = 1;
+  private syncedMoveCount = 0;
   private startedAt = Date.now();
   private endedAt: number | null = null;
 
@@ -251,15 +252,32 @@ export class GomokuTable3D implements ITabletop3DGame {
     }
   }
 
+  private isSideHuman(side: 'black' | 'white'): boolean {
+    if (this.mp?.enabled) {
+      return this.mp.humanSeats.includes(side === 'black' ? 0 : 1);
+    }
+    return side === 'black' ? true : !this.vsAi;
+  }
+
   private scheduleAiIfNeeded() {
-    if (this.state.winner || this.state.turn !== 'white') return;
+    this.clearAiTimer();
+    if (this.state.winner) return;
     if (this.mp?.enabled && !this.mp.isHost) return;
-    if (this.isWhiteHuman()) return;
+    if (this.isSideHuman(this.state.turn)) return;
 
     this.aiThinking = true;
     this.callbacks.onHudChange();
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
+      if (this.mp?.enabled && !this.mp.isHost) {
+        this.aiThinking = false;
+        return;
+      }
+      if (this.state.winner || this.isSideHuman(this.state.turn)) {
+        this.aiThinking = false;
+        this.callbacks.onHudChange();
+        return;
+      }
       const mv = pickGomokuAiMove(this.state);
       if (mv) {
         const next = applyGomokuMove(this.state, mv[0], mv[1]);
@@ -275,6 +293,8 @@ export class GomokuTable3D implements ITabletop3DGame {
               this.companion.cheer();
               this.companion.say('承让承让，白子连珠！');
               this.callbacks.onBanter('⚪ 白棋五子连珠！');
+            } else if (next.winner === 'black') {
+              this.callbacks.onBanter('⚫ 黑棋五子连珠！');
             }
           }
           this.pushMultiplayerIfHost();
@@ -282,6 +302,7 @@ export class GomokuTable3D implements ITabletop3DGame {
       }
       this.aiThinking = false;
       this.callbacks.onHudChange();
+      if (!this.state.winner) this.scheduleAiIfNeeded();
     }, 340);
   }
 
@@ -359,7 +380,7 @@ export class GomokuTable3D implements ITabletop3DGame {
     const outcome: 'win' | 'lose' | 'draw' =
       this.state.winner === 'draw' ? 'draw' : isPassAndPlay ? 'win' : this.state.winner === myCol ? 'win' : 'lose';
 
-    const totalMoves = this.state.history.length;
+    const totalMoves = Math.max(this.state.history.length, this.syncedMoveCount);
     const badges: string[] = [];
     if (this.state.winner !== 'draw') {
       badges.push(this.state.winLine.length > 5 ? `✨ ${this.state.winLine.length}子长连` : '✨ 五子连珠');
@@ -463,21 +484,24 @@ export class GomokuTable3D implements ITabletop3DGame {
       this.clearAiTimer();
       this.pendingPos = null;
       this.matchSeq++;
+      this.syncedMoveCount = 0;
       this.startedAt = Date.now();
       this.endedAt = null;
       this.state = createGomokuState(GOMOKU_SIZE);
       this.rebuildStones();
       this.pushMultiplayerIfHost();
       this.callbacks.onHudChange();
+      this.scheduleAiIfNeeded();
     } else if (action === 'toggleAi' && !this.mp?.enabled) {
       this.vsAi = !this.vsAi;
       this.performAction('restart');
     }
   }
 
-  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext | null): void {
+    this.clearAiTimer();
     this.mp = ctx;
-    if (ctx.enabled && ctx.isHost) {
+    if (!ctx?.enabled || ctx.isHost) {
       this.scheduleAiIfNeeded();
     }
   }
@@ -489,13 +513,24 @@ export class GomokuTable3D implements ITabletop3DGame {
       winner: this.state.winner,
       winLine: this.state.winLine,
       lastMove: this.state.lastMove,
+      _syncMeta: {
+        matchSeq: this.matchSeq,
+        moveCount: Math.max(this.state.history.length, this.syncedMoveCount),
+        startedAt: this.startedAt,
+        endedAt: this.endedAt,
+      },
     };
   }
 
   public importState(snapshot: unknown): void {
-    const s = snapshot as Partial<GomokuState> | null;
+    this.clearAiTimer();
+    const s = snapshot as (Partial<GomokuState> & {
+      _syncMeta?: { matchSeq?: number; moveCount?: number; startedAt?: number; endedAt?: number | null };
+    }) | null;
     if (!s || !Array.isArray(s.board)) return;
     this.pendingPos = null;
+    const prevWinner = this.state.winner;
+    const prevLast = this.state.lastMove;
     this.state = {
       size: GOMOKU_SIZE,
       board: s.board,
@@ -505,6 +540,26 @@ export class GomokuTable3D implements ITabletop3DGame {
       lastMove: s.lastMove ?? null,
       history: [],
     };
+    if (s._syncMeta) {
+      if (typeof s._syncMeta.matchSeq === 'number') this.matchSeq = s._syncMeta.matchSeq;
+      if (typeof s._syncMeta.moveCount === 'number') this.syncedMoveCount = s._syncMeta.moveCount;
+      if (typeof s._syncMeta.startedAt === 'number') this.startedAt = s._syncMeta.startedAt;
+      this.endedAt = s._syncMeta.endedAt ?? (this.state.winner ? (this.endedAt ?? Date.now()) : null);
+    } else if (!prevWinner && this.state.winner) {
+      this.endedAt = Date.now();
+    } else if (!this.state.winner) {
+      this.endedAt = null;
+    }
+    const moved =
+      !!this.state.lastMove &&
+      (!prevLast || prevLast[0] !== this.state.lastMove[0] || prevLast[1] !== this.state.lastMove[1]);
+    if (moved) {
+      this.callbacks.onPlaySfx?.('stone');
+    }
+    if (!prevWinner && this.state.winner) {
+      const myCol = this.mySide ?? 'black';
+      this.callbacks.onPlaySfx?.(this.state.winner === 'draw' ? 'draw' : this.state.winner === myCol ? 'win' : 'lose');
+    }
     this.rebuildStones(this.state.lastMove ?? undefined);
   }
 

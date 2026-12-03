@@ -1,3 +1,7 @@
+<script lang="ts">
+const recordedMatchKeys = new Set<string>();
+</script>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
@@ -22,7 +26,6 @@ const banterOpen = ref(false);
 const settlementCollapsed = ref(false);
 
 const yayiScore = ref<number>(Math.round(readNumber(STORAGE_KEYS.boardScore, 0) ?? 1000));
-const recordedMatchKeys = new Set<string>();
 
 const snap = computed<TabletopHudSnapshot>(() =>
   props.hud ?? {
@@ -392,7 +395,7 @@ function claimLabel(kind: string): string {
         {{ snap.confirmLabel }}
       </button>
       <div class="tt-board-ctrl-bar">
-        <template v-if="snap.activeGame === 'checkers'">
+        <template v-if="snap.activeGame === 'checkers' && (!snap.isMultiplayer || snap.mySeat === 0)">
           <button type="button" class="tt-chip" :class="{ active: snap.checkersPlayerCount === 2 }" @click="act('setPlayers', 2)">2人</button>
           <button type="button" class="tt-chip" :class="{ active: snap.checkersPlayerCount === 3 }" @click="act('setPlayers', 3)">3人</button>
           <button type="button" class="tt-chip" :class="{ active: snap.checkersPlayerCount === 6 }" @click="act('setPlayers', 6)">6人</button>
@@ -400,7 +403,7 @@ function claimLabel(kind: string): string {
         <button v-if="snap.activeGame === 'gomoku'" type="button" class="tt-chip" :class="{ active: snap.gomokuConfirmMode }" @click="act('toggleConfirm')">
           🎯 防误触:{{ snap.gomokuConfirmMode ? '开' : '关' }}
         </button>
-        <button v-if="snap.vsAi !== undefined && (snap.humanPlayerCount ?? 1) <= 1" type="button" class="tt-chip" @click="act('toggleAi')">
+        <button v-if="snap.vsAi !== undefined && !snap.isMultiplayer" type="button" class="tt-chip" @click="act('toggleAi')">
           {{ snap.vsAi ? '🤖 人机' : '👥 同屏' }}
         </button>
         <button v-if="snap.canHint" type="button" class="tt-chip" @click="act('hint')">💡 支招</button>

@@ -35,6 +35,7 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   touch-action: none;
   background: #0d1720;
@@ -1906,7 +1907,7 @@ body,
   }
 
   .hud-bc {
-    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 132px);
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 168px);
     max-width: 82vw;
   }
 }

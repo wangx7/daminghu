@@ -516,6 +516,12 @@ export class MahjongTable3D implements ITabletop3DGame {
     }
   }
 
+  public cancelDragSelect(): void {
+    this.dragInitialSelectedIdx = null;
+    this.dragCurrentIdx = null;
+    this.dragMovedTile = false;
+  }
+
   private playEndSfx(next: MjState) {
     if (next.winnerSeat === null) {
       this.callbacks.onPlaySfx?.('draw');
@@ -540,12 +546,33 @@ export class MahjongTable3D implements ITabletop3DGame {
 
   private stepAiTurns() {
     this.clearAiTimer();
-    if (this.state.phase !== 'playing') return;
     if (this.mp?.enabled && !this.mp.isHost) return;
+    // 若挂起鸣牌的真人玩家刚离座或断线，由房主自动代过并继续顺延，杜绝 claiming 阶段死锁
+    if (this.state.phase === 'claiming') {
+      const cSeat = this.state.claimSeat;
+      if (cSeat !== null && !this.isSeatHuman(cSeat)) {
+        const next = applyMahjongHumanClaim(this.state, null, this.humanSeats, cSeat);
+        if (next !== this.state) {
+          this.state = next;
+          if (next.phase === 'ended') {
+            this.endedAt = Date.now();
+            this.playEndSfx(next);
+          }
+          this.rebuildTable3D(false);
+          this.pushMultiplayerIfHost();
+          this.callbacks.onHudChange();
+          this.stepAiTurns();
+        }
+      }
+      return;
+    }
+    if (this.state.phase !== 'playing') return;
     if (this.isSeatHuman(this.state.turn)) return;
 
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
+      if (this.mp?.enabled && !this.mp.isHost) return;
+      if (this.state.phase !== 'playing' || this.isSeatHuman(this.state.turn)) return;
       const seat = this.state.turn;
       const comp = this.companions.get(seat);
       const selfAct = getSelfTurnActions(this.state, seat);
@@ -727,9 +754,7 @@ export class MahjongTable3D implements ITabletop3DGame {
       turnText = `⏳ ${this.getSeatName(this.state.turn)} 摸打中…`;
     }
 
-    const rUp = (seat + 3) % 4;
-    const rAcross = (seat + 2) % 4;
-    const rDown = (seat + 1) % 4;
+    const rivalSeats = this.mySeat < 0 ? [0, 1, 2, 3] : [(seat + 3) % 4, (seat + 2) % 4, (seat + 1) % 4];
 
     return {
       turnText,
@@ -754,11 +779,12 @@ export class MahjongTable3D implements ITabletop3DGame {
         claimOptions: isMyClaim ? this.state.pendingClaims : [],
         claimTile: this.state.phase === 'claiming' && this.state.lastDiscard ? this.state.lastDiscard.tile : null,
         claimFromName: this.state.lastDiscard ? this.getSeatName(this.state.lastDiscard.seat) : '',
-        rivals: [
-          { seat: rUp, name: this.getSeatName(rUp), count: this.state.hands[rUp].length, active: this.state.turn === rUp },
-          { seat: rAcross, name: this.getSeatName(rAcross), count: this.state.hands[rAcross].length, active: this.state.turn === rAcross },
-          { seat: rDown, name: this.getSeatName(rDown), count: this.state.hands[rDown].length, active: this.state.turn === rDown },
-        ],
+        rivals: rivalSeats.map((s) => ({
+          seat: s,
+          name: this.getSeatName(s),
+          count: this.state.hands[s].length,
+          active: this.state.turn === s,
+        })),
         winnerText:
           this.state.phase === 'ended'
             ? this.state.winnerSeat === null
@@ -869,27 +895,48 @@ export class MahjongTable3D implements ITabletop3DGame {
     }
   }
 
-  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext | null): void {
+    this.clearAiTimer();
     this.mp = ctx;
     this.rebuildTable3D(false);
-    if (ctx.enabled && ctx.isHost) {
+    if (!ctx?.enabled || ctx.isHost) {
       this.stepAiTurns();
     }
   }
 
   public exportState(): unknown {
-    return this.state;
+    return {
+      ...this.state,
+      _syncMeta: {
+        matchSeq: this.matchSeq,
+        startedAt: this.startedAt,
+        endedAt: this.endedAt,
+      },
+    };
   }
 
   public importState(snapshot: unknown): void {
-    const s = snapshot as MjState | null;
+    this.clearAiTimer();
+    const s = snapshot as (MjState & { _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null } }) | null;
     if (!s || !Array.isArray(s.hands)) return;
     const prevDisc = this.state.lastDiscard;
     const prevPhase = this.state.phase;
     const animate = !!(s.lastDiscard && (!prevDisc || prevDisc.seat !== s.lastDiscard.seat || prevDisc.tile !== s.lastDiscard.tile));
     this.state = s;
-    if (prevPhase !== 'ended' && s.phase === 'ended') {
+    if (s._syncMeta) {
+      if (typeof s._syncMeta.matchSeq === 'number') this.matchSeq = s._syncMeta.matchSeq;
+      if (typeof s._syncMeta.startedAt === 'number') this.startedAt = s._syncMeta.startedAt;
+      this.endedAt = s._syncMeta.endedAt ?? (s.phase === 'ended' ? (this.endedAt ?? Date.now()) : null);
+    } else if (prevPhase !== 'ended' && s.phase === 'ended') {
       this.endedAt = Date.now();
+    } else if (s.phase !== 'ended') {
+      this.endedAt = null;
+    }
+    if (animate) {
+      this.callbacks.onPlaySfx?.('tile_discard');
+    }
+    if (prevPhase !== 'ended' && s.phase === 'ended') {
+      this.playEndSfx(s);
     }
     this.selectedIdx = null;
     this.rebuildTable3D(animate);

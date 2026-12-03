@@ -52,12 +52,17 @@ const RACK_GOLD_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xf4c
 const SEAT_STOOL_MAP = [0, 4, 2] as const; // Seat 0=正西主位, Seat 1=右斜4号凳, Seat 2=左斜2号凳
 const DEFAULT_SEAT_NAMES = ['你', '右席茶友', '左席茶友'];
 
-function makePokerBackMat(): THREE.MeshStandardMaterial {
+let sharedPokerBackMat: THREE.MeshStandardMaterial | null = null;
+function getPokerBackMat(): THREE.MeshStandardMaterial {
+  if (sharedPokerBackMat) return sharedPokerBackMat;
   const tex = getPokerBackTexture();
-  return new THREE.MeshStandardMaterial({
-    ...(tex ? { map: tex } : { color: 0x1d4ed8 }),
-    roughness: 0.35,
-  });
+  sharedPokerBackMat = keepAliveMat(
+    new THREE.MeshStandardMaterial({
+      ...(tex ? { map: tex } : { color: 0x1d4ed8 }),
+      roughness: 0.35,
+    }),
+  );
+  return sharedPokerBackMat;
 }
 
 const pokerFaceCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -113,7 +118,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
   constructor(callbacks: TabletopCallbacks) {
     this.callbacks = callbacks;
     this.root.name = 'table3d_doudizhu';
-    this.backMat = keepAliveMat(makePokerBackMat());
+    this.backMat = getPokerBackMat();
 
     // 1. 3D 翡翠绒布扑克桌垫 + 鎏金八角镶边
     const baizeMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85, metalness: 0.04 });
@@ -455,6 +460,13 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     this.callbacks.onHudChange();
   }
 
+  public cancelDragSelect(): void {
+    if (this.dragStartIdx === null && this.dragEndIdx === null) return;
+    this.dragStartIdx = null;
+    this.dragEndIdx = null;
+    this.syncSelectionVisuals();
+  }
+
   private clearAiTimer() {
     if (this.aiTimer !== null) {
       clearTimeout(this.aiTimer);
@@ -476,6 +488,8 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     if (this.state.phase === 'bidding' && !this.isSeatHuman(this.state.bidTurn)) {
       this.aiTimer = setTimeout(() => {
         this.aiTimer = null;
+        if (this.mp?.enabled && !this.mp.isHost) return;
+        if (this.state.phase !== 'bidding' || this.isSeatHuman(this.state.bidTurn)) return;
         const seat = this.state.bidTurn;
         const bid = pickDdzAiBid(this.state, seat);
         const prevRedeal = this.state.redealCount ?? 0;
@@ -499,6 +513,8 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     } else if (this.state.phase === 'playing' && !this.isSeatHuman(this.state.turn)) {
       this.aiTimer = setTimeout(() => {
         this.aiTimer = null;
+        if (this.mp?.enabled && !this.mp.isHost) return;
+        if (this.state.phase !== 'playing' || this.isSeatHuman(this.state.turn)) return;
         const seat = this.state.turn;
         const playIds = pickDdzAiPlay(this.state, seat);
         const next = applyDdzPlay(this.state, seat, playIds);
@@ -620,7 +636,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     const isMyPlay = this.mySeat >= 0 && this.state.phase === 'playing' && this.state.turn === seat;
     const prevToBeat = this.state.lastPlay && this.state.lastPlay.seat !== seat ? this.state.lastPlay.pattern : null;
     const selectedCards = myHand.filter((c) => this.selectedIds.has(c.id));
-    const selectedPattern = classifyDoudizhuHand(selectedCards);
+    const selectedPattern = classifyDoudizhuHand(selectedCards, prevToBeat);
     const canPlaySelected = isMyPlay && !!selectedPattern && canBeatDoudizhu(selectedPattern, prevToBeat);
     const myRoleLabel =
       this.state.landlord === seat ? '👑 地主' : this.state.landlord >= 0 ? '🌾 农民' : '待叫分';
@@ -639,8 +655,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       turnText = `⏳ ${who}${this.state.phase === 'bidding' ? '叫分中…' : '出牌中…'}`;
     }
 
-    const leftSeat = (seat + 2) % 3;
-    const rightSeat = (seat + 1) % 3;
+    const rivalSeats = this.mySeat < 0 ? [0, 1, 2] : [(seat + 2) % 3, (seat + 1) % 3];
 
     return {
       turnText,
@@ -662,22 +677,13 @@ export class DoudizhuTable3D implements ITabletop3DGame {
         multiplier: this.state.multiplier,
         hand: myHand,
         selectedIds: [...this.selectedIds],
-        rivals: [
-          {
-            seat: leftSeat,
-            name: this.getSeatName(leftSeat),
-            count: this.state.hands[leftSeat].length,
-            isLandlord: this.state.landlord === leftSeat,
-            active: (this.state.phase === 'playing' ? this.state.turn : this.state.bidTurn) === leftSeat,
-          },
-          {
-            seat: rightSeat,
-            name: this.getSeatName(rightSeat),
-            count: this.state.hands[rightSeat].length,
-            isLandlord: this.state.landlord === rightSeat,
-            active: (this.state.phase === 'playing' ? this.state.turn : this.state.bidTurn) === rightSeat,
-          },
-        ],
+        rivals: rivalSeats.map((s) => ({
+          seat: s,
+          name: this.getSeatName(s),
+          count: this.state.hands[s].length,
+          isLandlord: this.state.landlord === s,
+          active: (this.state.phase === 'playing' ? this.state.turn : this.state.bidTurn) === s,
+        })),
         winnerText:
           this.state.phase === 'ended'
             ? `${this.state.winnerRole === 'landlord' ? '👑 地主获胜' : '🌾 农民获胜'}（${this.state.multiplier} 倍）`
@@ -815,33 +821,65 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     }
   }
 
-  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext | null): void {
+    this.clearAiTimer();
     this.mp = ctx;
     this.rebuildTable3D(false);
-    if (ctx.enabled && ctx.isHost) {
+    if (!ctx?.enabled || ctx.isHost) {
       this.advanceAiIfNeeded();
     }
   }
 
   public exportState(): unknown {
-    return this.state;
+    return {
+      ...this.state,
+      _syncMeta: {
+        matchSeq: this.matchSeq,
+        startedAt: this.startedAt,
+        endedAt: this.endedAt,
+      },
+    };
   }
 
   public importState(snapshot: unknown): void {
-    const s = snapshot as DdzState | null;
+    this.clearAiTimer();
+    const s = snapshot as (DdzState & { _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null } }) | null;
     if (!s || !Array.isArray(s.hands)) return;
     const prevPlay = this.state.lastPlay;
     const prevPhase = this.state.phase;
+    const prevRedeal = this.state.redealCount ?? 0;
+    const prevMatchSeq = this.matchSeq;
     const animate = !!(s.lastPlay && (!prevPlay || prevPlay.seat !== s.lastPlay.seat || prevPlay.pattern.cards.length !== s.lastPlay.pattern.cards.length));
     this.state = s;
-    if (prevPhase !== 'ended' && s.phase === 'ended') {
+    if (s._syncMeta) {
+      if (typeof s._syncMeta.matchSeq === 'number') this.matchSeq = s._syncMeta.matchSeq;
+      if (typeof s._syncMeta.startedAt === 'number') this.startedAt = s._syncMeta.startedAt;
+      this.endedAt = s._syncMeta.endedAt ?? (s.phase === 'ended' ? (this.endedAt ?? Date.now()) : null);
+    } else if (prevPhase !== 'ended' && s.phase === 'ended') {
       this.endedAt = Date.now();
+    } else if (s.phase !== 'ended') {
+      this.endedAt = null;
+    }
+    if (this.matchSeq !== prevMatchSeq || (s.redealCount ?? 0) > prevRedeal) {
+      this.selectedIds.clear();
     }
     if (this.mySeat >= 0) {
       const validIds = new Set(this.state.hands[this.mySeat].map((c) => c.id));
       for (const id of [...this.selectedIds]) {
         if (!validIds.has(id)) this.selectedIds.delete(id);
       }
+    }
+    if (animate && s.lastPlay) {
+      const pt = s.lastPlay.pattern.type;
+      if (pt === 'rocket' || pt === 'bomb') {
+        this.triggerShockwave(pt === 'rocket' ? 0xf43f5e : 0xfde047);
+        this.callbacks.onPlaySfx?.('bomb');
+      } else {
+        this.callbacks.onPlaySfx?.('card_play');
+      }
+    }
+    if (prevPhase !== 'ended' && s.phase === 'ended') {
+      this.playEndSfx(s);
     }
     this.rebuildTable3D(animate);
   }
@@ -854,9 +892,13 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       return;
     }
     if (m?.action === 'bid' && this.state.phase === 'bidding' && this.state.bidTurn === fromSeat && m.bid !== undefined) {
+      const prevRedeal = this.state.redealCount ?? 0;
       const next = applyDdzBid(this.state, fromSeat, m.bid);
       if (next) {
         this.state = next;
+        if ((next.redealCount ?? 0) > prevRedeal) {
+          this.selectedIds.clear();
+        }
         this.callbacks.onPlaySfx?.('card_select');
         this.rebuildTable3D(false);
         this.pushMultiplayerIfHost();

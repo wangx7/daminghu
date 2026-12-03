@@ -1381,8 +1381,8 @@ function downloadPostcard() {
 </template>
 
 <style scoped>
-.hud-layer.in-dialogue > :not(.rpg-dialogue-layer),
-.hud-layer.in-tabletop > :not(.tt-hud-root) {
+.hud-layer.in-dialogue > :not(.rpg-dialogue-layer):not(.notice-toast):not(.modal-backdrop),
+.hud-layer.in-tabletop > :not(.tt-hud-root):not(.notice-toast):not(.modal-backdrop) {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;

@@ -87,9 +87,9 @@ export function createDdzDeck(): DdzCard[] {
 
 export function createDdzState(seed?: number, startBidSeat?: number, redealCount = 0): DdzState {
   const deck = createDdzDeck();
-  let rng = typeof seed === 'number' ? seed : Date.now() + redealCount * 7919;
+  let rng = (typeof seed === 'number' ? seed : Date.now() + redealCount * 7919) >>> 0;
   const nextRand = () => {
-    rng = (rng * 1664525 + 1013904223) >>> 0;
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
     return rng / 0x100000000;
   };
   for (let i = deck.length - 1; i > 0; i--) {
@@ -130,7 +130,7 @@ export function createDdzState(seed?: number, startBidSeat?: number, redealCount
   };
 }
 
-export function classifyDoudizhuHand(cards: DdzCard[]): DdzHandPattern | null {
+export function classifyDoudizhuHand(cards: DdzCard[], prev: DdzHandPattern | null = null): DdzHandPattern | null {
   const n = cards.length;
   if (n === 0) return null;
   const sorted = sortDdzCards(cards);
@@ -177,27 +177,31 @@ export function classifyDoudizhuHand(cards: DdzCard[]): DdzHandPattern | null {
     }
   }
 
-  // 四带二（两单或两对，四带二单不拆双王）
+  // 多解候选收集（例如 3333 4444 可解作四带两对或飞机带单，444 555 666 777 可解作 4 连纯飞机或 3 连飞机带单）
+  const candidates: DdzHandPattern[] = [];
+
+  // 四带二（两单或两对，四带二单不拆双王；双四张时取较大四张作为主牌点）
   if (n === 6 && groups[0][1] === 4 && !(counts.has(16) && counts.has(17))) {
-    return { type: 'four_two_singles', mainRank: groups[0][0], length: 6, cards: sorted, label: `四带二` };
+    candidates.push({ type: 'four_two_singles', mainRank: groups[0][0], length: 6, cards: sorted, label: `四带二` });
   }
   if (n === 8 && groups[0][1] === 4 && groups.slice(1).every((g) => g[1] % 2 === 0)) {
-    return { type: 'four_two_pairs', mainRank: groups[0][0], length: 8, cards: sorted, label: `四带两对` };
+    const fourRanks = groups.filter((g) => g[1] === 4).map((g) => g[0]);
+    const mainFour = Math.max(...fourRanks);
+    candidates.push({ type: 'four_two_pairs', mainRank: mainFour, length: 8, cards: sorted, label: `四带两对` });
   }
 
-  // 飞机（纯飞机 / 飞机带单 / 飞机带对）
+  // 飞机（纯飞机 / 飞机带单 / 飞机带对；同一长度优先取较大起始点数）
   const tripleRanks = groups.filter((g) => g[1] >= 3 && g[0] <= 14).map((g) => g[0]).sort((a, b) => a - b);
   if (tripleRanks.length >= 2) {
-    // 找最长连续三张序列
     for (let k = tripleRanks.length; k >= 2; k--) {
-      for (let start = 0; start <= tripleRanks.length - k; start++) {
+      for (let start = tripleRanks.length - k; start >= 0; start--) {
         if (tripleRanks[start + k - 1] - tripleRanks[start] !== k - 1) continue;
         const seqMin = tripleRanks[start];
         if (n === k * 3) {
-          return { type: 'airplane', mainRank: seqMin, length: k, cards: sorted, label: `✈️ 飞机 (${k}连)` };
+          candidates.push({ type: 'airplane', mainRank: seqMin, length: k, cards: sorted, label: `✈️ 飞机 (${k}连)` });
         }
         if (n === k * 4) {
-          return { type: 'airplane_singles', mainRank: seqMin, length: k, cards: sorted, label: `✈️ 飞机带翅膀` };
+          candidates.push({ type: 'airplane_singles', mainRank: seqMin, length: k, cards: sorted, label: `✈️ 飞机带翅膀` });
         }
         if (n === k * 5) {
           const seqSet = new Set(tripleRanks.slice(start, start + k));
@@ -212,14 +216,19 @@ export function classifyDoudizhuHand(cards: DdzCard[]): DdzHandPattern | null {
             pairCnt += rem / 2;
           }
           if (okPairs && pairCnt === k) {
-            return { type: 'airplane_pairs', mainRank: seqMin, length: k, cards: sorted, label: `✈️ 飞机带对` };
+            candidates.push({ type: 'airplane_pairs', mainRank: seqMin, length: k, cards: sorted, label: `✈️ 飞机带对` });
           }
         }
       }
     }
   }
 
-  return null;
+  if (candidates.length === 0) return null;
+  if (prev) {
+    const beating = candidates.find((cand) => canBeatDoudizhu(cand, prev));
+    if (beating) return beating;
+  }
+  return candidates[0];
 }
 
 export function canBeatDoudizhu(play: DdzHandPattern, prev: DdzHandPattern | null): boolean {
@@ -280,12 +289,14 @@ export function applyDdzBid(state: DdzState, seat: number, score: 0 | 1 | 2 | 3)
     };
   }
 
+  const nextBidTurn = (seat + 1) % 3;
   return {
     ...state,
     bids: nextBids,
     bidHighest,
     bidWinner,
-    bidTurn: (seat + 1) % 3,
+    turn: nextBidTurn,
+    bidTurn: nextBidTurn,
     lastTableActions: nextActions,
   };
 }
@@ -314,7 +325,7 @@ export function applyDdzPlay(state: DdzState, seat: number, cardIds: number[]): 
   const idSet = new Set(cardIds);
   const chosen = hand.filter((c) => idSet.has(c.id));
   if (chosen.length !== cardIds.length) return null;
-  const pat = classifyDoudizhuHand(chosen);
+  const pat = classifyDoudizhuHand(chosen, prevPlay);
   if (!pat || !canBeatDoudizhu(pat, prevPlay)) return null;
 
   const nextHands: [DdzCard[], DdzCard[], DdzCard[]] = [
@@ -522,19 +533,27 @@ export function findDoudizhuHints(hand: DdzCard[], prev: DdzHandPattern | null):
             if (kickers.length < k) kickers.push(c);
           }
         }
-        if (kickers.length === k && classifyDoudizhuHand([...body, ...kickers])?.type === 'airplane_singles') {
-          pushUnique([...body, ...kickers]);
+        if (kickers.length === k) {
+          const cand = [...body, ...kickers];
+          const pat = classifyDoudizhuHand(cand, prev);
+          if (pat && canBeatDoudizhu(pat, prev)) {
+            pushUnique(cand);
+          }
         }
       } else {
         const kickers: DdzCard[] = [];
         for (const r of ranksAsc) {
           if (bodyRanks.has(r)) continue;
           const arr = byRank.get(r)!;
-          if (arr.length >= 2 && kickers.length < k * 2) {
-            kickers.push(arr[0], arr[1]);
+          for (let i = 0; i + 1 < arr.length && kickers.length < k * 2; i += 2) {
+            kickers.push(arr[i], arr[i + 1]);
           }
         }
-        if (kickers.length === k * 2) pushUnique([...body, ...kickers]);
+        if (kickers.length === k * 2) {
+          const cand = [...body, ...kickers];
+          const pat = classifyDoudizhuHand(cand, prev);
+          if (pat && canBeatDoudizhu(pat, prev)) pushUnique(cand);
+        }
       }
     }
   } else if (prev.type === 'four_two_singles' || prev.type === 'four_two_pairs') {
@@ -557,8 +576,8 @@ export function findDoudizhuHints(hand: DdzCard[], prev: DdzHandPattern | null):
         for (const kr of ranksAsc) {
           if (kr === r) continue;
           const kArr = byRank.get(kr)!;
-          if (kArr.length >= 2 && kickers.length < 4) {
-            kickers.push(kArr[0], kArr[1]);
+          for (let i = 0; i + 1 < kArr.length && kickers.length < 4; i += 2) {
+            kickers.push(kArr[i], kArr[i + 1]);
           }
         }
         if (kickers.length === 4) pushUnique([...arr.slice(0, 4), ...kickers]);
@@ -602,17 +621,18 @@ export function pickDdzAiPlay(state: DdzState, seat: number): number[] {
   if (!prev) {
     return hints[0].map((c) => c.id);
   }
-  // 若同阵营农民刚出了大牌且非关键冲刺局，选择让牌配合
+  // 若同阵营农民刚出了大牌或快要出完，选择让牌配合，绝不炸自己队友！
   const prevSeat = state.lastPlay!.seat;
   const bothFarmers = seat !== state.landlord && prevSeat !== state.landlord;
-  if (bothFarmers && prev.mainRank >= 13 && hand.length > 4) {
+  if (bothFarmers && (prev.mainRank >= 13 || state.hands[prevSeat].length <= 4) && hand.length > 4) {
     return [];
   }
-  // 非紧急情况不轻易浪费炸弹
+  // 非紧急情况不轻易浪费炸弹，且绝不炸同阵营农民
   const first = hints[0];
-  const pat = classifyDoudizhuHand(first);
-  if (pat && (pat.type === 'bomb' || pat.type === 'rocket') && hand.length > 6 && state.hands[prevSeat].length > 5) {
-    return [];
+  const pat = classifyDoudizhuHand(first, prev);
+  if (pat && (pat.type === 'bomb' || pat.type === 'rocket')) {
+    if (bothFarmers) return [];
+    if (hand.length > 6 && state.hands[prevSeat].length > 5) return [];
   }
   return first.map((c) => c.id);
 }

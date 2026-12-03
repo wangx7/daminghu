@@ -98,6 +98,7 @@ export interface TabletopHudSnapshot {
   checkersPlayerCount?: 2 | 3 | 6;
   gomokuConfirmMode?: boolean;
   isSpectating?: boolean;
+  isMultiplayer?: boolean;
   mySeat?: number;
   humanPlayerCount?: number;
   bgmScene?: BgmScene;
@@ -135,8 +136,10 @@ export interface ITabletop3DGame {
   updateDragSelect?(ndcX: number, ndcY: number, camera: THREE.Camera): void;
   /** 可选：前景 3D 手牌/麻将横划选牌结束 */
   endDragSelect?(): void;
-  /** 可选：联机同桌上下文与状态同步钩子 */
-  setMultiplayerContext?(ctx: TabletopMultiplayerContext): void;
+  /** 可选：取消当前 3D 横划选牌（用于双指捏合缩放、失焦或触控中断，避免误出牌/误选牌） */
+  cancelDragSelect?(): void;
+  /** 可选：联机同桌上下文与状态同步钩子（传 null 恢复单机模式） */
+  setMultiplayerContext?(ctx: TabletopMultiplayerContext | null): void;
   exportState?(): unknown;
   importState?(snapshot: unknown): void;
   applyRemoteMove?(fromSeat: number, move: unknown): void;

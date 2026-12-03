@@ -184,7 +184,7 @@ export function applyCheckersMove(state: CheckersState, fromId: number, toId: nu
   nextOcc[fromId] = null;
 
   const won = hasCornerWon(nextOcc, activeCorner);
-  return {
+  const baseNext: CheckersState = {
     playerCount: state.playerCount,
     activeCorners: state.activeCorners,
     occupants: nextOcc,
@@ -193,6 +193,26 @@ export function applyCheckersMove(state: CheckersState, fromId: number, toId: nu
     lastMove: legal,
     history: [...state.history, { move: legal, prevTurnIdx: state.turnIdx }],
   };
+  if (won) return baseNext;
+
+  // 若下家所有棋子被完全堵死（0 合法走法），自动顺延给下一个可行动席位防止死锁
+  const nPlayers = baseNext.activeCorners.length;
+  for (let step = 0; step < nPlayers; step++) {
+    const candIdx = (state.turnIdx + 1 + step) % nPlayers;
+    const candCorner = baseNext.activeCorners[candIdx];
+    const probeState = candIdx === baseNext.turnIdx ? baseNext : { ...baseNext, turnIdx: candIdx };
+    let hasMove = false;
+    for (let i = 0; i < CHECKERS_HOLES.length; i++) {
+      if (probeState.occupants[i] === candCorner && getCheckersLegalMoves(probeState, i).length > 0) {
+        hasMove = true;
+        break;
+      }
+    }
+    if (hasMove) {
+      return probeState;
+    }
+  }
+  return baseNext;
 }
 
 export function undoCheckersMove(state: CheckersState, steps = 1): CheckersState {
@@ -232,23 +252,55 @@ export function pickCheckersAiMove(state: CheckersState): CheckersMove | null {
   const { gx, gy } = getGoalTipCoord(activeCorner);
   const goalCorner = getOppositeCorner(activeCorner);
 
+  // 动态锁定目标角内最深的空孔作为终点引导，避免残局绕障往返震荡
+  let targetX = gx;
+  let targetY = gy;
+  let bestEmptyDepth = -Infinity;
+  for (const h of CHECKERS_HOLES) {
+    if (h.corner !== goalCorner) continue;
+    if (state.occupants[h.id] === activeCorner) continue;
+    const depth = h.px * gx + h.py * gy;
+    if (depth > bestEmptyDepth) {
+      bestEmptyDepth = depth;
+      targetX = h.px;
+      targetY = h.py;
+    }
+  }
+
+  // 查找自己上一步走法，抑制无意义的原路往返
+  let prevOwnMove: CheckersMove | null = null;
+  for (let i = state.history.length - 1; i >= 0; i--) {
+    if (state.history[i].prevTurnIdx === state.turnIdx) {
+      prevOwnMove = state.history[i].move;
+      break;
+    }
+  }
+
   let best: CheckersMove | null = null;
   let bestScore = -Infinity;
   for (let i = 0; i < CHECKERS_HOLES.length; i++) {
     if (state.occupants[i] !== activeCorner) continue;
     const fromH = CHECKERS_HOLES[i];
-    const fromDist = Math.hypot(fromH.px - gx, fromH.py - gy);
+    const fromDist = Math.hypot(fromH.px - targetX, fromH.py - targetY);
     const ms = getCheckersLegalMoves(state, i);
     for (const m of ms) {
       const toH = CHECKERS_HOLES[m.toId];
-      const toDist = Math.hypot(toH.px - gx, toH.py - gy);
+      const toDist = Math.hypot(toH.px - targetX, toH.py - targetY);
       const gain = fromDist - toDist;
-      // 优先大幅推进掉队棋子，进入目标角加分，已入角不轻易往外跳
       const stragglerBonus = fromDist * 0.24;
-      const enterGoalBonus = fromH.corner !== goalCorner && toH.corner === goalCorner ? 2.4 : 0;
-      const leaveGoalPenalty = fromH.corner === goalCorner && toH.corner !== goalCorner ? -6.0 : 0;
-      const centerBonus = -Math.abs(toH.px * gy - toH.py * gx) * 0.015;
-      const sc = gain * 3.0 + stragglerBonus + enterGoalBonus + leaveGoalPenalty + centerBonus + Math.random() * 0.35;
+      const enterGoalBonus = fromH.corner !== goalCorner && toH.corner === goalCorner ? 3.2 : 0;
+      const leaveGoalPenalty = fromH.corner === goalCorner && toH.corner !== goalCorner ? -6.5 : 0;
+      const reversePenalty =
+        prevOwnMove && prevOwnMove.fromId === m.toId && prevOwnMove.toId === m.fromId ? -4.2 : 0;
+      const centerBonus = -Math.abs(toH.px * gy - toH.py * gx) * 0.012;
+      const sc =
+        gain * 3.0 +
+        stragglerBonus +
+        enterGoalBonus +
+        leaveGoalPenalty +
+        reversePenalty +
+        centerBonus +
+        Math.random() * 0.35;
       if (sc > bestScore) {
         bestScore = sc;
         best = m;

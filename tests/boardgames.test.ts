@@ -50,6 +50,8 @@ import {
   canMahjongHu,
   evaluateMahjongFans,
   getMahjongTingList,
+  getSelfTurnActions,
+  applyMahjongZimo,
   applyMahjongDiscard,
   applyMahjongHumanClaim,
   pickMahjongAiDiscard,
@@ -528,4 +530,112 @@ test('tabletop3d settlement: all 6 games build a complete, stable settlement car
     verify('jungle', jg.getHudData().settlement, w === 'draw' ? ['draw'] : ['win', 'lose']);
     jg.dispose();
   }
+});
+
+test('boardgames regression: mahjong rules, ddz dual-patterns, gomoku double-jump-four, xiangqi O(1) check & tabletop3d cancelDragSelect', () => {
+  // 1) 麻将：吃/碰后不得冒领自摸（lastDrawnTile === null）、无 5 张听牌、严格一条龙、胡牌不重复留在弃牌河
+  const mjNoZimo = createMahjongState(12);
+  mjNoZimo.phase = 'playing';
+  mjNoZimo.turn = 0;
+  mjNoZimo.lastDrawnTile = null;
+  mjNoZimo.hands[0] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9];
+  mjNoZimo.melds[0] = [{ type: 'pong', tiles: [27, 27, 27], fromSeat: 1 }];
+  assert.equal(getSelfTurnActions(mjNoZimo, 0).canZimo, false, 'Cannot zimo after pong/chow without drawing');
+  assert.equal(applyMahjongZimo(mjNoZimo, 0), null, 'applyMahjongZimo must reject when lastDrawnTile is null');
+
+  // 4 张一万不可再听第 5 张一万
+  const fourOnes = [0, 0, 0, 0, 3, 4, 5, 6, 7, 8, 27, 27, 27];
+  const tingFourOnes = getMahjongTingList(fourOnes, [], new Int8Array(34));
+  assert.equal(tingFourOnes.some((e) => e.tile === 0), false, 'Must not suggest impossible 5th copy wait');
+
+  // 伪一条龙（1w1w 234w 567w 888w 999w）不得误判为一条龙
+  const fakeDragon = [0, 0, 1, 2, 3, 4, 5, 6, 7, 7, 7, 8, 8, 8];
+  assert.equal(canMahjongHu(fakeDragon, 0), true);
+  assert.equal(
+    evaluateMahjongFans(fakeDragon, [], false, false, false).fans.some((f) => f.name === '一条龙'),
+    false,
+    'Non-123/456/789 hand must not receive 一条龙',
+  );
+
+  // 多胡过胡后仍保留碰/吃资格，且单胡不能用吃抢断他家碰
+  const mjPri = createMahjongState(13);
+  mjPri.phase = 'playing';
+  mjPri.turn = 0;
+  mjPri.hands[0] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 4]; // 打 4(五万)
+  mjPri.hands[1] = [0, 1, 2, 2, 3, 5, 6, 7, 8, 18, 19, 20, 27]; // 下家可吃 4（23吃4）且不胡
+  mjPri.hands[2] = [4, 4, 10, 11, 12, 13, 14, 15, 18, 19, 20, 27, 27]; // 对家可碰 4 且胡不了
+  // 让下家 1 也可胡 4：[0,1,2, 2,3, 6,7,8, 18,19,20, 27,27]（等 4 顺子胡 + 可吃 23）
+  mjPri.hands[1] = [0, 1, 2, 2, 3, 6, 7, 8, 18, 19, 20, 27, 27];
+  const after4 = applyMahjongDiscard(mjPri, 0, 4, [0, 1, 2, 3])!;
+  assert.equal(after4.claimSeat, 1);
+  assert.equal(
+    after4.pendingClaims.some((o) => o.kind === 'chow'),
+    false,
+    'Seat 1 must NOT be offered chow over seat 2 pong',
+  );
+  const afterPassHu = applyMahjongHumanClaim(after4, null, [0, 1, 2, 3], 1);
+  assert.equal(afterPassHu.claimSeat, 2, 'After seat 1 passes hu, seat 2 gets pong');
+  const afterPassPong = applyMahjongHumanClaim(afterPassHu, null, [0, 1, 2, 3], 2);
+  assert.equal(afterPassPong.claimSeat, 1, 'After seat 2 passes pong, seat 1 still gets chow');
+
+  // 点炮胡牌从弃牌河移除点炮牌，保持 136 张守恒
+  const huRes = applyMahjongHumanClaim(after4, { kind: 'hu', tiles: [4] }, [0, 1, 2, 3], 1);
+  assert.equal(huRes.phase, 'ended');
+  assert.equal(huRes.discards[0].length, 0, 'Claimed hu tile must be removed from discards');
+
+  // 2) 斗地主：双四张取大四、飞机带单防不可出提示、双解牌型压牌、农民不炸队友
+  const mk = (ranks: number[]) =>
+    ranks.map((rank, i) => ({ id: i, rank, suit: '♠' as const, label: String(rank), isRed: false }));
+  const prev422 = classifyDoudizhuHand(mk([5, 5, 5, 5, 4, 4, 6, 6]))!;
+  const play99993333 = classifyDoudizhuHand(mk([3, 3, 3, 3, 9, 9, 9, 9]), prev422)!;
+  assert.equal(play99993333.type, 'four_two_pairs');
+  assert.equal(play99993333.mainRank, 9);
+  assert.equal(canBeatDoudizhu(play99993333, prev422), true, '9999+3333 must beat 5555+4466');
+
+  const prevAir = classifyDoudizhuHand(mk([3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 9, 11, 12]))!;
+  const handAir = mk([3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 13]);
+  const airHints = findDoudizhuHints(handAir, prevAir);
+  assert.ok(airHints.length > 0, 'Must find beating airplane_singles');
+  for (const h of airHints) {
+    const p = classifyDoudizhuHand(h, prevAir);
+    assert.ok(p && canBeatDoudizhu(p, prevAir), 'Every hint must be a legal beating play');
+  }
+
+  // 3) 五子棋：单轴双跳冲四识别 + NaN 坐标防护
+  const gmNan = applyGomokuMove(createGomokuState(), Number.NaN, 7);
+  assert.equal(gmNan, null, 'NaN coordinates must return null safely');
+  const gmFork = createGomokuState(15);
+  // 黑子形成 ⚫ _ ⚫ [X] ⚫ _ ⚫：落 (7,7) 即双跳冲四绝杀
+  gmFork.board[7][4] = 'black';
+  gmFork.board[7][6] = 'black';
+  gmFork.board[7][8] = 'black';
+  gmFork.board[7][10] = 'black';
+  gmFork.board[0][0] = 'white';
+  gmFork.turn = 'white';
+  gmFork.history = [
+    { r: 7, c: 4, stone: 'black' },
+    { r: 0, c: 0, stone: 'white' },
+  ];
+  const blockPos = pickGomokuAiMove(gmFork);
+  assert.deepEqual(blockPos, [7, 7], 'Gomoku AI must recognize and block single-axis double jump rush-four');
+
+  // 4) 象棋：O(1) 外向探测准确识别马将军与蹩马腿
+  const xqH = createXiangqiState();
+  xqH.board = xqH.board.map((r) => r.map(() => null));
+  xqH.board[9][4] = { side: 'red', type: 'K' };
+  xqH.board[0][3] = { side: 'black', type: 'K' };
+  xqH.board[7][3] = { side: 'black', type: 'H' }; // (7,3) -> (9,4), 腿在 (8,3)
+  assert.equal(isSideInCheck(xqH.board, 'red'), true, 'Unblocked horse must check red king');
+  xqH.board[8][3] = { side: 'red', type: 'A' }; // 蹩马腿
+  assert.equal(isSideInCheck(xqH.board, 'red'), false, 'Blocked horse leg must not check red king');
+
+  // 5) 麻将 3D cancelDragSelect 不得误出牌
+  const mj3d = createTabletop3DGame('mahjong', { onHudChange: () => {}, onBanter: () => {} });
+  mj3d.performAction('tapTile', 0);
+  assert.equal(mj3d.getHudData().mj?.selectedIdx, 0);
+  const beforeLen = mj3d.getHudData().mj?.hand.length ?? 0;
+  mj3d.cancelDragSelect?.();
+  assert.equal(mj3d.getHudData().mj?.hand.length, beforeLen, 'cancelDragSelect must never discard');
+  mj3d.setMultiplayerContext?.(null);
+  mj3d.dispose();
 });

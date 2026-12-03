@@ -133,6 +133,7 @@
 
 .tt-chip {
   pointer-events: auto;
+  touch-action: manipulation;
   padding: 6px 10px;
   border-radius: 999px;
   border: 1px solid rgba(253, 230, 138, 0.42);
@@ -243,13 +244,13 @@
 .tt-banter-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 32px;
+  height: 36px;
   padding: 0 10px;
   border-radius: 10px;
   border: 1px solid rgba(229, 193, 123, 0.45);
   background: rgba(255, 250, 238, 0.96);
   color: #1f1710;
-  font-size: 15px;
+  font-size: 16px;
   outline: none;
 }
 
@@ -297,11 +298,13 @@
   justify-content: center;
   gap: 4px;
   padding: 8px 6px;
+  min-height: 38px;
   border-radius: 12px;
   border: 1.5px solid rgba(255, 255, 255, 0.16);
   background: rgba(15, 23, 42, 0.72);
   color: #e2e8f0;
   font-size: 12px;
+  touch-action: manipulation;
   cursor: pointer;
 }
 
@@ -353,6 +356,7 @@
   color: #fffbeb;
   font-size: 13px;
   font-weight: 800;
+  touch-action: manipulation;
   cursor: pointer;
   white-space: nowrap;
   box-shadow: 0 4px 16px rgba(234, 88, 12, 0.45);
@@ -376,6 +380,7 @@
 
 .tt-confirm-btn {
   pointer-events: auto;
+  touch-action: manipulation;
   padding: 9px 22px;
   border-radius: 999px;
   border: 1.5px solid #86efac;
@@ -448,6 +453,7 @@
   font-size: 13px;
   font-weight: 900;
   color: #fff;
+  touch-action: manipulation;
   cursor: pointer;
 }
 .tt-mj-btn.hu { background: linear-gradient(135deg, #ef4444, #b91c1c); }
@@ -670,4 +676,105 @@
   justify-content: flex-end;
   gap: 6px;
   padding-top: 2px;
+  flex-wrap: wrap;
+}
+
+/* ===== 手机竖屏精细适配（避免顶栏挤碎、操作条换行畸形、战报卡溢出） ===== */
+@media (max-width: 560px) {
+  .tt-hud-root {
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .tt-top-bar {
+    flex-wrap: wrap;
+    border-radius: 16px;
+    padding: 6px 9px;
+    gap: 6px;
+  }
+
+  .tt-title-pill {
+    flex: 1 1 100%;
+  }
+
+  .tt-top-actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .tt-chip {
+    min-height: 32px;
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+
+  .tt-board-ctrl-bar,
+  .tt-action-strip {
+    border-radius: 18px;
+    padding: 6px 10px;
+    gap: 5px;
+  }
+
+  .tt-bottom-dock.cube {
+    padding: 8px 10px;
+    border-radius: 16px;
+  }
+
+  .tt-cube-launch-row {
+    gap: 8px;
+  }
+
+  .tt-cube-btns {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .tt-settlement-card {
+    max-height: calc(100dvh - 120px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    padding: 12px 14px;
+  }
+}
+
+/* ===== 手机横屏低高度精细适配（确保 3D 棋桌、魔方与战报卡零截断） ===== */
+@media (max-height: 500px) {
+  .tt-hud-root {
+    padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+
+  .tt-top-bar {
+    padding: 4px 8px;
+  }
+
+  .tt-drag-hint {
+    display: none;
+  }
+
+  .tt-bottom-dock.cube {
+    padding: 6px 10px;
+    gap: 5px;
+  }
+
+  .tt-game-chip {
+    padding: 5px 6px;
+    min-height: 32px;
+  }
+
+  .tt-launch-btn {
+    height: 34px;
+  }
+
+  .tt-settlement-card {
+    max-height: calc(100dvh - 88px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    padding: 10px 14px;
+    gap: 7px;
+  }
 }

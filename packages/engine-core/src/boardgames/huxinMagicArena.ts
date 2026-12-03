@@ -92,6 +92,8 @@ export class HuxinMagicArena {
   private boardPopTimer = 0;
   private mpContext: TabletopMultiplayerContext | null = null;
   private seatCameraYawOffset = 0;
+  private mountGen = 0;
+  private disposed = false;
 
   // 精雕立体 3D 星核魔方（支持 360° 拖拽自由旋转 + 甩转惯性）
   private magicCube: HuxinMagicCube;
@@ -132,10 +134,11 @@ export class HuxinMagicArena {
   private themeOrbiters = new Map<BoardGameKind, THREE.Group>();
   private sound: { ctx?: AudioContext | null; master?: GainNode | null; enabled?: boolean } | null;
 
-  // 对外回调（通知 Vue 极简悬浮 HUD 刷新、头顶 3D 冒泡喊话与 16 种棋牌拟真音效）
+  // 对外回调（通知 Vue 极简悬浮 HUD 刷新、头顶 3D 冒泡喊话、16 种棋牌拟真音效与联机开局请求）
   public onHudUpdated?: (snapshot: TabletopHudSnapshot) => void;
   public onBanter?: (text: string) => void;
   public onPlaySfx?: (kind: BoardSfxKind, stepIndex?: number) => void;
+  public onRequestLaunchGame?: (kind: BoardGameKind) => void;
 
   constructor(scene: THREE.Scene, sound: any = null) {
     this.sound = sound;
@@ -426,15 +429,39 @@ export class HuxinMagicArena {
     return this.activeGame3D;
   }
 
+  public getCheckersPlayerCount(): 2 | 3 | 6 {
+    if (this.activeGame3D?.kind === 'checkers') {
+      const cnt = this.activeGame3D.getHudData().checkersPlayerCount;
+      if (cnt === 2 || cnt === 3 || cnt === 6) return cnt;
+    }
+    return 2;
+  }
+
   public setMultiplayerContext(ctx: TabletopMultiplayerContext | null) {
     this.mpContext = ctx;
-    if (ctx && this.activeGame3D) {
+    if (this.activeGame3D) {
       this.activeGame3D.setMultiplayerContext?.(ctx);
-      if (ctx.mySeat >= 0) {
-        this.setSeatCameraForGameSeat(this.activeGame3D.kind, ctx.mySeat);
+      if (ctx && ctx.mySeat >= 0) {
+        this.setSeatCameraForGameSeat(this.activeGame3D.kind, ctx.mySeat, this.getCheckersPlayerCount());
+      } else if (!ctx) {
+        this.seatCameraYawOffset = 0;
       }
       this.emitHudSnapshot();
     }
+  }
+
+  /** 强制清理桌面上的 3D 棋局（如所有真人均离座或联机解散时停止后台 AI 循环） */
+  public clearTableGame() {
+    this.mountGen++;
+    this.pendingStartGame = null;
+    this.clearActiveGame3D();
+    this.applyStoolLayout('hex6');
+    this.seatCameraYawOffset = 0;
+    this.magicCube.root.visible = true;
+    if (this.stage === 'playing' || this.stage === 'spectating' || this.stage === 'transforming') {
+      this.stage = 'cube';
+    }
+    this.emitHudSnapshot();
   }
 
   /** 进入 3D 湖心亭对弈桌：打开桌心 3D 魔方或恢复已有棋局，切入黄金赏景桌面视角 */
@@ -488,6 +515,7 @@ export class HuxinMagicArena {
     this.orbitPitch = 0;
     this.seatCameraYawOffset = 0;
     if (!keepBoardForMultiplayer) {
+      this.mountGen++;
       this.clearActiveGame3D();
       this.applyStoolLayout('hex6');
       this.magicCube.root.visible = true;
@@ -499,6 +527,7 @@ export class HuxinMagicArena {
 
   /** 切回桌心 3D 魔方选局（隐藏旧棋盘，魔方浮现旋转） */
   public openCubeSelector() {
+    this.mountGen++;
     this.clearActiveGame3D();
     this.applyStoolLayout('hex6');
     this.seatCameraYawOffset = 0;
@@ -520,19 +549,22 @@ export class HuxinMagicArena {
     this.emitHudSnapshot();
   }
 
-  /** 从 3D 魔方唤醒全岛流光变身并在流光扫过后直接在 3D 桌面上具象化对应棋牌！ */
-  public launchGameOnTable(kind: BoardGameKind) {
+  /** 从 3D 魔方唤醒全岛流光变身并在流光扫过后直接在 3D 桌面上具象化对应棋牌！（backgroundOnly=true 时仅后台开局不劫持漫游房主镜头） */
+  public launchGameOnTable(kind: BoardGameKind, backgroundOnly = false) {
+    this.mountGen++;
     this.selectedCubeGame = kind;
     this.pendingStartGame = kind;
     this.clearActiveGame3D();
     this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
-    this.stage = 'transforming';
-    this.orbitYaw = 0;
-    this.orbitPitch = 0;
+    if (!backgroundOnly) {
+      this.stage = 'transforming';
+      this.orbitYaw = 0;
+      this.orbitPitch = 0;
+    }
     this.magicCube.root.visible = true;
     // 在 1.45s 流光扫岛动画期间并行按需加载 3D 桌游引擎分包，首屏零体积负担！
     void preloadTabletopFactory();
-    this.triggerTransform(kind, true);
+    this.triggerTransform(kind, !backgroundOnly);
     this.emitHudSnapshot();
   }
 
@@ -543,18 +575,23 @@ export class HuxinMagicArena {
     mpCtx: TabletopMultiplayerContext | null,
   ) {
     this.mpContext = mpCtx;
+    const gen = ++this.mountGen;
     if (!kind) {
+      this.pendingStartGame = null;
       this.clearActiveGame3D();
       this.applyStoolLayout('hex6');
+      this.seatCameraYawOffset = 0;
       this.magicCube.root.visible = true;
-      if (this.stage === 'playing' || this.stage === 'spectating') {
+      if (this.stage === 'playing' || this.stage === 'spectating' || this.stage === 'transforming') {
         this.stage = 'cube';
       }
       this.emitHudSnapshot();
       return;
     }
+    this.selectedCubeGame = kind;
     this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
     const applySync = (factory: TabletopFactory) => {
+      if (this.disposed || gen !== this.mountGen) return;
       if (!this.activeGame3D || this.activeGame3D.kind !== kind) {
         this.clearActiveGame3D();
         const inst = factory(kind, {
@@ -566,14 +603,17 @@ export class HuxinMagicArena {
         this.activeGame3D = inst;
         this.magicCube.root.visible = false;
       }
+      if (serializedState !== undefined && serializedState !== null) {
+        this.activeGame3D.importState?.(serializedState);
+      }
       if (this.mpContext) {
         this.activeGame3D.setMultiplayerContext?.(this.mpContext);
         if (this.mpContext.mySeat >= 0) {
-          this.setSeatCameraForGameSeat(kind, this.mpContext.mySeat);
+          this.setSeatCameraForGameSeat(kind, this.mpContext.mySeat, this.getCheckersPlayerCount());
         }
       }
-      if (serializedState !== undefined && serializedState !== null) {
-        this.activeGame3D.importState?.(serializedState);
+      if (this.mpContext && this.mpContext.mySeat >= 0 && (this.stage === 'cube' || this.stage === 'transforming')) {
+        this.stage = 'playing';
       }
       this.emitHudSnapshot();
     };
@@ -647,6 +687,10 @@ export class HuxinMagicArena {
     }
   }
 
+  public cancelPointerCardDrag() {
+    this.activeGame3D?.cancelDragSelect?.();
+  }
+
   /** 处理桌面 3D 射线点击/触控（直点 3D 魔方晶面 或 直点 3D 棋子/棋盘/牌面！） */
   public handlePointerTap(ndcX: number, ndcY: number, camera: THREE.Camera): boolean {
     if (this.stage !== 'cube' && this.stage !== 'playing') return false;
@@ -659,7 +703,11 @@ export class HuxinMagicArena {
         const picked = hits[0].object.userData.cubeGameKind as BoardGameKind | undefined;
         if (picked) {
           if (this.selectedCubeGame === picked) {
-            this.launchGameOnTable(picked);
+            if (this.onRequestLaunchGame) {
+              this.onRequestLaunchGame(picked);
+            } else {
+              this.launchGameOnTable(picked);
+            }
           } else {
             this.selectCubeGame(picked);
           }
@@ -696,8 +744,11 @@ export class HuxinMagicArena {
   }
 
   private mountGame3D(kind: BoardGameKind) {
+    const gen = ++this.mountGen;
     const applyMount = (factory: TabletopFactory) => {
+      if (this.disposed || gen !== this.mountGen) return;
       if (this.stage === 'idle' && !this.mpContext?.enabled) return;
+      if (this.stage === 'cube') return;
       this.clearActiveGame3D();
       this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
       const inst = factory(kind, {
@@ -708,7 +759,7 @@ export class HuxinMagicArena {
       if (this.mpContext) {
         inst.setMultiplayerContext?.(this.mpContext);
         if (this.mpContext.mySeat >= 0) {
-          this.setSeatCameraForGameSeat(kind, this.mpContext.mySeat);
+          this.setSeatCameraForGameSeat(kind, this.mpContext.mySeat, this.getCheckersPlayerCount());
         }
       } else {
         this.seatCameraYawOffset = 0;
@@ -751,6 +802,7 @@ export class HuxinMagicArena {
       ruleHint: '直接点击桌上 3D 魔方晶面或下方快捷图标开局',
       canUndo: false,
       isSpectating: this.stage === 'spectating',
+      isMultiplayer: Boolean(this.mpContext?.enabled),
       mySeat: this.mpContext ? this.mpContext.mySeat : 0,
       humanPlayerCount: this.mpContext ? this.mpContext.humanSeats.length : 1,
       bgmScene: desiredMeta ? desiredMeta.bgmScene : 'board_cube',
@@ -868,7 +920,7 @@ export class HuxinMagicArena {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
     const isPortrait = safeAspect < 0.85;
-    const targetFov = isPortrait ? 66 : 56;
+    const targetFov = isPortrait ? 70 : 56;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
@@ -889,9 +941,9 @@ export class HuxinMagicArena {
       );
       this._tmpTargetLook.set(HUXIN_ARENA_CENTER.x + 2.0, HUXIN_ARENA_CENTER.y + 3.0, HUXIN_ARENA_CENTER.z);
     } else if (this.stage === 'cube') {
-      // 魔方选局：按视锥宽度精确自适应拉距，凸显精雕立体 3D 魔方与背景落日大明湖全景
+      // 魔方选局：按视锥宽度精确自适应拉距，同时限制最大距 <= 4.75m 避免退入湖心亭西侧木梯产生遮挡
       const minCubeDist = 1.25 / (0.72 * tanHalfH);
-      const dist = Math.max(3.95, Math.min(6.4, minCubeDist)) * this.zoomFactor;
+      const dist = Math.max(3.95, Math.min(4.75, minCubeDist)) * this.zoomFactor;
       this._tmpTargetPos.set(0, 1.66, dist);
       this.boardMount.localToWorld(this._tmpTargetPos);
 
@@ -926,28 +978,43 @@ export class HuxinMagicArena {
         const minDistD = b.halfD / (0.78 * tanHalfV);
         baseDist = Math.max(isCardGame ? 4.4 : 4.0, minDistW, minDistD);
       } else if (isCardGame) {
-        baseElev = (isPortrait ? 0.5 : 0.45) + this.orbitPitch;
-        lookDistForward = isPortrait ? 0.24 : 0.36;
-        lookY = isPortrait ? 0.24 : 0.22;
+        // 竖屏适当抬高俯角（~49°），借助垂直高度满足近景牌架 3D 视距，避免水平后退撞上湖心亭西侧木梯与柱檐！
+        baseElev = (isPortrait ? 0.85 : 0.45) + this.orbitPitch;
+        lookDistForward = isPortrait ? 0.08 : 0.36;
+        lookY = isPortrait ? 0.16 : 0.22;
         const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
         const cosE = Math.max(0.32, Math.cos(clampedForFit));
-        const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
-        const minHorizCenter = b.halfW / (0.9 * tanHalfH);
-        baseDist = Math.max(4.18, Math.max(minHorizNear, minHorizCenter) / cosE);
+        if (isPortrait) {
+          const minDistCenter = b.halfW / (0.9 * tanHalfH);
+          const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.55;
+          baseDist = Math.max(4.6, minDistCenter, minDistNear);
+        } else {
+          const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+          const minHorizCenter = b.halfW / (0.9 * tanHalfH);
+          baseDist = Math.max(4.18, Math.max(minHorizNear, minHorizCenter) / cosE);
+        }
       } else {
-        baseElev = (isPortrait ? 0.6 : 0.53) + this.orbitPitch;
-        lookDistForward = isPortrait ? 0.42 : 0.68;
-        lookY = isPortrait ? 0.36 : 0.46;
+        baseElev = (isPortrait ? 0.88 : 0.53) + this.orbitPitch;
+        lookDistForward = isPortrait ? 0.16 : 0.68;
+        lookY = isPortrait ? 0.22 : 0.46;
         const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
         const cosE = Math.max(0.32, Math.cos(clampedForFit));
-        const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
-        const minHorizCenter = b.halfW / (0.88 * tanHalfH);
-        baseDist = Math.max(4.1, Math.max(minHorizNear, minHorizCenter) / cosE);
+        if (isPortrait) {
+          const minDistCenter = b.halfW / (0.88 * tanHalfH);
+          const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.45;
+          baseDist = Math.max(4.45, minDistCenter, minDistNear);
+        } else {
+          const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+          const minHorizCenter = b.halfW / (0.88 * tanHalfH);
+          baseDist = Math.max(4.1, Math.max(minHorizNear, minHorizCenter) / cosE);
+        }
       }
 
-      const finalDist = Math.min(8.6, baseDist * this.zoomFactor);
-      const totalYaw = this.seatCameraYawOffset + this.orbitYaw;
       const clampedElev = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
+      // 约束最大水平半径 <= 4.35m（亭内开间净空半径），彻底杜绝竖屏后退穿入西侧阶梯或角柱造成黑块遮挡！
+      const maxPavilionDist = 4.35 / Math.max(0.35, Math.cos(clampedElev));
+      const finalDist = Math.min(isPortrait ? maxPavilionDist : 8.6, baseDist * this.zoomFactor);
+      const totalYaw = this.seatCameraYawOffset + this.orbitYaw;
       const horiz = Math.cos(clampedElev) * finalDist;
       const vert = Math.sin(clampedElev) * finalDist;
       const lx = Math.sin(totalYaw) * horiz;
@@ -1092,6 +1159,8 @@ export class HuxinMagicArena {
   }
 
   public dispose() {
+    this.disposed = true;
+    this.mountGen++;
     this.clearActiveGame3D();
     this.group.parent?.remove(this.group);
     disposeObject3D(this.group, { disposeTextures: true });

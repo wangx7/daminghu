@@ -178,37 +178,78 @@ function findKing(board: Array<Array<XiangqiPiece | null>>, side: XiangqiSide): 
   return null;
 }
 
+const HORSE_ATTACK_OFFSETS: ReadonlyArray<[number, number, number, number]> = [
+  // [drFromKing, dcFromKing, legDrFromKing, legDcFromKing]
+  [-2, -1, -1, -1],
+  [-2, 1, -1, 1],
+  [2, -1, 1, -1],
+  [2, 1, 1, 1],
+  [-1, -2, -1, -1],
+  [1, -2, 1, -1],
+  [-1, 2, -1, 1],
+  [1, 2, 1, 1],
+];
+
 export function isSideInCheck(board: Array<Array<XiangqiPiece | null>>, side: XiangqiSide): boolean {
   const kPos = findKing(board, side);
   if (!kPos) return true;
   const [kr, kc] = kPos;
   const opp: XiangqiSide = side === 'red' ? 'black' : 'red';
 
-  // 将帅照面检测（同列之间无子即非法/被照面）
-  const oppK = findKing(board, opp);
-  if (oppK && oppK[1] === kc) {
-    const r0 = Math.min(kr, oppK[0]) + 1;
-    const r1 = Math.max(kr, oppK[0]) - 1;
-    let blocked = false;
-    for (let r = r0; r <= r1; r++) {
-      if (board[r][kc] !== null) {
-        blocked = true;
-        break;
+  // 1. 车 / 炮 / 将帅照面：沿四个正交方向射线 O(1) 零分配探测
+  const dirs: ReadonlyArray<[number, number]> = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (let d = 0; d < 4; d++) {
+    const dr = dirs[d][0];
+    const dc = dirs[d][1];
+    let r = kr + dr;
+    let c = kc + dc;
+    let jumped = false;
+    while (inBounds(r, c)) {
+      const p = board[r][c];
+      if (p) {
+        if (!jumped) {
+          if (p.side === opp && (p.type === 'R' || p.type === 'K')) return true;
+          jumped = true;
+        } else {
+          if (p.side === opp && p.type === 'C') return true;
+          break;
+        }
       }
+      r += dr;
+      c += dc;
     }
-    if (!blocked) return true;
   }
 
-  for (let r = 0; r < XIANGQI_ROWS; r++) {
-    for (let c = 0; c < XIANGQI_COLS; c++) {
-      const p = board[r][c];
-      if (!p || p.side !== opp) continue;
-      const ms = generatePseudoMovesFor(board, r, c);
-      for (let i = 0; i < ms.length; i++) {
-        if (ms[i].toR === kr && ms[i].toC === kc) return true;
-      }
+  // 2. 敌方马将军探测（含蹩马腿校验）
+  for (let i = 0; i < HORSE_ATTACK_OFFSETS.length; i++) {
+    const [dr, dc, lr, lc] = HORSE_ATTACK_OFFSETS[i];
+    const hr = kr + dr;
+    const hc = kc + dc;
+    if (!inBounds(hr, hc)) continue;
+    const hp = board[hr][hc];
+    if (hp && hp.side === opp && hp.type === 'H' && board[kr + lr][kc + lc] === null) {
+      return true;
     }
   }
+
+  // 3. 敌方兵/卒将军探测（敌兵位于将前方或过河后的左右两格）
+  const pawnFrontR = opp === 'black' ? kr - 1 : kr + 1;
+  if (inBounds(pawnFrontR, kc)) {
+    const fp = board[pawnFrontR][kc];
+    if (fp && fp.side === opp && fp.type === 'P') return true;
+  }
+  const oppCrossed = opp === 'black' ? kr >= 5 : kr <= 4;
+  if (oppCrossed) {
+    if (kc > 0) {
+      const lp = board[kr][kc - 1];
+      if (lp && lp.side === opp && lp.type === 'P') return true;
+    }
+    if (kc + 1 < XIANGQI_COLS) {
+      const rp = board[kr][kc + 1];
+      if (rp && rp.side === opp && rp.type === 'P') return true;
+    }
+  }
+
   return false;
 }
 
@@ -422,7 +463,7 @@ export function pickXiangqiAiMove(state: XiangqiState): XiangqiMove | null {
       state.history[state.history.length - 2].move.toR === m.fromR &&
       state.history[state.history.length - 2].move.toC === m.fromC
     ) {
-      antiRepeat = -32;
+      antiRepeat = -75;
     }
 
     const checkBonus = givesCheck ? 28 : 0;

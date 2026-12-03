@@ -115,6 +115,7 @@ export class CheckersTable3D implements ITabletop3DGame {
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
   private matchSeq = 1;
+  private syncedMoveCount = 0;
   private startedAt = Date.now();
   private endedAt: number | null = null;
   private maxHopChain = 1;
@@ -326,6 +327,7 @@ export class CheckersTable3D implements ITabletop3DGame {
   }
 
   private stepAiTurn() {
+    this.clearAiTimer();
     if (this.state.winnerCorner !== null) {
       this.aiThinking = false;
       this.callbacks.onHudChange();
@@ -343,6 +345,15 @@ export class CheckersTable3D implements ITabletop3DGame {
     this.callbacks.onHudChange();
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
+      if (this.mp?.enabled && !this.mp.isHost) {
+        this.aiThinking = false;
+        return;
+      }
+      if (this.state.winnerCorner !== null || this.isTurnIdxHuman(this.state.turnIdx)) {
+        this.aiThinking = false;
+        this.callbacks.onHudChange();
+        return;
+      }
       const mv = pickCheckersAiMove(this.state);
       if (mv) {
         const next = applyCheckersMove(this.state, mv.fromId, mv.toId);
@@ -362,6 +373,10 @@ export class CheckersTable3D implements ITabletop3DGame {
           }
           this.pushMultiplayerIfHost();
         }
+      } else {
+        this.aiThinking = false;
+        this.callbacks.onHudChange();
+        return;
       }
       this.stepAiTurn();
     }, 420);
@@ -500,7 +515,7 @@ export class CheckersTable3D implements ITabletop3DGame {
     const progress = getCheckersGoalProgress(this.state);
     const myGoal = progress.find((p) => p.corner === myCorner)?.inGoal ?? 0;
     const winnerMeta = CHECKERS_CORNER_META[this.state.winnerCorner];
-    const totalSteps = this.state.history.length;
+    const totalSteps = Math.max(this.state.history.length, this.syncedMoveCount);
 
     const badges: string[] = [`⭐ ${this.playerCount}人六芒星阵`];
     if (this.maxHopChain >= 3) badges.push(`🚀 最高 ${this.maxHopChain} 连跳`);
@@ -526,17 +541,19 @@ export class CheckersTable3D implements ITabletop3DGame {
   public getHudData(): Partial<TabletopHudSnapshot> {
     const activeCorner = this.state.activeCorners[this.state.turnIdx];
     const meta = CHECKERS_CORNER_META[activeCorner];
-    const myCorner = this.myCorner >= 0 ? this.myCorner : 0;
-    const myMeta = CHECKERS_CORNER_META[myCorner];
-    const isMyTurn = this.state.winnerCorner === null && !this.aiThinking && activeCorner === myCorner;
+    const hasSeat = this.myCorner >= 0;
+    const myMeta = hasSeat ? CHECKERS_CORNER_META[this.myCorner] : null;
+    const isMyTurn = hasSeat && this.state.winnerCorner === null && !this.aiThinking && activeCorner === this.myCorner;
     return {
       turnText:
         this.state.winnerCorner !== null
           ? `🏆 ${CHECKERS_CORNER_META[this.state.winnerCorner].name} 全员抵达对岸获胜！`
-          : activeCorner === myCorner
+          : isMyTurn && myMeta
             ? `${myMeta.name} 你的回合 · 磁吸点选 3D 玻璃珠跳向对岸`
-            : `🤖 ${meta.name} 茶友连跳思考中…`,
-      turnTone: this.state.winnerCorner !== null ? 'win' : activeCorner === myCorner ? 'normal' : 'thinking',
+            : !hasSeat
+              ? `👀 观战中 · ${meta.name} 回合`
+              : `🤖 ${meta.name} 茶友连跳思考中…`,
+      turnTone: this.state.winnerCorner !== null ? 'win' : isMyTurn ? 'normal' : 'thinking',
       ruleHint: '支持磁吸选孔：点己方玻璃珠看绿光可达孔，点目标孔预览金色抛物线并确认连跳！',
       canUndo: !this.mp?.enabled && this.state.history.length > 0 && activeCorner === 0,
       canHint: isMyTurn,
@@ -584,6 +601,7 @@ export class CheckersTable3D implements ITabletop3DGame {
         this.selectedId = null;
         this.pendingTargetId = null;
         this.matchSeq++;
+        this.syncedMoveCount = 0;
         this.startedAt = Date.now();
         this.endedAt = null;
         this.maxHopChain = 1;
@@ -598,6 +616,7 @@ export class CheckersTable3D implements ITabletop3DGame {
       this.selectedId = null;
       this.pendingTargetId = null;
       this.matchSeq++;
+      this.syncedMoveCount = 0;
       this.startedAt = Date.now();
       this.endedAt = null;
       this.maxHopChain = 1;
@@ -609,9 +628,10 @@ export class CheckersTable3D implements ITabletop3DGame {
     }
   }
 
-  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext | null): void {
+    this.clearAiTimer();
     this.mp = ctx;
-    if (ctx.enabled && ctx.isHost) {
+    if (!ctx?.enabled || ctx.isHost) {
       this.stepAiTurn();
     }
   }
@@ -624,11 +644,28 @@ export class CheckersTable3D implements ITabletop3DGame {
       occupants: this.state.occupants,
       winnerCorner: this.state.winnerCorner,
       lastMove: this.state.lastMove,
+      _syncMeta: {
+        matchSeq: this.matchSeq,
+        moveCount: Math.max(this.state.history.length, this.syncedMoveCount),
+        startedAt: this.startedAt,
+        endedAt: this.endedAt,
+        maxHopChain: this.maxHopChain,
+      },
     };
   }
 
   public importState(snapshot: unknown): void {
-    const s = snapshot as (Partial<CheckersState> & { playerCount?: 2 | 3 | 6 }) | null;
+    this.clearAiTimer();
+    const s = snapshot as (Partial<CheckersState> & {
+      playerCount?: 2 | 3 | 6;
+      _syncMeta?: {
+        matchSeq?: number;
+        moveCount?: number;
+        startedAt?: number;
+        endedAt?: number | null;
+        maxHopChain?: number;
+      };
+    }) | null;
     if (!s || !Array.isArray(s.occupants)) return;
     this.selectedId = null;
     this.pendingTargetId = null;
@@ -645,8 +682,19 @@ export class CheckersTable3D implements ITabletop3DGame {
       lastMove: s.lastMove ?? null,
       history: [],
     };
-    if (prevWinner === null && this.state.winnerCorner !== null) {
+    if (s._syncMeta) {
+      if (typeof s._syncMeta.matchSeq === 'number') this.matchSeq = s._syncMeta.matchSeq;
+      if (typeof s._syncMeta.moveCount === 'number') this.syncedMoveCount = s._syncMeta.moveCount;
+      if (typeof s._syncMeta.startedAt === 'number') this.startedAt = s._syncMeta.startedAt;
+      if (typeof s._syncMeta.maxHopChain === 'number') this.maxHopChain = s._syncMeta.maxHopChain;
+      this.endedAt = s._syncMeta.endedAt ?? (this.state.winnerCorner !== null ? (this.endedAt ?? Date.now()) : null);
+    } else if (prevWinner === null && this.state.winnerCorner !== null) {
       this.endedAt = Date.now();
+    } else if (this.state.winnerCorner === null) {
+      this.endedAt = null;
+    }
+    if (prevWinner === null && this.state.winnerCorner !== null) {
+      this.callbacks.onPlaySfx?.(this.state.winnerCorner === this.myCorner ? 'win' : 'lose');
     }
     this.rebuildMarbles(this.state.lastMove ?? undefined);
   }
