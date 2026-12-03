@@ -39,6 +39,7 @@ import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from 
 import { DingdangAudioEngine } from './dingdangAudio';
 import { FortuneTellerNpc } from './fortuneNpc';
 import { HuxinMagicArena, HUXIN_ARENA_CENTER } from './boardgames/huxinMagicArena';
+import type { TabletopHudSnapshot } from './boardgames/tabletop3d';
 import { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFireworks';
 import { MINIMAP_ASPECT, renderDamingMinimap } from './minimapRenderer';
 import { OverheadChatBubble } from './overheadChatBubble';
@@ -81,6 +82,7 @@ export interface GameCallbacks {
   onMatchEnd?: (result: MatchResultSummary) => void;
   onOpenDivination?: () => void;
   onOpenMagicArena?: () => void;
+  onTabletopHudChange?: (snapshot: TabletopHudSnapshot) => void;
   onIslandThemeChanged?: (theme: BoardGameKind | null) => void;
 }
 
@@ -145,6 +147,7 @@ export class DamingLakeGame {
   private fireworkTipAnchor: THREE.Object3D | null = null;
   private _tmpFwTip = new THREE.Vector3();
   private _tmpSweepCam = new THREE.Vector3();
+  private tablePointer: { id: number; startX: number; startY: number; lastX: number; lastY: number; dragged: boolean } | null = null;
 
   private keys: Record<string, boolean> = {};
   private virtualInput = { moveX: 0, moveZ: 0 };
@@ -323,6 +326,8 @@ export class DamingLakeGame {
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
     this.handheldFireworks = new HandheldFireworksSystem(this.scene, this.chaoranFireworks);
     this.huxinArena = new HuxinMagicArena(this.scene, this.sound);
+    this.huxinArena.onHudUpdated = (snap) => this.callbacks.onTabletopHudChange?.(snap);
+    this.huxinArena.onBanter = (txt) => this.sendChatMessage(txt);
     this.sky.registerDynamicLight(this.player.car?.headLight);
     this.sky.registerDynamicLight(this.fortuneNpc.lanternLight);
     for (const fl of this.chaoranFireworks.getVirtualLights()) {
@@ -537,6 +542,21 @@ export class DamingLakeGame {
       if (this.combat.weaponId !== null) e.preventDefault();
     };
     this.boundPointerDown = (e: PointerEvent) => {
+      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，拖拽 360° 环视湖景与桌面！
+      if (this.huxinArena.stage !== 'idle') {
+        if (e.pointerType !== 'touch' && e.button !== 0) return;
+        if (e.pointerType === 'touch') e.preventDefault();
+        this.boundUnlockAudio();
+        this.tablePointer = {
+          id: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          dragged: false,
+        };
+        return;
+      }
       if (this.inputBlocked) return;
       if (e.pointerType === 'touch') e.preventDefault();
       this.lastPointerType = e.pointerType || 'mouse';
@@ -558,6 +578,19 @@ export class DamingLakeGame {
       }
     };
     this.boundPointerMove = (e: PointerEvent) => {
+      if (this.tablePointer && this.tablePointer.id === e.pointerId) {
+        const dx = e.clientX - this.tablePointer.lastX;
+        const dy = e.clientY - this.tablePointer.lastY;
+        this.tablePointer.lastX = e.clientX;
+        this.tablePointer.lastY = e.clientY;
+        if (!this.tablePointer.dragged && Math.hypot(e.clientX - this.tablePointer.startX, e.clientY - this.tablePointer.startY) > 9) {
+          this.tablePointer.dragged = true;
+        }
+        if (this.tablePointer.dragged) {
+          this.huxinArena.orbitCamera(dx, dy);
+        }
+        return;
+      }
       if (this.inputBlocked) return;
       if (
         e.pointerType !== 'touch' &&
@@ -590,6 +623,21 @@ export class DamingLakeGame {
       }
     };
     this.boundPointerUp = (e: PointerEvent) => {
+      if (this.tablePointer && this.tablePointer.id === e.pointerId) {
+        const tp = this.tablePointer;
+        this.tablePointer = null;
+        if (!tp.dragged && this.huxinArena.stage !== 'idle') {
+          const rect = canvas.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+            if (this.huxinArena.handlePointerTap(ndcX, ndcY, this.camera)) {
+              this.bgm.playUiClick();
+            }
+          }
+        }
+        return;
+      }
       if (e.pointerType !== 'touch' && e.button === 0) {
         this.mouseAutoFire = false;
       }
@@ -599,6 +647,7 @@ export class DamingLakeGame {
     this.boundBlur = () => {
       this.clearVirtualInputs();
       this.mouseAutoFire = false;
+      this.tablePointer = null;
       this.lookPointers.clear();
       this.lastPinchDist = null;
     };
@@ -1031,7 +1080,7 @@ export class DamingLakeGame {
     this.emitHud(true);
   }
 
-  /** 靠近湖心亭星核玉台或通过快捷入口一键入座并打开 3D 星核魔方选择器 */
+  /** 靠近湖心亭星核玉台或通过快捷入口一键入座，直接切入「湖心亭 3D 桌面全景赏景对弈视角」 */
   enterHuxinMagicArena(autoTeleport = false) {
     this.boundUnlockAudio();
     if (this.localRideId) this.leavePublicRide();
@@ -1041,9 +1090,8 @@ export class DamingLakeGame {
       this.player.swimming = false;
       this.world.primeAround(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.z, 2);
     }
-    const seatIdx = this.room.active
-      ? Math.abs(this.room.currentPlayerId.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0)) % 6
-      : 0;
+    // 固定坐西朝东（Seat 0），直望 11m 无遮挡大明湖全景与超然楼！
+    const seatIdx = 0;
     const seat = this.huxinArena.getSeatPose(seatIdx);
     this.player.velX = 0;
     this.player.velY = 0;
@@ -1062,12 +1110,18 @@ export class DamingLakeGame {
       yaw: seat.yaw,
     };
     this.player.sitGraceTimer = 0.4;
+    // 隐藏本地主角模型避免草帽挡住 3D 棋桌（对局离座时自动恢复）
+    if (this.player.root) this.player.root.visible = false;
+    this.huxinArena.enterTableSession(this.camera.position);
     this.bgm.playUiClick();
     this.callbacks.onOpenMagicArena?.();
     this.emitHud(true);
   }
 
   leaveHuxinMagicArena() {
+    if (this.player.root) this.player.root.visible = true;
+    this.tablePointer = null;
+    this.huxinArena.leaveTableSession();
     if (this.player.sittingSeat?.id?.startsWith?.('huxin_arena_seat_')) {
       this.player.sittingSeat = null;
       this.player.velY = 3.2;
@@ -1077,11 +1131,52 @@ export class DamingLakeGame {
     this.emitHud(true);
   }
 
+  selectMagicCubeGame(kind: BoardGameKind) {
+    this.boundUnlockAudio();
+    this.bgm.playUiClick();
+    this.huxinArena.selectCubeGame(kind);
+  }
+
+  launchMagicArenaGame(kind: BoardGameKind) {
+    this.boundUnlockAudio();
+    this.huxinArena.launchGameOnTable(kind);
+    this.callbacks.onIslandThemeChanged?.(kind);
+    if (this.room.active) {
+      this.room.requestIslandTheme(kind);
+    }
+    const meta = BOARD_GAME_MAP[kind];
+    this.callbacks.onNotice?.(`✨ 湖心岛流光变身 · ${meta.themeTitle}`, meta.themeSubtitle);
+  }
+
+  openMagicCubeSelector() {
+    this.boundUnlockAudio();
+    this.bgm.playUiClick();
+    this.huxinArena.openCubeSelector();
+  }
+
+  toggleTabletopCameraMode() {
+    this.boundUnlockAudio();
+    this.bgm.playUiClick();
+    this.huxinArena.toggleCameraMode();
+  }
+
+  performTabletopAction(action: string, payload?: unknown) {
+    this.boundUnlockAudio();
+    this.bgm.playUiClick();
+    this.huxinArena.performGameAction(action, payload);
+  }
+
+  getTabletopHudSnapshot(): TabletopHudSnapshot {
+    return this.huxinArena.getHudSnapshot();
+  }
+
   /** 触发湖心岛全岛 3D 流光扫过魔法变身（同时广播给联机全房间） */
   triggerIslandMagicTransform(theme: BoardGameKind | null) {
     this.boundUnlockAudio();
     this.huxinArena.triggerTransform(theme, true);
-    this.arenaSweepCamTimer = 1.45;
+    if (this.huxinArena.stage === 'idle') {
+      this.arenaSweepCamTimer = 1.45;
+    }
     this.callbacks.onIslandThemeChanged?.(theme);
     if (this.room.active) {
       this.room.requestIslandTheme(theme);
@@ -2590,7 +2685,11 @@ export class DamingLakeGame {
           }
         }
 
-        this.player.updateCamera(this.camera, dt);
+        if (this.huxinArena.stage !== 'idle') {
+          this.huxinArena.updateTabletopCamera(this.camera, dt, this.camera.aspect);
+        } else {
+          this.player.updateCamera(this.camera, dt);
+        }
         this.world.update(this.player.pos.x, this.player.pos.z, chunkBudget.max, chunkBudget.budgetMs);
       }
       // 轻微开火震屏衰减
@@ -2614,8 +2713,8 @@ export class DamingLakeGame {
         this.camera.lookAt(normalLook);
       }
 
-      // 湖心岛魔法流光变身特写拉远运镜（1.45s 宏大环岛俯视流光横扫整座湖心岛，复用临时向量零每帧 GC！）
-      if (this.arenaSweepCamTimer > 0) {
+      // 湖心岛魔法流光变身特写拉远运镜（仅当玩家未入座时使用；入座时由 huxinArena.updateTabletopCamera 平滑接管）
+      if (this.arenaSweepCamTimer > 0 && this.huxinArena.stage === 'idle') {
         this.arenaSweepCamTimer = Math.max(0, this.arenaSweepCamTimer - dt);
         const p = 1 - this.arenaSweepCamTimer / 1.45;
         const env = Math.sin(Math.min(1, p) * Math.PI);
@@ -2660,7 +2759,7 @@ export class DamingLakeGame {
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
     this.minghuShow.update(dt, this.elapsed);
-    this.huxinArena.update(dt, this.elapsed);
+    this.huxinArena.update(dt, this.elapsed, focusPos.x, focusPos.z);
     this.handheldFireworks.update(dt, this.player.pos.x, this.player.pos.z);
     this.chaoranFireworks.update(dt);
     this.sky.setFxBloomActive(

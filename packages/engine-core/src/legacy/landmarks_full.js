@@ -547,26 +547,27 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
   let signY = 6.8, signZ = 4.4;
 
   if (style === 'grand_square') {
-    // 升级版高挑通透双层「湖心亭」（14m×14m、一层挑高 7m 无内柱阻挡、内置宽阶梯登二层 360° 观景露台、总高 20m！）
+    // 升级版高挑通透全景双层「湖心亭」（14m×14m、一层挑高 7m 四面 11m 无遮挡湖景大开间、悬浮轻阶登二层 360° 露台、总高 20m！）
     v.box(-7, 0, -7, 7, 1, 7, (px, py, pz) => ((px + pz) & 1) ? C.STONE : C.MARBLE);
-    // 汉白玉一层临水护栏（四面各留 5m 宽敞入口！）
+    // 汉白玉一层临水低栏（四面各留 5m 宽敞入口，不挡坐姿看湖视野）
     for (let k = -7; k <= 7; k++) {
       if (Math.abs(k) >= 3) {
         v.set(k, 2, -7, C.MARBLE).set(k, 2, 7, C.MARBLE);
         v.set(-7, 2, k, C.MARBLE).set(7, 2, k, C.MARBLE);
       }
     }
-    // 12 根 7m 高朱红通天外柱（彻底移除内圈柱与中央石墩，为星核玉台与 6 位玩家留出超大通透空间！）
-    for (const [px, pz] of [
-      [-6, -6], [6, -6], [-6, 6], [6, 6],
-      [-2, -6], [2, -6], [-2, 6], [2, 6],
-      [-6, -2], [-6, 2], [6, -2], [6, 2],
-    ]) {
+    // 4 根 7m 高朱红通天角柱 + 檐下鎏金雀替（撤除四面中柱，呈现 11m 巨幅全景大明湖画框！）
+    for (const [px, pz] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) {
       v.box(px, 2, pz, px, 8, pz, C.RED);
+      const sx = px > 0 ? -1 : 1;
+      const sz = pz > 0 ? -1 : 1;
+      v.set(px + sx, 8, pz, C.GOLD).set(px, 8, pz + sz, C.GOLD);
     }
-    // 西侧贴边宽木阶梯（x=-5, z=-5..2，步步高升直通二层观景露台 y=9！）
+    // 西北侧轻盈镂空木阶梯（x=-5, z=-5..2，镂空踏步透出夕阳湖水，彻底告别笨重遮光木墙！）
     for (let step = 0; step < 8; step++) {
-      v.box(-5, 2, -5 + step, -5, 2 + step, -5 + step, (step & 1) ? C.WOOD : C.WOOD_L);
+      const yTop = 2 + step;
+      const yBot = Math.max(2, yTop - 1);
+      v.box(-5, yBot, -5 + step, -5, yTop, -5 + step, (step & 1) ? C.WOOD : C.WOOD_L);
     }
     // 下层出厦飞檐 + 二层 360° 全景汉白玉观景大露台（y=9，预留楼梯口 x=-5..-4, z=-5..3）
     v.box(-8, 9, -8, 8, 9, 8, (px, py, pz) => (Math.abs(px) <= 5 && Math.abs(pz) <= 5 ? C.MARBLE : C.ROOF));
@@ -593,7 +594,10 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
       v.box(-r, 15 + s, -r, r, 15 + s, r, s === 0 ? C.ROOF_GREEN : C.ROOF);
     }
     v.set(0, 20, 0, C.GOLD);
+    // 檐角外宫灯 + 一层亭内四角暖金宫灯 + 亭顶藻井暖灯（营造温馨浪漫临湖夜弈氛围！）
     g.set(-6, 8, 7, C.LANTERN).set(6, 8, 7, C.LANTERN).set(-6, 8, -7, C.LANTERN).set(6, 8, -7, C.LANTERN);
+    g.set(-5, 7, 5, C.LANTERN).set(5, 7, 5, C.LANTERN).set(-5, 7, -5, C.LANTERN).set(5, 7, -5, C.LANTERN);
+    g.set(0, 8, 0, C.GLOW_WARM);
     g.set(-5, 14, 5, C.GLOW_WARM).set(5, 14, 5, C.GLOW_WARM).set(-5, 14, -5, C.GLOW_WARM).set(5, 14, -5, C.GLOW_WARM);
     signY = 8.15; signZ = 7.35;
   } else if (style === 'stone_hex_double') {

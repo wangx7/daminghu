@@ -53,6 +53,10 @@ function mountGame() {
         onOpenDivination: () => store.openDivination(),
         onOpenMagicArena: () => {
           store.magicArenaOpen = true;
+          store.tabletopHud = game.value?.getTabletopHudSnapshot() ?? null;
+        },
+        onTabletopHudChange: (snap) => {
+          store.tabletopHud = snap;
         },
       },
       {

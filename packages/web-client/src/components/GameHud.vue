@@ -32,7 +32,7 @@ const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
 const DivinationModal = defineAsyncComponent(() => import('./DivinationModal.vue'));
 const MultiplayerPanel = defineAsyncComponent(() => import('./MultiplayerPanel.vue'));
 const MatchResultModal = defineAsyncComponent(() => import('./MatchResultModal.vue'));
-const BoardGameModal = defineAsyncComponent(() => import('./boardgames/BoardGameModal.vue'));
+const TabletopOverlayHud = defineAsyncComponent(() => import('./boardgames/TabletopOverlayHud.vue'));
 
 const props = defineProps<{
   game: DamingLakeGame | null;
@@ -563,6 +563,7 @@ function downloadPostcard() {
     class="hud-layer"
     :class="{
       'in-dialogue': store.divinationOpen,
+      'in-tabletop': store.magicArenaOpen,
     }"
   >
     <!-- 受击红边闪屏提示 -->
@@ -1407,9 +1408,10 @@ function downloadPostcard() {
     <!-- 明湖书院趣味出题弹窗（按需懒加载：解锁皮肤/武器 & 防沉迷） -->
     <QuizModal v-if="store.activeQuiz" />
     <DivinationModal v-if="store.divinationOpen" :game="game" />
-    <BoardGameModal
+    <TabletopOverlayHud
       v-if="store.magicArenaOpen"
       :game="game"
+      :hud="store.tabletopHud"
       :player-name="store.playerNickname"
       @close="store.magicArenaOpen = false"
     />
@@ -1436,7 +1438,8 @@ function downloadPostcard() {
 </template>
 
 <style scoped>
-.hud-layer.in-dialogue > :not(.rpg-dialogue-layer) {
+.hud-layer.in-dialogue > :not(.rpg-dialogue-layer),
+.hud-layer.in-tabletop > :not(.tt-hud-root) {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;

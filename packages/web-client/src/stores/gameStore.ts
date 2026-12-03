@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef, watch } from 'vue';
+import type { TabletopHudSnapshot } from '@daminghu/engine-core';
 import {
   DEFAULT_ROOM_CONFIG,
   SEASON_SKINS,
@@ -216,6 +217,7 @@ export const useGameStore = defineStore('game', () => {
   const activeQuiz = ref<ActiveQuizRequest | null>(null);
   const divinationOpen = ref(false);
   const magicArenaOpen = ref(false);
+  const tabletopHud = shallowRef<TabletopHudSnapshot | null>(null);
   const chatOpen = ref(false);
   const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
 
@@ -401,6 +403,7 @@ export const useGameStore = defineStore('game', () => {
     activeQuiz,
     divinationOpen,
     magicArenaOpen,
+    tabletopHud,
     chatOpen,
     divinationHistory,
     playerNickname,

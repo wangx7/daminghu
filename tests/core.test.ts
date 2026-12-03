@@ -1700,7 +1700,7 @@ test('Phase 1 social & fireworks: 4 handheld tools, shared GPU burst pipeline, r
   bubble.dispose();
 });
 
-test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle, Xiangqi, Gomoku, Checkers, Doudizhu, and 136-tile Mahjong', () => {
+test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle, Xiangqi, Gomoku, Checkers, Doudizhu, and 136-tile Mahjong', async () => {
   assert.equal(BOARD_GAME_CATALOG.length, 6);
 
   // 1) 湖心岛星核魔方与全岛流光变身系统
@@ -1708,13 +1708,26 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
   const arena = new HuxinMagicArena(scene, null);
   assert.equal(arena.seats.length, 6);
   assert.equal(arena.isPlayerNear(HUXIN_ARENA_CENTER.x + 2, HUXIN_ARENA_CENTER.y, HUXIN_ARENA_CENTER.z), true);
+  const testCam = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 1000);
+  arena.enterTableSession();
+  assert.equal(arena.stage, 'cube');
+  assert.equal(arena.updateTabletopCamera(testCam, 0.016, 16 / 9), true);
   for (const g of BOARD_GAME_CATALOG) {
-    arena.triggerTransform(g.id, false);
+    arena.launchGameOnTable(g.id);
     assert.equal(arena.activeTheme, g.id);
     assert.equal(arena.transforming, true);
+    assert.equal(arena.stage, 'transforming');
+    await new Promise((r) => setTimeout(r, 10));
     for (let i = 0; i < 36; i++) arena.update(0.05, i * 0.05);
+    await new Promise((r) => setTimeout(r, 10));
     assert.equal(arena.transforming, false);
+    assert.equal(arena.stage, 'playing');
+    assert.equal(arena.getHudSnapshot().activeGame, g.id);
+    assert.equal(arena.updateTabletopCamera(testCam, 0.016, 16 / 9), true);
+    assert.equal(arena.updateTabletopCamera(testCam, 0.016, 390 / 844), true);
   }
+  arena.leaveTableSession();
+  assert.equal(arena.stage, 'idle');
   arena.triggerTransform(null, false);
   assert.equal(arena.activeTheme, null);
   arena.dispose();

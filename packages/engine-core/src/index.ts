@@ -38,6 +38,15 @@ export { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAd
 export { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFireworks';
 export { OverheadChatBubble } from './overheadChatBubble';
 export { HuxinMagicArena, HUXIN_ARENA_CENTER, type ArenaSeatPose } from './boardgames/huxinMagicArena';
+export {
+  createTabletop3DGame,
+  type ArenaViewStage,
+  type DdzHudBridge,
+  type ITabletop3DGame,
+  type MjHudBridge,
+  type TabletopCameraMode,
+  type TabletopHudSnapshot,
+} from './boardgames/tabletop3d';
 export * from './boardgames/engines/jungleEngine';
 export * from './boardgames/engines/xiangqiEngine';
 export * from './boardgames/engines/gomokuEngine';
