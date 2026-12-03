@@ -182,7 +182,7 @@ function claimLabel(kind: string): string {
     <!-- ===== 底部按阶段自适应极简操控条（零大窗遮挡，75%~85% 画面留给 3D 桌游与大明湖！） ===== -->
     <!-- 1. 选魔方阶段：桌上正悬浮真实 3D 发光魔方，底部仅放轻透选面条 + 流光开局键 -->
     <div v-if="snap.stage === 'cube'" class="tt-bottom-dock cube">
-      <div class="tt-drag-hint">👆 可直接点击桌上 3D 魔方晶面，或拖拽画面环赏大明湖落日与星夜</div>
+      <div class="tt-drag-hint">👆 按住滑动可 360° 自由转动 3D 星核魔方，点击晶面或下方图标直接开局</div>
       <div class="tt-cube-chips">
         <button
           v-for="g in BOARD_GAME_CATALOG"

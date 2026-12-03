@@ -583,7 +583,7 @@ export class DamingLakeGame {
         const dy = e.clientY - this.tablePointer.lastY;
         this.tablePointer.lastX = e.clientX;
         this.tablePointer.lastY = e.clientY;
-        if (!this.tablePointer.dragged && Math.hypot(e.clientX - this.tablePointer.startX, e.clientY - this.tablePointer.startY) > 9) {
+        if (!this.tablePointer.dragged && Math.hypot(e.clientX - this.tablePointer.startX, e.clientY - this.tablePointer.startY) > 5) {
           this.tablePointer.dragged = true;
         }
         if (this.tablePointer.dragged) {

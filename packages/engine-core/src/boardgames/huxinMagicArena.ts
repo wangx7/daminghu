@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
+import { BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
 import { disposeObject3D } from '../threeDispose';
+import { HuxinMagicCube } from './huxinMagicCube';
 import { buildHuxinThemeGroup } from './huxinThemes';
 import type {
   ArenaViewStage,
@@ -36,60 +37,6 @@ export interface ArenaSeatPose {
   y: number;
   z: number;
   yaw: number;
-}
-
-// BoxGeometry 6 个材质槽位对应朝向的魔方旋转角（让选中晶面朝向玩家所在 +Z 方向！）
-const CUBE_FACE_ROTATIONS: Array<{ rx: number; ry: number }> = [
-  { rx: 0, ry: -Math.PI / 2 },  // face 0 (+X): jungle
-  { rx: 0, ry: Math.PI / 2 },   // face 1 (-X): xiangqi
-  { rx: Math.PI / 2, ry: 0 },   // face 2 (+Y): gomoku
-  { rx: -Math.PI / 2, ry: 0 },  // face 3 (-Y): checkers
-  { rx: 0, ry: 0 },             // face 4 (+Z): doudizhu
-  { rx: 0, ry: Math.PI },       // face 5 (-Z): mahjong
-];
-
-function makeCubeFaceMaterial(icon: string, label: string, glowHex: string): THREE.MeshStandardMaterial {
-  let tex: THREE.CanvasTexture | null = null;
-  if (typeof document !== 'undefined') {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createRadialGradient(128, 128, 18, 128, 128, 145);
-      grad.addColorStop(0, '#1e293b');
-      grad.addColorStop(1, '#09101f');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 256, 256);
-
-      ctx.strokeStyle = glowHex;
-      ctx.lineWidth = 14;
-      ctx.strokeRect(12, 12, 232, 232);
-      ctx.strokeStyle = 'rgba(255, 250, 230, 0.55)';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(26, 26, 204, 204);
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '86px "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
-      ctx.fillText(icon, 128, 108);
-
-      ctx.fillStyle = '#fffbeb';
-      ctx.font = '900 34px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillText(label, 128, 196, 196);
-
-      tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-    }
-  }
-  const col = new THREE.Color(glowHex);
-  return new THREE.MeshStandardMaterial({
-    ...(tex ? { map: tex } : { color: col }),
-    emissive: col,
-    emissiveIntensity: 0.32,
-    roughness: 0.22,
-    metalness: 0.42,
-  });
 }
 
 function createHangingLantern(): THREE.Group {
@@ -142,11 +89,8 @@ export class HuxinMagicArena {
   private activeGame3D: ITabletop3DGame | null = null;
   private boardPopTimer = 0;
 
-  // 3D 星核魔方与精细星轨金环
-  private cubeGroup: THREE.Group;
-  private cubeMesh: THREE.Mesh;
-  private orbitRingA: THREE.Mesh;
-  private orbitRingB: THREE.Mesh;
+  // 精雕立体 3D 星核魔方（支持 360° 拖拽自由旋转 + 甩转惯性）
+  private magicCube: HuxinMagicCube;
   private tableAuraMat: THREE.MeshBasicMaterial;
   private tableLight: THREE.PointLight;
   private lanterns: THREE.Group[] = [];
@@ -248,9 +192,9 @@ export class HuxinMagicArena {
       this.lanterns.push(lan);
     }
 
-    // 桌面专属暖光主照明灯（靠近湖心亭自动点亮，离开自动归零省 GPU！）
-    this.tableLight = new THREE.PointLight(0xffd28e, 0, 18, 1.35);
-    this.tableLight.position.set(0, 4.55, 0);
+    // 桌面专属暖光主照明灯（略偏西侧玩家前上方，给 3D 魔方雕金角甲与立体棋子打上清晰高光！）
+    this.tableLight = new THREE.PointLight(0xffd28e, 0, 20, 1.3);
+    this.tableLight.position.set(-1.45, 4.15, 0.85);
     this.group.add(this.tableLight);
 
     // 2. 外圈 6 席宽敞环绕红木雅座（Seat 0 固定在正西侧，坐西朝东面向大明湖全景与超然楼！）
@@ -284,48 +228,10 @@ export class HuxinMagicArena {
     this.boardMount.rotation.y = -Math.PI / 2;
     this.group.add(this.boardMount);
 
-    // 4. 桌心悬浮旋转「3D 万象星核魔方」（点击任意晶面即可直接选中/唤醒变身！）
-    this.cubeGroup = new THREE.Group();
-    this.cubeGroup.position.set(0, 2.22, 0);
-    const faceMats = BOARD_GAME_CATALOG.map((g) => makeCubeFaceMaterial(g.icon, g.shortName, g.cssGlow));
-    this.cubeMesh = new THREE.Mesh(new THREE.BoxGeometry(1.06, 1.06, 1.06), faceMats);
-    this.cubeMesh.name = 'magic_cube_mesh';
-    const wireMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.13, 1.13, 1.13),
-      new THREE.MeshBasicMaterial({
-        color: 0xfde68a,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.34,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    this.orbitRingA = new THREE.Mesh(
-      new THREE.TorusGeometry(1.06, 0.024, 6, 36),
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.orbitRingB = new THREE.Mesh(
-      new THREE.TorusGeometry(1.26, 0.02, 6, 36),
-      new THREE.MeshBasicMaterial({
-        color: 0xfde047,
-        transparent: true,
-        opacity: 0.68,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.orbitRingA.rotation.x = Math.PI * 0.35;
-    this.orbitRingB.rotation.y = Math.PI * 0.25;
-    this.cubeGroup.add(this.cubeMesh, wireMesh, this.orbitRingA, this.orbitRingB);
-    this.boardMount.add(this.cubeGroup);
-    // 注意：挂载在 boardMount 内，高度相对于 TABLE_SURFACE_Y
-    this.cubeGroup.position.set(0, 1.18, 0);
+    // 4. 桌心悬浮精雕「3D 万象星核魔方」（360° 自由拖拽旋球 + 凸起金角与浮雕晶面！）
+    this.magicCube = new HuxinMagicCube();
+    this.magicCube.root.position.set(0, 1.18, 0);
+    this.boardMount.add(this.magicCube.root);
 
     // 5. 全岛 3D 流光扫过冲击波（r: 1.4m -> 28m 横扫整座湖心岛！）
     this.sweepGroup = new THREE.Group();
@@ -406,7 +312,10 @@ export class HuxinMagicArena {
       this.camInit = false;
     }
     this.stage = this.activeGame3D ? 'playing' : 'cube';
-    this.cubeGroup.visible = this.stage === 'cube';
+    this.magicCube.root.visible = this.stage === 'cube';
+    if (this.stage === 'cube') {
+      this.magicCube.alignToGame(this.selectedCubeGame, false);
+    }
     this.emitHudSnapshot();
   }
 
@@ -419,7 +328,7 @@ export class HuxinMagicArena {
     this.orbitPitch = 0;
     // 若当前没有进行中棋局则展示旋转魔方；若桌上有棋局也可收起恢复魔方悬停
     this.clearActiveGame3D();
-    this.cubeGroup.visible = true;
+    this.magicCube.root.visible = true;
     this.emitHudSnapshot();
   }
 
@@ -430,12 +339,14 @@ export class HuxinMagicArena {
     this.stage = 'cube';
     this.orbitYaw = 0;
     this.orbitPitch = 0;
-    this.cubeGroup.visible = true;
+    this.magicCube.root.visible = true;
+    this.magicCube.alignToGame(this.selectedCubeGame, false);
     this.emitHudSnapshot();
   }
 
   public selectCubeGame(kind: BoardGameKind) {
     this.selectedCubeGame = kind;
+    this.magicCube.alignToGame(kind, false);
     const meta = BOARD_GAME_MAP[kind];
     this.tableAuraMat.color.setHex(meta.sweepColor);
     this.emitHudSnapshot();
@@ -449,7 +360,7 @@ export class HuxinMagicArena {
     this.stage = 'transforming';
     this.orbitYaw = 0;
     this.orbitPitch = 0;
-    this.cubeGroup.visible = true;
+    this.magicCube.root.visible = true;
     // 在 1.45s 流光扫岛动画期间并行按需加载 3D 桌游引擎分包，首屏零体积负担！
     void preloadTabletopFactory();
     this.triggerTransform(kind, true);
@@ -463,12 +374,15 @@ export class HuxinMagicArena {
     this.emitHudSnapshot();
   }
 
-  /** 拖拽桌面空白区自由 360° 环视大明湖与 3D 棋局 */
+  /** 选魔方阶段拖拽直接 360° 自由旋转 3D 星核魔方（带甩转惯性并自动高亮正对晶面！）；对局阶段拖拽 360° 环视大明湖与棋桌 */
   public orbitCamera(deltaX: number, deltaY: number) {
     if (this.stage === 'cube') {
-      // 选魔方阶段拖拽可同时微转视角欣赏湖景
-      this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw - deltaX * 0.0045, -1.1, 1.1);
-      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + deltaY * 0.003, -0.25, 0.35);
+      const front = this.magicCube.dragRotate(deltaX, deltaY);
+      if (front !== this.selectedCubeGame) {
+        this.selectedCubeGame = front;
+        this.tableAuraMat.color.setHex(BOARD_GAME_MAP[front].sweepColor);
+        this.emitHudSnapshot();
+      }
       return;
     }
     if (this.stage === 'playing') {
@@ -484,10 +398,9 @@ export class HuxinMagicArena {
     this._raycaster.setFromCamera(this._ndc, camera);
 
     if (this.stage === 'cube') {
-      const hits = this._raycaster.intersectObject(this.cubeMesh, false);
-      if (hits.length > 0 && hits[0].face) {
-        const matIdx = hits[0].face.materialIndex;
-        const picked = BOARD_GAME_CATALOG[matIdx]?.id;
+      const hits = this._raycaster.intersectObjects(this.magicCube.interactiveMeshes, false);
+      if (hits.length > 0) {
+        const picked = hits[0].object.userData.cubeGameKind as BoardGameKind | undefined;
         if (picked) {
           if (this.selectedCubeGame === picked) {
             this.launchGameOnTable(picked);
@@ -538,7 +451,7 @@ export class HuxinMagicArena {
       this.boardMount.add(inst.root);
       this.activeGame3D = inst;
       this.boardPopTimer = 0.38;
-      this.cubeGroup.visible = false;
+      this.magicCube.root.visible = false;
       this.stage = 'playing';
       this.emitHudSnapshot();
     };
@@ -673,16 +586,12 @@ export class HuxinMagicArena {
       );
       this._tmpTargetLook.set(HUXIN_ARENA_CENTER.x + 2.0, HUXIN_ARENA_CENTER.y + 3.0, HUXIN_ARENA_CENTER.z);
     } else if (this.stage === 'cube') {
-      // 魔方选局：坐西朝东，桌心发光 3D 魔方 + 背景全景夕阳/星夜大明湖！
-      const dist = 4.65 * (aspect < 0.85 ? 1.24 : 1.0);
-      const yaw = this.orbitYaw;
-      const lx = Math.sin(yaw) * dist;
-      const lz = Math.cos(yaw) * dist;
-      const ly = 2.05 + this.orbitPitch * 2.2;
-      this._tmpTargetPos.set(lx, ly, lz);
+      // 魔方选局：略近赏景黄金特写，凸显精雕立体 3D 魔方与背景落日大明湖全景！
+      const dist = 3.95 * (aspect < 0.85 ? 1.28 : 1.0);
+      this._tmpTargetPos.set(0, 1.66, dist);
       this.boardMount.localToWorld(this._tmpTargetPos);
 
-      this._tmpTargetLook.set(0, 1.18, -1.2);
+      this._tmpTargetLook.set(0, 1.12, -0.95);
       this.boardMount.localToWorld(this._tmpTargetLook);
     } else {
       // 对局阶段：赏景对弈视角 vs 俯瞰策略视角
@@ -748,22 +657,20 @@ export class HuxinMagicArena {
       this.lanterns[i].rotation.x = Math.cos(elapsed * 1.1 + i * 1.2) * 0.04;
     }
 
-    // 1. 悬浮旋转 3D 星核魔方（选局态自动丝滑旋正选中晶面朝向玩家，空闲态优雅自转！）
-    if (this.cubeGroup.visible) {
-      const spinBoost = this.transforming ? 5.8 : 1.0;
-      this.cubeGroup.position.y = 1.18 + Math.sin(elapsed * 2.1) * 0.12;
-      if (this.stage === 'cube' && !this.transforming) {
-        const idx = BOARD_GAME_CATALOG.findIndex((g) => g.id === this.selectedCubeGame);
-        const targetRot = CUBE_FACE_ROTATIONS[Math.max(0, idx)];
-        const k = 1 - Math.exp(-8 * safeDt);
-        this.cubeMesh.rotation.x = THREE.MathUtils.lerp(this.cubeMesh.rotation.x, targetRot.rx, k);
-        this.cubeMesh.rotation.y = THREE.MathUtils.lerp(this.cubeMesh.rotation.y, targetRot.ry, k);
-      } else {
-        this.cubeMesh.rotation.y += safeDt * 0.72 * spinBoost;
-        this.cubeMesh.rotation.x = Math.sin(elapsed * 0.9) * 0.28;
-      }
-      this.orbitRingA.rotation.z += safeDt * 1.35 * spinBoost;
-      this.orbitRingB.rotation.x += safeDt * 1.05 * spinBoost;
+    // 1. 精雕立体 3D 万象星核魔方（支持 360° 拖拽自由旋转 + 惯性甩转 + 自动识别朝前晶面！）
+    if (this.magicCube.root.visible) {
+      const cubeMode = this.transforming ? 'transforming' : this.stage === 'cube' ? 'cube' : 'idle';
+      this.magicCube.update(
+        safeDt,
+        elapsed,
+        cubeMode,
+        (frontKind) => {
+          this.selectedCubeGame = frontKind;
+          this.tableAuraMat.color.setHex(BOARD_GAME_MAP[frontKind].sweepColor);
+          this.emitHudSnapshot();
+        },
+        this.selectedCubeGame,
+      );
     }
     this.tableAuraMat.opacity = 0.42 + Math.sin(elapsed * 3.0) * 0.14;
 
