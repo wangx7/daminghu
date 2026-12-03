@@ -4,6 +4,7 @@ import {
   CHECKERS_HOLES,
   applyCheckersMove,
   createCheckersState,
+  getCheckersGoalProgress,
   getCheckersLegalMoves,
   pickCheckersAiMove,
   undoCheckersMove,
@@ -13,6 +14,7 @@ import {
 import { disposeObject3D } from '../../threeDispose';
 import {
   createSeatedGuofengCompanion,
+  formatMatchDuration,
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
@@ -25,6 +27,7 @@ import type {
   TabletopCallbacks,
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
+  TabletopSettlementSummary,
 } from './types';
 
 const HEX_SCALE = 0.195;
@@ -111,7 +114,12 @@ export class CheckersTable3D implements ITabletop3DGame {
   private aiThinking = false;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
+  private matchSeq = 1;
+  private startedAt = Date.now();
+  private endedAt: number | null = null;
+  private maxHopChain = 1;
 
+  private discMesh: THREE.Mesh;
   private hitMeshes: THREE.Object3D[] = [];
   private marbleGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
@@ -132,6 +140,8 @@ export class CheckersTable3D implements ITabletop3DGame {
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.28, metalness: 0.65 });
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.66, 1.72, 0.08, 36), discMat);
     disc.position.y = 0.03;
+    disc.userData.isCheckersDisc = true;
+    this.discMesh = disc;
     const rim = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.04, 8, 48).rotateX(Math.PI / 2), goldMat);
     rim.position.y = 0.07;
     this.root.add(disc, rim);
@@ -233,6 +243,7 @@ export class CheckersTable3D implements ITabletop3DGame {
           onStep: (segIdx) => {
             const targetHole = pathIds[Math.min(pathIds.length - 1, segIdx + 1)];
             this.triggerRippleAtHole(targetHole);
+            this.callbacks.onPlaySfx?.('marble_hop', segIdx);
           },
         });
       }
@@ -344,7 +355,9 @@ export class CheckersTable3D implements ITabletop3DGame {
             comp?.say(`${mv.path.length - 1}连跳！`);
           }
           if (next.winnerCorner !== null) {
+            this.endedAt = Date.now();
             comp?.cheer();
+            this.callbacks.onPlaySfx?.(next.winnerCorner === this.myCorner ? 'win' : 'lose');
             this.callbacks.onBanter(`🏆 ${CHECKERS_CORNER_META[next.winnerCorner].name} 赢得中国跳棋！`);
           }
           this.pushMultiplayerIfHost();
@@ -369,11 +382,17 @@ export class CheckersTable3D implements ITabletop3DGame {
     this.selectedId = null;
     this.pendingTargetId = null;
     if (!next) return;
+    if (mv) {
+      const hops = Math.max(1, mv.path.length - 1);
+      if (hops > this.maxHopChain) this.maxHopChain = hops;
+    }
     this.state = next;
     this.rebuildMarbles(mv);
     if (mv && mv.path.length >= 4) this.callbacks.onBanter(`⭐ ${mv.path.length - 1} 连跳太丝滑啦！`);
     this.pushMultiplayerIfHost();
     if (next.winnerCorner !== null) {
+      this.endedAt = Date.now();
+      this.callbacks.onPlaySfx?.(next.winnerCorner === this.myCorner || this.myCorner < 0 ? 'win' : 'lose');
       this.callbacks.onBanter(`🏆 ${CHECKERS_CORNER_META[next.winnerCorner].name} 赢得中国跳棋！`);
     } else {
       this.stepAiTurn();
@@ -381,21 +400,61 @@ export class CheckersTable3D implements ITabletop3DGame {
     this.callbacks.onHudChange();
   }
 
-  public getInteractiveObjects(): THREE.Object3D[] {
-    return [...this.marbleGroup.children, ...this.hitMeshes];
+  /** 磁吸选孔：手机触屏或点到星盘空隙时自动吸附到最近的合法落孔或己方玻璃珠 */
+  private findMagneticHoleId(lx: number, lz: number, myCorner: number): number | null {
+    // 1. 已选己方珠时，优先磁吸最近的合法可达落孔
+    if (this.selectedId !== null && this.legalMap.size > 0) {
+      let bestLegal: number | null = null;
+      let bestDistSq = 0.27 * 0.27;
+      for (const holeId of this.legalMap.keys()) {
+        const [hx, hz] = holeToLocal(holeId);
+        const dSq = (hx - lx) * (hx - lx) + (hz - lz) * (hz - lz);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestLegal = holeId;
+        }
+      }
+      if (bestLegal !== null) return bestLegal;
+    }
+
+    // 2. 否则磁吸最近的己方玻璃珠
+    let bestOwn: number | null = null;
+    let bestOwnDistSq = 0.26 * 0.26;
+    for (let id = 0; id < CHECKERS_HOLES.length; id++) {
+      if (this.state.occupants[id] !== myCorner) continue;
+      const [hx, hz] = holeToLocal(id);
+      const dSq = (hx - lx) * (hx - lx) + (hz - lz) * (hz - lz);
+      if (dSq < bestOwnDistSq) {
+        bestOwnDistSq = dSq;
+        bestOwn = id;
+      }
+    }
+    return bestOwn;
   }
 
-  public handleRaycastHit(hitObject: THREE.Object3D): void {
+  public getInteractiveObjects(): THREE.Object3D[] {
+    return [...this.marbleGroup.children, ...this.hitMeshes, this.discMesh];
+  }
+
+  public handleRaycastHit(hitObject: THREE.Object3D, hitPointLocal?: THREE.Vector3): void {
     const myCorner = this.myCorner;
     const activeCorner = this.state.activeCorners[this.state.turnIdx];
     if (myCorner < 0 || activeCorner !== myCorner || this.state.winnerCorner !== null || this.aiThinking) return;
 
-    const id = hitObject.userData.holeId as number | undefined;
+    let id = hitObject.userData.holeId as number | undefined;
+    const isDirectlyActionable =
+      id !== undefined &&
+      (this.state.occupants[id] === myCorner || (this.selectedId !== null && this.legalMap.has(id)));
+    if (!isDirectlyActionable && hitPointLocal) {
+      const snapped = this.findMagneticHoleId(hitPointLocal.x, hitPointLocal.z, myCorner);
+      if (snapped !== null) id = snapped;
+    }
     if (id === undefined) return;
 
     if (this.state.occupants[id] === myCorner) {
       this.selectedId = id;
       this.pendingTargetId = null;
+      this.callbacks.onPlaySfx?.('card_select');
       this.refreshSelectionVisuals();
       this.callbacks.onHudChange();
       return;
@@ -406,6 +465,7 @@ export class CheckersTable3D implements ITabletop3DGame {
         this.commitMove(id);
       } else {
         this.pendingTargetId = id;
+        this.callbacks.onPlaySfx?.('card_select');
         this.refreshSelectionVisuals();
         this.callbacks.onHudChange();
       }
@@ -433,29 +493,75 @@ export class CheckersTable3D implements ITabletop3DGame {
     }
   }
 
+  private buildSettlement(): TabletopSettlementSummary | null {
+    if (this.state.winnerCorner === null) return null;
+    const myCorner = this.myCorner >= 0 ? this.myCorner : 0;
+    const outcome: 'win' | 'lose' = this.state.winnerCorner === myCorner ? 'win' : 'lose';
+    const progress = getCheckersGoalProgress(this.state);
+    const myGoal = progress.find((p) => p.corner === myCorner)?.inGoal ?? 0;
+    const winnerMeta = CHECKERS_CORNER_META[this.state.winnerCorner];
+    const totalSteps = this.state.history.length;
+
+    const badges: string[] = [`⭐ ${this.playerCount}人六芒星阵`];
+    if (this.maxHopChain >= 3) badges.push(`🚀 最高 ${this.maxHopChain} 连跳`);
+    if (outcome === 'win') badges.push(`🏆 ${winnerMeta.name}全员归营`);
+
+    return {
+      matchKey: `checkers_${this.matchSeq}_${totalSteps}_${this.state.winnerCorner}`,
+      outcome,
+      stamp: outcome === 'win' ? (this.maxHopChain >= 4 ? '飞星' : '凯旋') : '惜败',
+      title: `🏆 ${winnerMeta.name} 率先全员抵达对岸！`,
+      subtitle: `${this.playerCount}人局 · 共行 ${totalSteps} 步 · 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
+      scoreDelta: outcome === 'win' ? 28 + Math.min(12, this.maxHopChain * 2) : -10,
+      badges,
+      stats: [
+        { label: '我的归营', value: `${myGoal} / 10`, highlight: outcome === 'win' },
+        { label: '最高连跳', value: `${this.maxHopChain} 连跳`, highlight: this.maxHopChain >= 3 },
+        { label: '总步数', value: `${totalSteps} 步` },
+        { label: '对局用时', value: formatMatchDuration(this.startedAt, this.endedAt ?? undefined) },
+      ],
+    };
+  }
+
   public getHudData(): Partial<TabletopHudSnapshot> {
     const activeCorner = this.state.activeCorners[this.state.turnIdx];
     const meta = CHECKERS_CORNER_META[activeCorner];
     const myCorner = this.myCorner >= 0 ? this.myCorner : 0;
     const myMeta = CHECKERS_CORNER_META[myCorner];
+    const isMyTurn = this.state.winnerCorner === null && !this.aiThinking && activeCorner === myCorner;
     return {
       turnText:
         this.state.winnerCorner !== null
           ? `🏆 ${CHECKERS_CORNER_META[this.state.winnerCorner].name} 全员抵达对岸获胜！`
           : activeCorner === myCorner
-            ? `${myMeta.name} 你的回合 · 点 3D 玻璃珠跳向对岸`
+            ? `${myMeta.name} 你的回合 · 磁吸点选 3D 玻璃珠跳向对岸`
             : `🤖 ${meta.name} 茶友连跳思考中…`,
       turnTone: this.state.winnerCorner !== null ? 'win' : activeCorner === myCorner ? 'normal' : 'thinking',
-      ruleHint: '点己方玻璃珠看绿光可达孔，点目标孔预览 3D 金色玻璃抛物线并确认连跳！',
+      ruleHint: '支持磁吸选孔：点己方玻璃珠看绿光可达孔，点目标孔预览金色抛物线并确认连跳！',
       canUndo: !this.mp?.enabled && this.state.history.length > 0 && activeCorner === 0,
+      canHint: isMyTurn,
       checkersPlayerCount: this.playerCount,
       confirmLabel: this.pendingTargetId !== null ? '⚡ 确认连跳' : null,
+      settlement: this.buildSettlement(),
     };
   }
 
   public performAction(action: string, payload?: unknown): void {
     if (action === 'confirm' && this.pendingTargetId !== null) {
       this.commitMove(this.pendingTargetId);
+      return;
+    }
+    if (action === 'hint') {
+      const myCorner = this.myCorner;
+      const activeCorner = this.state.activeCorners[this.state.turnIdx];
+      if (myCorner < 0 || activeCorner !== myCorner || this.state.winnerCorner !== null || this.aiThinking) return;
+      const mv = pickCheckersAiMove(this.state);
+      if (!mv) return;
+      this.selectedId = mv.fromId;
+      this.pendingTargetId = mv.toId;
+      this.callbacks.onPlaySfx?.('card_select');
+      this.refreshSelectionVisuals();
+      this.callbacks.onHudChange();
       return;
     }
     if (this.mp?.enabled && !this.mp.isHost) {
@@ -466,6 +572,7 @@ export class CheckersTable3D implements ITabletop3DGame {
       this.clearAiTimer();
       this.selectedId = null;
       this.pendingTargetId = null;
+      this.endedAt = null;
       this.state = undoCheckersMove(this.state, this.playerCount);
       this.rebuildMarbles();
       this.callbacks.onHudChange();
@@ -476,6 +583,10 @@ export class CheckersTable3D implements ITabletop3DGame {
         this.playerCount = cnt;
         this.selectedId = null;
         this.pendingTargetId = null;
+        this.matchSeq++;
+        this.startedAt = Date.now();
+        this.endedAt = null;
+        this.maxHopChain = 1;
         this.state = createCheckersState(cnt);
         this.rebuildMarbles();
         this.pushMultiplayerIfHost();
@@ -486,6 +597,10 @@ export class CheckersTable3D implements ITabletop3DGame {
       this.clearAiTimer();
       this.selectedId = null;
       this.pendingTargetId = null;
+      this.matchSeq++;
+      this.startedAt = Date.now();
+      this.endedAt = null;
+      this.maxHopChain = 1;
       this.state = createCheckersState(this.playerCount);
       this.rebuildMarbles();
       this.pushMultiplayerIfHost();
@@ -520,6 +635,7 @@ export class CheckersTable3D implements ITabletop3DGame {
     if (s.playerCount === 2 || s.playerCount === 3 || s.playerCount === 6) {
       this.playerCount = s.playerCount;
     }
+    const prevWinner = this.state.winnerCorner;
     this.state = {
       playerCount: this.playerCount,
       activeCorners: s.activeCorners ?? [0, 3],
@@ -529,6 +645,9 @@ export class CheckersTable3D implements ITabletop3DGame {
       lastMove: s.lastMove ?? null,
       history: [],
     };
+    if (prevWinner === null && this.state.winnerCorner !== null) {
+      this.endedAt = Date.now();
+    }
     this.rebuildMarbles(this.state.lastMove ?? undefined);
   }
 
@@ -547,6 +666,10 @@ export class CheckersTable3D implements ITabletop3DGame {
       if (next) {
         this.state = next;
         this.rebuildMarbles(legal);
+        if (next.winnerCorner !== null) {
+          this.endedAt = Date.now();
+          this.callbacks.onPlaySfx?.(next.winnerCorner === this.myCorner ? 'win' : 'lose');
+        }
         this.pushMultiplayerIfHost();
         if (next.winnerCorner === null) this.stepAiTurn();
         this.callbacks.onHudChange();

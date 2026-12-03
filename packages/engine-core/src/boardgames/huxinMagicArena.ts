@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
+import { BOARD_GAME_MAP, type BgmScene, type BoardGameKind } from '@daminghu/shared';
+import type { BoardSfxKind } from '../bgmEngine';
 import { disposeObject3D } from '../threeDispose';
 import { HuxinMagicCube } from './huxinMagicCube';
 import { buildHuxinThemeGroup } from './huxinThemes';
@@ -116,6 +117,7 @@ export class HuxinMagicArena {
   // 镜头平滑插值与自由环视偏移
   private orbitYaw = 0;
   private orbitPitch = 0;
+  private zoomFactor = 1.0;
   private camPosSmooth = new THREE.Vector3();
   private camLookSmooth = new THREE.Vector3();
   private camInit = false;
@@ -130,9 +132,10 @@ export class HuxinMagicArena {
   private themeOrbiters = new Map<BoardGameKind, THREE.Group>();
   private sound: { ctx?: AudioContext | null; master?: GainNode | null; enabled?: boolean } | null;
 
-  // 对外回调（通知 Vue 极简悬浮 HUD 刷新 & 头顶 3D 冒泡喊话）
+  // 对外回调（通知 Vue 极简悬浮 HUD 刷新、头顶 3D 冒泡喊话与 16 种棋牌拟真音效）
   public onHudUpdated?: (snapshot: TabletopHudSnapshot) => void;
   public onBanter?: (text: string) => void;
+  public onPlaySfx?: (kind: BoardSfxKind, stepIndex?: number) => void;
 
   constructor(scene: THREE.Scene, sound: any = null) {
     this.sound = sound;
@@ -438,6 +441,7 @@ export class HuxinMagicArena {
   public enterTableSession(initialCamPos?: THREE.Vector3) {
     this.orbitYaw = 0;
     this.orbitPitch = 0;
+    this.zoomFactor = 1.0;
     this.cameraMode = 'scenic';
     if (initialCamPos) {
       this.camPosSmooth.copy(initialCamPos);
@@ -502,6 +506,7 @@ export class HuxinMagicArena {
     this.stage = 'cube';
     this.orbitYaw = 0;
     this.orbitPitch = 0;
+    this.zoomFactor = 1.0;
     this.magicCube.root.visible = true;
     this.magicCube.alignToGame(this.selectedCubeGame, false);
     this.emitHudSnapshot();
@@ -555,6 +560,7 @@ export class HuxinMagicArena {
         const inst = factory(kind, {
           onHudChange: () => this.emitHudSnapshot(),
           onBanter: (txt) => this.onBanter?.(txt),
+          onPlaySfx: (sfxKind, stepIdx) => this.onPlaySfx?.(sfxKind, stepIdx),
         });
         this.boardMount.add(inst.root);
         this.activeGame3D = inst;
@@ -582,7 +588,24 @@ export class HuxinMagicArena {
     this.cameraMode = this.cameraMode === 'scenic' ? 'topdown' : 'scenic';
     this.orbitYaw = 0;
     this.orbitPitch = 0;
+    this.zoomFactor = 1.0;
     this.emitHudSnapshot();
+  }
+
+  /** 支持桌面模式下的鼠标滚轮与双指捏合平滑缩放 */
+  public zoomTabletopCamera(delta: number) {
+    if (this.stage !== 'playing' && this.stage !== 'spectating' && this.stage !== 'cube') return;
+    this.zoomFactor = THREE.MathUtils.clamp(this.zoomFactor + delta, 0.75, 1.35);
+  }
+
+  /** 根据当前棋桌阶段返回期望的专属国风配乐场景 */
+  public getDesiredBgmScene(): BgmScene | null {
+    if (this.stage === 'idle') return null;
+    if (this.activeGame3D) return BOARD_GAME_MAP[this.activeGame3D.kind].bgmScene;
+    if (this.stage === 'transforming' && this.pendingStartGame) {
+      return BOARD_GAME_MAP[this.pendingStartGame].bgmScene;
+    }
+    return 'board_cube';
   }
 
   /** 选魔方阶段拖拽直接 360° 自由旋转 3D 星核魔方（带甩转惯性并自动高亮正对晶面！）；对局/观战阶段拖拽 360° 环视大明湖与棋桌 */
@@ -680,6 +703,7 @@ export class HuxinMagicArena {
       const inst = factory(kind, {
         onHudChange: () => this.emitHudSnapshot(),
         onBanter: (txt) => this.onBanter?.(txt),
+        onPlaySfx: (sfxKind, stepIdx) => this.onPlaySfx?.(sfxKind, stepIdx),
       });
       if (this.mpContext) {
         inst.setMultiplayerContext?.(this.mpContext);
@@ -711,10 +735,16 @@ export class HuxinMagicArena {
   }
 
   public getHudSnapshot(): TabletopHudSnapshot {
+    const activeKind = this.activeGame3D?.kind ?? null;
+    const desiredMeta = activeKind
+      ? BOARD_GAME_MAP[activeKind]
+      : this.stage === 'transforming' && this.pendingStartGame
+        ? BOARD_GAME_MAP[this.pendingStartGame]
+        : null;
     const base: TabletopHudSnapshot = {
       stage: this.stage,
       selectedCubeGame: this.selectedCubeGame,
-      activeGame: this.activeGame3D?.kind ?? null,
+      activeGame: activeKind,
       cameraMode: this.cameraMode,
       turnText: '✨ 旋转星核魔方 · 选定后全岛流光变身',
       turnTone: 'normal',
@@ -723,6 +753,8 @@ export class HuxinMagicArena {
       isSpectating: this.stage === 'spectating',
       mySeat: this.mpContext ? this.mpContext.mySeat : 0,
       humanPlayerCount: this.mpContext ? this.mpContext.humanSeats.length : 1,
+      bgmScene: desiredMeta ? desiredMeta.bgmScene : 'board_cube',
+      bgmTitle: desiredMeta ? desiredMeta.bgmTitle : '《湖心星枢》',
       ddz: null,
       mj: null,
     };
@@ -829,23 +861,27 @@ export class HuxinMagicArena {
    * 驱动「湖心亭黄金赏景对弈镜头」：
    * - 赏景模式：坐西朝东，下半画面清晰铺开暖光 3D 棋盘，上半画面将大明湖落日星河、湖心荷柳与超然楼尽收眼底！
    * - 俯瞰模式：72° 清晰俯视策略落子，零遮挡！
-   * - 手机竖屏自适应拉距，确保整盘 3D 棋桌完整落入屏幕！
+   * - 精确视锥包络解算：按当前屏幕宽高比（桌面横屏 / 手机竖屏 390×844 / 折叠屏）反推安全最小视距，确保整盘棋桌与 3D 立牌架 100% 完整落入视野！
    */
   public updateTabletopCamera(camera: THREE.PerspectiveCamera, dt: number, aspect: number): boolean {
     if (this.stage === 'idle') return false;
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    const targetFov = aspect < 0.85 ? 68 : 56;
+    const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
+    const isPortrait = safeAspect < 0.85;
+    const targetFov = isPortrait ? 66 : 56;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
     }
-    const portraitBoost = aspect < 1.05 ? Math.min(1.42, 1.04 / Math.max(0.52, aspect)) : 1.0;
+
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(targetFov * 0.5));
+    const tanHalfH = tanHalfV * safeAspect;
 
     if (this.stage === 'transforming') {
       // 全岛 1.45s 宏大流光扫过俯瞰运镜
       const p = Math.min(1, this.sweepAge / this.sweepDuration);
       const ang = -0.35 + p * 0.85;
-      const dist = 22.5 * (aspect < 0.85 ? 1.18 : 1.0);
+      const dist = 22.5 * (isPortrait ? 1.18 : 1.0);
       this._tmpTargetPos.set(
         HUXIN_ARENA_CENTER.x - Math.cos(ang) * dist,
         HUXIN_ARENA_CENTER.y + 13.8,
@@ -853,45 +889,67 @@ export class HuxinMagicArena {
       );
       this._tmpTargetLook.set(HUXIN_ARENA_CENTER.x + 2.0, HUXIN_ARENA_CENTER.y + 3.0, HUXIN_ARENA_CENTER.z);
     } else if (this.stage === 'cube') {
-      // 魔方选局：略近赏景黄金特写，凸显精雕立体 3D 魔方与背景落日大明湖全景！
-      const dist = 3.95 * (aspect < 0.85 ? 1.28 : 1.0);
+      // 魔方选局：按视锥宽度精确自适应拉距，凸显精雕立体 3D 魔方与背景落日大明湖全景
+      const minCubeDist = 1.25 / (0.72 * tanHalfH);
+      const dist = Math.max(3.95, Math.min(6.4, minCubeDist)) * this.zoomFactor;
       this._tmpTargetPos.set(0, 1.66, dist);
       this.boardMount.localToWorld(this._tmpTargetPos);
 
       this._tmpTargetLook.set(0, 1.12, -0.95);
       this.boardMount.localToWorld(this._tmpTargetLook);
     } else {
-      // 对局与观战阶段：赏景对弈视角 vs 俯瞰策略视角（支持联机按真实座位旋转朝向！）
-      const isCardGame = this.activeGame3D?.kind === 'doudizhu' || this.activeGame3D?.kind === 'mahjong';
+      // 对局与观战阶段：精确视锥包络计算（覆盖全部 6 款棋盘/立牌架的真实物理边界！）
+      const kind = this.activeGame3D?.kind ?? 'jungle';
+      const isCardGame = kind === 'doudizhu' || kind === 'mahjong';
+
+      // 每款棋牌的物理包围半径（中心半宽、中心半深、近景牌架/前缘半宽与前缘 Z）
+      const boundsByKind: Record<BoardGameKind, { halfW: number; halfD: number; nearHalfW: number; nearZ: number }> = {
+        jungle: { halfW: 1.45, halfD: 1.45, nearHalfW: 1.38, nearZ: 1.35 },
+        xiangqi: { halfW: 1.54, halfD: 1.64, nearHalfW: 1.46, nearZ: 1.56 },
+        gomoku: { halfW: 1.54, halfD: 1.54, nearHalfW: 1.48, nearZ: 1.48 },
+        checkers: { halfW: 1.72, halfD: 1.72, nearHalfW: 1.52, nearZ: 1.65 },
+        doudizhu: { halfW: 1.65, halfD: 1.75, nearHalfW: 1.02, nearZ: 1.72 },
+        mahjong: { halfW: 1.68, halfD: 1.68, nearHalfW: 1.04, nearZ: 1.48 },
+      };
+      const b = boundsByKind[kind];
+
       let baseDist: number;
       let baseElev: number;
       let lookDistForward: number;
       let lookY: number;
 
       if (this.cameraMode === 'topdown') {
-        baseDist = (isCardGame ? 4.4 : 4.0) * portraitBoost;
         baseElev = 1.22 + this.orbitPitch * 0.55; // ~70°
         lookDistForward = isCardGame ? -0.18 : -0.04;
         lookY = 0.06;
+        const minDistW = b.halfW / (0.86 * tanHalfH);
+        const minDistD = b.halfD / (0.78 * tanHalfV);
+        baseDist = Math.max(isCardGame ? 4.4 : 4.0, minDistW, minDistD);
       } else if (isCardGame) {
-        // 斗地主/麻将近景立体立牌托架黄金视角：
-        // 桌面端与 390px 手机竖屏均 100% 完整收纳 14 张 3D 麻将牌 / 20 张 3D 扑克牌，零裁边！
-        baseDist = aspect < 0.85 ? 4.68 : 4.18 * portraitBoost;
-        baseElev = (aspect < 0.85 ? 0.48 : 0.45) + this.orbitPitch;
-        lookDistForward = aspect < 0.85 ? 0.32 : 0.36;
-        lookY = aspect < 0.85 ? 0.26 : 0.22;
+        baseElev = (isPortrait ? 0.5 : 0.45) + this.orbitPitch;
+        lookDistForward = isPortrait ? 0.24 : 0.36;
+        lookY = isPortrait ? 0.24 : 0.22;
+        const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
+        const cosE = Math.max(0.32, Math.cos(clampedForFit));
+        const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+        const minHorizCenter = b.halfW / (0.9 * tanHalfH);
+        baseDist = Math.max(4.18, Math.max(minHorizNear, minHorizCenter) / cosE);
       } else {
-        // 棋类黄金赏景视角（~32° 低倾角远眺）：下半画面铺开立体 3D 棋桌，上半画面直望大明湖波光、夕阳晚霞与超然楼！
-        baseDist = 4.1 * portraitBoost;
-        baseElev = (aspect < 0.85 ? 0.58 : 0.53) + this.orbitPitch;
-        lookDistForward = 0.68;
-        lookY = aspect < 0.85 ? 0.42 : 0.46;
+        baseElev = (isPortrait ? 0.6 : 0.53) + this.orbitPitch;
+        lookDistForward = isPortrait ? 0.42 : 0.68;
+        lookY = isPortrait ? 0.36 : 0.46;
+        const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
+        const cosE = Math.max(0.32, Math.cos(clampedForFit));
+        const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+        const minHorizCenter = b.halfW / (0.88 * tanHalfH);
+        baseDist = Math.max(4.1, Math.max(minHorizNear, minHorizCenter) / cosE);
       }
 
+      const finalDist = Math.min(8.6, baseDist * this.zoomFactor);
       const totalYaw = this.seatCameraYawOffset + this.orbitYaw;
       const clampedElev = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
-      const horiz = Math.cos(clampedElev) * baseDist;
-      const vert = Math.sin(clampedElev) * baseDist;
+      const horiz = Math.cos(clampedElev) * finalDist;
+      const vert = Math.sin(clampedElev) * finalDist;
       const lx = Math.sin(totalYaw) * horiz;
       const lz = Math.cos(totalYaw) * horiz;
 

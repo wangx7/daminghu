@@ -5,8 +5,8 @@ import {
   JUNGLE_ROWS,
   applyJungleAction,
   applyJungleFlip,
-  applyJungleMove,
   createJungleState,
+  getJungleAliveCounts,
   getJunglePieceMoves,
   pickJungleAiAction,
   undoJungleMove,
@@ -19,6 +19,7 @@ import {
 import { disposeObject3D } from '../../threeDispose';
 import {
   createSeatedGuofengCompanion,
+  formatMatchDuration,
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
@@ -32,6 +33,7 @@ import type {
   TabletopCallbacks,
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
+  TabletopSettlementSummary,
 } from './types';
 
 const CELL = 0.56;
@@ -83,6 +85,49 @@ const MUTUAL_PAD_MAT = keepAliveMat(
     depthWrite: false,
   }),
 );
+const HINT_PAD_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  }),
+);
+
+// 全局共享兽牌材质缓存池（避免每走一步重复创建/销毁 32 个材质对象）
+const jungleFrontMatCache = new Map<string, THREE.MeshStandardMaterial>();
+let jungleBackMatCached: THREE.MeshStandardMaterial | null = null;
+
+function getSharedJungleFrontMat(side: JungleSide, rank: JungleRank): THREE.MeshStandardMaterial {
+  const key = `${side}:${rank}`;
+  const cached = jungleFrontMatCache.get(key);
+  if (cached) return cached;
+  const meta = JUNGLE_NAMES[rank];
+  const frontTex = getJunglePieceTexture(side, meta.icon, meta.name, rank);
+  const mat = keepAliveMat(
+    new THREE.MeshStandardMaterial({
+      ...(frontTex ? { map: frontTex } : { color: side === 'red' ? 0xdc2626 : 0x2563eb }),
+      roughness: 0.28,
+      metalness: 0.12,
+    }),
+  );
+  jungleFrontMatCache.set(key, mat);
+  return mat;
+}
+
+function getSharedJungleBackMat(): THREE.MeshStandardMaterial {
+  if (jungleBackMatCached) return jungleBackMatCached;
+  const backTex = getJungleMysteryBackTexture();
+  jungleBackMatCached = keepAliveMat(
+    new THREE.MeshStandardMaterial({
+      ...(backTex ? { map: backTex } : { color: 0x0f172a }),
+      roughness: 0.32,
+      metalness: 0.25,
+    }),
+  );
+  return jungleBackMatCached;
+}
 
 function gridToLocal(r: number, c: number): [number, number] {
   return [-HALF_SPAN + c * CELL, -HALF_SPAN + r * CELL];
@@ -96,10 +141,16 @@ export class JungleTable3D implements ITabletop3DGame {
   private vsAi = true;
   private mp: TabletopMultiplayerContext | null = null;
   private selected: [number, number] | null = null;
+  private hintCell: [number, number] | null = null;
   private legalMoves: Extract<JungleAction, { kind: 'move' }>[] = [];
   private aiThinking = false;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
+  private matchSeq = 1;
+  private startedAt = Date.now();
+  private endedAt: number | null = null;
+  private ratKillsElephant = false;
+  private mutualCount = 0;
 
   private tileMeshes: THREE.Object3D[] = [];
   private pieceGroup = new THREE.Group();
@@ -203,21 +254,8 @@ export class JungleTable3D implements ITabletop3DGame {
   }
 
   private buildBeastBlock(piece: JunglePiece, isMiniDead = false): THREE.Mesh {
-    const meta = JUNGLE_NAMES[piece.rank];
-    const frontTex = getJunglePieceTexture(piece.side, meta.icon, meta.name, piece.rank);
-    const backTex = getJungleMysteryBackTexture();
-
-    const frontMat = new THREE.MeshStandardMaterial({
-      ...(frontTex ? { map: frontTex } : { color: piece.side === 'red' ? 0xdc2626 : 0x2563eb }),
-      roughness: 0.28,
-      metalness: 0.12,
-    });
-    const backMat = new THREE.MeshStandardMaterial({
-      ...(backTex ? { map: backTex } : { color: 0x0f172a }),
-      roughness: 0.32,
-      metalness: 0.25,
-    });
-
+    const frontMat = getSharedJungleFrontMat(piece.side, piece.rank);
+    const backMat = getSharedJungleBackMat();
     // BoxGeometry 6 面顺序: +X, -X, +Y(正面兽牌), -Y(背面祥云盲牌), +Z, -Z
     const mats = [BLOCK_SIDE_MAT, BLOCK_SIDE_MAT, frontMat, backMat, BLOCK_SIDE_MAT, BLOCK_SIDE_MAT];
     return new THREE.Mesh(isMiniDead ? DEAD_BLOCK_GEO : BLOCK_GEO, mats);
@@ -327,13 +365,25 @@ export class JungleTable3D implements ITabletop3DGame {
       this.legalMoves = getJunglePieceMoves(this.state, sr, sc);
       for (const mv of this.legalMoves) {
         const [tx, tz] = gridToLocal(mv.toR, mv.toC);
-        const mat =
-          mv.outcome === 'mutual' ? MUTUAL_PAD_MAT : mv.outcome === 'capture' ? CAPTURE_PAD_MAT : STEP_PAD_MAT;
+        const isHint = !!(this.hintCell && this.hintCell[0] === mv.toR && this.hintCell[1] === mv.toC);
+        const mat = isHint
+          ? HINT_PAD_MAT
+          : mv.outcome === 'mutual'
+            ? MUTUAL_PAD_MAT
+            : mv.outcome === 'capture'
+              ? CAPTURE_PAD_MAT
+              : STEP_PAD_MAT;
         const pad = new THREE.Mesh(PAD_GEO, mat);
         pad.position.set(tx, 0.108, tz);
         pad.userData.cell = [mv.toR, mv.toC];
         this.markerGroup.add(pad);
       }
+    } else if (this.hintCell) {
+      const [hr, hc] = this.hintCell;
+      const [hx, hz] = gridToLocal(hr, hc);
+      this.selectFrame.position.set(hx, 0.106, hz);
+      this.selectFrame.visible = true;
+      this.legalMoves = [];
     } else {
       this.selectFrame.visible = false;
       this.legalMoves = [];
@@ -365,14 +415,28 @@ export class JungleTable3D implements ITabletop3DGame {
 
   private announceAction(prevSides: [JungleSide | null, JungleSide | null], next: JungleState, byCompanion: boolean) {
     const act = next.lastAction;
+    if (act?.kind === 'flip') {
+      this.callbacks.onPlaySfx?.('flip');
+    } else if (act?.kind === 'move') {
+      if (act.outcome === 'mutual') {
+        this.mutualCount++;
+        this.callbacks.onPlaySfx?.('mutual');
+      } else if (act.outcome === 'capture') {
+        if (act.mover.rank === 1 && act.captured?.rank === 8) {
+          this.ratKillsElephant = true;
+        }
+        this.callbacks.onPlaySfx?.('wood_capture');
+      } else {
+        this.callbacks.onPlaySfx?.('wood_move');
+      }
+    }
+
     if (prevSides[0] === null && next.seatSides[0] !== null && act?.kind === 'flip' && act.piece) {
       const myCol = next.seatSides[0] === 'red' ? '🔴红兽' : '🔵蓝兽';
       const msg = `✨ 首翻定色！主位执${myCol}`;
       if (byCompanion) this.companion.say('定色开战，请赐教！');
       this.callbacks.onBanter(msg);
-      return;
-    }
-    if (act?.kind === 'move') {
+    } else if (act?.kind === 'move') {
       if (act.outcome === 'mutual') {
         const nm = JUNGLE_NAMES[act.mover.rank].name;
         if (byCompanion) this.companion.say(`双${nm}同归于尽！`);
@@ -382,7 +446,14 @@ export class JungleTable3D implements ITabletop3DGame {
         this.callbacks.onBanter('🐭 奇兵突袭！灵鼠钻鼻克巨象！');
       }
     }
+
     if (next.winner) {
+      this.endedAt = Date.now();
+      const localSeat: 0 | 1 = this.mySeat === 1 ? 1 : 0;
+      const mySide = next.seatSides[localSeat];
+      const sfx =
+        next.winner === 'draw' ? 'draw' : !this.vsAi && !this.mp?.enabled ? 'win' : next.winner === mySide ? 'win' : 'lose';
+      this.callbacks.onPlaySfx?.(sfx);
       if (byCompanion) this.companion.cheer();
       this.callbacks.onBanter(`🏆 ${next.winReason}`);
     }
@@ -418,6 +489,7 @@ export class JungleTable3D implements ITabletop3DGame {
   }
 
   private executePlayerAction(act: JungleAction) {
+    this.hintCell = null;
     if (this.mp?.enabled && !this.mp.isHost) {
       this.selected = null;
       this.refreshSelectionVisuals();
@@ -482,9 +554,11 @@ export class JungleTable3D implements ITabletop3DGame {
     }
 
     // 3. 点击己方已翻开明牌则选中它展示走吃光圈
+    this.hintCell = null;
     const activeSide = this.state.seatSides[this.state.turnSeat];
     if (target && target.revealed && activeSide && target.side === activeSide) {
       this.selected = [r, c];
+      this.callbacks.onPlaySfx?.('card_select');
     } else {
       this.selected = null;
     }
@@ -509,11 +583,58 @@ export class JungleTable3D implements ITabletop3DGame {
     this.companion.update(dt, elapsed, showAi && (this.aiThinking || this.state.turnSeat === 1), showAi);
   }
 
+  private buildSettlement(localSeat: 0 | 1): TabletopSettlementSummary | null {
+    if (!this.state.winner) return null;
+    const mySide = this.state.seatSides[localSeat];
+    const counts = getJungleAliveCounts(this.state);
+    const isPassAndPlay = !this.vsAi && !this.mp?.enabled;
+    const outcome: 'win' | 'lose' | 'draw' =
+      this.state.winner === 'draw'
+        ? 'draw'
+        : isPassAndPlay
+          ? 'win'
+          : mySide && this.state.winner === mySide
+            ? 'win'
+            : 'lose';
+
+    const badges: string[] = [];
+    if (mySide) badges.push(`主执${mySide === 'red' ? '红兽' : '蓝兽'}`);
+    if (this.ratKillsElephant) badges.push('🐭 灵鼠猎象');
+    if (this.mutualCount > 0) badges.push(`💥 同归于尽 ×${this.mutualCount}`);
+
+    const stamp =
+      outcome === 'draw'
+        ? '言和'
+        : outcome === 'win'
+          ? this.state.winReason.includes('困')
+            ? '困杀'
+            : '全歼'
+          : '惜败';
+
+    return {
+      matchKey: `jungle_${this.matchSeq}_${this.state.history.length}_${this.state.winner}`,
+      outcome,
+      stamp,
+      title: outcome === 'draw' ? '🤝 万兽僵持 · 握手言和' : `🏆 ${this.state.winReason}`,
+      subtitle: `${isPassAndPlay ? '双人同屏对弈' : this.mp?.enabled ? '湖心联机对弈' : '明湖雅弈人机局'} · 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
+      scoreDelta: outcome === 'win' ? 28 + (this.ratKillsElephant ? 8 : 0) : outcome === 'draw' ? 6 : -10,
+      badges,
+      stats: [
+        { label: '对局步数', value: `${this.state.history.length} 步` },
+        { label: '红兽存活', value: `${counts.redAlive} / 8`, highlight: this.state.winner === 'red' },
+        { label: '蓝兽存活', value: `${counts.blueAlive} / 8`, highlight: this.state.winner === 'blue' },
+        { label: '用时', value: formatMatchDuration(this.startedAt, this.endedAt ?? undefined) },
+      ],
+    };
+  }
+
   public getHudData(): Partial<TabletopHudSnapshot> {
     const localSeat: 0 | 1 = this.mySeat === 1 ? 1 : 0;
     const mySide = this.state.seatSides[localSeat];
     const turnSide = this.state.seatSides[this.state.turnSeat];
+    const counts = getJungleAliveCounts(this.state);
     const sideBadge = (s: JungleSide | null) => (s === 'red' ? '🔴红兽' : s === 'blue' ? '🔵蓝兽' : '🎲待首翻定色');
+    const isMyTurn = !this.state.winner && !this.aiThinking && (this.mp?.enabled ? this.state.turnSeat === this.mySeat : !this.vsAi || this.state.turnSeat === 0);
 
     let turnText: string;
     if (this.state.winner) {
@@ -522,11 +643,13 @@ export class JungleTable3D implements ITabletop3DGame {
       turnText = `🤖 茶友（${sideBadge(turnSide)}）思考翻走中…`;
     } else if (this.state.seatSides[0] === null) {
       turnText =
-        this.state.turnSeat === localSeat
+        this.state.turnSeat === localSeat || (!this.vsAi && !this.mp?.enabled)
           ? '🎲 请点击桌上任意 3D 盲牌翻面定色！'
           : '🎲 等待对家首翻定色…';
     } else if (this.state.turnSeat === localSeat) {
       turnText = `${sideBadge(mySide)} 你的回合 · 点盲牌翻面或点明兽走吃`;
+    } else if (!this.vsAi && !this.mp?.enabled) {
+      turnText = `${sideBadge(turnSide)} 对家回合 · 同屏轮流执棋`;
     } else {
       turnText = `${sideBadge(turnSide)} 对方回合`;
     }
@@ -534,13 +657,31 @@ export class JungleTable3D implements ITabletop3DGame {
     return {
       turnText,
       turnTone: this.state.winner ? 'win' : this.aiThinking ? 'thinking' : 'normal',
-      ruleHint: `你执${sideBadge(mySide)} ｜ 象8>狮7>虎6>豹5>狼4>狗3>猫2>鼠1 · 鼠吃象 · 同级同归于尽`,
-      canUndo: !this.mp?.enabled && this.state.history.length > 0,
+      ruleHint: `🔴余${counts.redAlive} · 🔵余${counts.blueAlive} · 暗牌${counts.darkCount} ｜ 鼠吃象 · 同级归尽`,
+      canUndo: !this.mp?.enabled && this.state.history.length > 0 && !this.aiThinking,
+      canHint: isMyTurn,
       vsAi: this.vsAi,
+      settlement: this.buildSettlement(localSeat),
     };
   }
 
   public performAction(action: string): void {
+    if (action === 'hint') {
+      if (this.state.winner || this.aiThinking) return;
+      const act = pickJungleAiAction(this.state);
+      if (!act) return;
+      if (act.kind === 'move') {
+        this.selected = [act.fromR, act.fromC];
+        this.hintCell = [act.toR, act.toC];
+      } else {
+        this.selected = null;
+        this.hintCell = [act.r, act.c];
+      }
+      this.callbacks.onPlaySfx?.('card_select');
+      this.refreshSelectionVisuals();
+      this.callbacks.onHudChange();
+      return;
+    }
     if (this.mp?.enabled && !this.mp.isHost) {
       if (action === 'restart') this.mp.onSendAction?.({ kind: 'restart' });
       return;
@@ -548,12 +689,20 @@ export class JungleTable3D implements ITabletop3DGame {
     if (action === 'undo' && !this.mp?.enabled) {
       this.clearAiTimer();
       this.selected = null;
+      this.hintCell = null;
+      this.endedAt = null;
       this.state = undoJungleMove(this.state, this.vsAi ? 2 : 1);
       this.rebuildPieces();
       this.callbacks.onHudChange();
     } else if (action === 'restart') {
       this.clearAiTimer();
       this.selected = null;
+      this.hintCell = null;
+      this.matchSeq++;
+      this.startedAt = Date.now();
+      this.endedAt = null;
+      this.ratKillsElephant = false;
+      this.mutualCount = 0;
       this.state = createJungleState();
       this.rebuildPieces();
       this.pushMultiplayerIfHost();

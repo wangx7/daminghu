@@ -307,6 +307,7 @@ export function maskTableStateForSeat(game: BoardGameKind | null, rawState: unkn
     return {
       ...s,
       wall: Array.isArray(s.wall) ? new Array(s.wall.length).fill(0) : [],
+      pendingClaims: (s.claimSeat ?? 0) === recipientSeat ? s.pendingClaims : [],
       hands: s.hands.map((hand: number[], seatIdx: number) =>
         seatIdx === recipientSeat ? hand : new Array(hand.length).fill(0),
       ),

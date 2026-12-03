@@ -477,3 +477,197 @@
   margin-left: 2px;
   color: #86efac;
 }
+
+.tt-bgm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tt-bgm-name {
+  font-size: 11px;
+  color: #fde68a;
+}
+
+@media (max-width: 640px) {
+  .tt-bgm-name {
+    display: none;
+  }
+}
+
+/* ===== 国风悬浮战报卡片（无全屏黑幕，可随时收起复盘 3D 终局棋盘） ===== */
+.tt-settlement-wrap {
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 6px 0;
+}
+
+.tt-settlement-card {
+  pointer-events: auto;
+  width: min(420px, 94vw);
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: linear-gradient(155deg, rgba(15, 23, 42, 0.9), rgba(24, 24, 38, 0.88));
+  border: 1.5px solid rgba(253, 224, 71, 0.65);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.48),
+    0 0 28px color-mix(in srgb, var(--glow, #f59e0b) 32%, transparent);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: sweepBannerPop 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tt-settlement-card.lose {
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.tt-settlement-card.draw {
+  border-color: rgba(148, 163, 184, 0.58);
+}
+
+.tt-settlement-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tt-seal {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #fffbeb;
+  background: linear-gradient(135deg, #dc2626, #991b1b);
+  border: 2px solid #fde68a;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.4);
+  transform: rotate(-5deg);
+}
+
+.tt-seal.lose {
+  background: linear-gradient(135deg, #475569, #1e293b);
+  border-color: #cbd5e1;
+  box-shadow: none;
+}
+
+.tt-seal.draw {
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  border-color: #bae6fd;
+}
+
+.tt-settlement-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tt-settlement-titles h4 {
+  margin: 0;
+  font-size: 15px;
+  color: #fffbeb;
+  line-height: 1.25;
+}
+
+.tt-settlement-titles p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.tt-score-box {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(253, 230, 138, 0.35);
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.tt-score-box small {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.tt-score-box strong {
+  font-size: 15px;
+  color: #fde68a;
+}
+
+.tt-score-box.up span {
+  font-size: 11px;
+  font-weight: 800;
+  color: #4ade80;
+}
+
+.tt-score-box.down span {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fb7185;
+}
+
+.tt-settlement-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tt-badge-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(217, 119, 6, 0.24);
+  border: 1px solid rgba(253, 224, 71, 0.45);
+  color: #fef3c7;
+}
+
+.tt-settlement-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tt-stat-cell {
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tt-stat-cell.highlight {
+  background: rgba(250, 204, 21, 0.12);
+  border-color: rgba(250, 204, 21, 0.4);
+}
+
+.tt-stat-cell small {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.tt-stat-cell b {
+  font-size: 12px;
+  color: #f8fafc;
+}
+
+.tt-settlement-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}

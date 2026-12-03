@@ -17,11 +17,12 @@ export interface XiangqiMove {
 export interface XiangqiState {
   board: Array<Array<XiangqiPiece | null>>; // 10 rows × 9 cols
   turn: XiangqiSide;
-  winner: XiangqiSide | null;
+  winner: XiangqiSide | 'draw' | null;
   winReason: string;
   inCheck: boolean;
+  quietMoves: number;
   lastMove: XiangqiMove | null;
-  history: Array<{ move: XiangqiMove; prevTurn: XiangqiSide }>;
+  history: Array<{ move: XiangqiMove; prevTurn: XiangqiSide; prevQuietMoves: number }>;
 }
 
 export const XIANGQI_ROWS = 10;
@@ -55,6 +56,7 @@ export function createXiangqiState(): XiangqiState {
     winner: null,
     winReason: '',
     inCheck: false,
+    quietMoves: 0,
     lastMove: null,
     history: [],
   };
@@ -243,6 +245,18 @@ export function getAllXiangqiLegalMoves(state: XiangqiState): XiangqiMove[] {
   return out;
 }
 
+function hasAttackingMaterial(board: Array<Array<XiangqiPiece | null>>): boolean {
+  for (let r = 0; r < XIANGQI_ROWS; r++) {
+    for (let c = 0; c < XIANGQI_COLS; c++) {
+      const p = board[r][c];
+      if (p && (p.type === 'R' || p.type === 'H' || p.type === 'C' || p.type === 'P')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function applyXiangqiMove(state: XiangqiState, fromR: number, fromC: number, toR: number, toC: number): XiangqiState | null {
   const legal = getXiangqiLegalMoves(state, fromR, fromC).find((m) => m.toR === toR && m.toC === toC);
   if (!legal) return null;
@@ -253,14 +267,18 @@ export function applyXiangqiMove(state: XiangqiState, fromR: number, fromC: numb
 
   const opp: XiangqiSide = state.turn === 'red' ? 'black' : 'red';
   const oppInCheck = isSideInCheck(nextBoard, opp);
+  const prevQuiet = state.quietMoves ?? 0;
+  const nextQuiet = legal.captured ? 0 : prevQuiet + 1;
+
   const nextState: XiangqiState = {
     board: nextBoard,
     turn: opp,
     winner: null,
     winReason: '',
     inCheck: oppInCheck,
+    quietMoves: nextQuiet,
     lastMove: legal,
-    history: [...state.history, { move: legal, prevTurn: state.turn }],
+    history: [...state.history, { move: legal, prevTurn: state.turn, prevQuietMoves: prevQuiet }],
   };
 
   if (getAllXiangqiLegalMoves(nextState).length === 0) {
@@ -268,6 +286,12 @@ export function applyXiangqiMove(state: XiangqiState, fromR: number, fromC: numb
     nextState.winReason = oppInCheck
       ? `绝杀！${state.turn === 'red' ? '红方' : '黑方'}大获全胜！`
       : `困毙！${opp === 'red' ? '红方' : '黑方'}无子可动，${state.turn === 'red' ? '红方' : '黑方'}胜！`;
+  } else if (!hasAttackingMaterial(nextBoard)) {
+    nextState.winner = 'draw';
+    nextState.winReason = '双方均无攻城子力 · 握手言和！';
+  } else if (nextQuiet >= 120) {
+    nextState.winner = 'draw';
+    nextState.winReason = '六十回合无吃子 · 自然限着言和！';
   }
   return nextState;
 }
@@ -286,6 +310,7 @@ export function undoXiangqiMove(state: XiangqiState, steps = 1): XiangqiState {
       winner: null,
       winReason: '',
       inCheck: isSideInCheck(b, last.prevTurn),
+      quietMoves: last.prevQuietMoves ?? 0,
       lastMove: prevHist.length ? prevHist[prevHist.length - 1].move : null,
       history: prevHist,
     };
@@ -295,9 +320,9 @@ export function undoXiangqiMove(state: XiangqiState, steps = 1): XiangqiState {
 
 const PIECE_VAL: Record<XiangqiPieceType, number> = {
   K: 10000,
-  R: 900,
-  C: 460,
-  H: 420,
+  R: 920,
+  C: 470,
+  H: 430,
   E: 210,
   A: 210,
   P: 110,
@@ -312,10 +337,24 @@ function evalBoard(board: Array<Array<XiangqiPiece | null>>, aiSide: XiangqiSide
       let v = PIECE_VAL[p.type];
       if (p.type === 'P') {
         const crossed = p.side === 'red' ? r <= 4 : r >= 5;
-        if (crossed) v += 95;
+        if (crossed) {
+          const advance = p.side === 'red' ? 4 - r : r - 5;
+          const nearPalace = 4 - Math.abs(c - 4);
+          v += 95 + Math.min(3, advance) * 18 + nearPalace * 10;
+        }
+      } else if (p.type === 'H') {
+        // 跃马出槽与河口要津加成
+        if (r >= 2 && r <= 7 && c >= 1 && c <= 7) v += 28;
+        v += (4 - Math.abs(c - 4)) * 5;
+      } else if (p.type === 'C') {
+        // 中炮镇神威
+        if (c === 4) v += 32;
+      } else if (p.type === 'R') {
+        // 车占肋道(3,5)与巡河要道加成
+        if (c === 3 || c === 5) v += 20;
+        if (r >= 2 && r <= 7) v += 16;
       }
-      // 鼓励中路控盘
-      v += (4 - Math.abs(c - 4)) * 6;
+      v += (4 - Math.abs(c - 4)) * 4;
       score += p.side === aiSide ? v : -v;
     }
   }
@@ -326,6 +365,7 @@ export function pickXiangqiAiMove(state: XiangqiState): XiangqiMove | null {
   const moves = getAllXiangqiLegalMoves(state);
   if (moves.length === 0) return null;
   const aiSide = state.turn;
+  const opp: XiangqiSide = aiSide === 'red' ? 'black' : 'red';
   // 优先搜索吃子着法提升剪枝效率
   moves.sort((a, b) => (b.captured ? PIECE_VAL[b.captured.type] : 0) - (a.captured ? PIECE_VAL[a.captured.type] : 0));
 
@@ -339,8 +379,9 @@ export function pickXiangqiAiMove(state: XiangqiState): XiangqiMove | null {
     board[m.toR][m.toC] = mover;
     board[m.fromR][m.fromC] = null;
 
+    const givesCheck = isSideInCheck(board, opp);
+
     // 1 层 Alpha-Beta 极小化对手最优反击
-    const opp: XiangqiSide = aiSide === 'red' ? 'black' : 'red';
     let minReply = Infinity;
     let oppHasLegal = false;
     outer: for (let r = 0; r < XIANGQI_ROWS; r++) {
@@ -356,7 +397,7 @@ export function pickXiangqiAiMove(state: XiangqiState): XiangqiMove | null {
             oppHasLegal = true;
             const sc = evalBoard(board, aiSide);
             if (sc < minReply) minReply = sc;
-            if (minReply <= bestScore - 15) {
+            if (minReply <= bestScore - 40) {
               board[om.fromR][om.fromC] = op;
               board[om.toR][om.toC] = oCap;
               break outer;
@@ -371,7 +412,21 @@ export function pickXiangqiAiMove(state: XiangqiState): XiangqiMove | null {
     board[m.fromR][m.fromC] = mover;
     board[m.toR][m.toC] = cap;
 
-    const total = (!oppHasLegal ? 99999 : minReply) + Math.random() * 6;
+    // 抑制无吃子原路往返消极摸鱼
+    let antiRepeat = 0;
+    if (
+      !cap &&
+      state.history.length >= 2 &&
+      state.history[state.history.length - 2].move.fromR === m.toR &&
+      state.history[state.history.length - 2].move.fromC === m.toC &&
+      state.history[state.history.length - 2].move.toR === m.fromR &&
+      state.history[state.history.length - 2].move.toC === m.fromC
+    ) {
+      antiRepeat = -32;
+    }
+
+    const checkBonus = givesCheck ? 28 : 0;
+    const total = (!oppHasLegal ? 99999 : minReply + checkBonus + antiRepeat) + Math.random() * 5;
     if (total > bestScore) {
       bestScore = total;
       best = m;

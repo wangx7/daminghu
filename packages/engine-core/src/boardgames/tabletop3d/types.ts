@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
-import type { BoardGameKind } from '@daminghu/shared';
+import type { BgmScene, BoardGameKind } from '@daminghu/shared';
+import type { BoardSfxKind } from '../../bgmEngine';
 import type { DdzCard } from '../engines/doudizhuEngine';
 import type { MjClaimOption, MjTingEntry } from '../engines/mahjongEngine';
 
@@ -18,12 +19,35 @@ export interface TabletopMultiplayerContext {
   onSendAction?: (move: unknown) => void;
 }
 
+export interface TabletopSettlementStat {
+  label: string;
+  value: string;
+  highlight?: boolean;
+}
+
+export interface TabletopSettlementSummary {
+  /** 单局唯一结算键（防止重复记分） */
+  matchKey: string;
+  outcome: 'win' | 'lose' | 'draw';
+  /** 国风朱砂印章短词：如 大胜 / 绝杀 / 连珠 / 自摸 / 春天 / 言和 / 惜败 */
+  stamp: string;
+  title: string;
+  subtitle: string;
+  /** 雅弈积分增减 */
+  scoreDelta: number;
+  /** 番种/倍数/特技高亮勋章 */
+  badges: string[];
+  /** 核心对局指标 */
+  stats: TabletopSettlementStat[];
+}
+
 export interface DdzHudBridge {
   phase: 'bidding' | 'playing' | 'ended';
   isMyBid: boolean;
   isMyPlay: boolean;
   canPass: boolean;
   canPlaySelected: boolean;
+  selectedCount: number;
   selectedPatternLabel: string;
   myRoleLabel: string;
   highestBid: number;
@@ -37,6 +61,7 @@ export interface DdzHudBridge {
 export interface MjHudBridge {
   phase: 'playing' | 'claiming' | 'ended';
   isMyTurn: boolean;
+  isMyClaim: boolean;
   wallCount: number;
   hand: number[];
   selectedIdx: number | null;
@@ -56,7 +81,7 @@ export interface MjHudBridge {
 }
 
 /**
- * 极简悬浮 HUD 状态快照（由 3D 桌面游戏直接驱动，Vue 层仅渲染顶部状态胶囊与必要手牌/确认条，绝无 2D 大弹窗遮挡！）
+ * 极简悬浮 HUD 状态快照（由 3D 桌面游戏直接驱动，Vue 层仅渲染顶部状态胶囊与必要操作/可折叠结算卡，绝无全屏死板遮挡！）
  */
 export interface TabletopHudSnapshot {
   stage: ArenaViewStage;
@@ -67,6 +92,7 @@ export interface TabletopHudSnapshot {
   turnTone: 'normal' | 'win' | 'danger' | 'thinking';
   ruleHint: string;
   canUndo: boolean;
+  canHint?: boolean;
   vsAi?: boolean;
   confirmLabel?: string | null;
   checkersPlayerCount?: 2 | 3 | 6;
@@ -74,6 +100,9 @@ export interface TabletopHudSnapshot {
   isSpectating?: boolean;
   mySeat?: number;
   humanPlayerCount?: number;
+  bgmScene?: BgmScene;
+  bgmTitle?: string;
+  settlement?: TabletopSettlementSummary | null;
   ddz?: DdzHudBridge | null;
   mj?: MjHudBridge | null;
 }
@@ -81,6 +110,7 @@ export interface TabletopHudSnapshot {
 export interface TabletopCallbacks {
   onHudChange: () => void;
   onBanter: (text: string) => void;
+  onPlaySfx?: (kind: BoardSfxKind, stepIndex?: number) => void;
 }
 
 /**
@@ -97,13 +127,13 @@ export interface ITabletop3DGame {
   update(dt: number, elapsed: number): void;
   /** 获取供极简 HUD 渲染的状态快照 */
   getHudData(): Partial<TabletopHudSnapshot>;
-  /** 通用操作（悔棋、重开、确认落子/跳跃、切换人机、斗地主/麻将快捷指令） */
+  /** 通用操作（悔棋、支招、重开、确认落子/跳跃、切换人机、斗地主/麻将快捷指令） */
   performAction(action: string, payload?: unknown): void;
-  /** 可选：前景 3D 手牌横划多选开始（若命中手牌则返回 true，接管本轮拖拽不转镜头） */
+  /** 可选：前景 3D 手牌/麻将横划选牌开始（若命中手牌则返回 true，接管本轮拖拽不转镜头） */
   beginDragSelect?(ndcX: number, ndcY: number, camera: THREE.Camera): boolean;
-  /** 可选：前景 3D 手牌横划多选更新 */
+  /** 可选：前景 3D 手牌/麻将横划选牌更新 */
   updateDragSelect?(ndcX: number, ndcY: number, camera: THREE.Camera): void;
-  /** 可选：前景 3D 手牌横划多选结束 */
+  /** 可选：前景 3D 手牌/麻将横划选牌结束 */
   endDragSelect?(): void;
   /** 可选：联机同桌上下文与状态同步钩子 */
   setMultiplayerContext?(ctx: TabletopMultiplayerContext): void;

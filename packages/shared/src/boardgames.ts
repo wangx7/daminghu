@@ -1,3 +1,5 @@
+import type { BgmScene } from './skins';
+
 export type BoardGameKind =
   | 'jungle'
   | 'xiangqi'
@@ -23,6 +25,10 @@ export interface BoardGameMeta {
   /** 全岛魔法变身场景主题名 */
   themeTitle: string;
   themeSubtitle: string;
+  /** 专属背景音乐场景 ID */
+  bgmScene: BgmScene;
+  /** 专属配乐曲名 */
+  bgmTitle: string;
   description: string;
   implemented: boolean;
 }
@@ -41,6 +47,8 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     cssGlow: '#22c55e',
     themeTitle: '翡翠秘境 · 万兽灵域',
     themeSubtitle: '16枚祥云盲牌翻面 · 首翻定色 · 鼠克象 · 同级归尽',
+    bgmScene: 'board_jungle',
+    bgmTitle: '《万兽灵踪》',
     description: '经典 4×4 十六格翻面暗棋！16枚盲牌洗混扣置，首翻定红蓝，象狮虎豹狼狗猫鼠相克，鼠吃象、同级同归于尽！',
     implemented: true,
   },
@@ -57,7 +65,9 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     cssGlow: '#f97316',
     themeTitle: '楚汉星河 · 烽火点将',
     themeSubtitle: '楚河汉界凌空浮现 · 红蓝星火列阵',
-    description: '标准 9×10 楚河汉界全规则（蹩马腿、塞象眼、炮隔山打子、将帅不见面、绝杀检测）。',
+    bgmScene: 'board_xiangqi',
+    bgmTitle: '《楚汉风云》',
+    description: '标准 9×10 楚河汉界全规则（蹩马腿、塞象眼、炮隔山打子、将帅不见面、绝杀与自然限着判和）。',
     implemented: true,
   },
   {
@@ -73,7 +83,9 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     cssGlow: '#e2e8f0',
     themeTitle: '星夜水墨 · 太极竹韵',
     themeSubtitle: '黑白星轨绕亭流转 · 落子清脆鸣玉',
-    description: '15×15 标准竹木棋盘，支持手机触屏落点预选防点歪，五子连珠金线绝杀！',
+    bgmScene: 'board_gomoku',
+    bgmTitle: '《竹院手谈》',
+    description: '15×15 标准竹木棋盘，支持手机触屏落点预选防点歪与智能支招，五子连珠金线绝杀！',
     implemented: true,
   },
   {
@@ -89,7 +101,9 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     cssGlow: '#c084fc',
     themeTitle: '霓虹星阵 · 六芒天轨',
     themeSubtitle: '121孔六角星阵点亮 · 六色水晶绕岛公转',
-    description: '支持 2/3/6 人同玩，单步移动或跨子连续多跳，选中自动高亮完整连跳路径！',
+    bgmScene: 'board_checkers',
+    bgmTitle: '《六芒星跃》',
+    description: '支持 2/3/6 人同玩，磁吸选孔、单步邻移或跨子连续多跳，逐跳音阶攀升并自动高亮完整抛物线！',
     implemented: true,
   },
   {
@@ -105,7 +119,9 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     cssGlow: '#fbbf24',
     themeTitle: '金殿狂欢 · 霓虹盛夜',
     themeSubtitle: '鎏金红宝石流光 · ♠♥♣♦ 全息环岛',
-    description: '经典 54 张 3 人局（支持 AI 补位），叫分定地主、全牌型校验、滑动连选与智能提示出牌！',
+    bgmScene: 'board_doudizhu',
+    bgmTitle: '《金殿欢歌》',
+    description: '经典 54 张 3 人局（支持 AI 补位），轮庄叫分、全不叫重发、全牌型提示与 3D 立牌滑动连选！',
     implemented: true,
   },
   {
@@ -121,7 +137,9 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     cssGlow: '#34d399',
     themeTitle: '翡翠玉竹 · 雀神雅阁',
     themeSubtitle: '東南西北中發白全息图腾凌空旋绕',
-    description: '136 张标准国标休闲麻将（万条筒+风箭），吃碰杠胡全支持，实时听牌余张提示与清晰番型结算！',
+    bgmScene: 'board_mahjong',
+    bgmTitle: '《雀阁茗香》',
+    description: '136 张标准国标休闲麻将（万条筒+风箭），支持多人联机吃碰杠胡、3D 滑牌听牌提示与番型结算！',
     implemented: true,
   },
 ] as const;

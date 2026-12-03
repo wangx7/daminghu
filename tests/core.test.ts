@@ -53,7 +53,9 @@ import { createXiangqiState, getXiangqiLegalMoves, applyXiangqiMove, pickXiangqi
 import { createGomokuState, applyGomokuMove, pickGomokuAiMove } from '../packages/engine-core/src/boardgames/engines/gomokuEngine.ts';
 import { CHECKERS_HOLES, createCheckersState, getCheckersLegalMoves, applyCheckersMove, pickCheckersAiMove } from '../packages/engine-core/src/boardgames/engines/checkersEngine.ts';
 import { createDdzState, classifyDoudizhuHand, canBeatDoudizhu, applyDdzBid, applyDdzPlay, findDoudizhuHints, pickDdzAiPlay, createDdzDeck } from '../packages/engine-core/src/boardgames/engines/doudizhuEngine.ts';
-import { createMahjongState, canMahjongHu, evaluateMahjongFans, getMahjongTingList, applyMahjongDiscard, pickMahjongAiDiscard } from '../packages/engine-core/src/boardgames/engines/mahjongEngine.ts';
+import { createMahjongState, canMahjongHu, evaluateMahjongFans, getMahjongTingList, applyMahjongDiscard, applyMahjongHumanClaim, pickMahjongAiDiscard } from '../packages/engine-core/src/boardgames/engines/mahjongEngine.ts';
+import { createTabletop3DGame } from '../packages/engine-core/src/boardgames/tabletop3d/index.ts';
+import { GuofengBgmEngine } from '../packages/engine-core/src/bgmEngine.ts';
 import { WorldCollider, ensureSnowMeshesBuilt } from '../packages/engine-core/src/legacy/collider.js';
 import { Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
 import {
@@ -1876,4 +1878,89 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
   const maskedMjSpectator = maskTableStateForSeat('mahjong', mj, -1) as typeof mj;
   assert.equal(maskedMjSpectator.hands[0].length, 14, 'Spectator sees exact tile count');
   assert.ok(maskedMjSpectator.hands[0].every((t) => t === 0), 'Spectator cannot peek private tiles');
+});
+
+test('boardgames polish: 6 dedicated BGM scenes, frustum-fit portrait camera, Checkers magnetic snap, Doudizhu redeal & 4P Mahjong claim priority', () => {
+  // 1) 6 款棋牌专属国风音乐场景与音频引擎排程安全
+  const { platform } = createFakePlatform();
+  const bgm = new GuofengBgmEngine(platform);
+  bgm.setScene('board_cube');
+  assert.equal(bgm.scene, 'board_cube');
+  for (const g of BOARD_GAME_CATALOG) {
+    assert.ok(g.bgmScene.startsWith('board_'));
+    assert.ok(g.bgmTitle.length > 0);
+    bgm.setScene(g.bgmScene);
+    assert.equal(bgm.scene, g.bgmScene);
+  }
+  bgm.playBoardSfx('marble_hop', 2);
+  bgm.playBoardSfx('bomb');
+  bgm.playBoardSfx('win');
+  bgm.dispose();
+
+  // 2) 手机竖屏 (390x844) vs 桌面横屏 (16:9) 精确视锥包络镜头拉距 & 缩放
+  const scene = new THREE.Scene();
+  const arena = new HuxinMagicArena(scene, null);
+  const camWide = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 1000);
+  const camPortrait = new THREE.PerspectiveCamera(56, 390 / 844, 0.1, 1000);
+  arena.enterTableSession();
+  assert.equal(arena.getDesiredBgmScene(), 'board_cube');
+  for (let i = 0; i < 40; i++) {
+    arena.updateTabletopCamera(camWide, 0.05, 16 / 9);
+  }
+  const wideDist = camWide.position.distanceTo(new THREE.Vector3(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 1, HUXIN_ARENA_CENTER.z));
+  for (let i = 0; i < 40; i++) {
+    arena.updateTabletopCamera(camPortrait, 0.05, 390 / 844);
+  }
+  const portraitDist = camPortrait.position.distanceTo(new THREE.Vector3(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 1, HUXIN_ARENA_CENTER.z));
+  assert.ok(portraitDist > wideDist, `Portrait camera (${portraitDist.toFixed(2)}m) should pull back further than widescreen (${wideDist.toFixed(2)}m)`);
+  arena.zoomTabletopCamera(-0.15);
+  arena.dispose();
+
+  // 3) 跳棋 3D 磁吸选孔 + 支招提示
+  const sfxLog: string[] = [];
+  const checkers3D = createTabletop3DGame('checkers', {
+    onHudChange: () => {},
+    onBanter: () => {},
+    onPlaySfx: (k) => sfxLog.push(k),
+  });
+  const disc = checkers3D.getInteractiveObjects().find((o) => o.userData.isCheckersDisc);
+  assert.ok(disc, 'Checkers interactive objects must include discMesh for magnetic snap');
+  const firstCorner0Hole = CHECKERS_HOLES.find((h) => h.corner === 0)!;
+  checkers3D.handleRaycastHit(disc!, new THREE.Vector3(firstCorner0Hole.px * 0.195 + 0.05, 0.08, firstCorner0Hole.py * 0.195 - 0.04));
+  assert.ok(sfxLog.includes('card_select'), 'Magnetic snap near own marble should select it and trigger sfx');
+  checkers3D.performAction('hint');
+  assert.equal(checkers3D.getHudData().confirmLabel, '⚡ 确认连跳');
+  checkers3D.dispose();
+
+  // 4) 斗地主全不叫自动重发 + 3D 桌面 HUD 字段完整
+  let ddzRedeal = createDdzState(101, 0, 0);
+  ddzRedeal = applyDdzBid(ddzRedeal, 0, 0)!;
+  ddzRedeal = applyDdzBid(ddzRedeal, 1, 0)!;
+  ddzRedeal = applyDdzBid(ddzRedeal, 2, 0)!;
+  assert.equal(ddzRedeal.phase, 'bidding', 'All-pass should trigger redeal instead of forcing landlord on first pass');
+  assert.equal(ddzRedeal.redealCount, 1);
+
+  const ddz3D = createTabletop3DGame('doudizhu', { onHudChange: () => {}, onBanter: () => {} });
+  const ddzHud = ddz3D.getHudData();
+  assert.equal(typeof ddzHud.ddz?.selectedCount, 'number');
+  ddz3D.dispose();
+
+  // 5) 联机 4 人麻将鸣牌优先级（胡 > 碰/杠 > 下家吃，过牌顺延）
+  const mj4 = createMahjongState(77);
+  mj4.phase = 'playing';
+  mj4.turn = 0;
+  mj4.hands[0] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]; // seat 0 打出 13(五条)
+  mj4.hands[1] = [11, 12, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 18];       // seat 1(下家) 可吃 13
+  mj4.hands[2] = [13, 13, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19];      // seat 2(对家) 可碰 13（优先级高于下家吃！）
+  mj4.hands[3] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 20, 27];
+  const afterDisc = applyMahjongDiscard(mj4, 0, 13, [0, 1, 2, 3])!;
+  assert.equal(afterDisc.phase, 'claiming');
+  assert.equal(afterDisc.claimSeat, 2, 'Pong seat 2 must have higher priority than chow seat 1');
+  const afterPass2 = applyMahjongHumanClaim(afterDisc, null, [0, 1, 2, 3], 2);
+  assert.equal(afterPass2.phase, 'claiming');
+  assert.equal(afterPass2.claimSeat, 1, 'After seat 2 passes pong, priority must fall through to seat 1 chow');
+
+  const mj3D = createTabletop3DGame('mahjong', { onHudChange: () => {}, onBanter: () => {} });
+  assert.equal(typeof mj3D.getHudData().mj?.isMyClaim, 'boolean');
+  mj3D.dispose();
 });

@@ -81,7 +81,32 @@ export const ROOFTOP_VIEWPOINTS: readonly RooftopViewpoint[] = [
   { id: 'roof_huxin_top', name: '湖心亭二层露台', subtitle: '12m 湖心高台放烟花看全湖', x: -238, y: 12.1, z: -67.5, yaw: 0 },
   { id: 'roof_lixia', name: '历下亭岛', subtitle: '四面荷花三面柳经典视角', x: -22, y: 3.1, z: 1, yaw: Math.PI / 2 },
 ] as const;
-export type BgmScene = 'day' | 'night' | 'battle' | 'ceremony';
+export type BgmScene =
+  | 'day'
+  | 'night'
+  | 'battle'
+  | 'ceremony'
+  | 'board_cube'
+  | 'board_jungle'
+  | 'board_xiangqi'
+  | 'board_gomoku'
+  | 'board_checkers'
+  | 'board_doudizhu'
+  | 'board_mahjong';
+
+export const BGM_SCENE_LABELS: Record<BgmScene, string> = {
+  day: '《明湖春晓》古筝竹笛',
+  night: '《超然夜月》古琴洞箫',
+  battle: '《历下剑影》堂鼓琵琶',
+  ceremony: '《鹊华喜乐》盛典礼乐',
+  board_cube: '《湖心星枢》编钟星韵',
+  board_jungle: '《万兽灵踪》俏笛中阮',
+  board_xiangqi: '《楚汉风云》战鼓琵琶',
+  board_gomoku: '《竹院手谈》古琴清箫',
+  board_checkers: '《六芒星跃》云锣扬琴',
+  board_doudizhu: '《金殿欢歌》喜笛檀板',
+  board_mahjong: '《雀阁茗香》江南丝竹',
+};
 export type GameMode = 'roam' | 'hunt' | 'practice_solo' | 'practice_team';
 export type TeamId = 'none' | 'red' | 'blue';
 export type BoatStyle = 'rowboat' | 'swan';

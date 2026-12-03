@@ -213,6 +213,11 @@ function countRemainingSides(board: Array<Array<JunglePiece | null>>): { red: nu
   return { red, blue, dark };
 }
 
+export function getJungleAliveCounts(state: JungleState): { redAlive: number; blueAlive: number; darkCount: number } {
+  const c = countRemainingSides(state.board);
+  return { redAlive: c.red, blueAlive: c.blue, darkCount: c.dark };
+}
+
 /** 翻开指定格子的暗牌（若是全场第 1 翻则自动触发首翻定色！） */
 export function applyJungleFlip(state: JungleState, r: number, c: number): JungleState | null {
   if (state.winner) return null;

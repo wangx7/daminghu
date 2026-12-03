@@ -38,7 +38,9 @@ export interface MjState {
   turn: number; // 0 = 玩家(南), 1 = 下家AI(东), 2 = 对家AI(北), 3 = 上家AI(西)
   lastDrawnTile: number | null;
   lastDiscard: { seat: number; tile: number } | null;
-  pendingClaims: MjClaimOption[]; // 供 seat 0（真人）选择的吃/碰/杠/胡操作
+  pendingClaims: MjClaimOption[]; // 供当前待响应真人座次选择的吃/碰/杠/胡操作
+  claimSeat: number | null; // 当前处于 claiming 抉择中的真人座次（0..3）
+  passedClaimSeats?: number[];
   justKongDrawn: boolean;
   winnerSeat: number | null;
   winType: 'zimo' | 'dianpao' | 'draw' | null;
@@ -325,6 +327,8 @@ export function createMahjongState(seed?: number): MjState {
     lastDrawnTile: firstDraw,
     lastDiscard: null,
     pendingClaims: [],
+    claimSeat: null,
+    passedClaimSeats: [],
     justKongDrawn: false,
     winnerSeat: null,
     winType: null,
@@ -402,6 +406,8 @@ function drawNextTileFor(state: MjState, nextSeat: number, isKong = false, note 
       winnerSeat: null,
       winType: 'draw',
       pendingClaims: [],
+      claimSeat: null,
+      passedClaimSeats: [],
       lastActionNote: '牌墙摸完，本局荒庄流局！',
     };
   }
@@ -422,6 +428,8 @@ function drawNextTileFor(state: MjState, nextSeat: number, isKong = false, note 
     turn: nextSeat,
     lastDrawnTile: drawn,
     pendingClaims: [],
+    claimSeat: null,
+    passedClaimSeats: [],
     justKongDrawn: isKong,
     lastActionNote: note || state.lastActionNote,
   };
@@ -446,6 +454,8 @@ export function applyMahjongZimo(state: MjState, seat: number): MjState | null {
     winTile: state.lastDrawnTile,
     fanResult,
     pendingClaims: [],
+    claimSeat: null,
+    passedClaimSeats: [],
     lastActionNote: `${seat === 0 ? '你' : `${seat + 1}号位`} 自摸胡牌！（${fanResult.totalFan}番）`,
   };
 }
@@ -491,7 +501,12 @@ export function applyMahjongSelfKong(state: MjState, seat: number, tile: number)
   return null;
 }
 
-export function applyMahjongDiscard(state: MjState, seat: number, tile: number): MjState | null {
+export function applyMahjongDiscard(
+  state: MjState,
+  seat: number,
+  tile: number,
+  humanSeats: readonly number[] = [0],
+): MjState | null {
   if (state.phase !== 'playing' || state.turn !== seat) return null;
   const hand = state.hands[seat].slice();
   const idx = hand.indexOf(tile);
@@ -519,32 +534,43 @@ export function applyMahjongDiscard(state: MjState, seat: number, tile: number):
     hands,
     discards,
     lastDiscard: { seat, tile },
+    pendingClaims: [],
+    claimSeat: null,
+    passedClaimSeats: [],
     justKongDrawn: false,
     lastActionNote: `${seat === 0 ? '你' : `${seat + 1}号位`} 打出「${MJ_TILE_META[tile].fullName}」`,
   };
 
-  // 先检查真人玩家（seat 0）是否有吃/碰/杠/胡机会：若有则暂停等待真人抉择！
-  if (seat !== 0) {
-    const humanOpts = getSeatClaimOptions(afterDiscard, 0, seat, tile);
-    if (humanOpts.length > 0) {
-      return {
-        ...afterDiscard,
-        phase: 'claiming',
-        pendingClaims: humanOpts,
-      };
-    }
-  }
-
-  return resolveAiClaimsOrAdvance(afterDiscard);
+  return resolveClaimsAfterDiscard(afterDiscard, humanSeats, []);
 }
 
-/** 玩家对场上弃牌作出 吃/碰/杠/胡 或 过(null) 的回应 */
-export function applyMahjongHumanClaim(state: MjState, choice: MjClaimOption | null): MjState {
+/** 真人玩家对场上弃牌作出 吃/碰/杠/胡 或 过(null) 的回应（完整支持单机与 4 人联机任意席位！） */
+export function applyMahjongHumanClaim(
+  state: MjState,
+  choice: MjClaimOption | null,
+  humanSeats: readonly number[] = [0],
+  claimerSeat?: number,
+): MjState {
   if (state.phase !== 'claiming' || !state.lastDiscard) return state;
+  const activeClaimSeat = state.claimSeat ?? 0;
+  if (claimerSeat !== undefined && claimerSeat !== activeClaimSeat) return state;
+
   if (!choice) {
-    return resolveAiClaimsOrAdvance({ ...state, pendingClaims: [] });
+    const nextPassed = [...(state.passedClaimSeats ?? []), activeClaimSeat];
+    return resolveClaimsAfterDiscard(
+      { ...state, pendingClaims: [], claimSeat: null, passedClaimSeats: nextPassed },
+      humanSeats,
+      nextPassed,
+    );
   }
-  return executeClaim(state, 0, choice);
+  const allowed = state.pendingClaims.some(
+    (o) =>
+      o.kind === choice.kind &&
+      o.tiles.length === choice.tiles.length &&
+      o.tiles.every((t, idx) => t === choice.tiles[idx]),
+  );
+  if (!allowed) return state;
+  return executeClaim(state, activeClaimSeat, choice);
 }
 
 function executeClaim(state: MjState, seat: number, choice: MjClaimOption): MjState {
@@ -571,6 +597,8 @@ function executeClaim(state: MjState, seat: number, choice: MjClaimOption): MjSt
       winTile: tile,
       fanResult,
       pendingClaims: [],
+      claimSeat: null,
+      passedClaimSeats: [],
       lastActionNote: `${seatLabel} 点炮胡牌！（${fanResult.totalFan}番）`,
     };
   }
@@ -610,7 +638,7 @@ function executeClaim(state: MjState, seat: number, choice: MjClaimOption): MjSt
 
   if (choice.kind === 'kong') {
     return drawNextTileFor(
-      { ...state, hands, discards, melds, pendingClaims: [] },
+      { ...state, hands, discards, melds, pendingClaims: [], claimSeat: null, passedClaimSeats: [] },
       seat,
       true,
       `${seatLabel} 明杠「${MJ_TILE_META[tile].fullName}」！`,
@@ -626,24 +654,66 @@ function executeClaim(state: MjState, seat: number, choice: MjClaimOption): MjSt
     turn: seat,
     lastDrawnTile: null,
     pendingClaims: [],
+    claimSeat: null,
+    passedClaimSeats: [],
     lastActionNote: `${seatLabel} ${choice.kind === 'pong' ? '碰' : '吃'}了「${MJ_TILE_META[tile].fullName}」！`,
   };
 }
 
-function resolveAiClaimsOrAdvance(state: MjState): MjState {
+/**
+ * 严格按国标优先级「胡 > 杠/碰 > 吃」仲裁真人席位与 AI 席位的鸣牌请求：
+ * - 支持任意数量真人席位（单机 [0] 或联机 [0..3]），若高优先级席位为真人则挂起等待其选择，点“过”后继续向后顺延！
+ */
+function resolveClaimsAfterDiscard(
+  state: MjState,
+  humanSeats: readonly number[],
+  passedSeats: readonly number[],
+): MjState {
   const { seat: fromSeat, tile } = state.lastDiscard!;
-  // 严格按「胡 > 杠/碰 > 吃」顺序检查 3 个 AI 座次
+  const humanSet = new Set(humanSeats);
+  const passedSet = new Set(passedSeats);
+
+  // 1) 优先级 1：荣和胡牌（按逆时针截胡顺序）
+  const huSeats: number[] = [];
   for (let offset = 1; offset <= 3; offset++) {
     const s = (fromSeat + offset) % 4;
-    if (s === 0) continue;
+    if (passedSet.has(s)) continue;
     const opts = getSeatClaimOptions(state, s, fromSeat, tile);
-    const hu = opts.find((o) => o.kind === 'hu');
-    if (hu) return executeClaim(state, s, hu);
+    if (opts.some((o) => o.kind === 'hu')) huSeats.push(s);
   }
+  if (huSeats.length > 0) {
+    const firstHu = huSeats[0];
+    const opts = getSeatClaimOptions(state, firstHu, fromSeat, tile);
+    if (humanSet.has(firstHu)) {
+      const claimOpts = huSeats.length > 1 ? opts.filter((o) => o.kind === 'hu') : opts;
+      return {
+        ...state,
+        phase: 'claiming',
+        claimSeat: firstHu,
+        pendingClaims: claimOpts,
+        passedClaimSeats: [...passedSeats],
+      };
+    }
+    const huOpt = opts.find((o) => o.kind === 'hu')!;
+    return executeClaim(state, firstHu, huOpt);
+  }
+
+  // 2) 优先级 2：明杠 / 碰牌
   for (let offset = 1; offset <= 3; offset++) {
     const s = (fromSeat + offset) % 4;
-    if (s === 0) continue;
+    if (passedSet.has(s)) continue;
     const opts = getSeatClaimOptions(state, s, fromSeat, tile);
+    const hasPongOrKong = opts.some((o) => o.kind === 'kong' || o.kind === 'pong');
+    if (!hasPongOrKong) continue;
+    if (humanSet.has(s)) {
+      return {
+        ...state,
+        phase: 'claiming',
+        claimSeat: s,
+        pendingClaims: opts,
+        passedClaimSeats: [...passedSeats],
+      };
+    }
     const kong = opts.find((o) => o.kind === 'kong');
     if (kong) return executeClaim(state, s, kong);
     const pong = opts.find((o) => o.kind === 'pong');
@@ -651,7 +721,23 @@ function resolveAiClaimsOrAdvance(state: MjState): MjState {
       return executeClaim(state, s, pong);
     }
   }
-  return drawNextTileFor(state, (fromSeat + 1) % 4);
+
+  // 3) 优先级 3：下家吃牌
+  const nextSeat = (fromSeat + 1) % 4;
+  if (!passedSet.has(nextSeat) && humanSet.has(nextSeat)) {
+    const opts = getSeatClaimOptions(state, nextSeat, fromSeat, tile).filter((o) => o.kind === 'chow');
+    if (opts.length > 0) {
+      return {
+        ...state,
+        phase: 'claiming',
+        claimSeat: nextSeat,
+        pendingClaims: opts,
+        passedClaimSeats: [...passedSeats],
+      };
+    }
+  }
+
+  return drawNextTileFor(state, nextSeat);
 }
 
 /** 实用向听/孤张估价 AI：优先保留顺子/刻子/搭子，先打孤立字牌与边张 */

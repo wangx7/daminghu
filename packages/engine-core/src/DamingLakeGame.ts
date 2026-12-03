@@ -157,6 +157,8 @@ export class DamingLakeGame {
     dragged: boolean;
     mode: 'orbit' | 'card-drag';
   } | null = null;
+  private tableTouchPoints = new Map<number, { x: number; y: number }>();
+  private tablePinchDist: number | null = null;
 
   private keys: Record<string, boolean> = {};
   private virtualInput = { moveX: 0, moveZ: 0 };
@@ -335,8 +337,12 @@ export class DamingLakeGame {
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
     this.handheldFireworks = new HandheldFireworksSystem(this.scene, this.chaoranFireworks);
     this.huxinArena = new HuxinMagicArena(this.scene, this.sound);
-    this.huxinArena.onHudUpdated = (snap) => this.callbacks.onTabletopHudChange?.(snap);
+    this.huxinArena.onHudUpdated = (snap) => {
+      this.syncBgmScene();
+      this.callbacks.onTabletopHudChange?.(snap);
+    };
     this.huxinArena.onBanter = (txt) => this.sendChatMessage(txt);
+    this.huxinArena.onPlaySfx = (kind, stepIdx) => this.bgm.playBoardSfx(kind, stepIdx);
     this.sky.registerDynamicLight(this.player.car?.headLight);
     this.sky.registerDynamicLight(this.fortuneNpc.lanternLight);
     for (const fl of this.chaoranFireworks.getVirtualLights()) {
@@ -607,10 +613,22 @@ export class DamingLakeGame {
       if (this.combat.weaponId !== null) e.preventDefault();
     };
     this.boundPointerDown = (e: PointerEvent) => {
-      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，立牌架横划多选，空白拖拽 360° 环视湖景与桌面！
+      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，立牌架横划多选，双指捏合缩放，空白拖拽 360° 环视湖景与桌面！
       if (this.huxinArena.stage !== 'idle') {
         if (e.pointerType !== 'touch' && e.button !== 0) return;
-        if (e.pointerType === 'touch') e.preventDefault();
+        if (e.pointerType === 'touch') {
+          e.preventDefault();
+          this.tableTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (this.tableTouchPoints.size === 2) {
+            const pts = Array.from(this.tableTouchPoints.values());
+            this.tablePinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            if (this.tablePointer?.mode === 'card-drag') {
+              this.huxinArena.endPointerCardDrag();
+            }
+            this.tablePointer = null;
+            return;
+          }
+        }
         this.boundUnlockAudio();
         let mode: 'orbit' | 'card-drag' = 'orbit';
         const rect = canvas.getBoundingClientRect();
@@ -651,6 +669,18 @@ export class DamingLakeGame {
       }
     };
     this.boundPointerMove = (e: PointerEvent) => {
+      if (this.tableTouchPoints.has(e.pointerId)) {
+        this.tableTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.tableTouchPoints.size === 2) {
+          const pts = Array.from(this.tableTouchPoints.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (this.tablePinchDist !== null) {
+            this.huxinArena.zoomTabletopCamera(-(dist - this.tablePinchDist) * 0.0025);
+          }
+          this.tablePinchDist = dist;
+          return;
+        }
+      }
       if (this.tablePointer && this.tablePointer.id === e.pointerId) {
         const dx = e.clientX - this.tablePointer.lastX;
         const dy = e.clientY - this.tablePointer.lastY;
@@ -703,12 +733,15 @@ export class DamingLakeGame {
       }
     };
     this.boundPointerUp = (e: PointerEvent) => {
+      if (this.tableTouchPoints.has(e.pointerId)) {
+        this.tableTouchPoints.delete(e.pointerId);
+        if (this.tableTouchPoints.size < 2) this.tablePinchDist = null;
+      }
       if (this.tablePointer && this.tablePointer.id === e.pointerId) {
         const tp = this.tablePointer;
         this.tablePointer = null;
         if (tp.mode === 'card-drag') {
           this.huxinArena.endPointerCardDrag();
-          this.bgm.playUiClick();
           return;
         }
         if (!tp.dragged && this.huxinArena.stage !== 'idle') {
@@ -716,9 +749,7 @@ export class DamingLakeGame {
           if (rect.width > 0 && rect.height > 0) {
             const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
             const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-            if (this.huxinArena.handlePointerTap(ndcX, ndcY, this.camera)) {
-              this.bgm.playUiClick();
-            }
+            this.huxinArena.handlePointerTap(ndcX, ndcY, this.camera);
           }
         }
         return;
@@ -733,10 +764,16 @@ export class DamingLakeGame {
       this.clearVirtualInputs();
       this.mouseAutoFire = false;
       this.tablePointer = null;
+      this.tableTouchPoints.clear();
+      this.tablePinchDist = null;
       this.lookPointers.clear();
       this.lastPinchDist = null;
     };
     this.boundWheel = (e: WheelEvent) => {
+      if (this.huxinArena.stage !== 'idle') {
+        this.huxinArena.zoomTabletopCamera(e.deltaY * 0.0008);
+        return;
+      }
       this.zoomCamera(e.deltaY * 0.02);
     };
     canvas.addEventListener('pointerdown', this.boundPointerDown);
@@ -2288,6 +2325,11 @@ export class DamingLakeGame {
   }
 
   private syncBgmScene() {
+    const arenaBgm = this.huxinArena.getDesiredBgmScene();
+    if (arenaBgm) {
+      this.bgm.setScene(arenaBgm);
+      return;
+    }
     if (this.room.isCombatMatch || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team') {
       this.bgm.setScene('battle');
     } else if (this.sky.mode === 'night' || this.minghuShow.active) {

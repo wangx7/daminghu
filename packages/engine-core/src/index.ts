@@ -1,6 +1,6 @@
 export { DamingLakeGame, type DamingLakeGameOptions, type GameCallbacks } from './DamingLakeGame';
 export { type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
-export { GuofengBgmEngine } from './bgmEngine';
+export { GuofengBgmEngine, type BoardSfxKind } from './bgmEngine';
 export { CombatSystem, buildWeaponMesh } from './combatSystem';
 export {
   computeSplashFalloff,
@@ -46,6 +46,8 @@ export {
   type MjHudBridge,
   type TabletopCameraMode,
   type TabletopHudSnapshot,
+  type TabletopSettlementStat,
+  type TabletopSettlementSummary,
 } from './boardgames/tabletop3d';
 export * from './boardgames/engines/jungleEngine';
 export * from './boardgames/engines/xiangqiEngine';

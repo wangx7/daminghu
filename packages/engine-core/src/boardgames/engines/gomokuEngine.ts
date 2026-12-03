@@ -98,33 +98,106 @@ export function undoGomokuMove(state: GomokuState, steps = 1): GomokuState {
   return cur;
 }
 
-function scorePointFor(board: Array<Array<GomokuStone | null>>, r: number, c: number, stone: GomokuStone): number {
+function scoreLineDir(
+  board: Array<Array<GomokuStone | null>>,
+  r: number,
+  c: number,
+  dr: number,
+  dc: number,
+  stone: GomokuStone,
+): { five: boolean; liveFour: boolean; rushFour: number; liveThree: number; score: number } {
   const n = board.length;
-  let total = 0;
-  for (const [dr, dc] of AXES) {
-    let count = 1;
-    let openEnds = 0;
-    for (const sign of [-1, 1]) {
-      let nr = r + dr * sign;
-      let nc = c + dc * sign;
-      while (nr >= 0 && nr < n && nc >= 0 && nc < n && board[nr][nc] === stone) {
-        count++;
-        nr += dr * sign;
-        nc += dc * sign;
-      }
-      if (nr >= 0 && nr < n && nc >= 0 && nc < n && board[nr][nc] === null) {
-        openEnds++;
-      }
-    }
-    if (count >= 5) total += 100000;
-    else if (count === 4 && openEnds === 2) total += 15000;
-    else if (count === 4 && openEnds === 1) total += 2800;
-    else if (count === 3 && openEnds === 2) total += 2400;
-    else if (count === 3 && openEnds === 1) total += 260;
-    else if (count === 2 && openEnds === 2) total += 180;
-    else if (count === 2 && openEnds === 1) total += 35;
-    else total += 6;
+  const get = (step: number): 'same' | 'empty' | 'block' => {
+    if (step === 0) return 'same';
+    const nr = r + dr * step;
+    const nc = c + dc * step;
+    if (nr < 0 || nr >= n || nc < 0 || nc >= n) return 'block';
+    const cell = board[nr][nc];
+    if (cell === null) return 'empty';
+    return cell === stone ? 'same' : 'block';
+  };
+
+  // 1) 连续同色连珠与两端气口
+  let left = 0;
+  while (get(-(left + 1)) === 'same') left++;
+  let right = 0;
+  while (get(right + 1) === 'same') right++;
+  const contig = 1 + left + right;
+  const leftNext = get(-(left + 1));
+  const rightNext = get(right + 1);
+  const openEnds = (leftNext === 'empty' ? 1 : 0) + (rightNext === 'empty' ? 1 : 0);
+
+  if (contig >= 5) {
+    return { five: true, liveFour: false, rushFour: 0, liveThree: 0, score: 120000 };
   }
+  if (contig === 4 && openEnds === 2) {
+    return { five: false, liveFour: true, rushFour: 0, liveThree: 0, score: 18000 };
+  }
+  if (contig === 4 && openEnds === 1) {
+    return { five: false, liveFour: false, rushFour: 1, liveThree: 0, score: 3400 };
+  }
+
+  // 2) 检测单格跳冲四 / 跳活三（如 ⚫⚫_⚫ 或 ⚫_⚫⚫）
+  let jumpLeft = 0;
+  if (leftNext === 'empty') {
+    while (get(-(left + 2 + jumpLeft)) === 'same') jumpLeft++;
+  }
+  let jumpRight = 0;
+  if (rightNext === 'empty') {
+    while (get(right + 2 + jumpRight) === 'same') jumpRight++;
+  }
+
+  if (contig + jumpLeft >= 4 || contig + jumpRight >= 4) {
+    return { five: false, liveFour: false, rushFour: 1, liveThree: 0, score: 3100 };
+  }
+
+  if (contig === 3 && openEnds === 2) {
+    const wideOpen = get(-(left + 2)) !== 'block' || get(right + 2) !== 'block';
+    if (wideOpen) {
+      return { five: false, liveFour: false, rushFour: 0, liveThree: 1, score: 2600 };
+    }
+    return { five: false, liveFour: false, rushFour: 0, liveThree: 0, score: 420 };
+  }
+
+  if (
+    (contig + jumpLeft === 3 && leftNext === 'empty' && rightNext === 'empty' && get(-(left + 2 + jumpLeft)) === 'empty') ||
+    (contig + jumpRight === 3 && leftNext === 'empty' && rightNext === 'empty' && get(right + 2 + jumpRight) === 'empty')
+  ) {
+    return { five: false, liveFour: false, rushFour: 0, liveThree: 1, score: 2100 };
+  }
+
+  if (contig === 3 && openEnds === 1) {
+    return { five: false, liveFour: false, rushFour: 0, liveThree: 0, score: 320 };
+  }
+  if (contig === 2 && openEnds === 2) {
+    return { five: false, liveFour: false, rushFour: 0, liveThree: 0, score: 210 };
+  }
+  if (contig === 2 && openEnds === 1) {
+    return { five: false, liveFour: false, rushFour: 0, liveThree: 0, score: 42 };
+  }
+  return { five: false, liveFour: false, rushFour: 0, liveThree: 0, score: 8 };
+}
+
+function scorePointFor(board: Array<Array<GomokuStone | null>>, r: number, c: number, stone: GomokuStone): number {
+  let total = 0;
+  let rushFours = 0;
+  let liveThrees = 0;
+  let hasLiveFour = false;
+
+  for (const [dr, dc] of AXES) {
+    const d = scoreLineDir(board, r, c, dr, dc, stone);
+    if (d.five) return 150000;
+    if (d.liveFour) hasLiveFour = true;
+    rushFours += d.rushFour;
+    liveThrees += d.liveThree;
+    total += d.score;
+  }
+
+  // 复合杀棋加分：双冲四、冲四活三（四三绝杀）、双活三
+  if (hasLiveFour || rushFours >= 2) total += 24000;
+  else if (rushFours >= 1 && liveThrees >= 1) total += 19000;
+  else if (liveThrees >= 2) total += 11000;
+
   return total;
 }
 
@@ -160,7 +233,13 @@ export function pickGomokuAiMove(state: GomokuState): [number, number] | null {
       const atk = scorePointFor(state.board, r, c, ai);
       const def = scorePointFor(state.board, r, c, opp);
       const centerBonus = Math.max(0, 10 - (Math.abs(r - mid) + Math.abs(c - mid)));
-      const score = atk * 1.12 + def * 1.0 + centerBonus + Math.random() * 4;
+      let score: number;
+      if (atk >= 150000) score = 1000000 + atk;
+      else if (def >= 150000) score = 500000 + def;
+      else if (atk >= 22000) score = 120000 + atk + def * 0.4;
+      else if (def >= 22000) score = 90000 + def + atk * 0.4;
+      else score = atk * 1.12 + def * 1.04 + centerBonus + Math.random() * 3.5;
+
       if (score > bestScore) {
         bestScore = score;
         best = [r, c];

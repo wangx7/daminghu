@@ -13,6 +13,13 @@ export function keepAliveMat<T extends THREE.Material>(mat: T): T {
   return mat;
 }
 
+export function formatMatchDuration(startedAtMs: number, endedAtMs?: number): string {
+  const sec = Math.max(1, Math.round(((endedAtMs ?? Date.now()) - startedAtMs) / 1000));
+  const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+  const ss = String(sec % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
 /** 3D 桌面棋子通用平滑抛物线补间（移动 / 翻面 / 跳棋逐孔连跳 / 出牌飞入） */
 export interface PieceHopTween {
   object: THREE.Object3D;

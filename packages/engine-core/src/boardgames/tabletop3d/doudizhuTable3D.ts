@@ -14,6 +14,7 @@ import {
 import { disposeObject3D } from '../../threeDispose';
 import {
   createSeatedGuofengCompanion,
+  formatMatchDuration,
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
@@ -27,6 +28,7 @@ import type {
   TabletopCallbacks,
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
+  TabletopSettlementSummary,
 } from './types';
 
 const FLAT_CARD_GEO = keepAliveGeo(new THREE.BoxGeometry(0.24, 0.012, 0.34));
@@ -84,6 +86,9 @@ export class DoudizhuTable3D implements ITabletop3DGame {
   private hintCursor = 0;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
+  private matchSeq = 1;
+  private startedAt = Date.now();
+  private endedAt: number | null = null;
 
   // 3D 立牌架横划连选状态
   private dragStartIdx: number | null = null;
@@ -92,6 +97,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
   private _raycaster = new THREE.Raycaster();
   private _ndc = new THREE.Vector2();
 
+  private baizeSurface: THREE.Mesh;
   private backMat: THREE.MeshStandardMaterial;
   private kittyGroup = new THREE.Group();
   private playedGroup = new THREE.Group();
@@ -114,6 +120,8 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     const trimMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.32, metalness: 0.58 });
     const mat = new THREE.Mesh(new THREE.CylinderGeometry(2.12, 2.15, 0.05, 8), baizeMat);
     mat.position.y = 0.025;
+    mat.userData.isBaizeSurface = true;
+    this.baizeSurface = mat;
     const trim = new THREE.Mesh(
       new THREE.TorusGeometry(2.12, 0.045, 8, 8).rotateX(Math.PI / 2).rotateY(Math.PI / 8),
       trimMat,
@@ -153,6 +161,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     }
 
     this.rebuildTable3D(false);
+    this.advanceAiIfNeeded();
   }
 
   private get mySeat(): number {
@@ -393,6 +402,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     this.dragStartIdx = idx;
     this.dragEndIdx = idx;
     this.dragSelectTarget = !this.selectedIds.has(cid);
+    this.callbacks.onPlaySfx?.('card_select');
     this.syncSelectionVisuals();
     return true;
   }
@@ -402,10 +412,28 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     this._ndc.set(ndcX, ndcY);
     this._raycaster.setFromCamera(this._ndc, camera);
     const hits = this._raycaster.intersectObjects(this.myHandGroup.children, false);
-    if (hits.length === 0) return;
-    const idx = hits[0].object.userData.handIdx as number | undefined;
+    let idx: number | undefined;
+    if (hits.length > 0) {
+      idx = hits[0].object.userData.handIdx as number | undefined;
+    } else if (this.myHandGroup.children.length > 0) {
+      // 容错投影：横划手速较快、手指略偏出立牌上下沿时，按屏幕 X 轴吸附到最近的手牌
+      const tmpV = new THREE.Vector3();
+      let bestDist = 0.14;
+      for (const ch of this.myHandGroup.children) {
+        const hIdx = ch.userData.handIdx as number | undefined;
+        if (hIdx === undefined) continue;
+        ch.getWorldPosition(tmpV);
+        tmpV.project(camera);
+        const dx = Math.abs(tmpV.x - ndcX);
+        if (dx < bestDist && Math.abs(tmpV.y - ndcY) < 0.45) {
+          bestDist = dx;
+          idx = hIdx;
+        }
+      }
+    }
     if (idx !== undefined && idx !== this.dragEndIdx) {
       this.dragEndIdx = idx;
+      this.callbacks.onPlaySfx?.('card_select');
       this.syncSelectionVisuals();
     }
   }
@@ -450,11 +478,18 @@ export class DoudizhuTable3D implements ITabletop3DGame {
         this.aiTimer = null;
         const seat = this.state.bidTurn;
         const bid = pickDdzAiBid(this.state, seat);
+        const prevRedeal = this.state.redealCount ?? 0;
         const next = applyDdzBid(this.state, seat, bid);
         if (next) {
           this.state = next;
           const comp = this.companions.get(seat);
-          comp?.say(bid === 0 ? '不叫' : `${bid}分！`);
+          if ((next.redealCount ?? 0) > prevRedeal) {
+            this.selectedIds.clear();
+            this.callbacks.onBanter('🃏 全员不叫，重新洗牌发牌！');
+          } else {
+            comp?.say(bid === 0 ? '不叫' : `${bid}分！`);
+          }
+          this.callbacks.onPlaySfx?.('card_select');
           this.rebuildTable3D(false);
           this.pushMultiplayerIfHost();
         }
@@ -472,14 +507,20 @@ export class DoudizhuTable3D implements ITabletop3DGame {
           const comp = this.companions.get(seat);
           if (playIds.length === 0) {
             comp?.say('不要');
+            this.callbacks.onPlaySfx?.('card_select');
           } else if (next.lastPlay?.pattern.type === 'rocket' || next.lastPlay?.pattern.type === 'bomb') {
             comp?.cheer();
             comp?.say(next.lastPlay.pattern.type === 'rocket' ? '王炸！' : '炸弹！');
             this.triggerShockwave(0xfde047);
+            this.callbacks.onPlaySfx?.('bomb');
+          } else {
+            this.callbacks.onPlaySfx?.('card_play');
           }
           this.rebuildTable3D(playIds.length > 0);
           if (next.phase === 'ended') {
+            this.endedAt = Date.now();
             comp?.cheer();
+            this.playEndSfx(next);
             this.callbacks.onBanter(next.winnerRole === 'landlord' ? '👑 地主大获全胜！' : '🎉 农民联手翻盘！');
           }
           this.pushMultiplayerIfHost();
@@ -490,14 +531,29 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     }
   }
 
+  private playEndSfx(next: DdzState) {
+    const seat = this.mySeat >= 0 ? this.mySeat : 0;
+    const myRole = next.landlord === seat ? 'landlord' : 'farmers';
+    this.callbacks.onPlaySfx?.(next.winnerRole === myRole ? 'win' : 'lose');
+  }
+
   public getInteractiveObjects(): THREE.Object3D[] {
-    return [...this.myHandGroup.children];
+    return [...this.myHandGroup.children, this.baizeSurface];
   }
 
   public handleRaycastHit(hitObject: THREE.Object3D): void {
     const cid = hitObject.userData.cardId as number | undefined;
-    if (cid === undefined) return;
-    this.performAction('toggleCard', cid);
+    if (cid !== undefined) {
+      this.performAction('toggleCard', cid);
+      return;
+    }
+    // 轻点空白绒布桌面快速取消全部已选手牌
+    if (hitObject.userData.isBaizeSurface && this.selectedIds.size > 0) {
+      this.selectedIds.clear();
+      this.callbacks.onPlaySfx?.('card_select');
+      this.syncSelectionVisuals();
+      this.callbacks.onHudChange();
+    }
   }
 
   public update(dt: number, elapsed: number): void {
@@ -516,6 +572,45 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       comp.crown.visible = showAi && this.state.landlord === seat;
       comp.update(dt, elapsed, showAi && this.state.phase !== 'ended' && activeSeat === seat, showAi);
     }
+  }
+
+  private buildSettlement(): TabletopSettlementSummary | null {
+    if (this.state.phase !== 'ended' || !this.state.winnerRole) return null;
+    const seat = this.mySeat >= 0 ? this.mySeat : 0;
+    const myRole = this.state.landlord === seat ? 'landlord' : 'farmers';
+    const outcome: 'win' | 'lose' = this.state.winnerRole === myRole ? 'win' : 'lose';
+    const isLandlordWin = this.state.winnerRole === 'landlord';
+    const baseDelta = Math.min(180, 12 * Math.max(1, this.state.multiplier)) * (myRole === 'landlord' ? 2 : 1);
+
+    const badges: string[] = [
+      myRole === 'landlord' ? '👑 本局地主' : '🌾 本局农民',
+      `🔥 总倍率 ×${this.state.multiplier}`,
+    ];
+    if (this.state.isSpring) {
+      badges.push(isLandlordWin ? '🌸 春天 ×2' : '❄️ 反春 ×2');
+    }
+
+    return {
+      matchKey: `doudizhu_${this.matchSeq}_${this.state.multiplier}_${this.state.winnerRole}`,
+      outcome,
+      stamp: this.state.isSpring
+        ? isLandlordWin
+          ? '春天'
+          : '反春'
+        : outcome === 'win'
+          ? '大胜'
+          : '惜败',
+      title: isLandlordWin ? '👑 地主大获全胜！' : '🌾 农民联手翻盘！',
+      subtitle: `倍率 ×${this.state.multiplier} · 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
+      scoreDelta: outcome === 'win' ? baseDelta : -Math.round(baseDelta * 0.7),
+      badges,
+      stats: [
+        { label: '我的身份', value: myRole === 'landlord' ? '👑 地主' : '🌾 农民' },
+        { label: '最终倍率', value: `×${this.state.multiplier}`, highlight: this.state.multiplier >= 4 },
+        { label: '剩余手牌', value: `${this.state.hands[seat]?.length ?? 0} 张` },
+        { label: '对局用时', value: formatMatchDuration(this.startedAt, this.endedAt ?? undefined) },
+      ],
+    };
   }
 
   public getHudData(): Partial<TabletopHudSnapshot> {
@@ -550,14 +645,17 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     return {
       turnText,
       turnTone: this.state.phase === 'ended' ? 'win' : !isMyBid && !isMyPlay ? 'thinking' : 'normal',
-      ruleHint: '直接点选或单指横划红木架上的 3D 扑克牌即可选牌，点出牌飞入牌桌！',
+      ruleHint: '直接点选或单指横划红木架 3D 扑克牌即可选牌，点空白桌面取消全选！',
       canUndo: false,
+      canHint: isMyPlay,
+      settlement: this.buildSettlement(),
       ddz: {
         phase: this.state.phase,
         isMyBid,
         isMyPlay,
         canPass: isMyPlay && !!prevToBeat,
         canPlaySelected,
+        selectedCount: selectedCards.length,
         selectedPatternLabel: selectedPattern?.label ?? '',
         myRoleLabel,
         highestBid: this.state.bidHighest,
@@ -593,6 +691,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     if (action === 'toggleCard' && typeof payload === 'number') {
       if (this.selectedIds.has(payload)) this.selectedIds.delete(payload);
       else this.selectedIds.add(payload);
+      this.callbacks.onPlaySfx?.('card_select');
       this.syncSelectionVisuals();
       this.callbacks.onHudChange();
       return;
@@ -601,6 +700,13 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const p = payload as { id: number; selected: boolean };
       if (p.selected) this.selectedIds.add(p.id);
       else this.selectedIds.delete(p.id);
+      this.syncSelectionVisuals();
+      this.callbacks.onHudChange();
+      return;
+    }
+    if (action === 'clearSelection') {
+      this.selectedIds.clear();
+      this.callbacks.onPlaySfx?.('card_select');
       this.syncSelectionVisuals();
       this.callbacks.onHudChange();
       return;
@@ -614,6 +720,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
         const pick = hints[this.hintCursor % hints.length];
         this.hintCursor++;
         this.selectedIds = new Set(pick.map((c) => c.id));
+        this.callbacks.onPlaySfx?.('card_select');
       }
       this.syncSelectionVisuals();
       this.callbacks.onHudChange();
@@ -639,10 +746,17 @@ export class DoudizhuTable3D implements ITabletop3DGame {
 
     if (action === 'bid' && seat >= 0 && (payload === 0 || payload === 1 || payload === 2 || payload === 3)) {
       if (this.state.phase !== 'bidding' || this.state.bidTurn !== seat) return;
+      const prevRedeal = this.state.redealCount ?? 0;
       const next = applyDdzBid(this.state, seat, payload);
       if (!next) return;
       this.state = next;
-      if (payload === 3) this.callbacks.onBanter('👑 三分抢地主！这把稳了！');
+      this.callbacks.onPlaySfx?.('card_select');
+      if ((next.redealCount ?? 0) > prevRedeal) {
+        this.selectedIds.clear();
+        this.callbacks.onBanter('🃏 全员不叫，重新洗牌发牌！');
+      } else if (payload === 3) {
+        this.callbacks.onBanter('👑 三分抢地主！这把稳了！');
+      }
       this.rebuildTable3D(false);
       this.pushMultiplayerIfHost();
       this.callbacks.onHudChange();
@@ -657,14 +771,20 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       this.state = next;
       if (playedPat?.type === 'rocket') {
         this.triggerShockwave(0xf43f5e);
+        this.callbacks.onPlaySfx?.('bomb');
         this.callbacks.onBanter('🚀 王炸清场！');
       } else if (playedPat?.type === 'bomb') {
         this.triggerShockwave(0xfde047);
+        this.callbacks.onPlaySfx?.('bomb');
         this.callbacks.onBanter('💣 炸弹翻倍！');
+      } else {
+        this.callbacks.onPlaySfx?.('card_play');
       }
       this.rebuildTable3D(true);
       this.pushMultiplayerIfHost();
       if (next.phase === 'ended') {
+        this.endedAt = Date.now();
+        this.playEndSfx(next);
         this.callbacks.onBanter(next.winnerRole === 'landlord' ? '👑 地主大胜！' : '🎉 农民联手获胜！');
       } else {
         this.advanceAiIfNeeded();
@@ -675,6 +795,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       if (!next) return;
       this.selectedIds.clear();
       this.state = next;
+      this.callbacks.onPlaySfx?.('card_select');
       this.rebuildTable3D(false);
       this.pushMultiplayerIfHost();
       this.callbacks.onHudChange();
@@ -683,6 +804,9 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       this.clearAiTimer();
       this.selectedIds.clear();
       this.hintCursor = 0;
+      this.matchSeq++;
+      this.startedAt = Date.now();
+      this.endedAt = null;
       this.state = createDdzState();
       this.rebuildTable3D(false);
       this.pushMultiplayerIfHost();
@@ -707,8 +831,12 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     const s = snapshot as DdzState | null;
     if (!s || !Array.isArray(s.hands)) return;
     const prevPlay = this.state.lastPlay;
+    const prevPhase = this.state.phase;
     const animate = !!(s.lastPlay && (!prevPlay || prevPlay.seat !== s.lastPlay.seat || prevPlay.pattern.cards.length !== s.lastPlay.pattern.cards.length));
     this.state = s;
+    if (prevPhase !== 'ended' && s.phase === 'ended') {
+      this.endedAt = Date.now();
+    }
     if (this.mySeat >= 0) {
       const validIds = new Set(this.state.hands[this.mySeat].map((c) => c.id));
       for (const id of [...this.selectedIds]) {
@@ -729,6 +857,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const next = applyDdzBid(this.state, fromSeat, m.bid);
       if (next) {
         this.state = next;
+        this.callbacks.onPlaySfx?.('card_select');
         this.rebuildTable3D(false);
         this.pushMultiplayerIfHost();
         this.callbacks.onHudChange();
@@ -739,6 +868,18 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const next = applyDdzPlay(this.state, fromSeat, ids);
       if (next) {
         this.state = next;
+        if (ids.length === 0) {
+          this.callbacks.onPlaySfx?.('card_select');
+        } else if (next.lastPlay?.pattern.type === 'rocket' || next.lastPlay?.pattern.type === 'bomb') {
+          this.triggerShockwave(0xfde047);
+          this.callbacks.onPlaySfx?.('bomb');
+        } else {
+          this.callbacks.onPlaySfx?.('card_play');
+        }
+        if (next.phase === 'ended') {
+          this.endedAt = Date.now();
+          this.playEndSfx(next);
+        }
         this.rebuildTable3D(ids.length > 0);
         this.pushMultiplayerIfHost();
         this.callbacks.onHudChange();

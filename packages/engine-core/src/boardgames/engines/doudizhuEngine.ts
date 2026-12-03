@@ -52,6 +52,8 @@ export interface DdzState {
   winnerRole: 'landlord' | 'farmers' | null;
   isSpring: boolean;
   playCounts: [number, number, number];
+  startBidSeat?: number;
+  redealCount?: number;
 }
 
 const RANK_LABELS: Record<number, string> = {
@@ -83,9 +85,9 @@ export function createDdzDeck(): DdzCard[] {
   return deck;
 }
 
-export function createDdzState(seed?: number): DdzState {
+export function createDdzState(seed?: number, startBidSeat?: number, redealCount = 0): DdzState {
   const deck = createDdzDeck();
-  let rng = typeof seed === 'number' ? seed : Date.now();
+  let rng = typeof seed === 'number' ? seed : Date.now() + redealCount * 7919;
   const nextRand = () => {
     rng = (rng * 1664525 + 1013904223) >>> 0;
     return rng / 0x100000000;
@@ -94,6 +96,12 @@ export function createDdzState(seed?: number): DdzState {
     const j = Math.floor(nextRand() * (i + 1));
     [deck[i], deck[j]] = [deck[j], deck[i]];
   }
+  const firstSeat =
+    typeof startBidSeat === 'number'
+      ? ((startBidSeat % 3) + 3) % 3
+      : typeof seed === 'number'
+        ? 0
+        : Math.floor(Math.random() * 3);
   return {
     phase: 'bidding',
     hands: [
@@ -103,8 +111,8 @@ export function createDdzState(seed?: number): DdzState {
     ],
     kitty: sortDdzCards(deck.slice(51, 54)),
     landlord: -1,
-    turn: 0,
-    bidTurn: 0,
+    turn: firstSeat,
+    bidTurn: firstSeat,
     bidHighest: 0,
     bidWinner: -1,
     bids: [null, null, null],
@@ -117,6 +125,8 @@ export function createDdzState(seed?: number): DdzState {
     winnerRole: null,
     isSpring: false,
     playCounts: [0, 0, 0],
+    startBidSeat: firstSeat,
+    redealCount,
   };
 }
 
@@ -167,11 +177,11 @@ export function classifyDoudizhuHand(cards: DdzCard[]): DdzHandPattern | null {
     }
   }
 
-  // 四带二（两单或两对）
-  if (n === 6 && groups[0][1] === 4) {
+  // 四带二（两单或两对，四带二单不拆双王）
+  if (n === 6 && groups[0][1] === 4 && !(counts.has(16) && counts.has(17))) {
     return { type: 'four_two_singles', mainRank: groups[0][0], length: 6, cards: sorted, label: `四带二` };
   }
-  if (n === 8 && groups[0][1] === 4 && groups.slice(1).every((g) => g[1] === 2)) {
+  if (n === 8 && groups[0][1] === 4 && groups.slice(1).every((g) => g[1] % 2 === 0)) {
     return { type: 'four_two_pairs', mainRank: groups[0][0], length: 8, cards: sorted, label: `四带两对` };
   }
 
@@ -239,7 +249,16 @@ export function applyDdzBid(state: DdzState, seat: number, score: 0 | 1 | 2 | 3)
 
   const allBid = nextBids.every((b) => b !== null);
   if (score === 3 || allBid) {
-    const landlord = bidWinner >= 0 ? bidWinner : 0;
+    // 若三人全部选择“不叫”（最高叫分为 0），前 2 次自动重洗重发并轮换首叫席位，第 3 次由首叫位保底 1 分坐庄防死循环
+    if (bidHighest === 0 && (state.redealCount ?? 0) < 2) {
+      const nextFirst = ((state.startBidSeat ?? 0) + 1) % 3;
+      const fresh = createDdzState(undefined, nextFirst, (state.redealCount ?? 0) + 1);
+      return {
+        ...fresh,
+        lastTableActions: ['全不叫·重发', '全不叫·重发', '全不叫·重发'],
+      };
+    }
+    const landlord = bidWinner >= 0 ? bidWinner : (state.startBidSeat ?? 0);
     const baseScore = Math.max(1, bidHighest);
     const hands: [DdzCard[], DdzCard[], DdzCard[]] = [
       state.hands[0].slice(),
@@ -371,6 +390,34 @@ export function findDoudizhuHints(hand: DdzCard[], prev: DdzHandPattern | null):
   if (!prev) {
     // 首出：若整手牌能一把出完直接返回！
     if (classifyDoudizhuHand(hand)) pushUnique(hand);
+    // 尝试飞机（>=2 连三张）
+    for (let i = 0; i < ranksAsc.length; i++) {
+      const r0 = ranksAsc[i];
+      if (r0 > 14 || byRank.get(r0)!.length < 3) continue;
+      const triples: DdzCard[] = [...byRank.get(r0)!.slice(0, 3)];
+      let len = 1;
+      for (let r = r0 + 1; r <= 14; r++) {
+        const arr = byRank.get(r);
+        if (!arr || arr.length < 3) break;
+        triples.push(...arr.slice(0, 3));
+        len++;
+        if (len >= 2) pushUnique(triples.slice());
+      }
+    }
+    // 尝试 3+ 连对
+    for (let i = 0; i < ranksAsc.length; i++) {
+      const r0 = ranksAsc[i];
+      if (r0 > 14 || byRank.get(r0)!.length < 2) continue;
+      const pairs: DdzCard[] = [...byRank.get(r0)!.slice(0, 2)];
+      let len = 1;
+      for (let r = r0 + 1; r <= 14; r++) {
+        const arr = byRank.get(r);
+        if (!arr || arr.length < 2) break;
+        pairs.push(...arr.slice(0, 2));
+        len++;
+        if (len >= 3) pushUnique(pairs.slice());
+      }
+    }
     // 尝试 5+ 顺子
     for (let i = 0; i < ranksAsc.length; i++) {
       if (ranksAsc[i] > 14) break;
@@ -451,6 +498,71 @@ export function findDoudizhuHints(hand: DdzCard[], prev: DdzHandPattern | null):
         run.push(arr[0], arr[1]);
       }
       if (ok) pushUnique(run);
+    }
+  } else if (prev.type === 'airplane' || prev.type === 'airplane_singles' || prev.type === 'airplane_pairs') {
+    const k = prev.length;
+    for (let start = prev.mainRank + 1; start + k - 1 <= 14; start++) {
+      const body: DdzCard[] = [];
+      const bodyRanks = new Set<number>();
+      let ok = true;
+      for (let r = start; r < start + k; r++) {
+        const arr = byRank.get(r);
+        if (!arr || arr.length < 3) { ok = false; break; }
+        body.push(arr[0], arr[1], arr[2]);
+        bodyRanks.add(r);
+      }
+      if (!ok) continue;
+      if (prev.type === 'airplane') {
+        pushUnique(body);
+      } else if (prev.type === 'airplane_singles') {
+        const kickers: DdzCard[] = [];
+        for (const r of ranksAsc) {
+          if (bodyRanks.has(r)) continue;
+          for (const c of byRank.get(r)!) {
+            if (kickers.length < k) kickers.push(c);
+          }
+        }
+        if (kickers.length === k && classifyDoudizhuHand([...body, ...kickers])?.type === 'airplane_singles') {
+          pushUnique([...body, ...kickers]);
+        }
+      } else {
+        const kickers: DdzCard[] = [];
+        for (const r of ranksAsc) {
+          if (bodyRanks.has(r)) continue;
+          const arr = byRank.get(r)!;
+          if (arr.length >= 2 && kickers.length < k * 2) {
+            kickers.push(arr[0], arr[1]);
+          }
+        }
+        if (kickers.length === k * 2) pushUnique([...body, ...kickers]);
+      }
+    }
+  } else if (prev.type === 'four_two_singles' || prev.type === 'four_two_pairs') {
+    for (const r of ranksAsc) {
+      const arr = byRank.get(r)!;
+      if (r <= prev.mainRank || arr.length < 4) continue;
+      if (prev.type === 'four_two_singles') {
+        const kickers: DdzCard[] = [];
+        for (const kr of ranksAsc) {
+          if (kr === r) continue;
+          for (const c of byRank.get(kr)!) {
+            if (kickers.length < 2) kickers.push(c);
+          }
+        }
+        if (kickers.length === 2 && !(kickers.some((c) => c.rank === 16) && kickers.some((c) => c.rank === 17))) {
+          pushUnique([...arr.slice(0, 4), ...kickers]);
+        }
+      } else {
+        const kickers: DdzCard[] = [];
+        for (const kr of ranksAsc) {
+          if (kr === r) continue;
+          const kArr = byRank.get(kr)!;
+          if (kArr.length >= 2 && kickers.length < 4) {
+            kickers.push(kArr[0], kArr[1]);
+          }
+        }
+        if (kickers.length === 4) pushUnique([...arr.slice(0, 4), ...kickers]);
+      }
     }
   }
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
 import { MJ_TILE_META, type DamingLakeGame, type TabletopHudSnapshot } from '@daminghu/engine-core';
+import { useGameStore } from '../../stores/gameStore';
 import '../../styles/boardgames.css';
 
 const props = defineProps<{
@@ -14,8 +15,22 @@ const emit = defineEmits<{
   (e: 'close'): void;
 }>();
 
+const store = useGameStore();
 const banterDraft = ref('');
 const banterOpen = ref(false);
+const settlementCollapsed = ref(false);
+
+const SCORE_STORAGE_KEY = 'daminghu_board_score_v1';
+const yayiScore = ref<number>((() => {
+  try {
+    const raw = Number(localStorage.getItem(SCORE_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= 0) return Math.round(raw);
+  } catch {
+    // ignore storage errors
+  }
+  return 1000;
+})());
+const recordedMatchKeys = new Set<string>();
 
 const snap = computed<TabletopHudSnapshot>(() =>
   props.hud ?? {
@@ -30,7 +45,33 @@ const snap = computed<TabletopHudSnapshot>(() =>
   },
 );
 
+watch(
+  () => snap.value.settlement?.matchKey,
+  (key) => {
+    const s = snap.value.settlement;
+    if (!key || !s) {
+      settlementCollapsed.value = false;
+      return;
+    }
+    settlementCollapsed.value = false;
+    if (!snap.value.isSpectating && !recordedMatchKeys.has(key)) {
+      recordedMatchKeys.add(key);
+      yayiScore.value = Math.max(0, yayiScore.value + s.scoreDelta);
+      try {
+        localStorage.setItem(SCORE_STORAGE_KEY, String(yayiScore.value));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  },
+  { immediate: true },
+);
+
 const selectedMeta = computed(() => BOARD_GAME_MAP[snap.value.activeGame ?? snap.value.selectedCubeGame]);
+
+function toggleBgm() {
+  props.game?.toggleBgm();
+}
 
 const GAME_BANTER: Record<BoardGameKind, string[]> = {
   jungle: ['🎲 翻出兽王啦！', '🐭 灵鼠偷大象！', '💥 硬碰同归于尽'],
@@ -120,6 +161,14 @@ function claimLabel(kind: string): string {
         </div>
         <div class="tt-top-actions">
           <button
+            type="button"
+            class="tt-chip tt-bgm-chip"
+            :title="snap.bgmTitle ? `当前配乐 ${snap.bgmTitle}（点击开关）` : '开关国风配乐'"
+            @click="toggleBgm"
+          >
+            {{ store.hud.bgmEnabled ? '🎵' : '🔇' }}<span v-if="snap.bgmTitle" class="tt-bgm-name">{{ snap.bgmTitle }}</span>
+          </button>
+          <button
             v-if="snap.stage === 'playing' || snap.stage === 'spectating'"
             type="button"
             class="tt-chip"
@@ -166,6 +215,49 @@ function claimLabel(kind: string): string {
       </div>
     </div>
 
+    <!-- ===== 国风可折叠悬浮战报卡（不铺黑底，收起即可 100% 复盘 3D 终局棋盘！） ===== -->
+    <div
+      v-if="snap.stage === 'playing' && snap.settlement && !settlementCollapsed"
+      class="tt-settlement-wrap"
+    >
+      <div class="tt-settlement-card" :class="snap.settlement.outcome">
+        <div class="tt-settlement-head">
+          <div class="tt-seal" :class="snap.settlement.outcome">{{ snap.settlement.stamp }}</div>
+          <div class="tt-settlement-titles">
+            <h4>{{ snap.settlement.title }}</h4>
+            <p>{{ snap.settlement.subtitle }}</p>
+          </div>
+          <div class="tt-score-box" :class="{ up: snap.settlement.scoreDelta >= 0, down: snap.settlement.scoreDelta < 0 }">
+            <small>雅弈分</small>
+            <strong>{{ yayiScore }}</strong>
+            <span>{{ snap.settlement.scoreDelta >= 0 ? `+${snap.settlement.scoreDelta}` : snap.settlement.scoreDelta }}</span>
+          </div>
+        </div>
+
+        <div v-if="snap.settlement.badges.length > 0" class="tt-settlement-badges">
+          <span v-for="b in snap.settlement.badges" :key="b" class="tt-badge-chip">{{ b }}</span>
+        </div>
+
+        <div class="tt-settlement-stats">
+          <div
+            v-for="st in snap.settlement.stats"
+            :key="st.label"
+            class="tt-stat-cell"
+            :class="{ highlight: st.highlight }"
+          >
+            <small>{{ st.label }}</small>
+            <b>{{ st.value }}</b>
+          </div>
+        </div>
+
+        <div class="tt-settlement-actions">
+          <button type="button" class="tt-chip" @click="settlementCollapsed = true">👀 收起看盘</button>
+          <button type="button" class="tt-chip" @click="openCube">🧊 换游戏</button>
+          <button type="button" class="tt-launch-btn compact" @click="act('restart')">🔄 再来一局</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ===== 底部按阶段极简操作圆章（零 2D 手牌条！100% 直接点击/横划近景 3D 红木立牌架！） ===== -->
     <!-- 1. 选魔方阶段 -->
     <div v-if="snap.stage === 'cube'" class="tt-bottom-dock cube">
@@ -208,6 +300,9 @@ function claimLabel(kind: string): string {
     <div v-else-if="snap.stage === 'playing' && snap.ddz" class="tt-bottom-dock passthrough">
       <div v-if="snap.ddz.phase === 'ended'" class="tt-action-strip">
         <span class="tt-win-pill">{{ snap.ddz.winnerText }}</span>
+        <button v-if="snap.settlement && settlementCollapsed" type="button" class="tt-chip" @click="settlementCollapsed = false">
+          📜 战报
+        </button>
         <button type="button" class="tt-launch-btn compact" @click="act('restart')">再来一局</button>
       </div>
       <div v-else-if="snap.ddz.isMyBid" class="tt-action-strip">
@@ -218,9 +313,16 @@ function claimLabel(kind: string): string {
       </div>
       <div v-else-if="snap.ddz.isMyPlay" class="tt-action-strip">
         <button v-if="snap.ddz.canPass" type="button" class="tt-chip" @click="act('pass')">不要</button>
+        <button v-if="snap.ddz.selectedCount > 0" type="button" class="tt-chip" @click="act('clearSelection')">重选</button>
         <button type="button" class="tt-chip" @click="act('hint')">💡 提示</button>
         <button type="button" class="tt-launch-btn compact" :disabled="!snap.ddz.canPlaySelected" @click="act('play')">
-          {{ snap.ddz.selectedPatternLabel ? `出牌 · ${snap.ddz.selectedPatternLabel}` : '出牌（直点/横划3D牌）' }}
+          {{
+            snap.ddz.selectedPatternLabel
+              ? `出牌 · ${snap.ddz.selectedPatternLabel}`
+              : snap.ddz.selectedCount > 0
+                ? `已选 ${snap.ddz.selectedCount} 张（牌型不合）`
+                : '出牌（直点/横划3D牌）'
+          }}
         </button>
       </div>
       <div v-else class="tt-action-strip">
@@ -229,14 +331,17 @@ function claimLabel(kind: string): string {
       </div>
     </div>
 
-    <!-- 3. 麻将纯 3D 红木牌尺操作圆章（零 2D 底部手牌条！直接轻点红木牌尺上的 3D 象牙麻将牌抬起/打出！） -->
+    <!-- 3. 麻将纯 3D 红木牌尺操作圆章（零 2D 底部手牌条！直接轻点或横划红木牌尺上的 3D 象牙麻将牌！） -->
     <div v-else-if="snap.stage === 'playing' && snap.mj" class="tt-bottom-dock passthrough">
       <div v-if="snap.mj.phase === 'ended'" class="tt-action-strip">
         <span class="tt-win-pill">{{ snap.mj.winnerText }}</span>
         <span v-for="f in snap.mj.fanBreakdown" :key="f.name" class="tt-chip mini">{{ f.name }} +{{ f.score }}番</span>
+        <button v-if="snap.settlement && settlementCollapsed" type="button" class="tt-chip" @click="settlementCollapsed = false">
+          📜 战报
+        </button>
         <button type="button" class="tt-launch-btn compact" @click="act('restart')">再来一局</button>
       </div>
-      <div v-else-if="snap.mj.phase === 'claiming' && snap.mj.claimTile !== null" class="tt-action-strip claim">
+      <div v-else-if="snap.mj.phase === 'claiming' && snap.mj.isMyClaim && snap.mj.claimTile !== null" class="tt-action-strip claim">
         <span class="tt-claim-label">{{ snap.mj.claimFromName }} 打出 {{ MJ_TILE_META[snap.mj.claimTile].fullName }}</span>
         <button
           v-for="(opt, idx) in snap.mj.claimOptions"
@@ -249,6 +354,9 @@ function claimLabel(kind: string): string {
           {{ claimLabel(opt.kind) }}
         </button>
         <button type="button" class="tt-mj-btn pass" @click="act('claim', null)">过</button>
+      </div>
+      <div v-else-if="snap.mj.phase === 'claiming'" class="tt-action-strip">
+        <span class="tt-claim-label">{{ snap.turnText }}</span>
       </div>
       <div v-else class="tt-action-strip">
         <div v-if="snap.mj.currentTingList.length > 0" class="tt-ting-inline">
@@ -277,6 +385,7 @@ function claimLabel(kind: string): string {
         >
           加杠 {{ MJ_TILE_META[t].fullName }}
         </button>
+        <button v-if="snap.canHint" type="button" class="tt-chip" @click="act('hint')">💡 支招</button>
         <button
           v-if="snap.mj.isMyTurn && snap.mj.selectedIdx !== null"
           type="button"
@@ -306,7 +415,11 @@ function claimLabel(kind: string): string {
         <button v-if="snap.vsAi !== undefined && (snap.humanPlayerCount ?? 1) <= 1" type="button" class="tt-chip" @click="act('toggleAi')">
           {{ snap.vsAi ? '🤖 人机' : '👥 同屏' }}
         </button>
+        <button v-if="snap.canHint" type="button" class="tt-chip" @click="act('hint')">💡 支招</button>
         <button v-if="snap.canUndo" type="button" class="tt-chip" @click="act('undo')">悔棋</button>
+        <button v-if="snap.settlement && settlementCollapsed" type="button" class="tt-chip" @click="settlementCollapsed = false">
+          📜 战报
+        </button>
         <button type="button" class="tt-chip primary" @click="act('restart')">重开</button>
         <span class="tt-inline-tip">{{ snap.ruleHint }}</span>
       </div>

@@ -1,24 +1,58 @@
-import type { BgmScene } from '@daminghu/shared';
+import { BGM_SCENE_LABELS, type BgmScene } from '@daminghu/shared';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 
+export type BoardSfxKind =
+  | 'stone'
+  | 'wood_move'
+  | 'wood_capture'
+  | 'flip'
+  | 'mutual'
+  | 'check'
+  | 'marble_hop'
+  | 'card_select'
+  | 'card_play'
+  | 'bomb'
+  | 'tile_select'
+  | 'tile_discard'
+  | 'meld'
+  | 'win'
+  | 'lose'
+  | 'draw';
+
+type LeadInstrument = 'flute' | 'xiao' | 'chime' | 'dizi_folk';
+type PluckInstrument = 'guzheng' | 'guqin' | 'pipa' | 'ruan' | 'yangqin';
+type DrumKind = 'low' | 'wood' | 'clack' | 'bell';
+
 interface NoteStep {
-  melody?: number; // Hz
-  pluck?: number;  // 古筝/琵琶伴奏 Hz
-  drum?: 'low' | 'wood';
-  dur?: number;
+  melody?: number;
+  pluck?: number;
+  bass?: number;
+  drum?: DrumKind;
+  dur?: number; // 倍数（相对单步时长）
 }
 
-// D 大调五声音阶 (D4, E4, F#4, A4, B4, D5, E5, F#5, A5, B5, D6) —— 经典国风仙侠/梦幻西游明快调式
+interface PatternSpec {
+  bpm: number;
+  lead: LeadInstrument;
+  pluck: PluckInstrument;
+  steps: NoteStep[];
+}
+
+// 跨四组完整国风五声/七声频率表（宫商角徵羽多调式通用）
 const N = {
-  D3: 146.83, A3: 220.0, B3: 246.94,
-  D4: 293.66, E4: 329.63, Fs4: 369.99, A4: 440.0, B4: 493.88,
-  D5: 587.33, E5: 659.25, Fs5: 739.99, A5: 880.0, B5: 987.77,
+  A2: 110.0, B2: 123.47,
+  C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, Fs3: 185.0, G3: 196.0, A3: 220.0, Bb3: 233.08, B3: 246.94,
+  C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, Fs4: 369.99, G4: 392.0, A4: 440.0, B4: 493.88,
+  C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, Fs5: 739.99, G5: 783.99, A5: 880.0, B5: 987.77,
+  C6: 1046.5, D6: 1174.66, E6: 1318.51, G6: 1567.98,
 };
 
-const PATTERNS: Record<BgmScene, { bpm: number; steps: NoteStep[] }> = {
-  // 白昼漫游：建邺城 / 江南野外同款轻快五声古筝 + 竹笛
+const PATTERNS: Record<BgmScene, PatternSpec> = {
+  // 白昼漫游：建邺城 / 江南野外同款轻快 D 宫五声古筝 + 竹笛
   day: {
     bpm: 118,
+    lead: 'flute',
+    pluck: 'guzheng',
     steps: [
       { melody: N.A4, pluck: N.D4, drum: 'wood' },
       { pluck: N.A4 },
@@ -50,35 +84,41 @@ const PATTERNS: Record<BgmScene, { bpm: number; steps: NoteStep[] }> = {
       { melody: N.Fs4, pluck: N.E4 },
       { melody: N.E4, pluck: N.D4, drum: 'wood' },
       { melody: N.Fs4, pluck: N.A4 },
-      { melody: N.D4, pluck: N.D5 },
+      { melody: N.D4, pluck: N.D5, dur: 1.8 },
       { pluck: N.A4 },
     ],
   },
-  // 超然夜色 / 明湖秀：悠扬雅致古琴 + 箫
+
+  // 超然夜色 / 明湖秀：悠扬雅致古琴 + 洞箫
   night: {
     bpm: 78,
+    lead: 'xiao',
+    pluck: 'guqin',
     steps: [
-      { melody: N.A4, pluck: N.D3 },
+      { melody: N.A4, pluck: N.D3, dur: 1.8 },
       { pluck: N.A3 },
-      { melody: N.Fs4, pluck: N.D4 },
+      { melody: N.Fs4, pluck: N.D4, dur: 1.6 },
       { pluck: N.Fs4 },
-      { melody: N.E4, pluck: N.B3 },
+      { melody: N.E4, pluck: N.B3, dur: 1.6 },
       { pluck: N.Fs4 },
-      { melody: N.D4, pluck: N.A3 },
+      { melody: N.D4, pluck: N.A3, dur: 1.8, drum: 'bell' },
       {},
-      { melody: N.B4, pluck: N.E4 },
+      { melody: N.B4, pluck: N.E4, dur: 1.7 },
       { pluck: N.B4 },
       { melody: N.A4, pluck: N.D4 },
       { melody: N.Fs4 },
-      { melody: N.E4, pluck: N.A3 },
+      { melody: N.E4, pluck: N.A3, dur: 1.6 },
       { pluck: N.E4 },
-      { melody: N.D4, pluck: N.D3 },
+      { melody: N.D4, pluck: N.D3, dur: 2.0 },
       { pluck: N.A3 },
     ],
   },
+
   // 局域网 / 练习对战：紧凑堂鼓 + 琵琶 + 高音笛
   battle: {
     bpm: 146,
+    lead: 'dizi_folk',
+    pluck: 'pipa',
     steps: [
       { melody: N.D5, pluck: N.D4, drum: 'low' },
       { pluck: N.A4, drum: 'wood' },
@@ -98,9 +138,12 @@ const PATTERNS: Record<BgmScene, { bpm: number; steps: NoteStep[] }> = {
       { pluck: N.A4, drum: 'wood' },
     ],
   },
+
   // 结婚 / 结义仪式：喜庆明亮礼乐
   ceremony: {
     bpm: 128,
+    lead: 'dizi_folk',
+    pluck: 'guzheng',
     steps: [
       { melody: N.D5, pluck: N.D4, drum: 'low' },
       { melody: N.E5, pluck: N.A4 },
@@ -112,11 +155,292 @@ const PATTERNS: Record<BgmScene, { bpm: number; steps: NoteStep[] }> = {
       { melody: N.E5, pluck: N.A4 },
     ],
   },
+
+  // 🧊 湖心亭星核魔方待机：《湖心星枢》—— 空灵 G 宫编钟泛音 + 古筝星轨琶音
+  board_cube: {
+    bpm: 94,
+    lead: 'chime',
+    pluck: 'guzheng',
+    steps: [
+      { melody: N.D5, pluck: N.G3, drum: 'bell' },
+      { pluck: N.D4 },
+      { melody: N.E5, pluck: N.G4 },
+      { pluck: N.B4 },
+      { melody: N.G5, pluck: N.E4 },
+      { pluck: N.B4 },
+      { melody: N.E5, pluck: N.D4 },
+      { melody: N.D5, pluck: N.G4 },
+      { melody: N.B4, pluck: N.C4, drum: 'bell' },
+      { pluck: N.G4 },
+      { melody: N.D5, pluck: N.C5 },
+      { pluck: N.E4 },
+      { melody: N.A4, pluck: N.D4 },
+      { pluck: N.A4 },
+      { melody: N.G4, pluck: N.G3, dur: 1.8 },
+      { pluck: N.D4 },
+    ],
+  },
+
+  // 🦁 1. 狮虎兽（斗兽暗棋）专属配乐：《万兽灵踪》
+  // A 羽调式（A C D E G）：灵动俏皮竹笛跳音 + 弹拨中阮 + 丛林木鱼堂鼓，兼具秘境翻牌悬念与灵鼠戏象的活泼趣味！
+  board_jungle: {
+    bpm: 122,
+    lead: 'flute',
+    pluck: 'ruan',
+    steps: [
+      { melody: N.A4, pluck: N.A3, drum: 'low' },
+      { pluck: N.E4, drum: 'wood' },
+      { melody: N.C5, pluck: N.A3 },
+      { melody: N.D5, pluck: N.G4, drum: 'wood' },
+      { melody: N.E5, pluck: N.C4, drum: 'low' },
+      { pluck: N.G4 },
+      { melody: N.G5, pluck: N.E4, drum: 'wood' },
+      { melody: N.E5, pluck: N.C4 },
+      { melody: N.D5, pluck: N.G3, drum: 'low' },
+      { melody: N.C5, pluck: N.D4, drum: 'wood' },
+      { melody: N.D5, pluck: N.G4 },
+      { pluck: N.B3 },
+      { melody: N.A4, pluck: N.A3, drum: 'low' },
+      { pluck: N.E4, drum: 'wood' },
+      { melody: N.G4, pluck: N.E3 },
+      { melody: N.A4, pluck: N.A3, drum: 'wood' },
+      { melody: N.C5, pluck: N.F3, drum: 'low' },
+      { melody: N.D5, pluck: N.C4 },
+      { melody: N.E5, pluck: N.F4, drum: 'wood' },
+      { melody: N.G5, pluck: N.C4 },
+      { melody: N.A5, pluck: N.G3, drum: 'low' },
+      { melody: N.G5, pluck: N.D4, drum: 'wood' },
+      { melody: N.E5, pluck: N.G4 },
+      { melody: N.D5, pluck: N.B3 },
+      { melody: N.C5, pluck: N.A3, drum: 'low' },
+      { melody: N.D5, pluck: N.E4, drum: 'wood' },
+      { melody: N.C5, pluck: N.A4 },
+      { melody: N.G4, pluck: N.E4 },
+      { melody: N.A4, pluck: N.A2, drum: 'low', dur: 1.8 },
+      { pluck: N.E3, drum: 'wood' },
+      { pluck: N.A3 },
+      { drum: 'wood' },
+    ],
+  },
+
+  // ♟️ 2. 中国象棋专属配乐：《楚汉风云》
+  // E 羽 / B 商古战调式（E G A B D）：铿锵琵琶扫弦伴奏 + 苍劲洞箫点将旋律 + 沉稳战鼓，还原“楚河汉界、金戈铁马”弈道张力！
+  board_xiangqi: {
+    bpm: 130,
+    lead: 'xiao',
+    pluck: 'pipa',
+    steps: [
+      { melody: N.B4, pluck: N.E3, bass: N.B2, drum: 'low', dur: 1.5 },
+      { pluck: N.B3 },
+      { pluck: N.E4, drum: 'low' },
+      { melody: N.A4, pluck: N.B3 },
+      { melody: N.B4, pluck: N.E3, drum: 'low' },
+      { melody: N.D5, pluck: N.B3, drum: 'clack' },
+      { melody: N.E5, pluck: N.G4, dur: 1.6 },
+      { pluck: N.B3 },
+      { melody: N.G5, pluck: N.D3, drum: 'low' },
+      { melody: N.E5, pluck: N.A3 },
+      { melody: N.D5, pluck: N.D4, drum: 'wood' },
+      { melody: N.B4, pluck: N.A3 },
+      { melody: N.A4, pluck: N.C3, drum: 'low', dur: 1.5 },
+      { pluck: N.G3 },
+      { melody: N.B4, pluck: N.C4, drum: 'clack' },
+      { melody: N.G4, pluck: N.G3 },
+      { melody: N.E4, pluck: N.E3, drum: 'low', dur: 1.6 },
+      { pluck: N.B3 },
+      { melody: N.G4, pluck: N.E4, drum: 'low' },
+      { melody: N.A4, pluck: N.B3 },
+      { melody: N.B4, pluck: N.G3, drum: 'low' },
+      { melody: N.D5, pluck: N.D4, drum: 'wood' },
+      { melody: N.B4, pluck: N.G4 },
+      { melody: N.A4, pluck: N.D4 },
+      { melody: N.G4, pluck: N.A2, drum: 'low' },
+      { melody: N.A4, pluck: N.E3 },
+      { melody: N.B4, pluck: N.A3, drum: 'clack' },
+      { melody: N.G4, pluck: N.E3 },
+      { melody: N.E4, pluck: N.E3, bass: N.B2, drum: 'low', dur: 2.2 },
+      { pluck: N.B3 },
+      { pluck: N.E4, drum: 'low' },
+      { pluck: N.B3 },
+    ],
+  },
+
+  // ⚫ 3. 五子棋专属配乐：《竹院手谈》
+  // C 宫调式慢板（C D E G A）：温润深沉古琴滑弦 + 空谷幽箫 + 清磬余音，营造“星夜竹院、落子鸣玉”的禅意心流！
+  board_gomoku: {
+    bpm: 72,
+    lead: 'xiao',
+    pluck: 'guqin',
+    steps: [
+      { melody: N.G4, pluck: N.C3, drum: 'bell', dur: 2.0 },
+      { pluck: N.G3 },
+      { pluck: N.C4 },
+      { melody: N.A4, pluck: N.E4 },
+      { melody: N.C5, pluck: N.A3, dur: 2.0 },
+      { pluck: N.E4 },
+      { melody: N.A4, pluck: N.A3 },
+      { melody: N.G4, pluck: N.E3 },
+      { melody: N.E4, pluck: N.F3, dur: 1.9 },
+      { pluck: N.C4 },
+      { melody: N.D4, pluck: N.G3, dur: 1.6 },
+      { pluck: N.D4 },
+      { melody: N.E4, pluck: N.C3, dur: 2.2 },
+      { pluck: N.G3 },
+      { pluck: N.C4 },
+      {},
+      { melody: N.E5, pluck: N.A2, drum: 'bell', dur: 2.0 },
+      { pluck: N.E3 },
+      { melody: N.D5, pluck: N.A3 },
+      { melody: N.C5, pluck: N.E4 },
+      { melody: N.A4, pluck: N.F3, dur: 1.8 },
+      { pluck: N.C4 },
+      { melody: N.G4, pluck: N.D3, dur: 1.6 },
+      { melody: N.E4, pluck: N.A3 },
+      { melody: N.D4, pluck: N.G3, dur: 1.8 },
+      { pluck: N.B3 },
+      { melody: N.E4, pluck: N.G3 },
+      { melody: N.D4, pluck: N.D3 },
+      { melody: N.C4, pluck: N.C3, dur: 2.4 },
+      { pluck: N.G3 },
+      { pluck: N.E4 },
+      {},
+    ],
+  },
+
+  // ⭐ 4. 中国跳棋专属配乐：《六芒星跃》
+  // G 徵调式晶莹律动（G A B D E）：清脆云锣编钟泛音 + 轻快扬琴双音跳进 + 轻灵木拍，贴合六色玻璃珠连续跨跳！
+  board_checkers: {
+    bpm: 126,
+    lead: 'chime',
+    pluck: 'yangqin',
+    steps: [
+      { melody: N.G5, pluck: N.G4, bass: N.G3, drum: 'bell' },
+      { melody: N.D5, pluck: N.B4 },
+      { melody: N.E5, pluck: N.D5, drum: 'wood' },
+      { melody: N.G5, pluck: N.B4 },
+      { melody: N.A5, pluck: N.C4, drum: 'wood' },
+      { melody: N.G5, pluck: N.G4 },
+      { melody: N.E5, pluck: N.C5, drum: 'wood' },
+      { melody: N.D5, pluck: N.G4 },
+      { melody: N.B4, pluck: N.E4, drum: 'bell' },
+      { melody: N.D5, pluck: N.B4 },
+      { melody: N.E5, pluck: N.G4, drum: 'wood' },
+      { melody: N.G5, pluck: N.D5 },
+      { melody: N.A5, pluck: N.D4, dur: 1.4, drum: 'wood' },
+      { pluck: N.A4 },
+      { melody: N.B5, pluck: N.D5, drum: 'bell' },
+      { melody: N.A5, pluck: N.Fs4 },
+      { melody: N.G5, pluck: N.G3, drum: 'wood' },
+      { melody: N.B5, pluck: N.D4 },
+      { melody: N.D6, pluck: N.G4, drum: 'bell' },
+      { melody: N.B5, pluck: N.B4 },
+      { melody: N.A5, pluck: N.E4, drum: 'wood' },
+      { melody: N.G5, pluck: N.B4 },
+      { melody: N.E5, pluck: N.E5, drum: 'wood' },
+      { melody: N.D5, pluck: N.B4 },
+      { melody: N.E5, pluck: N.C4, drum: 'bell' },
+      { melody: N.G5, pluck: N.G4 },
+      { melody: N.D5, pluck: N.D4, drum: 'wood' },
+      { melody: N.B4, pluck: N.A4 },
+      { melody: N.G4, pluck: N.G3, dur: 1.6, drum: 'bell' },
+      { pluck: N.D4 },
+      { melody: N.D5, pluck: N.G4 },
+      { pluck: N.B4, drum: 'wood' },
+    ],
+  },
+
+  // 🃏 5. 欢乐斗地主专属配乐：《金殿欢歌》
+  // D 宫欢腾民乐快板（D E F# A B）：喜庆高亢花舌竹笛 + 欢快琵琶切分弹挑 + 檀板堂鼓交错，一秒点燃牌局欢快气氛！
+  board_doudizhu: {
+    bpm: 142,
+    lead: 'dizi_folk',
+    pluck: 'pipa',
+    steps: [
+      { melody: N.A5, pluck: N.D4, bass: N.D3, drum: 'low' },
+      { melody: N.Fs5, pluck: N.A4, drum: 'clack' },
+      { melody: N.A5, pluck: N.D5, drum: 'wood' },
+      { melody: N.B5, pluck: N.A4, drum: 'clack' },
+      { melody: N.D6, pluck: N.G3, drum: 'low' },
+      { melody: N.B5, pluck: N.D4, drum: 'clack' },
+      { melody: N.A5, pluck: N.G4, drum: 'wood' },
+      { melody: N.Fs5, pluck: N.D4 },
+      { melody: N.E5, pluck: N.A3, drum: 'low' },
+      { melody: N.Fs5, pluck: N.E4, drum: 'clack' },
+      { melody: N.A5, pluck: N.A4, drum: 'wood' },
+      { melody: N.Fs5, pluck: N.E4, drum: 'clack' },
+      { melody: N.D5, pluck: N.D3, drum: 'low', dur: 1.4 },
+      { pluck: N.A3, drum: 'clack' },
+      { melody: N.E5, pluck: N.D4, drum: 'wood' },
+      { melody: N.Fs5, pluck: N.A4, drum: 'clack' },
+      { melody: N.B5, pluck: N.G3, drum: 'low' },
+      { melody: N.A5, pluck: N.D4, drum: 'clack' },
+      { melody: N.B5, pluck: N.G4, drum: 'wood' },
+      { melody: N.D6, pluck: N.B4, drum: 'clack' },
+      { melody: N.A5, pluck: N.D3, drum: 'low' },
+      { melody: N.Fs5, pluck: N.A3, drum: 'clack' },
+      { melody: N.E5, pluck: N.D4, drum: 'wood' },
+      { melody: N.D5, pluck: N.Fs4 },
+      { melody: N.E5, pluck: N.A3, drum: 'low' },
+      { melody: N.Fs5, pluck: N.E4, drum: 'clack' },
+      { melody: N.E5, pluck: N.A4, drum: 'wood' },
+      { melody: N.A4, pluck: N.E4, drum: 'clack' },
+      { melody: N.D5, pluck: N.D3, bass: N.D3, drum: 'low', dur: 1.6 },
+      { pluck: N.A3, drum: 'clack' },
+      { melody: N.A5, pluck: N.D4, drum: 'low' },
+      { pluck: N.A4, drum: 'clack' },
+    ],
+  },
+
+  // 🀄 6. 大众国标麻将专属配乐：《雀阁茗香》
+  // F 宫江南茶楼丝竹小调（F G A C D）：温婉江南曲笛 + 悠闲中阮摇曳伴奏 + 清脆竹梆，仿佛置身大明湖临水茶社品茗搓麻！
+  board_mahjong: {
+    bpm: 110,
+    lead: 'flute',
+    pluck: 'ruan',
+    steps: [
+      { melody: N.C5, pluck: N.F3, drum: 'wood' },
+      { pluck: N.C4 },
+      { melody: N.D5, pluck: N.F4 },
+      { melody: N.C5, pluck: N.C4, drum: 'wood' },
+      { melody: N.A4, pluck: N.D3 },
+      { pluck: N.A3 },
+      { melody: N.G4, pluck: N.D4, drum: 'wood' },
+      { melody: N.A4, pluck: N.A3 },
+      { melody: N.C5, pluck: N.G3, drum: 'low' },
+      { melody: N.D5, pluck: N.D4 },
+      { melody: N.F5, pluck: N.G4, drum: 'wood' },
+      { melody: N.D5, pluck: N.D4 },
+      { melody: N.C5, pluck: N.C3, dur: 1.6 },
+      { pluck: N.G3, drum: 'wood' },
+      { melody: N.A4, pluck: N.C4 },
+      { pluck: N.G4 },
+      { melody: N.G5, pluck: N.Bb3 ?? 233.08, drum: 'wood' },
+      { melody: N.F5, pluck: N.F4 },
+      { melody: N.D5, pluck: N.C4, drum: 'wood' },
+      { melody: N.C5, pluck: N.F4 },
+      { melody: N.D5, pluck: N.D3, drum: 'low' },
+      { melody: N.C5, pluck: N.A3 },
+      { melody: N.A4, pluck: N.D4, drum: 'wood' },
+      { melody: N.G4, pluck: N.A3 },
+      { melody: N.F4, pluck: N.G3, drum: 'wood' },
+      { melody: N.G4, pluck: N.D4 },
+      { melody: N.A4, pluck: N.C4, drum: 'wood' },
+      { melody: N.G4, pluck: N.G3 },
+      { melody: N.F4, pluck: N.F3, drum: 'low', dur: 1.8 },
+      { pluck: N.C4 },
+      { pluck: N.F4, drum: 'bell' },
+      { pluck: N.C4 },
+    ],
+  },
 };
 
+const MARBLE_SCALE = [N.D5, N.E5, N.Fs5, N.A5, N.B5, N.D6, N.E6, N.G6];
+
 /**
- * 梦幻西游风五声音阶动态 BGM + 战斗/UI 音效引擎
- * 支持程序化五声音阶合成（零体积立即可播）与外部 MP3/OGG URL 扩展
+ * 国风多调式程序化 BGM + 3D 棋牌/战斗拟真音效引擎：
+ * - 采用 WebAudio 硬件时钟前瞻排程（Lookahead Scheduler），手机掉帧亦零节拍抖动
+ * - 内置竹笛、洞箫、古筝、古琴、琵琶、中阮、扬琴、编钟云锣与堂鼓檀板合成器，零外部音频体积负担
+ * - 全部瞬态 AudioNode 播放结束自动 disconnect，长时挂机零内存累积
  */
 export class GuofengBgmEngine {
   private ctx: AudioContext | null = null;
@@ -124,12 +448,13 @@ export class GuofengBgmEngine {
   private sfxGain: GainNode | null = null;
   private timer: number | null = null;
   private stepIdx = 0;
+  private nextNoteTime = 0;
 
   public scene: BgmScene = 'day';
   public bgmEnabled = true;
   public sfxEnabled = true;
   public bgmVolume = 0.26;
-  public sfxVolume = 0.42;
+  public sfxVolume = 0.44;
   private duckFactor = 1.0;
 
   private unlocked = false;
@@ -152,6 +477,10 @@ export class GuofengBgmEngine {
     return this.ctx;
   }
 
+  getSceneLabel(): string {
+    return BGM_SCENE_LABELS[this.scene] ?? '国风丝竹';
+  }
+
   unlock(): AudioContext | null {
     if (this.unlocked) {
       if (this.ctx?.state === 'suspended') {
@@ -164,7 +493,7 @@ export class GuofengBgmEngine {
 
     this.ctx = ctx;
     this.bgmGain = this.ctx.createGain();
-    this.bgmGain.gain.value = this.bgmEnabled ? this.bgmVolume : 0;
+    this.bgmGain.gain.value = this.bgmEnabled ? this.bgmVolume * this.duckFactor : 0;
     this.bgmGain.connect(this.ctx.destination);
 
     this.sfxGain = this.ctx.createGain();
@@ -172,6 +501,7 @@ export class GuofengBgmEngine {
     this.sfxGain.connect(this.ctx.destination);
 
     this.unlocked = true;
+    this.nextNoteTime = this.ctx.currentTime + 0.04;
     this.startLoop();
     return this.ctx;
   }
@@ -180,7 +510,15 @@ export class GuofengBgmEngine {
     if (this.scene === next) return;
     this.scene = next;
     this.stepIdx = 0;
-    if (this.unlocked) {
+    if (this.unlocked && this.ctx) {
+      // 平滑淡变切换曲风，避免切歌爆音
+      if (this.bgmGain && this.bgmEnabled) {
+        const now = this.ctx.currentTime;
+        const target = this.bgmVolume * this.duckFactor;
+        this.bgmGain.gain.setValueAtTime(Math.max(0.02, target * 0.45), now);
+        this.bgmGain.gain.setTargetAtTime(target, now + 0.03, 0.14);
+      }
+      this.nextNoteTime = this.ctx.currentTime + 0.05;
       this.startLoop();
     }
   }
@@ -191,7 +529,14 @@ export class GuofengBgmEngine {
       this.ctx.resume().catch(() => {});
     }
     if (this.bgmGain && this.ctx) {
-      this.bgmGain.gain.setTargetAtTime(this.bgmEnabled ? this.bgmVolume : 0, this.ctx.currentTime, 0.08);
+      if (this.bgmEnabled) {
+        this.nextNoteTime = this.ctx.currentTime + 0.04;
+      }
+      this.bgmGain.gain.setTargetAtTime(
+        this.bgmEnabled ? this.bgmVolume * this.duckFactor : 0,
+        this.ctx.currentTime,
+        0.08,
+      );
     }
     return this.bgmEnabled;
   }
@@ -226,91 +571,388 @@ export class GuofengBgmEngine {
       this.platform.clearInterval(this.timer);
       this.timer = null;
     }
-    const pattern = PATTERNS[this.scene];
-    const stepMs = Math.round((60 / pattern.bpm) * 500); // 八分音符步进
+    // 50ms 轻量前瞻时钟巡检，提前 140ms 排程到 WebAudio 硬件线程，手机低帧率下依然零卡顿、零抢拍
     this.timer = this.platform.setInterval(() => {
       if (!this.ctx || !this.bgmGain || !this.bgmEnabled || this.platform.isHidden()) return;
-      const step = pattern.steps[this.stepIdx % pattern.steps.length];
-      this.stepIdx++;
+      if (this.ctx.state === 'suspended') return;
+
+      const pattern = PATTERNS[this.scene] ?? PATTERNS.day;
+      const stepSec = (60 / pattern.bpm) * 0.5; // 八分音符基准步长
       const now = this.ctx.currentTime;
-      if (step.pluck) this.playGuzheng(step.pluck, now);
-      if (step.melody) this.playFlute(step.melody, now, stepMs / 1000);
-      if (step.drum) this.playDrum(step.drum, now);
-    }, stepMs);
+      if (this.nextNoteTime < now - 0.24 || this.nextNoteTime > now + 1.5) {
+        this.nextNoteTime = now + 0.02;
+      }
+
+      let guard = 0;
+      while (this.nextNoteTime < now + 0.14 && guard < 4) {
+        const step = pattern.steps[this.stepIdx % pattern.steps.length];
+        this.stepIdx++;
+        this.scheduleStep(pattern, step, this.nextNoteTime, stepSec);
+        this.nextNoteTime += stepSec;
+        guard++;
+      }
+    }, 50);
   }
 
-  // 古筝/琵琶拨弦音色
-  private playGuzheng(freq: number, now: number) {
+  private scheduleStep(spec: PatternSpec, step: NoteStep, when: number, stepSec: number) {
+    if (step.bass) {
+      this.playPluck('guqin', step.bass, when, 0.15);
+    }
+    if (step.pluck) {
+      this.playPluck(spec.pluck, step.pluck, when);
+    }
+    if (step.melody) {
+      const noteDur = stepSec * (step.dur ?? 1.35);
+      this.playLead(spec.lead, step.melody, when, noteDur);
+    }
+    if (step.drum) {
+      this.playDrum(step.drum, when);
+    }
+  }
+
+  private autoDisconnect(osc: OscillatorNode, nodes: AudioNode[]) {
+    osc.onended = () => {
+      for (let i = 0; i < nodes.length; i++) {
+        try {
+          nodes[i].disconnect();
+        } catch {
+          // ignore already disconnected nodes
+        }
+      }
+    };
+  }
+
+  // 多音色弹拨乐器合成：古筝 / 古琴 / 琵琶 / 中阮 / 扬琴
+  private playPluck(kind: PluckInstrument, freq: number, when: number, gainScale = 1.0) {
     if (!this.ctx || !this.bgmGain) return;
     const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, now);
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2400, now);
-    filter.frequency.exponentialRampToValueAtTime(520, now + 0.55);
 
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.24, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    let decay = 0.68;
+    let peak = 0.21 * gainScale;
+    let attack = 0.01;
+
+    if (kind === 'guqin') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * 0.994, when);
+      osc.frequency.exponentialRampToValueAtTime(freq, when + 0.07); // 古琴轻吟滑音
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1150, when);
+      filter.frequency.exponentialRampToValueAtTime(320, when + 0.95);
+      decay = 1.05;
+      peak = 0.24 * gainScale;
+      attack = 0.018;
+    } else if (kind === 'pipa') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, when);
+      filter.type = 'bandpass';
+      filter.Q.value = 1.3;
+      filter.frequency.setValueAtTime(2200, when);
+      filter.frequency.exponentialRampToValueAtTime(680, when + 0.28);
+      decay = 0.34;
+      peak = 0.17 * gainScale;
+      attack = 0.005;
+    } else if (kind === 'ruan') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, when);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1650, when);
+      filter.frequency.exponentialRampToValueAtTime(480, when + 0.45);
+      decay = 0.52;
+      peak = 0.22 * gainScale;
+      attack = 0.009;
+    } else if (kind === 'yangqin') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, when);
+      filter.type = 'highshelf';
+      filter.frequency.setValueAtTime(1800, when);
+      filter.gain.value = 4.5;
+      decay = 0.58;
+      peak = 0.18 * gainScale;
+      attack = 0.004;
+    } else {
+      // guzheng
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, when);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2500, when);
+      filter.frequency.exponentialRampToValueAtTime(520, when + 0.55);
+      decay = 0.72;
+      peak = 0.22 * gainScale;
+      attack = 0.011;
+    }
+
+    gain.gain.setValueAtTime(0.0008, when);
+    gain.gain.linearRampToValueAtTime(peak, when + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0008, when + decay);
 
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(this.bgmGain);
-    osc.start(now);
-    osc.stop(now + 0.75);
+    this.autoDisconnect(osc, [osc, filter, gain]);
+    osc.start(when);
+    osc.stop(when + decay + 0.03);
   }
 
-  // 竹笛/箫主旋律音色（柔和正弦 + 轻颤音）
-  private playFlute(freq: number, now: number, durSec: number) {
+  // 多音色主旋律乐器合成：竹笛 / 洞箫 / 云锣编钟 / 欢快喜笛
+  private playLead(kind: LeadInstrument, freq: number, when: number, durSec: number) {
     if (!this.ctx || !this.bgmGain) return;
+
+    if (kind === 'chime') {
+      // 晶莹编钟/云锣双泛音合成
+      const osc1 = this.ctx.createOscillator();
+      const osc2 = this.ctx.createOscillator();
+      const g1 = this.ctx.createGain();
+      const g2 = this.ctx.createGain();
+      const len = Math.max(0.32, durSec * 1.5);
+
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, when);
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 2.0, when);
+
+      g1.gain.setValueAtTime(0.0008, when);
+      g1.gain.linearRampToValueAtTime(0.16, when + 0.008);
+      g1.gain.exponentialRampToValueAtTime(0.0008, when + len);
+
+      g2.gain.setValueAtTime(0.0008, when);
+      g2.gain.linearRampToValueAtTime(0.055, when + 0.005);
+      g2.gain.exponentialRampToValueAtTime(0.0008, when + len * 0.55);
+
+      osc1.connect(g1);
+      g1.connect(this.bgmGain);
+      osc2.connect(g2);
+      g2.connect(this.bgmGain);
+      this.autoDisconnect(osc1, [osc1, g1]);
+      this.autoDisconnect(osc2, [osc2, g2]);
+      osc1.start(when);
+      osc2.start(when);
+      osc1.stop(when + len + 0.03);
+      osc2.stop(when + len * 0.6 + 0.03);
+      return;
+    }
+
     const osc = this.ctx.createOscillator();
     const lfo = this.ctx.createOscillator();
     const lfoGain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
 
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, now);
-    lfo.frequency.value = 5.2;
-    lfoGain.gain.value = freq * 0.008;
+    const len = Math.max(0.18, durSec);
+    if (kind === 'xiao') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, when);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(freq * 2.1, when);
+      lfo.frequency.value = 4.2;
+      lfoGain.gain.value = freq * 0.0065;
+      gain.gain.setValueAtTime(0.0008, when);
+      gain.gain.linearRampToValueAtTime(0.17, when + Math.min(0.075, len * 0.3));
+      gain.gain.exponentialRampToValueAtTime(0.0008, when + len);
+    } else if (kind === 'dizi_folk') {
+      // 欢庆喜笛：带微上滑倚音与清亮泛音
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * 0.965, when);
+      osc.frequency.exponentialRampToValueAtTime(freq, when + 0.022);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(freq * 3.4, when);
+      lfo.frequency.value = 6.2;
+      lfoGain.gain.value = freq * 0.009;
+      gain.gain.setValueAtTime(0.0008, when);
+      gain.gain.linearRampToValueAtTime(0.165, when + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0008, when + len * 0.92);
+    } else {
+      // flute
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, when);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(3600, when);
+      lfo.frequency.value = 5.2;
+      lfoGain.gain.value = freq * 0.0075;
+      gain.gain.setValueAtTime(0.0008, when);
+      gain.gain.linearRampToValueAtTime(0.175, when + 0.038);
+      gain.gain.exponentialRampToValueAtTime(0.0008, when + len);
+    }
+
     lfo.connect(lfoGain);
     lfoGain.connect(osc.frequency);
-
-    const len = Math.max(0.22, durSec * 1.45);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.18, now + 0.045);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + len);
-
-    osc.connect(gain);
+    osc.connect(filter);
+    filter.connect(gain);
     gain.connect(this.bgmGain);
-    osc.start(now);
-    lfo.start(now);
-    osc.stop(now + len + 0.03);
-    lfo.stop(now + len + 0.03);
+    this.autoDisconnect(osc, [osc, lfo, lfoGain, filter, gain]);
+    osc.start(when);
+    lfo.start(when);
+    osc.stop(when + len + 0.03);
+    lfo.stop(when + len + 0.03);
   }
 
-  // 木鱼 / 堂鼓节奏
-  private playDrum(kind: 'low' | 'wood', now: number) {
+  // 国风打击乐：堂鼓(low) / 木鱼竹梆(wood) / 檀板拍板(clack) / 清磬(bell)
+  private playDrum(kind: DrumKind, when: number) {
     if (!this.ctx || !this.bgmGain) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = kind === 'low' ? 'sine' : 'triangle';
+    let stopAfter = 0.2;
+
     if (kind === 'low') {
-      osc.frequency.setValueAtTime(125, now);
-      osc.frequency.exponentialRampToValueAtTime(48, now + 0.16);
-      gain.gain.setValueAtTime(0.22, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(128, when);
+      osc.frequency.exponentialRampToValueAtTime(46, when + 0.16);
+      gain.gain.setValueAtTime(0.21, when);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + 0.18);
+      stopAfter = 0.2;
+    } else if (kind === 'clack') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1180, when);
+      osc.frequency.exponentialRampToValueAtTime(620, when + 0.032);
+      gain.gain.setValueAtTime(0.065, when);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + 0.04);
+      stopAfter = 0.05;
+    } else if (kind === 'bell') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1567.98, when);
+      gain.gain.setValueAtTime(0.065, when);
+      gain.gain.exponentialRampToValueAtTime(0.0008, when + 0.65);
+      stopAfter = 0.68;
     } else {
-      osc.frequency.setValueAtTime(680, now);
-      osc.frequency.exponentialRampToValueAtTime(420, now + 0.05);
-      gain.gain.setValueAtTime(0.11, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(700, when);
+      osc.frequency.exponentialRampToValueAtTime(430, when + 0.048);
+      gain.gain.setValueAtTime(0.1, when);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + 0.058);
+      stopAfter = 0.07;
     }
+
     osc.connect(gain);
     gain.connect(this.bgmGain);
-    osc.start(now);
-    osc.stop(now + 0.2);
+    this.autoDisconnect(osc, [osc, gain]);
+    osc.start(when);
+    osc.stop(when + stopAfter);
+  }
+
+  /**
+   * 3D 棋牌专属拟真音效组（落玉石、叩檀木、翻兽牌、铜钲将军、玻璃珠逐阶连跳、甩扑克、搓象牙麻将、国风胜负结算）
+   */
+  playBoardSfx(kind: BoardSfxKind, stepIndex = 0) {
+    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    const now = this.ctx.currentTime;
+
+    const fireTone = (
+      type: OscillatorType,
+      fStart: number,
+      fEnd: number,
+      dur: number,
+      vol: number,
+      delay = 0,
+    ) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + delay;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(fStart, t);
+      if (fEnd !== fStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(24, fEnd), t + dur);
+      }
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      this.autoDisconnect(osc, [osc, g]);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    };
+
+    switch (kind) {
+      case 'stone':
+        // 五子棋云子落榧木盘：清越玉石高频微叩 + 木盘温润低频共鸣
+        fireTone('sine', 1680, 1120, 0.055, 0.22);
+        fireTone('triangle', 340, 175, 0.075, 0.16);
+        break;
+      case 'wood_move':
+        // 象棋/暗棋檀木棋子落盘
+        fireTone('triangle', 520, 210, 0.068, 0.24);
+        fireTone('sine', 180, 88, 0.085, 0.18);
+        break;
+      case 'wood_capture':
+        // 吃子重叩：干脆双响
+        fireTone('triangle', 680, 240, 0.075, 0.28);
+        fireTone('sine', 155, 62, 0.13, 0.28);
+        fireTone('triangle', 920, 480, 0.05, 0.15, 0.028);
+        break;
+      case 'flip':
+        // 狮虎兽盲牌空中翻转 + 落定
+        fireTone('sine', 380, 760, 0.09, 0.14);
+        fireTone('triangle', 560, 250, 0.065, 0.2, 0.085);
+        break;
+      case 'mutual':
+        // 同级同归于尽双震
+        fireTone('sawtooth', 320, 95, 0.18, 0.24);
+        fireTone('triangle', 740, 260, 0.14, 0.22, 0.05);
+        break;
+      case 'check':
+        // 中国象棋「将军！」威严铜钲警示
+        fireTone('triangle', N.E5, N.E5 * 0.99, 0.36, 0.24);
+        fireTone('sine', N.B5, N.B5, 0.28, 0.16, 0.035);
+        fireTone('sine', 135, 52, 0.22, 0.26);
+        break;
+      case 'marble_hop': {
+        // 中国跳棋玻璃弹珠逐跳音阶攀升（连跳越多音越清亮悦耳！）
+        const pitch = MARBLE_SCALE[Math.min(MARBLE_SCALE.length - 1, Math.max(0, stepIndex))];
+        fireTone('sine', pitch, pitch * 1.02, 0.13, 0.2);
+        fireTone('sine', pitch * 2, pitch * 2, 0.07, 0.07);
+        break;
+      }
+      case 'card_select':
+        fireTone('triangle', 920, 1240, 0.038, 0.11);
+        break;
+      case 'card_play':
+        fireTone('triangle', 620, 310, 0.075, 0.2);
+        fireTone('sine', 1120, 680, 0.045, 0.12, 0.015);
+        break;
+      case 'bomb':
+        // 斗地主炸弹 / 王炸震撼轰鸣 + 鎏金泛音
+        fireTone('sawtooth', 180, 38, 0.38, 0.34);
+        fireTone('sine', 96, 32, 0.42, 0.34);
+        fireTone('triangle', N.A5, N.D6, 0.28, 0.2, 0.06);
+        break;
+      case 'tile_select':
+        // 麻将象牙牌轻碰脆响
+        fireTone('sine', 1420, 1060, 0.042, 0.15);
+        break;
+      case 'tile_discard':
+        // 麻将打牌落绒布台
+        fireTone('triangle', 1280, 640, 0.055, 0.22);
+        fireTone('sine', 260, 130, 0.07, 0.16);
+        break;
+      case 'meld':
+        // 吃 / 碰 / 杠双音提示
+        fireTone('triangle', N.A4, N.A4, 0.12, 0.2);
+        fireTone('triangle', N.E5, N.E5, 0.18, 0.22, 0.065);
+        break;
+      case 'win':
+        // 胜利国风编钟五声凯旋琶音
+        [N.D5, N.Fs5, N.A5, N.D6].forEach((f, idx) => {
+          fireTone('triangle', f, f, 0.34, 0.22, idx * 0.075);
+          fireTone('sine', f * 2, f * 2, 0.2, 0.07, idx * 0.075);
+        });
+        break;
+      case 'lose':
+        // 惜败古琴低回叹息
+        [N.A4, N.Fs4, N.E4, N.D4].forEach((f, idx) => {
+          fireTone('triangle', f, f * 0.98, 0.32, 0.16, idx * 0.095);
+        });
+        break;
+      case 'draw':
+        // 和棋 / 流局清雅钟磬双音
+        fireTone('sine', N.A4, N.A4, 0.36, 0.18);
+        fireTone('sine', N.E5, N.E5, 0.42, 0.16, 0.11);
+        break;
+    }
   }
 
   playWeaponFire(kind: 'spring_blaster' | 'lotus_mortar' | 'quehua_bow') {
@@ -339,6 +981,7 @@ export class GuofengBgmEngine {
     }
     osc.connect(g);
     g.connect(this.sfxGain);
+    this.autoDisconnect(osc, [osc, g]);
     osc.start(now);
     osc.stop(now + 0.26);
   }
@@ -357,6 +1000,7 @@ export class GuofengBgmEngine {
       g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.22);
       osc.connect(g);
       g.connect(this.sfxGain);
+      this.autoDisconnect(osc, [osc, g]);
       osc.start(now + idx * 0.055);
       osc.stop(now + idx * 0.055 + 0.24);
     });
@@ -374,6 +1018,7 @@ export class GuofengBgmEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     osc.connect(g);
     g.connect(this.sfxGain);
+    this.autoDisconnect(osc, [osc, g]);
     osc.start(now);
     osc.stop(now + 0.18);
   }
@@ -390,6 +1035,7 @@ export class GuofengBgmEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
     osc.connect(g);
     g.connect(this.sfxGain);
+    this.autoDisconnect(osc, [osc, g]);
     osc.start(now);
     osc.stop(now + 0.06);
   }

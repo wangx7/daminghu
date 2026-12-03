@@ -9,6 +9,7 @@ import {
 } from '../engines/gomokuEngine';
 import {
   createSeatedGuofengCompanion,
+  formatMatchDuration,
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
@@ -23,6 +24,7 @@ import type {
   TabletopCallbacks,
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
+  TabletopSettlementSummary,
 } from './types';
 
 const BOARD_SIZE = 2.94;
@@ -95,6 +97,9 @@ export class GomokuTable3D implements ITabletop3DGame {
   private aiThinking = false;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
+  private matchSeq = 1;
+  private startedAt = Date.now();
+  private endedAt: number | null = null;
 
   private boardSlab: THREE.Mesh;
   private stonesGroup = new THREE.Group();
@@ -261,10 +266,16 @@ export class GomokuTable3D implements ITabletop3DGame {
         if (next) {
           this.state = next;
           this.rebuildStones(mv);
-          if (next.winner === 'white') {
-            this.companion.cheer();
-            this.companion.say('承让承让，白子连珠！');
-            this.callbacks.onBanter('⚪ 白棋五子连珠！');
+          this.callbacks.onPlaySfx?.('stone');
+          if (next.winner) {
+            this.endedAt = Date.now();
+            const myCol = this.mySide ?? 'black';
+            this.callbacks.onPlaySfx?.(next.winner === 'draw' ? 'draw' : next.winner === myCol ? 'win' : 'lose');
+            if (next.winner === 'white') {
+              this.companion.cheer();
+              this.companion.say('承让承让，白子连珠！');
+              this.callbacks.onBanter('⚪ 白棋五子连珠！');
+            }
           }
           this.pushMultiplayerIfHost();
         }
@@ -286,8 +297,15 @@ export class GomokuTable3D implements ITabletop3DGame {
     if (!next) return;
     this.state = next;
     this.rebuildStones([r, c]);
-    if (next.winner === 'black') this.callbacks.onBanter('⚫ 五子连珠！黑棋大胜！');
-    else if (next.winner === 'white') this.callbacks.onBanter('⚪ 五子连珠！白棋大胜！');
+    this.callbacks.onPlaySfx?.('stone');
+    if (next.winner) {
+      this.endedAt = Date.now();
+      const myCol = this.mySide ?? 'black';
+      const isPassAndPlay = !this.vsAi && !this.mp?.enabled;
+      this.callbacks.onPlaySfx?.(next.winner === 'draw' ? 'draw' : isPassAndPlay || next.winner === myCol ? 'win' : 'lose');
+      if (next.winner === 'black') this.callbacks.onBanter('⚫ 五子连珠！黑棋大胜！');
+      else if (next.winner === 'white') this.callbacks.onBanter('⚪ 五子连珠！白棋大胜！');
+    }
     this.pushMultiplayerIfHost();
     if (!next.winner) this.scheduleAiIfNeeded();
     this.callbacks.onHudChange();
@@ -314,6 +332,7 @@ export class GomokuTable3D implements ITabletop3DGame {
         this.commitMove(r, c);
       } else {
         this.pendingPos = [r, c];
+        this.callbacks.onPlaySfx?.('card_select');
         this.refreshPendingVisual();
         this.callbacks.onHudChange();
       }
@@ -333,29 +352,93 @@ export class GomokuTable3D implements ITabletop3DGame {
     this.companion.update(dt, elapsed, showAi && (this.aiThinking || this.state.turn === 'white'), showAi);
   }
 
-  public getHudData(): Partial<TabletopHudSnapshot> {
+  private buildSettlement(): TabletopSettlementSummary | null {
+    if (!this.state.winner) return null;
+    const myCol = this.mySide ?? 'black';
+    const isPassAndPlay = !this.vsAi && !this.mp?.enabled;
+    const outcome: 'win' | 'lose' | 'draw' =
+      this.state.winner === 'draw' ? 'draw' : isPassAndPlay ? 'win' : this.state.winner === myCol ? 'win' : 'lose';
+
+    const totalMoves = this.state.history.length;
+    const badges: string[] = [];
+    if (this.state.winner !== 'draw') {
+      badges.push(this.state.winLine.length > 5 ? `✨ ${this.state.winLine.length}子长连` : '✨ 五子连珠');
+      badges.push(this.state.winner === 'black' ? '⚫ 黑子胜出' : '⚪ 白子胜出');
+      if (totalMoves <= 25 && outcome === 'win') badges.push('⚡ 妙手速胜');
+    } else {
+      badges.push('🤝 满盘收官');
+    }
+
     return {
-      turnText: this.state.winner
-        ? this.state.winner === 'draw'
+      matchKey: `gomoku_${this.matchSeq}_${totalMoves}_${this.state.winner}`,
+      outcome,
+      stamp: outcome === 'draw' ? '满和' : outcome === 'win' ? '连珠' : '惜败',
+      title:
+        this.state.winner === 'draw'
+          ? '🤝 满盘落尽 · 握手言和'
+          : `🏆 ${this.state.winner === 'black' ? '黑棋' : '白棋'}五子连珠获胜！`,
+      subtitle: `共弈 ${totalMoves} 手 · 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
+      scoreDelta: outcome === 'win' ? (totalMoves <= 25 ? 36 : 30) : outcome === 'draw' ? 6 : -12,
+      badges,
+      stats: [
+        { label: '总手数', value: `${totalMoves} 手` },
+        { label: '连珠数', value: this.state.winLine.length > 0 ? `${this.state.winLine.length} 连` : '平局', highlight: outcome === 'win' },
+        { label: '执子方', value: myCol === 'black' ? '执黑先手' : '执白后手' },
+        { label: '对局用时', value: formatMatchDuration(this.startedAt, this.endedAt ?? undefined) },
+      ],
+    };
+  }
+
+  public getHudData(): Partial<TabletopHudSnapshot> {
+    const myCol = this.mySide ?? 'black';
+    const isMyTurn =
+      !this.state.winner &&
+      !this.aiThinking &&
+      (this.mp?.enabled ? this.state.turn === this.mySide : !this.vsAi || this.state.turn === 'black');
+
+    let turnText: string;
+    if (this.state.winner) {
+      turnText =
+        this.state.winner === 'draw'
           ? '🤝 平局收官'
-          : `🏆 ${this.state.winner === 'black' ? '黑棋' : '白棋'}五子连珠获胜！`
-        : this.aiThinking
-          ? '🤖 白方茶友从黄杨棋笥拈子中…'
-          : this.state.turn === 'black'
-            ? '⚫ 黑棋回合 · 直点 3D 榧木棋盘'
-            : '⚪ 白棋回合',
+          : `🏆 ${this.state.winner === 'black' ? '黑棋' : '白棋'}五子连珠获胜！`;
+    } else if (this.aiThinking) {
+      turnText = '🤖 白方茶友从黄杨棋笥拈子中…';
+    } else if (this.state.turn === myCol || (!this.vsAi && !this.mp?.enabled)) {
+      turnText =
+        this.state.turn === 'black'
+          ? '⚫ 黑棋回合 · 直点 3D 榧木棋盘'
+          : '⚪ 白棋回合 · 直点 3D 榧木棋盘';
+    } else {
+      turnText = this.state.turn === 'black' ? '⚫ 等待黑棋落子…' : '⚪ 等待白棋落子…';
+    }
+
+    return {
+      turnText,
       turnTone: this.state.winner ? 'win' : this.aiThinking ? 'thinking' : 'normal',
-      ruleHint: this.confirmMode ? '防误触开：点棋盘预览 3D 全息棋子，再点同位或确认落子' : '直点 3D 棋盘从棋笥飞子落盘 · 五子连珠即胜',
-      canUndo: !this.mp?.enabled && this.state.history.length > 0,
+      ruleHint: this.confirmMode ? '防误触开：点棋盘预览全息棋子，再点同位或确认落子' : '直点 3D 棋盘从棋笥飞子落盘 · 双指可缩放棋盘',
+      canUndo: !this.mp?.enabled && this.state.history.length > 0 && !this.aiThinking,
+      canHint: isMyTurn,
       vsAi: this.vsAi,
       gomokuConfirmMode: this.confirmMode,
       confirmLabel: this.pendingPos ? '✅ 确认落子' : null,
+      settlement: this.buildSettlement(),
     };
   }
 
   public performAction(action: string): void {
     if (action === 'confirm' && this.pendingPos) {
       this.commitMove(this.pendingPos[0], this.pendingPos[1]);
+      return;
+    }
+    if (action === 'hint') {
+      if (this.state.winner || this.aiThinking) return;
+      const mv = pickGomokuAiMove(this.state);
+      if (!mv) return;
+      this.pendingPos = mv;
+      this.callbacks.onPlaySfx?.('card_select');
+      this.refreshPendingVisual();
+      this.callbacks.onHudChange();
       return;
     }
     if (action === 'toggleConfirm') {
@@ -372,12 +455,16 @@ export class GomokuTable3D implements ITabletop3DGame {
     if (action === 'undo' && !this.mp?.enabled) {
       this.clearAiTimer();
       this.pendingPos = null;
+      this.endedAt = null;
       this.state = undoGomokuMove(this.state, this.vsAi ? 2 : 1);
       this.rebuildStones();
       this.callbacks.onHudChange();
     } else if (action === 'restart') {
       this.clearAiTimer();
       this.pendingPos = null;
+      this.matchSeq++;
+      this.startedAt = Date.now();
+      this.endedAt = null;
       this.state = createGomokuState(GOMOKU_SIZE);
       this.rebuildStones();
       this.pushMultiplayerIfHost();

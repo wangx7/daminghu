@@ -17,6 +17,7 @@ import {
 import { disposeObject3D } from '../../threeDispose';
 import {
   createSeatedGuofengCompanion,
+  formatMatchDuration,
   keepAliveGeo,
   keepAliveMat,
   stepPieceTweens,
@@ -29,6 +30,7 @@ import type {
   TabletopCallbacks,
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
+  TabletopSettlementSummary,
 } from './types';
 
 // 3D 立体翡翠玉背 + 象牙牌体麻将牌（平放河牌、他家暗立牌 & 近景大号可交互立牌）
@@ -97,6 +99,16 @@ export class MahjongTable3D implements ITabletop3DGame {
   private selectedIdx: number | null = null;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
+  private matchSeq = 1;
+  private startedAt = Date.now();
+  private endedAt: number | null = null;
+
+  // 3D 立牌尺手指横划滑牌预览状态（滑牌看听牌，再点打出，绝不误转镜头！）
+  private dragInitialSelectedIdx: number | null = null;
+  private dragCurrentIdx: number | null = null;
+  private dragMovedTile = false;
+  private _raycaster = new THREE.Raycaster();
+  private _ndc = new THREE.Vector2();
 
   private wallsGroup = new THREE.Group();
   private riversGroup = new THREE.Group();
@@ -173,6 +185,11 @@ export class MahjongTable3D implements ITabletop3DGame {
   private get mySeat(): number {
     if (this.mp?.enabled) return this.mp.mySeat;
     return 0;
+  }
+
+  private get humanSeats(): readonly number[] {
+    if (this.mp?.enabled && this.mp.humanSeats.length > 0) return this.mp.humanSeats;
+    return [0];
   }
 
   private isSeatHuman(seat: number): boolean {
@@ -400,7 +417,112 @@ export class MahjongTable3D implements ITabletop3DGame {
   }
 
   private syncSelectedTileVisual() {
-    this.rebuildHeroHandAndMelds();
+    const baseY = 0.21;
+    const baseZ = 1.44;
+    for (const ch of this.myHandGroup.children) {
+      const mesh = ch as THREE.Mesh;
+      const idx = mesh.userData.handIdx as number | undefined;
+      if (idx === undefined) continue;
+      const isSel = this.selectedIdx === idx;
+      mesh.position.y = isSel ? baseY + 0.088 : baseY;
+      mesh.position.z = isSel ? baseZ - 0.025 : baseZ;
+      const mats = mesh.material as THREE.Material[];
+      const body = isSel ? HERO_SEL_IVORY_MAT : IVORY_MAT;
+      mats[0] = body;
+      mats[1] = body;
+      mats[2] = body;
+      mats[3] = body;
+    }
+    for (const ch of this.myDecorGroup.children) {
+      const forIdx = ch.userData.forHandIdx as number | undefined;
+      if (forIdx !== undefined) {
+        ch.position.y = (this.selectedIdx === forIdx ? baseY + 0.088 : baseY) + 0.145;
+      }
+    }
+  }
+
+  /** 前景 3D 红木立牌尺单指按住横划滑牌预览（滑过实时抬牌看听牌，再点同一张即抛入牌河，绝不误转镜头！） */
+  public beginDragSelect(ndcX: number, ndcY: number, camera: THREE.Camera): boolean {
+    if (
+      this.mySeat < 0 ||
+      this.state.phase !== 'playing' ||
+      this.state.turn !== this.mySeat ||
+      this.myHandGroup.children.length === 0
+    ) {
+      return false;
+    }
+    this._ndc.set(ndcX, ndcY);
+    this._raycaster.setFromCamera(this._ndc, camera);
+    const hits = this._raycaster.intersectObjects(this.myHandGroup.children, false);
+    if (hits.length === 0) return false;
+
+    const idx = hits[0].object.userData.handIdx as number | undefined;
+    if (idx === undefined) return false;
+
+    this.dragInitialSelectedIdx = this.selectedIdx;
+    this.dragCurrentIdx = idx;
+    this.dragMovedTile = false;
+    if (this.selectedIdx !== idx) {
+      this.selectedIdx = idx;
+      this.callbacks.onPlaySfx?.('tile_select');
+      this.syncSelectedTileVisual();
+      this.callbacks.onHudChange();
+    }
+    return true;
+  }
+
+  public updateDragSelect(ndcX: number, ndcY: number, camera: THREE.Camera): void {
+    if (this.dragCurrentIdx === null) return;
+    this._ndc.set(ndcX, ndcY);
+    this._raycaster.setFromCamera(this._ndc, camera);
+    const hits = this._raycaster.intersectObjects(this.myHandGroup.children, false);
+    let idx: number | undefined;
+    if (hits.length > 0) {
+      idx = hits[0].object.userData.handIdx as number | undefined;
+    } else if (this.myHandGroup.children.length > 0) {
+      const tmpV = new THREE.Vector3();
+      let bestDist = 0.14;
+      for (const ch of this.myHandGroup.children) {
+        const hIdx = ch.userData.handIdx as number | undefined;
+        if (hIdx === undefined) continue;
+        ch.getWorldPosition(tmpV);
+        tmpV.project(camera);
+        const dx = Math.abs(tmpV.x - ndcX);
+        if (dx < bestDist && Math.abs(tmpV.y - ndcY) < 0.45) {
+          bestDist = dx;
+          idx = hIdx;
+        }
+      }
+    }
+    if (idx !== undefined && idx !== this.dragCurrentIdx) {
+      this.dragCurrentIdx = idx;
+      this.dragMovedTile = true;
+      this.selectedIdx = idx;
+      this.callbacks.onPlaySfx?.('tile_select');
+      this.syncSelectedTileVisual();
+      this.callbacks.onHudChange();
+    }
+  }
+
+  public endDragSelect(): void {
+    if (this.dragCurrentIdx === null) return;
+    const idx = this.dragCurrentIdx;
+    const shouldDiscard = !this.dragMovedTile && this.dragInitialSelectedIdx === idx;
+    this.dragInitialSelectedIdx = null;
+    this.dragCurrentIdx = null;
+    this.dragMovedTile = false;
+    if (shouldDiscard) {
+      this.commitDiscard(idx);
+    }
+  }
+
+  private playEndSfx(next: MjState) {
+    if (next.winnerSeat === null) {
+      this.callbacks.onPlaySfx?.('draw');
+    } else {
+      const mySeat = this.mySeat >= 0 ? this.mySeat : 0;
+      this.callbacks.onPlaySfx?.(next.winnerSeat === mySeat ? 'win' : 'lose');
+    }
   }
 
   private clearAiTimer() {
@@ -431,8 +553,10 @@ export class MahjongTable3D implements ITabletop3DGame {
         const won = applyMahjongZimo(this.state, seat);
         if (won) {
           this.state = won;
+          this.endedAt = Date.now();
           comp?.cheer();
           comp?.say('自摸胡啦！');
+          this.playEndSfx(won);
           this.rebuildTable3D(false);
           this.callbacks.onBanter(`🀄 ${this.getSeatName(seat)} 自摸胡牌！`);
           this.pushMultiplayerIfHost();
@@ -445,6 +569,7 @@ export class MahjongTable3D implements ITabletop3DGame {
         if (k) {
           this.state = k;
           comp?.say('暗杠！');
+          this.callbacks.onPlaySfx?.('meld');
           this.rebuildTable3D(false);
           this.pushMultiplayerIfHost();
           this.callbacks.onHudChange();
@@ -453,9 +578,14 @@ export class MahjongTable3D implements ITabletop3DGame {
         }
       }
       const discardTile = pickMahjongAiDiscard(this.state, seat);
-      const next = applyMahjongDiscard(this.state, seat, discardTile);
+      const next = applyMahjongDiscard(this.state, seat, discardTile, this.humanSeats);
       if (next) {
         this.state = next;
+        this.callbacks.onPlaySfx?.('tile_discard');
+        if (next.phase === 'ended') {
+          this.endedAt = Date.now();
+          this.playEndSfx(next);
+        }
         this.rebuildTable3D(true);
         this.pushMultiplayerIfHost();
       }
@@ -477,10 +607,15 @@ export class MahjongTable3D implements ITabletop3DGame {
       return;
     }
 
-    const next = applyMahjongDiscard(this.state, seat, tile);
+    const next = applyMahjongDiscard(this.state, seat, tile, this.humanSeats);
     this.selectedIdx = null;
     if (!next) return;
     this.state = next;
+    this.callbacks.onPlaySfx?.('tile_discard');
+    if (next.phase === 'ended') {
+      this.endedAt = Date.now();
+      this.playEndSfx(next);
+    }
     this.rebuildTable3D(true);
     this.pushMultiplayerIfHost();
     this.callbacks.onHudChange();
@@ -520,10 +655,52 @@ export class MahjongTable3D implements ITabletop3DGame {
     }
   }
 
+  private buildSettlement(): TabletopSettlementSummary | null {
+    if (this.state.phase !== 'ended') return null;
+    const mySeat = this.mySeat >= 0 ? this.mySeat : 0;
+    const isDraw = this.state.winnerSeat === null;
+    const outcome: 'win' | 'lose' | 'draw' = isDraw ? 'draw' : this.state.winnerSeat === mySeat ? 'win' : 'lose';
+    const totalFan = this.state.fanResult?.totalFan ?? 0;
+    const fans = this.state.fanResult?.fans ?? [];
+    const winLabel = isDraw ? '荒庄流局' : this.state.winType === 'zimo' ? '自摸胡牌' : '荣和点炮';
+
+    const badges: string[] = [];
+    if (isDraw) {
+      badges.push('🀄 牌墙摸尽');
+    } else {
+      for (const f of fans.slice(0, 4)) {
+        badges.push(`${f.name} +${f.score}番`);
+      }
+      if (badges.length === 0) badges.push(`✨ ${Math.max(1, totalFan)} 番胡牌`);
+    }
+
+    const delta = isDraw ? 4 : outcome === 'win' ? Math.min(200, 18 + totalFan * 6) : -Math.min(120, 12 + totalFan * 3);
+
+    return {
+      matchKey: `mahjong_${this.matchSeq}_${this.state.wall.length}_${this.state.winnerSeat ?? 'draw'}`,
+      outcome,
+      stamp: isDraw ? '荒庄' : outcome === 'win' ? (this.state.winType === 'zimo' ? '自摸' : '荣和') : '惜败',
+      title: isDraw
+        ? '🀄 牌墙摸尽 · 荒庄流局'
+        : `🏆 ${this.getSeatName(this.state.winnerSeat!)} ${winLabel}！`,
+      subtitle: `${isDraw ? '四家言和' : `共 ${Math.max(1, totalFan)} 番`} · 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
+      scoreDelta: delta,
+      badges,
+      stats: [
+        { label: '胡牌方式', value: winLabel, highlight: outcome === 'win' },
+        { label: '总番数', value: isDraw ? '0 番' : `${Math.max(1, totalFan)} 番`, highlight: totalFan >= 8 },
+        { label: '剩余牌墙', value: `${this.state.wall.length} 张` },
+        { label: '对局用时', value: formatMatchDuration(this.startedAt, this.endedAt ?? undefined) },
+      ],
+    };
+  }
+
   public getHudData(): Partial<TabletopHudSnapshot> {
     const seat = this.mySeat >= 0 ? this.mySeat : 0;
     const myHand = this.mySeat >= 0 ? this.state.hands[seat] : [];
     const isMyTurn = this.mySeat >= 0 && this.state.phase === 'playing' && this.state.turn === seat;
+    const claimSeat = this.state.claimSeat ?? 0;
+    const isMyClaim = this.mySeat >= 0 && this.state.phase === 'claiming' && claimSeat === this.mySeat;
     const selfAct = this.mySeat >= 0 ? getSelfTurnActions(this.state, seat) : { canZimo: false, anKongTiles: [], addKongTiles: [] };
     const discardTingMap = isMyTurn ? getDiscardTingHints(this.state, seat) : new Map<number, ReturnType<typeof getMahjongTingList>>();
     let currentTingList: ReturnType<typeof getMahjongTingList> = [];
@@ -538,12 +715,14 @@ export class MahjongTable3D implements ITabletop3DGame {
     if (this.state.phase === 'ended') {
       turnText = this.state.winnerSeat === null ? '🀄 荒庄流局' : `🏆 ${this.getSeatName(this.state.winnerSeat)} 胡牌！`;
     } else if (this.state.phase === 'claiming' && this.state.lastDiscard) {
-      turnText = `✨ ${this.getSeatName(this.state.lastDiscard.seat)} 打出 ${MJ_TILE_META[this.state.lastDiscard.tile].fullName}`;
+      turnText = isMyClaim
+        ? `✨ ${this.getSeatName(this.state.lastDiscard.seat)} 打出 ${MJ_TILE_META[this.state.lastDiscard.tile].fullName} · 请鸣牌或过`
+        : `⏳ 等待 ${this.getSeatName(claimSeat)} 响应鸣牌…`;
     } else if (isMyTurn) {
       turnText =
         this.selectedIdx !== null && myHand[this.selectedIdx] !== undefined
           ? `🀄 已抬起「${MJ_TILE_META[myHand[this.selectedIdx]].fullName}」· 再点该 3D 牌或点打出即入河`
-          : '🀄 轮到你出牌 · 直接点击红木尺上的 3D 麻将牌！';
+          : '🀄 轮到你出牌 · 点选或横划红木尺上的 3D 麻将牌！';
     } else {
       turnText = `⏳ ${this.getSeatName(this.state.turn)} 摸打中…`;
     }
@@ -554,12 +733,15 @@ export class MahjongTable3D implements ITabletop3DGame {
 
     return {
       turnText,
-      turnTone: this.state.phase === 'ended' ? 'win' : this.state.phase === 'claiming' ? 'danger' : !isMyTurn ? 'thinking' : 'normal',
-      ruleHint: '直接轻点红木牌尺上的 3D 象牙麻将牌抬起预览（金钻代表可听牌），再点一次即抛入牌河！',
+      turnTone: this.state.phase === 'ended' ? 'win' : isMyClaim ? 'danger' : !isMyTurn ? 'thinking' : 'normal',
+      ruleHint: '单指横划或轻点红木牌尺 3D 象牙麻将牌抬起看听牌（金钻可听），再点同一张即抛入牌河！',
       canUndo: false,
+      canHint: isMyTurn,
+      settlement: this.buildSettlement(),
       mj: {
         phase: this.state.phase,
         isMyTurn,
+        isMyClaim,
         wallCount: this.state.wall.length,
         hand: myHand,
         selectedIdx: this.selectedIdx,
@@ -569,7 +751,7 @@ export class MahjongTable3D implements ITabletop3DGame {
         addKongTiles: isMyTurn ? selfAct.addKongTiles : [],
         discardTingTileSet: [...discardTingMap.keys()],
         currentTingList,
-        claimOptions: this.mySeat === 0 ? this.state.pendingClaims : [],
+        claimOptions: isMyClaim ? this.state.pendingClaims : [],
         claimTile: this.state.phase === 'claiming' && this.state.lastDiscard ? this.state.lastDiscard.tile : null,
         claimFromName: this.state.lastDiscard ? this.getSeatName(this.state.lastDiscard.seat) : '',
         rivals: [
@@ -597,6 +779,19 @@ export class MahjongTable3D implements ITabletop3DGame {
         this.commitDiscard(payload);
       } else {
         this.selectedIdx = payload;
+        this.callbacks.onPlaySfx?.('tile_select');
+        this.syncSelectedTileVisual();
+        this.callbacks.onHudChange();
+      }
+      return;
+    }
+    if (action === 'hint') {
+      if (seat < 0 || this.state.phase !== 'playing' || this.state.turn !== seat) return;
+      const recTile = pickMahjongAiDiscard(this.state, seat);
+      const idx = this.state.hands[seat]?.indexOf(recTile) ?? -1;
+      if (idx >= 0) {
+        this.selectedIdx = idx;
+        this.callbacks.onPlaySfx?.('tile_select');
         this.syncSelectedTileVisual();
         this.callbacks.onHudChange();
       }
@@ -620,7 +815,9 @@ export class MahjongTable3D implements ITabletop3DGame {
       const next = applyMahjongZimo(this.state, seat);
       if (!next) return;
       this.state = next;
+      this.endedAt = Date.now();
       this.selectedIdx = null;
+      this.playEndSfx(next);
       this.rebuildTable3D(false);
       this.pushMultiplayerIfHost();
       this.callbacks.onBanter(`🀄 自摸胡啦！共 ${next.fanResult?.totalFan ?? 1} 番！`);
@@ -630,16 +827,25 @@ export class MahjongTable3D implements ITabletop3DGame {
       if (!next) return;
       this.state = next;
       this.selectedIdx = null;
+      this.callbacks.onPlaySfx?.('meld');
       this.rebuildTable3D(false);
       this.pushMultiplayerIfHost();
       this.callbacks.onBanter('✨ 开杠摸岭上牌！');
       this.callbacks.onHudChange();
-    } else if (action === 'claim') {
+    } else if (action === 'claim' && seat >= 0) {
       const opt = (payload as MjClaimOption | null) ?? null;
-      const next = applyMahjongHumanClaim(this.state, opt);
+      const next = applyMahjongHumanClaim(this.state, opt, this.humanSeats, seat);
       if (!next) return;
       this.state = next;
       this.selectedIdx = null;
+      if (next.phase === 'ended') {
+        this.endedAt = Date.now();
+        this.playEndSfx(next);
+      } else if (opt) {
+        this.callbacks.onPlaySfx?.('meld');
+      } else {
+        this.callbacks.onPlaySfx?.('tile_select');
+      }
       this.rebuildTable3D(false);
       this.pushMultiplayerIfHost();
       if (opt?.kind === 'hu') this.callbacks.onBanter(`🎉 荣和胡牌！共 ${next.fanResult?.totalFan ?? 1} 番！`);
@@ -651,6 +857,9 @@ export class MahjongTable3D implements ITabletop3DGame {
     } else if (action === 'restart') {
       this.clearAiTimer();
       this.selectedIdx = null;
+      this.matchSeq++;
+      this.startedAt = Date.now();
+      this.endedAt = null;
       this.diceSpinTimer = 0.72;
       this.state = createMahjongState();
       this.rebuildTable3D(false);
@@ -676,8 +885,12 @@ export class MahjongTable3D implements ITabletop3DGame {
     const s = snapshot as MjState | null;
     if (!s || !Array.isArray(s.hands)) return;
     const prevDisc = this.state.lastDiscard;
+    const prevPhase = this.state.phase;
     const animate = !!(s.lastDiscard && (!prevDisc || prevDisc.seat !== s.lastDiscard.seat || prevDisc.tile !== s.lastDiscard.tile));
     this.state = s;
+    if (prevPhase !== 'ended' && s.phase === 'ended') {
+      this.endedAt = Date.now();
+    }
     this.selectedIdx = null;
     this.rebuildTable3D(animate);
   }
@@ -690,10 +903,30 @@ export class MahjongTable3D implements ITabletop3DGame {
       return;
     }
     if (m?.action === 'discard' && this.state.phase === 'playing' && this.state.turn === fromSeat && typeof m.tile === 'number') {
-      const next = applyMahjongDiscard(this.state, fromSeat, m.tile);
+      const next = applyMahjongDiscard(this.state, fromSeat, m.tile, this.humanSeats);
       if (next) {
         this.state = next;
+        this.callbacks.onPlaySfx?.('tile_discard');
+        if (next.phase === 'ended') {
+          this.endedAt = Date.now();
+          this.playEndSfx(next);
+        }
         this.rebuildTable3D(true);
+        this.pushMultiplayerIfHost();
+        this.callbacks.onHudChange();
+        this.stepAiTurns();
+      }
+    } else if (m?.action === 'claim' && this.state.phase === 'claiming') {
+      const next = applyMahjongHumanClaim(this.state, m.opt ?? null, this.humanSeats, fromSeat);
+      if (next && next !== this.state) {
+        this.state = next;
+        if (next.phase === 'ended') {
+          this.endedAt = Date.now();
+          this.playEndSfx(next);
+        } else if (m.opt) {
+          this.callbacks.onPlaySfx?.('meld');
+        }
+        this.rebuildTable3D(false);
         this.pushMultiplayerIfHost();
         this.callbacks.onHudChange();
         this.stepAiTurns();
@@ -702,6 +935,8 @@ export class MahjongTable3D implements ITabletop3DGame {
       const next = applyMahjongZimo(this.state, fromSeat);
       if (next) {
         this.state = next;
+        this.endedAt = Date.now();
+        this.playEndSfx(next);
         this.rebuildTable3D(false);
         this.pushMultiplayerIfHost();
         this.callbacks.onHudChange();
@@ -710,6 +945,7 @@ export class MahjongTable3D implements ITabletop3DGame {
       const next = applyMahjongSelfKong(this.state, fromSeat, m.tile);
       if (next) {
         this.state = next;
+        this.callbacks.onPlaySfx?.('meld');
         this.rebuildTable3D(false);
         this.pushMultiplayerIfHost();
         this.callbacks.onHudChange();

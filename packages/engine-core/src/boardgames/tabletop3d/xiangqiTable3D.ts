@@ -15,6 +15,7 @@ import {
 import { disposeObject3D } from '../../threeDispose';
 import {
   createSeatedGuofengCompanion,
+  formatMatchDuration,
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
@@ -32,6 +33,7 @@ import type {
   TabletopCallbacks,
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
+  TabletopSettlementSummary,
 } from './types';
 
 const BOARD_W = 2.84;
@@ -68,6 +70,34 @@ const CAPTURE_PAD_MAT = keepAliveMat(
     depthWrite: false,
   }),
 );
+const HINT_PAD_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  }),
+);
+
+// 象棋红黑 14 种棋面共享材质缓存，避免每次走子重复创建/释放 32 个材质对象
+const xiangqiFaceMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getSharedXiangqiFaceMat(piece: XiangqiPiece): THREE.MeshStandardMaterial {
+  const key = `${piece.side}:${piece.type}`;
+  const cached = xiangqiFaceMatCache.get(key);
+  if (cached) return cached;
+  const label = XIANGQI_LABELS[piece.side][piece.type];
+  const tex = getXiangqiPieceTexture(piece.side, label);
+  const mat = keepAliveMat(
+    new THREE.MeshStandardMaterial({
+      ...(tex ? { map: tex } : { color: piece.side === 'red' ? 0xdc2626 : 0x111827 }),
+      roughness: 0.34,
+      metalness: 0.08,
+    }),
+  );
+  xiangqiFaceMatCache.set(key, mat);
+  return mat;
+}
 
 function gridToLocal(r: number, c: number): [number, number] {
   return [-BOARD_W / 2 + PAD_X + c * CELL_X, -BOARD_H / 2 + PAD_Z + r * CELL_Z];
@@ -88,11 +118,15 @@ export class XiangqiTable3D implements ITabletop3DGame {
   private vsAi = true;
   private mp: TabletopMultiplayerContext | null = null;
   private selected: [number, number] | null = null;
+  private hintTarget: [number, number] | null = null;
   private legalMoves: XiangqiMove[] = [];
   private capturedPieces: XiangqiPiece[] = [];
   private aiThinking = false;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
+  private matchSeq = 1;
+  private startedAt = Date.now();
+  private endedAt: number | null = null;
 
   private boardSlab: THREE.Mesh;
   private pieceGroup = new THREE.Group();
@@ -192,13 +226,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
   }
 
   private createPieceMesh(piece: XiangqiPiece, r: number, c: number, mini = false): THREE.Mesh {
-    const label = XIANGQI_LABELS[piece.side][piece.type];
-    const tex = getXiangqiPieceTexture(piece.side, label);
-    const topMat = new THREE.MeshStandardMaterial({
-      ...(tex ? { map: tex } : { color: piece.side === 'red' ? 0xdc2626 : 0x111827 }),
-      roughness: 0.34,
-      metalness: 0.08,
-    });
+    const topMat = getSharedXiangqiFaceMat(piece);
     const mesh = new THREE.Mesh(mini ? MINI_PIECE_GEO : PIECE_GEO, [WOOD_EDGE_MAT, topMat, WOOD_EDGE_MAT]);
     if (!mini) {
       const [x, z] = gridToLocal(r, c);
@@ -302,7 +330,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.legalMoves = getXiangqiLegalMoves(this.state, sr, sc);
       for (const mv of this.legalMoves) {
         const [tx, tz] = gridToLocal(mv.toR, mv.toC);
-        const pad = new THREE.Mesh(PAD_GEO, mv.captured ? CAPTURE_PAD_MAT : LEGAL_PAD_MAT);
+        const isHint = !!(this.hintTarget && this.hintTarget[0] === mv.toR && this.hintTarget[1] === mv.toC);
+        const pad = new THREE.Mesh(PAD_GEO, isHint ? HINT_PAD_MAT : mv.captured ? CAPTURE_PAD_MAT : LEGAL_PAD_MAT);
         pad.position.set(tx, 0.094, tz);
         pad.userData.cell = [mv.toR, mv.toC];
         this.markerGroup.add(pad);
@@ -352,8 +381,10 @@ export class XiangqiTable3D implements ITabletop3DGame {
           if (mv.captured) this.capturedPieces.push(mv.captured);
           this.state = next;
           this.rebuildPieces(mv);
+          this.playMoveSfx(mv, next);
           if (next.winner) {
-            this.companion.cheer();
+            this.endedAt = Date.now();
+            if (next.winner === 'black') this.companion.cheer();
             this.callbacks.onBanter(`♟️ ${next.winReason}`);
           } else if (next.inCheck) {
             this.companion.say('看招 · 将军！');
@@ -365,6 +396,22 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.aiThinking = false;
       this.callbacks.onHudChange();
     }, 450);
+  }
+
+  private playMoveSfx(mv: XiangqiMove, next: XiangqiState) {
+    if (next.winner) {
+      const myCol = this.mySide ?? 'red';
+      const isPassAndPlay = !this.vsAi && !this.mp?.enabled;
+      const sfx =
+        next.winner === 'draw' ? 'draw' : isPassAndPlay ? 'win' : next.winner === myCol ? 'win' : 'lose';
+      this.callbacks.onPlaySfx?.(sfx);
+    } else if (next.inCheck) {
+      this.callbacks.onPlaySfx?.('check');
+    } else if (mv.captured) {
+      this.callbacks.onPlaySfx?.('wood_capture');
+    } else {
+      this.callbacks.onPlaySfx?.('wood_move');
+    }
   }
 
   public getInteractiveObjects(): THREE.Object3D[] {
@@ -389,6 +436,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
     if (this.selected) {
       const mv = this.legalMoves.find((m) => m.toR === r && m.toC === c);
       if (mv) {
+        this.hintTarget = null;
         if (this.mp?.enabled && !this.mp.isHost) {
           this.selected = null;
           this.refreshSelectionVisuals();
@@ -401,19 +449,33 @@ export class XiangqiTable3D implements ITabletop3DGame {
           if (mv.captured) this.capturedPieces.push(mv.captured);
           this.state = next;
           this.rebuildPieces(mv);
-          if (next.winner) this.callbacks.onBanter(`♟️ ${next.winReason}`);
-          else if (next.inCheck) this.callbacks.onBanter('⚔️ 将军！');
+          this.playMoveSfx(mv, next);
+          if (next.winner) {
+            this.endedAt = Date.now();
+            this.callbacks.onBanter(`♟️ ${next.winReason}`);
+          } else if (next.inCheck) {
+            this.callbacks.onBanter('⚔️ 将军！');
+          }
           this.pushMultiplayerIfHost();
           if (!next.winner) this.scheduleAiIfNeeded();
         }
         this.callbacks.onHudChange();
         return;
       }
+      if (this.selected[0] === r && this.selected[1] === c) {
+        this.selected = null;
+        this.hintTarget = null;
+        this.refreshSelectionVisuals();
+        this.callbacks.onHudChange();
+        return;
+      }
     }
 
+    this.hintTarget = null;
     const p = this.state.board[r][c];
     if (p && p.side === this.state.turn) {
       this.selected = [r, c];
+      this.callbacks.onPlaySfx?.('card_select');
     } else {
       this.selected = null;
     }
@@ -436,25 +498,90 @@ export class XiangqiTable3D implements ITabletop3DGame {
     this.companion.update(dt, elapsed, showAi && (this.aiThinking || this.state.turn === 'black'), showAi);
   }
 
-  public getHudData(): Partial<TabletopHudSnapshot> {
+  private buildSettlement(): TabletopSettlementSummary | null {
+    if (!this.state.winner) return null;
+    const myCol = this.mySide ?? 'red';
+    const isPassAndPlay = !this.vsAi && !this.mp?.enabled;
+    const outcome: 'win' | 'lose' | 'draw' =
+      this.state.winner === 'draw' ? 'draw' : isPassAndPlay ? 'win' : this.state.winner === myCol ? 'win' : 'lose';
+
+    const redCaps = this.capturedPieces.filter((p) => p.side === 'black').length;
+    const blkCaps = this.capturedPieces.filter((p) => p.side === 'red').length;
+    const rounds = Math.max(1, Math.ceil(this.state.history.length / 2));
+    const isMate = this.state.winReason.includes('绝杀');
+
+    const badges: string[] = [];
+    if (outcome !== 'draw') {
+      badges.push(isMate ? '⚔️ 绝杀破阵' : '🛡️ 困毙胜出');
+      badges.push(this.state.winner === 'red' ? '🔴 红帅奏凯' : '⚫ 黑将称雄');
+    } else {
+      badges.push('🤝 楚汉言和');
+    }
+    if (rounds <= 20 && outcome === 'win') badges.push('⚡ 霹雳快攻');
+
     return {
-      turnText: this.state.winner
-        ? `🏆 ${this.state.winReason}`
-        : this.aiThinking
-          ? '🤖 黑方茶友沉思落子中…'
-          : this.state.inCheck
-            ? `⚔️ 将军！轮到${this.state.turn === 'red' ? '红方' : '黑方'}应将`
-            : this.state.turn === 'red'
-              ? '🔴 红方回合 · 直点 3D 棋子行棋'
-              : '⚫ 黑方回合',
+      matchKey: `xiangqi_${this.matchSeq}_${this.state.history.length}_${this.state.winner}`,
+      outcome,
+      stamp: outcome === 'draw' ? '言和' : outcome === 'win' ? (isMate ? '绝杀' : '困杀') : '惜败',
+      title: outcome === 'draw' ? `🤝 ${this.state.winReason}` : `🏆 ${this.state.winReason}`,
+      subtitle: `共战 ${rounds} 回合（${this.state.history.length} 步）· 耗时 ${formatMatchDuration(this.startedAt, this.endedAt ?? undefined)}`,
+      scoreDelta: outcome === 'win' ? (isMate ? 36 : 30) : outcome === 'draw' ? 8 : -14,
+      badges,
+      stats: [
+        { label: '总回合', value: `${rounds} 回合` },
+        { label: '红方斩获', value: `${redCaps} 子`, highlight: this.state.winner === 'red' },
+        { label: '黑方斩获', value: `${blkCaps} 子`, highlight: this.state.winner === 'black' },
+        { label: '对局用时', value: formatMatchDuration(this.startedAt, this.endedAt ?? undefined) },
+      ],
+    };
+  }
+
+  public getHudData(): Partial<TabletopHudSnapshot> {
+    const myCol = this.mySide ?? 'red';
+    const isMyTurn =
+      !this.state.winner &&
+      !this.aiThinking &&
+      (this.mp?.enabled ? this.state.turn === this.mySide : !this.vsAi || this.state.turn === 'red');
+
+    let turnText: string;
+    if (this.state.winner) {
+      turnText = this.state.winner === 'draw' ? `🤝 ${this.state.winReason}` : `🏆 ${this.state.winReason}`;
+    } else if (this.aiThinking) {
+      turnText = '🤖 黑方茶友沉思落子中…';
+    } else if (this.state.inCheck) {
+      turnText = `⚔️ 将军！轮到${this.state.turn === 'red' ? '红方' : '黑方'}应将`;
+    } else if (this.state.turn === myCol || (!this.vsAi && !this.mp?.enabled)) {
+      turnText =
+        this.state.turn === 'red'
+          ? '🔴 红方回合 · 直点 3D 棋子行棋'
+          : '⚫ 黑方回合 · 直点 3D 棋子行棋';
+    } else {
+      turnText = this.state.turn === 'red' ? '🔴 等待红方行棋…' : '⚫ 等待黑方行棋…';
+    }
+
+    return {
+      turnText,
       turnTone: this.state.winner ? 'win' : this.state.inCheck ? 'danger' : this.aiThinking ? 'thinking' : 'normal',
-      ruleHint: '楚河汉界 · 马走日象飞田 · 炮隔山打子 · 拖拽空白可环视大明湖',
-      canUndo: !this.mp?.enabled && this.state.history.length > 0,
+      ruleHint: '楚河汉界 · 马走日象飞田 · 炮隔山打子 · 双指捏合或滚轮可缩放棋盘',
+      canUndo: !this.mp?.enabled && this.state.history.length > 0 && !this.aiThinking,
+      canHint: isMyTurn,
       vsAi: this.vsAi,
+      settlement: this.buildSettlement(),
     };
   }
 
   public performAction(action: string): void {
+    if (action === 'hint') {
+      if (this.state.winner || this.aiThinking) return;
+      const mv = pickXiangqiAiMove(this.state);
+      if (!mv) return;
+      this.selected = [mv.fromR, mv.fromC];
+      this.hintTarget = [mv.toR, mv.toC];
+      this.callbacks.onPlaySfx?.('card_select');
+      this.refreshSelectionVisuals();
+      this.callbacks.onHudChange();
+      return;
+    }
     if (this.mp?.enabled && !this.mp.isHost) {
       if (action === 'restart') this.mp.onSendAction?.({ action: 'restart' });
       return;
@@ -462,6 +589,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
     if (action === 'undo' && !this.mp?.enabled) {
       this.clearAiTimer();
       this.selected = null;
+      this.hintTarget = null;
+      this.endedAt = null;
       const steps = this.vsAi ? 2 : 1;
       for (let i = 0; i < steps && this.state.history.length > 0; i++) {
         const lastHist = this.state.history[this.state.history.length - 1];
@@ -475,6 +604,10 @@ export class XiangqiTable3D implements ITabletop3DGame {
     } else if (action === 'restart') {
       this.clearAiTimer();
       this.selected = null;
+      this.hintTarget = null;
+      this.matchSeq++;
+      this.startedAt = Date.now();
+      this.endedAt = null;
       this.capturedPieces = [];
       this.state = createXiangqiState();
       this.rebuildPieces();
@@ -499,6 +632,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
       board: this.state.board,
       turn: this.state.turn,
       inCheck: this.state.inCheck,
+      quietMoves: this.state.quietMoves,
       winner: this.state.winner,
       winReason: this.state.winReason,
       lastMove: this.state.lastMove,
@@ -510,16 +644,22 @@ export class XiangqiTable3D implements ITabletop3DGame {
     const s = snapshot as (Partial<XiangqiState> & { capturedPieces?: XiangqiPiece[] }) | null;
     if (!s || !Array.isArray(s.board)) return;
     this.selected = null;
+    this.hintTarget = null;
     this.capturedPieces = Array.isArray(s.capturedPieces) ? s.capturedPieces : [];
+    const prevWinner = this.state.winner;
     this.state = {
       board: s.board,
       turn: s.turn ?? 'red',
       inCheck: !!s.inCheck,
+      quietMoves: s.quietMoves ?? 0,
       winner: s.winner ?? null,
       winReason: s.winReason ?? '',
       lastMove: s.lastMove ?? null,
       history: [],
     };
+    if (!prevWinner && this.state.winner) {
+      this.endedAt = Date.now();
+    }
     this.rebuildPieces(this.state.lastMove ?? undefined);
   }
 
@@ -540,6 +680,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
         if (legal.captured) this.capturedPieces.push(legal.captured);
         this.state = next;
         this.rebuildPieces(legal);
+        this.playMoveSfx(legal, next);
+        if (next.winner) this.endedAt = Date.now();
         this.pushMultiplayerIfHost();
         if (!next.winner) this.scheduleAiIfNeeded();
         this.callbacks.onHudChange();

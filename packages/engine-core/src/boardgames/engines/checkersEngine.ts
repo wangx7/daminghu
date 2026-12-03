@@ -161,6 +161,19 @@ function hasCornerWon(occupants: Array<number | null>, corner: number): boolean 
   return totalInGoal === 10;
 }
 
+export function getCheckersGoalProgress(state: CheckersState): Array<{ corner: number; inGoal: number }> {
+  return state.activeCorners.map((corner) => {
+    const goalCorner = getOppositeCorner(corner);
+    let inGoal = 0;
+    for (let i = 0; i < CHECKERS_HOLES.length; i++) {
+      if (CHECKERS_HOLES[i].corner === goalCorner && state.occupants[i] === corner) {
+        inGoal++;
+      }
+    }
+    return { corner, inGoal };
+  });
+}
+
 export function applyCheckersMove(state: CheckersState, fromId: number, toId: number): CheckersState | null {
   const legal = getCheckersLegalMoves(state, fromId).find((m) => m.toId === toId);
   if (!legal) return null;
