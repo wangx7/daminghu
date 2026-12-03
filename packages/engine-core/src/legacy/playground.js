@@ -167,6 +167,7 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
   for (const g of postParts) g.dispose();
 
   const cabins = [];
+  const cabinMotion = [];
   for (let k = 0; k < 12; k++) {
     const rad = (k / 12) * Math.PI * 2;
     const cMat = cabinMats[k % cabinMats.length];
@@ -175,6 +176,10 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
     cg.position.set(Math.cos(rad) * R, Math.sin(rad) * R, 0);
     wheelPivot.add(cg);
     cabins.push(cg);
+    cabinMotion.push({
+      prev: new THREE.Vector3(OX + Math.cos(rad) * R, 21.5 + Math.sin(rad) * R, OZ),
+      cur: new THREE.Vector3(OX + Math.cos(rad) * R, 21.5 + Math.sin(rad) * R, OZ),
+    });
   }
   wheelGrp.add(wheelPivot);
 
@@ -278,6 +283,38 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
       wheelGlowMat.emissiveIntensity = 0.28 + nightFactor * 1.85;
       innerGlowMat.emissiveIntensity = 0.25 + nightFactor * 1.6;
       wheelPivot.updateMatrixWorld(true);
+      for (let i = 0; i < cabins.length; i++) {
+        cabinMotion[i].prev.copy(cabinMotion[i].cur);
+        cabins[i].getWorldPosition(cabinMotion[i].cur);
+      }
+    },
+    queryMovingSurface(px, py, pz, velY, out) {
+      if (velY > 1.8 || Math.abs(px - OX) > R + 3.5 || Math.abs(pz - OZ) > 3.5) return null;
+      let best = null;
+      for (let i = 0; i < cabinMotion.length; i++) {
+        const cm = cabinMotion[i];
+        const cx = cm.cur.x, cy = cm.cur.y, cz = cm.cur.z;
+        if (Math.abs(px - cx) > 1.38 || Math.abs(pz - cz) > 1.38) continue;
+        // 吊篮底板 & 吊篮顶棚均可直接跳上去站立随行！
+        const surfaces = [
+          { topY: cy - 0.92, half: 1.28, id: `ferris_floor_${i}` },
+          { topY: cy + 1.32, half: 1.36, id: `ferris_roof_${i}` },
+        ];
+        for (let si = 0; si < surfaces.length; si++) {
+          const sf = surfaces[si];
+          if (Math.abs(px - cx) <= sf.half && Math.abs(pz - cz) <= sf.half && py >= sf.topY - 0.68 && py <= sf.topY + 0.58) {
+            if (!best || sf.topY > best.topY) {
+              out.topY = sf.topY;
+              out.dx = cm.cur.x - cm.prev.x;
+              out.dz = cm.cur.z - cm.prev.z;
+              out.dYaw = 0;
+              out.id = sf.id;
+              best = out;
+            }
+          }
+        }
+      }
+      return best;
     },
   };
 }
@@ -286,10 +323,14 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
 function buildCarousel2(solidMat, collider, snowMeshes) {
   const OX = -778, OZ = -280;
   const baseV = new Vox();
-  for (let x = -8; x <= 8; x++) {
-    for (let z = -8; z <= 8; z++) {
-      if (Math.hypot(x, z) <= 8.2) {
+  for (let x = -9; x <= 9; x++) {
+    for (let z = -9; z <= 9; z++) {
+      const r = Math.hypot(x, z);
+      if (r <= 8.2) {
         baseV.box(x, 0, z, x, 1, z, ((x + z) & 1) ? C.MARBLE : C.STONE);
+      } else if (r <= 9.35) {
+        // 外圈一阶环绕汉白玉登台台阶，走上或轻跳即可直登旋转木马转盘！
+        baseV.set(x, 0, z, C.MARBLE);
       }
     }
   }
@@ -369,6 +410,7 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
   // 10 个槽位：slot 0,1,2,3, 5,6,7,8 为 8 匹彩马；slot 4, 9 为 2 辆双人马车 -> 总计 12 座！
   const seats = [];
   const animatedHorses = [];
+  const standables = []; // 每匹彩马马背 & 马车地板，均支持直接跳上去随转起伏！
   let horseIdx = 0;
   for (let k = 0; k < 10; k++) {
     const a = (k / 10) * Math.PI * 2;
@@ -382,6 +424,16 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
       cg.rotation.y = tangentYaw;
       cg.add(new THREE.Mesh(carriageGeo, carriageMat));
       spinGrp.add(cg);
+      const standNode = new THREE.Object3D();
+      standNode.position.set(0, 0.38, 0);
+      cg.add(standNode);
+      standables.push({
+        id: `carousel_carriage_${k}`,
+        node: standNode,
+        r: 1.25,
+        prev: new THREE.Vector3(OX + rx, 4.93, OZ + rz),
+        cur: new THREE.Vector3(OX + rx, 4.93, OZ + rz),
+      });
       const cName = k === 4 ? '金莲马车甲' : '金莲马车乙';
       for (const [lx, sideName] of [[-0.38, '左座'], [0.38, '右座']]) {
         const anchor = new THREE.Object3D();
@@ -400,6 +452,13 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
       const anchor = new THREE.Object3D();
       anchor.position.set(0, 0.72, -0.05);
       hg.add(anchor);
+      standables.push({
+        id: `carousel_horse_${horseIdx}`,
+        node: anchor,
+        r: 0.98,
+        prev: new THREE.Vector3(OX + rx, 6.17, OZ + rz),
+        cur: new THREE.Vector3(OX + rx, 6.17, OZ + rz),
+      });
       animatedHorses.push({ group: hg, phase: horseIdx * 1.15 });
       seats.push({ anchor, localYaw: tangentYaw, label: `${horseIdx + 1}号彩马` });
       horseIdx++;
@@ -409,6 +468,8 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
 
   const _tmpV = new THREE.Vector3();
   let curSpinYaw = 0;
+  let prevSpinYaw = 0;
+  let spinDeltaYaw = 0;
   const getSeatWorldPose = (seatIndex, out) => {
     const s = seats[((seatIndex % seats.length) + seats.length) % seats.length];
     s.anchor.getWorldPosition(_tmpV);
@@ -460,7 +521,10 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
     },
     update(t, nightFactor) {
       // Three.js 右手系绕 +Y 顺时针旋转对应负角，与木马切线朝向 tangentYaw = -a 严格同向（确保骏马向前奔跑而非倒走！）
+      prevSpinYaw = curSpinYaw;
       curSpinYaw = -t * 0.42;
+      spinDeltaYaw = curSpinYaw - prevSpinYaw;
+      if (Math.abs(spinDeltaYaw) > 0.5) spinDeltaYaw = 0;
       spinGrp.rotation.y = curSpinYaw;
       for (let i = 0; i < animatedHorses.length; i++) {
         const h = animatedHorses[i];
@@ -468,6 +532,64 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
       }
       cGlowMat.emissiveIntensity = 0.25 + nightFactor * 1.65;
       spinGrp.updateMatrixWorld(true);
+      for (let i = 0; i < standables.length; i++) {
+        const st = standables[i];
+        st.prev.copy(st.cur);
+        st.node.getWorldPosition(st.cur);
+      }
+    },
+    queryMovingSurface(px, py, pz, velY, out) {
+      const rx = px - OX, rz = pz - OZ;
+      const dist = Math.hypot(rx, rz);
+      if (velY > 1.8 || dist > 8.75) return null;
+
+      // 1) 旋转华盖顶棚（可爬/跳上粉白顶棚随木马一起旋转！）
+      if (dist <= 8.35) {
+        const roofTopY = 4.0 + 7.9 + (1 - dist / 8.6) * 4.0;
+        if (py >= roofTopY - 0.75 && py <= roofTopY + 0.65) {
+          const c = Math.cos(spinDeltaYaw), s = Math.sin(spinDeltaYaw);
+          const nx = rx * c + rz * s;
+          const nz = -rx * s + rz * c;
+          out.topY = roofTopY;
+          out.dx = nx - rx;
+          out.dz = nz - rz;
+          out.dYaw = spinDeltaYaw;
+          out.id = 'carousel_roof';
+          return out;
+        }
+      }
+
+      // 2) 8 匹起伏彩马马背 + 2 辆双人马车：直接跳上去即可随木马旋转+上下起伏！
+      let best = null;
+      for (let i = 0; i < standables.length; i++) {
+        const st = standables[i];
+        const d = Math.hypot(px - st.cur.x, pz - st.cur.z);
+        if (d <= st.r && py >= st.cur.y - 0.72 && py <= st.cur.y + 0.58) {
+          if (!best || st.cur.y > best.topY) {
+            out.topY = st.cur.y;
+            out.dx = st.cur.x - st.prev.x;
+            out.dz = st.cur.z - st.prev.z;
+            out.dYaw = spinDeltaYaw;
+            out.id = st.id;
+            best = out;
+          }
+        }
+      }
+      if (best) return best;
+
+      // 3) 旋转木马圆盘底座（站上木马圆盘即自动跟随转盘旋转，可边转边走边跳上彩马！）
+      if (dist <= 8.4 && py >= 3.65 && py <= 4.55) {
+        const c = Math.cos(spinDeltaYaw), s = Math.sin(spinDeltaYaw);
+        const nx = rx * c + rz * s;
+        const nz = -rx * s + rz * c;
+        out.topY = 4.02;
+        out.dx = nx - rx;
+        out.dz = nz - rz;
+        out.dYaw = spinDeltaYaw;
+        out.id = 'carousel_deck';
+        return out;
+      }
+      return null;
     },
   };
 }
@@ -535,11 +657,13 @@ function buildClosedSpline3D(points, samples = 360) {
     const curv = THREE.MathUtils.clamp(crossY / denom, -0.5, 0.5);
     const bankAngle = outPos.y > 6.0 ? THREE.MathUtils.clamp(curv * 1.4, -0.45, 0.45) : 0;
 
-    outRight.set(-outFwd.z, 0, outFwd.x);
+    // 严格右手正交基 (localX, localY, localZ = outFwd)，确保 det = +1！
+    // 面向 +Z (outFwd) 时，localX = worldUp × outFwd = (outFwd.z, 0, -outFwd.x) 指向乘客左侧，localY = outFwd × localX 指向头顶上方
+    outRight.set(outFwd.z, 0, -outFwd.x);
     if (outRight.lengthSq() < 1e-5) outRight.set(1, 0, 0);
     outRight.normalize();
-    outUp.crossVectors(outRight, outFwd).normalize();
-    // 施加弯道内倾
+    outUp.crossVectors(outFwd, outRight).normalize();
+    // 施加弯道向内侧倾（左转 crossY < 0 时 bankAngle < 0，localY 向左 localX 内倾；右转反之）
     if (Math.abs(bankAngle) > 0.001) {
       outRight.applyAxisAngle(outFwd, bankAngle);
       outUp.applyAxisAngle(outFwd, bankAngle);
@@ -651,6 +775,14 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
   pillarInst.instanceMatrix.needsUpdate = true;
   root.add(pillarInst);
 
+  // 为整条 290m 过山车高架轨道注册单向可踩踏踏板，支持玩家顺轨道攀爬/跑酷登顶 27.5m 制高点！
+  const trackPadCount = 128;
+  for (let i = 0; i < trackPadCount; i++) {
+    const d = (i / trackPadCount) * spline.total;
+    spline.samplePos(d, _p);
+    collider.addCanopyPad(_p.x, _p.y + 0.12, _p.z, 1.15);
+  }
+
   // 两座发光星光穿越拱门（置于谷底俯冲加速段）
   const archGlowMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
@@ -672,10 +804,10 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
   const carGroups = [];
   const seatAnchors = [];
   const carSeatOffsets = [
-    { lx: -0.58, ly: 0.85, lz: 0.78, label: '左前座' },
-    { lx: 0.58, ly: 0.85, lz: 0.78, label: '右前座' },
-    { lx: -0.58, ly: 0.85, lz: -0.68, label: '左后座' },
-    { lx: 0.58, ly: 0.85, lz: -0.68, label: '右后座' },
+    { lx: 0.58, ly: 0.85, lz: 0.78, label: '左前座' },
+    { lx: -0.58, ly: 0.85, lz: 0.78, label: '右前座' },
+    { lx: 0.58, ly: 0.85, lz: -0.68, label: '左后座' },
+    { lx: -0.58, ly: 0.85, lz: -0.68, label: '右后座' },
   ];
 
   const carBodyParts = [
@@ -721,11 +853,22 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
     climbing: false,
   };
   const carEuler = [new THREE.Euler(0, 0, 0, 'YXZ'), new THREE.Euler(0, 0, 0, 'YXZ'), new THREE.Euler(0, 0, 0, 'YXZ')];
+  const carPrevPos = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const carPrevQuat = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
   const _basisM = new THREE.Matrix4();
   const _posV = new THREE.Vector3();
+  const _invQ = new THREE.Quaternion();
+  const _locV = new THREE.Vector3();
+  const _curDeckW = new THREE.Vector3();
+  const _prevDeckW = new THREE.Vector3();
+  let carMotionInit = false;
 
   const positionCars = () => {
     for (let c = 0; c < 3; c++) {
+      if (carMotionInit) {
+        carPrevPos[c].copy(carGroups[c].position);
+        carPrevQuat[c].copy(carGroups[c].quaternion);
+      }
       const d = (state.trackDist - c * 4.35 + spline.total) % spline.total;
       spline.sampleFrame(d, _p, _f, _r, _u);
       carGroups[c].position.copy(_p);
@@ -733,7 +876,12 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
       carGroups[c].quaternion.setFromRotationMatrix(_basisM);
       carEuler[c].setFromQuaternion(carGroups[c].quaternion, 'YXZ');
       carGroups[c].updateMatrixWorld(true);
+      if (!carMotionInit) {
+        carPrevPos[c].copy(carGroups[c].position);
+        carPrevQuat[c].copy(carGroups[c].quaternion);
+      }
     }
+    carMotionInit = true;
   };
   positionCars();
 
@@ -750,12 +898,17 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
     const s = seatAnchors[((seatIndex % seatAnchors.length) + seatAnchors.length) % seatAnchors.length];
     s.anchor.getWorldPosition(_posV);
     const eu = carEuler[s.carIdx];
+    const q = carGroups[s.carIdx].quaternion;
     out.x = _posV.x;
     out.y = _posV.y;
     out.z = _posV.z;
     out.yaw = eu.y;
     out.pitch = eu.x;
     out.roll = eu.z;
+    out.qx = q.x;
+    out.qy = q.y;
+    out.qz = q.z;
+    out.qw = q.w;
     out.sitting = true;
     return true;
   };
@@ -884,6 +1037,28 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
         state.climbing = false;
       }
       positionCars();
+    },
+    queryMovingSurface(px, py, pz, velY, out) {
+      if (velY > 2.2) return null;
+      for (let c = 0; c < carGroups.length; c++) {
+        const cg = carGroups[c];
+        const dx0 = px - cg.position.x, dy0 = py - cg.position.y, dz0 = pz - cg.position.z;
+        if (dx0 * dx0 + dy0 * dy0 + dz0 * dz0 > 12.0) continue;
+        _invQ.copy(cg.quaternion).invert();
+        _locV.set(dx0, dy0, dz0).applyQuaternion(_invQ);
+        if (Math.abs(_locV.x) <= 1.18 && Math.abs(_locV.z) <= 1.88 && _locV.y >= 0.25 && _locV.y <= 1.55) {
+          _locV.y = 0.78;
+          _curDeckW.copy(_locV).applyQuaternion(cg.quaternion).add(cg.position);
+          _prevDeckW.copy(_locV).applyQuaternion(carPrevQuat[c]).add(carPrevPos[c]);
+          out.topY = _curDeckW.y;
+          out.dx = _curDeckW.x - _prevDeckW.x;
+          out.dz = _curDeckW.z - _prevDeckW.z;
+          out.dYaw = 0;
+          out.id = `coaster_car_${c}`;
+          return out;
+        }
+      }
+      return null;
     },
   };
 }
@@ -1017,6 +1192,13 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
     matMesh.position.set(endPt.x, 2.13, endPt.z);
     matMesh.userData.noStaticBatch = true;
     root.add(matMesh);
+    // 为滑道外顶面注册单向可踩踏踏板，玩家既可顺着滑道管顶往上爬/跑酷，也可从城堡顶台滑道口直接走进自动滑下！
+    const padSamples = Math.max(8, Math.ceil(built.curve.getLength() / 1.8));
+    const padP = new THREE.Vector3();
+    for (let pi = 0; pi <= padSamples; pi++) {
+      built.curve.getPointAt(pi / padSamples, padP);
+      collider.addCanopyPad(padP.x, padP.y + 0.72, padP.z, 0.88);
+    }
     return {
       ...spec,
       curve: built.curve,
@@ -1057,6 +1239,21 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
     group: root,
     seatCount: slots.length,
     getSeatWorldPose,
+    // 玩家自己爬上城堡顶台并走进/跳进任意滑道入口时，自动触发对应滑道一冲而下（无需按 E！）
+    findAutoSlideLane(px, py, pz) {
+      if (py < 8.8 || py > 12.4) return -1;
+      let bestIdx = -1;
+      let bestD = 1.65;
+      for (let i = 0; i < lanes.length; i++) {
+        const e = lanes[i].entry;
+        const d = Math.hypot(px - e.x, pz - e.z);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    },
     registerRide(registry) {
       if (!registry) return;
       registry.register({
@@ -1158,10 +1355,11 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
   const OX = -816, OZ = -206;
   const root = new THREE.Group();
 
-  // 双 A 字红金龙门架底座 + 登船站台
+  // 双 A 字红金龙门架底座 + 登船站台（南侧增设登台石阶，方便步行/轻跳直登）
   const v = new Vox();
   const g = new Vox();
   v.box(-6, 0, -5, 6, 1, 5, (x, y) => (y === 1 ? C.WOOD_L : C.STONE));
+  v.box(-3, 0, 6, 3, 0, 6, C.STONE);
   for (let y = 2; y <= 14; y++) {
     const spread = Math.max(1, Math.round(5 - (y - 2) * 0.36));
     v.set(-spread, y, -4, C.RED).set(spread, y, -4, C.RED);
@@ -1220,6 +1418,7 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
   root.add(pivot);
 
   let curSwing = 0;
+  let prevSwing = 0;
   let curSpeed = 0;
   const _tmpV = new THREE.Vector3();
   const getSeatWorldPose = (seatIndex, out) => {
@@ -1273,9 +1472,34 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
       const maxAngle = 1.02 * env; // 最大约 ±58°
       const nextSwing = Math.sin(t * 1.48) * maxAngle;
       curSpeed = Math.abs(Math.cos(t * 1.48) * maxAngle * 1.48 * 10.2);
+      prevSwing = curSwing;
       curSwing = nextSwing;
       pivot.rotation.z = curSwing;
       pivot.updateMatrixWorld(true);
+    },
+    queryMovingSurface(px, py, pz, velY, out) {
+      if (velY > 2.2 || Math.abs(px - OX) > 12.5 || Math.abs(pz - OZ) > 2.4) return null;
+      const dx0 = px - OX;
+      const dy0 = py - 16.5;
+      const c = Math.cos(-curSwing), s = Math.sin(-curSwing);
+      const lx = dx0 * c - dy0 * s;
+      const ly = dx0 * s + dy0 * c;
+      const lz = pz - OZ;
+      if (Math.abs(lx) <= 5.8 && Math.abs(lz) <= 1.65 && ly >= -10.55 && ly <= -8.65) {
+        const deckLY = -9.85;
+        const cCur = Math.cos(curSwing), sCur = Math.sin(curSwing);
+        const cPrev = Math.cos(prevSwing), sPrev = Math.sin(prevSwing);
+        const curWX = OX + lx * cCur - deckLY * sCur;
+        const curWY = 16.5 + lx * sCur + deckLY * cCur;
+        const prevWX = OX + lx * cPrev - deckLY * sPrev;
+        out.topY = curWY;
+        out.dx = curWX - prevWX;
+        out.dz = 0;
+        out.dYaw = 0;
+        out.id = 'pirate_hull';
+        return out;
+      }
+      return null;
     },
   };
 }
@@ -1315,7 +1539,14 @@ function buildSwingsAndTrampolines(solidMat, collider, snowMeshes) {
     anchor.position.set(0, -4.25, 0);
     pv.add(ropeL, ropeR, plank, anchor);
     root.add(pv);
-    swingPivots.push({ pv, phase: i * 1.35, angle: 0 });
+    swingPivots.push({
+      pv,
+      phase: i * 1.35,
+      angle: 0,
+      anchor,
+      prev: new THREE.Vector3(OX + seatXs[i], 3.85, OZ + 0.5),
+      cur: new THREE.Vector3(OX + seatXs[i], 3.85, OZ + 0.5),
+    });
     seatAnchors.push({ anchor, idx: i, label: `${i + 1}号欢乐秋千` });
   }
 
@@ -1415,6 +1646,8 @@ function buildSwingsAndTrampolines(solidMat, collider, snowMeshes) {
         sp.angle = Math.sin(t * 2.1 + sp.phase) * 0.52;
         sp.pv.rotation.x = sp.angle;
         sp.pv.updateMatrixWorld(true);
+        sp.prev.copy(sp.cur);
+        sp.anchor.getWorldPosition(sp.cur);
       }
       for (let i = 0; i < trampolines.length; i++) {
         const tr = trampolines[i];
@@ -1425,6 +1658,21 @@ function buildSwingsAndTrampolines(solidMat, collider, snowMeshes) {
           tr.matMesh.position.y = 0.62;
         }
       }
+    },
+    queryMovingSurface(px, py, pz, velY, out) {
+      if (velY > 1.8 || Math.abs(px - OX) > 6.5 || Math.abs(pz - OZ) > 4.2) return null;
+      for (let i = 0; i < swingPivots.length; i++) {
+        const sp = swingPivots[i];
+        if (Math.abs(px - sp.cur.x) <= 0.72 && Math.abs(pz - sp.cur.z) <= 0.58 && py >= sp.cur.y - 0.62 && py <= sp.cur.y + 0.55) {
+          out.topY = sp.cur.y;
+          out.dx = sp.cur.x - sp.prev.x;
+          out.dz = sp.cur.z - sp.prev.z;
+          out.dYaw = 0;
+          out.id = `swing_plank_${i}`;
+          return out;
+        }
+      }
+      return null;
     },
   };
 }
@@ -1510,6 +1758,9 @@ export function buildNorthwestPlayground(scene, solidMat, glowMat, collider, sno
   );
   scene.add(group);
 
+  const _surfCand = { topY: 0, dx: 0, dz: 0, dYaw: 0, id: '' };
+  const _surfBest = { topY: 0, dx: 0, dz: 0, dYaw: 0, id: '' };
+
   return {
     group,
     ferris,
@@ -1519,6 +1770,29 @@ export function buildNorthwestPlayground(scene, solidMat, glowMat, collider, sno
     pirate,
     swings,
     trampolines: swings.trampolines,
+    isInPlaygroundZone(px, pz) {
+      return px >= -855 && px <= -625 && pz >= -395 && pz <= -160;
+    },
+    queryMovingSurface(px, py, pz, velY) {
+      if (px < -850 || px > -625 || pz < -390 || pz > -165) return null;
+      let hasBest = false;
+      const providers = [carousel, ferris, pirate, coaster, swings];
+      for (let i = 0; i < providers.length; i++) {
+        const res = providers[i].queryMovingSurface?.(px, py, pz, velY, _surfCand);
+        if (res && (!hasBest || res.topY > _surfBest.topY)) {
+          _surfBest.topY = res.topY;
+          _surfBest.dx = res.dx;
+          _surfBest.dz = res.dz;
+          _surfBest.dYaw = res.dYaw;
+          _surfBest.id = res.id;
+          hasBest = true;
+        }
+      }
+      return hasBest ? _surfBest : null;
+    },
+    findAutoSlideLane(px, py, pz) {
+      return slide.findAutoSlideLane(px, py, pz);
+    },
     registerRides(registry) {
       ferris.registerRide(registry);
       carousel.registerRide(registry);
@@ -1527,7 +1801,22 @@ export function buildNorthwestPlayground(scene, solidMat, glowMat, collider, sno
       pirate.registerRide(registry);
       swings.registerRide(registry);
     },
-    update(dt, simTime, nightFactor, remoteCoasterSynced = false) {
+    update(dt, simTime, nightFactor, remoteCoasterSynced = false, focusPos = null) {
+      // 远超雾距（>620m，距游乐园边缘 >500m）时隐藏未合批的 85 个动态游乐设施网格并跳过远距矩阵更新，零视觉损失立省 ~85 DrawCall！
+      if (focusPos) {
+        const dx = focusPos.x - (-765);
+        const dz = focusPos.z - (-260);
+        const far = dx * dx + dz * dz > 620 * 620;
+        if (group.visible === far) {
+          group.visible = !far;
+        }
+        if (far) {
+          if (remoteCoasterSynced) coaster.update(dt, nightFactor, remoteCoasterSynced);
+          return;
+        }
+      } else if (!group.visible) {
+        group.visible = true;
+      }
       ferris.update(simTime, nightFactor);
       carousel.update(simTime, nightFactor);
       coaster.update(dt, nightFactor, remoteCoasterSynced);

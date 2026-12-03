@@ -150,6 +150,9 @@ export const useGameStore = defineStore('game', () => {
     maxHp: 100,
     skinId: 'summer_lotus',
     weaponId: null, // 默认空手、无武器、无对战
+    fireworkId: null,
+    sittingAnywhere: false,
+    isNightView: false,
     weaponCooldownRatio: 0,
     aimTarget: null,
     season: 'summer',
@@ -212,6 +215,8 @@ export const useGameStore = defineStore('game', () => {
   });
   const activeQuiz = ref<ActiveQuizRequest | null>(null);
   const divinationOpen = ref(false);
+  const magicArenaOpen = ref(false);
+  const chatOpen = ref(false);
   const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
 
   // WebRTC P2P 多人联机状态
@@ -395,6 +400,8 @@ export const useGameStore = defineStore('game', () => {
     antiAddictionMinutes,
     activeQuiz,
     divinationOpen,
+    magicArenaOpen,
+    chatOpen,
     divinationHistory,
     playerNickname,
     pendingInviteCode,

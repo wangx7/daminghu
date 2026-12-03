@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import type { DamingLakeGame } from '@daminghu/engine-core';
+import { FIREWORK_TOOL_MAP } from '@daminghu/shared';
 import { useGameStore } from '../stores/gameStore';
 
 const props = defineProps<{
@@ -28,6 +29,18 @@ const isPassiveRide = computed(
     store.hud.vehicle === 'swing',
 );
 const hasWeapon = computed(() => store.hud.weaponId !== null);
+const hasFirework = computed(() => store.hud.fireworkId !== null);
+const currentFirework = computed(() => (store.hud.fireworkId ? FIREWORK_TOOL_MAP[store.hud.fireworkId] : null));
+const canSitAnywhere = computed(
+  () =>
+    !store.hud.isPassenger &&
+    !isCar.value &&
+    !isHeli.value &&
+    !isParachute.value &&
+    !isBoat.value &&
+    !isSwim.value &&
+    !isPassiveRide.value,
+);
 
 const primaryLabel = computed(() => {
   if (isHeli.value) return '爬升';
@@ -270,6 +283,44 @@ onBeforeUnmount(() => {
             </svg>
             <span>叮铛车</span>
           </button>
+
+          <button
+            class="m-chip-btn m-fw-chip"
+            :class="{ active: hasFirework }"
+            aria-label="随身烟花"
+            @pointerdown="(e) => onTap(() => game?.cycleFireworkTool(true), e)"
+          >
+            <span class="m-emoji">{{ currentFirework ? currentFirework.icon : '🎆' }}</span>
+            <span>{{ currentFirework ? currentFirework.shortName : '烟花' }}</span>
+          </button>
+
+          <button
+            v-if="canSitAnywhere"
+            class="m-chip-btn"
+            :class="{ active: store.hud.sittingAnywhere }"
+            aria-label="随处坐下"
+            @pointerdown="(e) => onTap(() => game?.toggleSitAnywhere(), e)"
+          >
+            <span class="m-emoji">🪑</span>
+            <span>{{ store.hud.sittingAnywhere ? '起身' : '坐下' }}</span>
+          </button>
+        </div>
+
+        <!-- 装备随身烟花时的轻量换款/收起/切夜快捷行（不遮挡视野） -->
+        <div v-if="hasFirework" class="m-fw-substrip">
+          <button class="m-mini-pill" @pointerdown="(e) => onTap(() => game?.cycleFireworkTool(false), e)">
+            换款
+          </button>
+          <button
+            v-if="!store.hud.isNightView"
+            class="m-mini-pill night"
+            @pointerdown="(e) => onTap(() => game?.switchToNightView(), e)"
+          >
+            🌙切夜
+          </button>
+          <button class="m-mini-pill stow" @pointerdown="(e) => onTap(() => game?.setFireworkTool(null), e)">
+            收起
+          </button>
         </div>
 
         <!-- 主动作圆键组（动态互动 / 飞行下降 / 跳跃或爬升或疾划 / 开火） -->
@@ -324,6 +375,20 @@ onBeforeUnmount(() => {
             @lostpointercapture="onFireUp"
           >
             <span>开火</span>
+          </button>
+
+          <button
+            v-else-if="hasFirework"
+            class="m-circle-btn m-fire-btn m-fw-fire-btn"
+            :class="{ active: held.Fire }"
+            @pointerdown="onFireDown"
+            @pointermove="onFireMove"
+            @pointerup="onFireUp"
+            @pointercancel="onFireUp"
+            @lostpointercapture="onFireUp"
+          >
+            <span class="m-fw-fire-ico">{{ currentFirework?.icon }}</span>
+            <span>{{ currentFirework?.holdToFire ? '连发' : '燃放' }}</span>
           </button>
         </div>
       </div>

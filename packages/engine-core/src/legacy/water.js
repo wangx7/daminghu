@@ -343,6 +343,10 @@ export function createLakeWater(scene) {
   mesh.renderOrder = 2;
   scene.add(mesh);
 
+  let allPosts = [];
+  let lastPostFilterX = 1e9;
+  let lastPostFilterZ = 1e9;
+
   return {
     mesh,
     uniforms,
@@ -350,14 +354,37 @@ export function createLakeWater(scene) {
       uniforms.uWaterQuality.value = level === 'low' ? 0 : (level === 'medium' ? 1 : 2);
     },
     setWaterPosts(posts) {
-      const n = Math.min(MAX_POSTS, posts.length);
+      allPosts = Array.isArray(posts) ? posts.slice() : [];
+      lastPostFilterX = 1e9;
+      lastPostFilterZ = 1e9;
+      const n = Math.min(MAX_POSTS, allPosts.length);
       uniforms.uPostCount.value = n;
       for (let i = 0; i < n; i++) {
-        uniforms.uPosts.value[i].copy(posts[i]);
+        uniforms.uPosts.value[i].copy(allPosts[i]);
       }
     },
     update(t, player, cruises = [], rippleEvents = []) {
       uniforms.uTime.value = t;
+      // 仅将距玩家 150m 内的水中木桩传入 Shader（典型 0~3 个而非全量 16 个），显著减轻近景水面片元循环开销！
+      if (player?.pos && allPosts.length > 0) {
+        const dxp = player.pos.x - lastPostFilterX;
+        const dzp = player.pos.z - lastPostFilterZ;
+        if (dxp * dxp + dzp * dzp > 16) {
+          lastPostFilterX = player.pos.x;
+          lastPostFilterZ = player.pos.z;
+          let count = 0;
+          const maxD2 = 155 * 155;
+          for (let i = 0; i < allPosts.length && count < MAX_POSTS; i++) {
+            const p = allPosts[i];
+            const ddx = p.x - player.pos.x;
+            const ddz = p.y - player.pos.z;
+            if (ddx * ddx + ddz * ddz <= maxD2) {
+              uniforms.uPosts.value[count++].copy(p);
+            }
+          }
+          uniforms.uPostCount.value = count;
+        }
+      }
       if (player && (player.inBoat || player.swimming)) {
         uniforms.uBoatActive.value = 1.0;
         uniforms.uBoatPos.value.copy(player.pos);

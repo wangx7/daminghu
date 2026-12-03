@@ -2,6 +2,85 @@ export type SeasonKey = 'spring' | 'summer' | 'autumn' | 'winter';
 export type SkinId = 'spring_willow' | 'summer_lotus' | 'autumn_maple' | 'winter_snow';
 export type WeaponId = 'spring_blaster' | 'lotus_mortar' | 'quehua_bow';
 export type EquippedWeaponId = WeaponId | null;
+export type FireworkToolId = 'gatling' | 'sparkler' | 'mortar' | 'fountain';
+export type EquippedFireworkId = FireworkToolId | null;
+
+export interface FireworkToolConfig {
+  id: FireworkToolId;
+  name: string;
+  shortName: string;
+  icon: string;
+  holdToFire: boolean;
+  cooldownSec: number;
+  description: string;
+}
+
+export const FIREWORK_TOOLS: readonly FireworkToolConfig[] = [
+  {
+    id: 'gatling',
+    name: '炫彩加特林烟花',
+    shortName: '加特林',
+    icon: '🎆',
+    holdToFire: true,
+    cooldownSec: 0.12,
+    description: '12管旋转炮身，按住连发彩虹曳光礼花，边划屏边扫射夜空！',
+  },
+  {
+    id: 'sparkler',
+    name: '星光仙女棒',
+    shortName: '仙女棒',
+    icon: '✨',
+    holdToFire: false,
+    cooldownSec: 0.4,
+    description: '点亮举起持续燃烧 18 秒，走动挥舞在夜空拖出璀璨金星轨迹！',
+  },
+  {
+    id: 'mortar',
+    name: '锦冠高空礼花筒',
+    shortName: '大礼花',
+    icon: '🚀',
+    holdToFire: false,
+    cooldownSec: 0.85,
+    description: '朝准星发射超然楼同款高空大礼花，任意楼顶都能绽放垂柳金瀑！',
+  },
+  {
+    id: 'fountain',
+    name: '地面火树银花喷泉',
+    shortName: '喷泉花',
+    icon: '⛲',
+    holdToFire: false,
+    cooldownSec: 1.0,
+    description: '摆放在脚前屋顶或草地上，持续 12 秒喷射 9m 高金银彩虹瀑布！',
+  },
+] as const;
+
+export const FIREWORK_TOOL_MAP: Record<FireworkToolId, FireworkToolConfig> = FIREWORK_TOOLS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<FireworkToolId, FireworkToolConfig>,
+);
+
+export interface RooftopViewpoint {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+/** 精选绝佳楼顶/高台观景烟花机位（任意时刻一键登顶，支持全图任意地方放烟花看风景） */
+export const ROOFTOP_VIEWPOINTS: readonly RooftopViewpoint[] = [
+  { id: 'roof_chaoran', name: '超然楼高台', subtitle: '43m 俯瞰全湖与小东湖', x: 510, y: 43.05, z: -69.5, yaw: -Math.PI / 2 },
+  { id: 'roof_beijige', name: '北极阁高台', subtitle: '北岸制高点望历下亭', x: 130, y: 12.1, z: -351, yaw: 0 },
+  { id: 'roof_huibo', name: '汇波楼城头', subtitle: '汇波晚照与古城墙视角', x: 482, y: 16.5, z: -319, yaw: -0.4 },
+  { id: 'roof_huxin', name: '湖心岛 · 湖心亭', subtitle: '星核魔方棋牌 + 二层 360° 观景露台', x: -238, y: 2.2, z: -56, yaw: Math.PI },
+  { id: 'roof_huxin_top', name: '湖心亭二层露台', subtitle: '12m 湖心高台放烟花看全湖', x: -238, y: 12.1, z: -67.5, yaw: 0 },
+  { id: 'roof_lixia', name: '历下亭岛', subtitle: '四面荷花三面柳经典视角', x: -22, y: 3.1, z: 1, yaw: Math.PI / 2 },
+] as const;
 export type BgmScene = 'day' | 'night' | 'battle' | 'ceremony';
 export type GameMode = 'roam' | 'hunt' | 'practice_solo' | 'practice_team';
 export type TeamId = 'none' | 'red' | 'blue';

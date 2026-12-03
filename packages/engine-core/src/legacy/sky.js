@@ -418,10 +418,9 @@ export class SkyAndLighting {
       }
     }
 
-    const chosen = [best0, best1];
     for (let k = 0; k < 2; k++) {
       const pl = this.poolLights[k];
-      const src = chosen[k];
+      const src = k === 0 ? best0 : best1;
       if (!src) {
         pl.intensity = 0;
         continue;

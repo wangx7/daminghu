@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
+  FIREWORK_TOOLS,
+  FIREWORK_TOOL_MAP,
   QUICK_CHAT_PHRASES,
+  ROOFTOP_VIEWPOINTS,
   SEASON_SKINS,
   SKIN_MAP,
   WEAPON_CATALOG,
   WEAPON_MAP,
   type BgmScene,
+  type EquippedFireworkId,
   type EquippedWeaponId,
   type GameMode,
   type GraphicsQuality,
@@ -28,6 +32,7 @@ const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
 const DivinationModal = defineAsyncComponent(() => import('./DivinationModal.vue'));
 const MultiplayerPanel = defineAsyncComponent(() => import('./MultiplayerPanel.vue'));
 const MatchResultModal = defineAsyncComponent(() => import('./MatchResultModal.vue'));
+const BoardGameModal = defineAsyncComponent(() => import('./boardgames/BoardGameModal.vue'));
 
 const props = defineProps<{
   game: DamingLakeGame | null;
@@ -64,8 +69,63 @@ function saveAimSensitivity() {
     // The setting still applies to this session.
   }
 }
-const quickChatOpen = ref(false);
+const chatDraft = ref('');
+const chatInputRef = ref<HTMLInputElement | null>(null);
+const keyboardOffsetPx = ref(0);
 const portraitDismissed = ref(false);
+const equippedFirework = computed(() =>
+  store.hud.fireworkId ? FIREWORK_TOOL_MAP[store.hud.fireworkId] : null,
+);
+const CHAT_QUICK_EMOJIS = ['🎆', '✨', '🌌', '❤️', '😂', '👏', '🔥', '🏮'];
+
+function updateKeyboardOffset() {
+  if (typeof window === 'undefined' || !window.visualViewport) {
+    keyboardOffsetPx.value = 0;
+    return;
+  }
+  const vv = window.visualViewport;
+  const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  keyboardOffsetPx.value = inset > 40 ? inset : 0;
+}
+
+function openChatComposer() {
+  store.chatOpen = true;
+  updateKeyboardOffset();
+  nextTick(() => {
+    chatInputRef.value?.focus({ preventScroll: true });
+  });
+}
+
+function closeChatComposer() {
+  chatInputRef.value?.blur();
+  store.chatOpen = false;
+  keyboardOffsetPx.value = 0;
+}
+
+function toggleChatComposer() {
+  if (store.chatOpen) closeChatComposer();
+  else openChatComposer();
+}
+
+function submitChatMessage(overrideText?: string) {
+  const raw = (overrideText ?? chatDraft.value).trim();
+  if (!raw) {
+    closeChatComposer();
+    return;
+  }
+  props.game?.sendChatMessage(raw, store.playerNickname);
+  chatDraft.value = '';
+  closeChatComposer();
+}
+
+function appendChatEmoji(emoji: string) {
+  chatDraft.value = (chatDraft.value + emoji).slice(0, 36);
+  chatInputRef.value?.focus({ preventScroll: true });
+}
+
+function selectFireworkTool(id: EquippedFireworkId) {
+  props.game?.setFireworkTool(id);
+}
 const perfVisible = ref(
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('perf') === '1',
 );
@@ -201,8 +261,7 @@ function dismissPendingInvite() {
 }
 
 function sendPhrase(phrase: string) {
-  props.game?.sendQuickChat(phrase);
-  quickChatOpen.value = false;
+  submitChatMessage(phrase);
 }
 
 // 儿童护眼防沉迷计时器
@@ -231,7 +290,32 @@ function handleGlobalEsc(e: KeyboardEvent) {
     syncPerfPolling();
     return;
   }
+  if (e.code === 'Enter' && !e.isComposing && !store.chatOpen) {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    const anyOtherModal =
+      store.garageOpen ||
+      store.landmarksOpen ||
+      store.divinationOpen ||
+      store.magicArenaOpen ||
+      !!store.activeQuiz ||
+      !!store.postcard ||
+      !!store.matchResult;
+    if (!anyOtherModal && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON') {
+      e.preventDefault();
+      openChatComposer();
+      return;
+    }
+  }
   if (e.code !== 'Escape' || e.isComposing) return;
+  if (store.chatOpen) {
+    closeChatComposer();
+    return;
+  }
+  if (store.magicArenaOpen) {
+    props.game?.leaveHuxinMagicArena();
+    store.magicArenaOpen = false;
+    return;
+  }
   if (store.divinationOpen || store.activeQuiz) return;
   if (store.matchResult) {
     store.setMatchResult(null);
@@ -256,6 +340,8 @@ onMounted(() => {
   window.addEventListener('resize', handleViewportMapResize, { passive: true });
   window.addEventListener('orientationchange', handleViewportMapResize, { passive: true });
   window.addEventListener('keydown', handleGlobalEsc);
+  window.visualViewport?.addEventListener('resize', updateKeyboardOffset);
+  window.visualViewport?.addEventListener('scroll', updateKeyboardOffset);
   if (minimapCanvas.value) {
     bindMinimapResizeCallback(minimapCanvas.value, redrawMaps);
   }
@@ -285,6 +371,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', handleViewportMapResize);
   window.removeEventListener('orientationchange', handleViewportMapResize);
   window.removeEventListener('keydown', handleGlobalEsc);
+  window.visualViewport?.removeEventListener('resize', updateKeyboardOffset);
+  window.visualViewport?.removeEventListener('scroll', updateKeyboardOffset);
   if (minimapCanvas.value) bindMinimapResizeCallback(minimapCanvas.value, null);
   if (fullMapCanvas.value) bindMinimapResizeCallback(fullMapCanvas.value, null);
   stopDesktopFire();
@@ -628,7 +716,15 @@ function downloadPostcard() {
             <path v-else d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
           </svg>
         </button>
-        <button v-if="isOnlineRoom" class="mp-chat-toggle" aria-label="快捷聊天" @click="quickChatOpen = !quickChatOpen">💬</button>
+        <button
+          class="mp-chat-toggle"
+          :class="{ active: store.chatOpen }"
+          aria-label="发送头顶气泡文字"
+          title="聊天打字（Enter，文字从角色头顶冒出）"
+          @click="toggleChatComposer"
+        >
+          💬
+        </button>
         <button
           class="garage-entry-btn"
           :class="{ online: isOnlineRoom }"
@@ -638,16 +734,49 @@ function downloadPostcard() {
           <span>{{ isOnlineRoom ? `玩法 · ${onlineHumanCount}人` : '玩法' }}</span>
         </button>
       </div>
-      <div v-if="isOnlineRoom && quickChatOpen" class="quick-chat-popover interactive">
+    </div>
+
+    <!-- 自由打字头顶冒泡聊天条（单机 & 联机通用；移动端监听 visualViewport 精准紧贴软键盘上方） -->
+    <div
+      v-if="store.chatOpen"
+      class="chat-composer-shell interactive"
+      :style="keyboardOffsetPx > 0 ? { bottom: `${keyboardOffsetPx + 8}px` } : undefined"
+    >
+      <div class="chat-quick-strip">
+        <button
+          v-for="em in CHAT_QUICK_EMOJIS"
+          :key="em"
+          type="button"
+          class="chat-emoji-btn"
+          @click="appendChatEmoji(em)"
+        >
+          {{ em }}
+        </button>
         <button
           v-for="p in QUICK_CHAT_PHRASES"
           :key="p"
-          class="quick-chat-chip"
+          type="button"
+          class="chat-phrase-chip"
           @click="sendPhrase(p)"
         >
           {{ p }}
         </button>
       </div>
+      <form class="chat-input-row" @submit.prevent="submitChatMessage()">
+        <input
+          ref="chatInputRef"
+          v-model="chatDraft"
+          type="text"
+          class="chat-text-input"
+          maxlength="36"
+          enterkeyhint="send"
+          autocomplete="off"
+          placeholder="说点什么… 文字会从你头顶冒出来 ✨"
+          @keydown.esc.stop.prevent="closeChatComposer"
+        />
+        <button type="submit" class="chat-send-btn">发送</button>
+        <button type="button" class="chat-close-btn" aria-label="关闭聊天框" @click="closeChatComposer">✕</button>
+      </form>
     </div>
 
     <!-- 左下角（手机端自动移至左上角下方避开摇杆）：乘坐载具/同乘时显示速度、海拔、氮气与载具耐久 -->
@@ -711,7 +840,7 @@ function downloadPostcard() {
       </button>
     </div>
 
-    <!-- 右下角：桌面端默认空手只留跳跃键，拿起武器后浮现快捷武器切换栏、冷却开火与收枪；手机端动作键交由 MobileControls 接管 -->
+    <!-- 右下角：桌面端随时切出随身烟花 / 坐下 / 跳跃；拿起武器或烟花后浮现快捷切换栏；手机端动作键交由 MobileControls 接管 -->
     <div class="hud-br">
       <div v-if="equippedWeapon" class="armed-pill interactive">
         <div class="quick-weapon-slots">
@@ -729,7 +858,40 @@ function downloadPostcard() {
         </div>
         <button class="unequip-btn" @click="handleWeaponAction(null)">收起</button>
       </div>
+      <div v-else-if="equippedFirework" class="armed-pill firework-pill desktop-only-actions interactive">
+        <div class="quick-weapon-slots">
+          <button
+            v-for="fw in FIREWORK_TOOLS"
+            :key="fw.id"
+            class="slot-chip"
+            :class="{ active: store.hud.fireworkId === fw.id }"
+            :title="fw.description"
+            @click="selectFireworkTool(fw.id)"
+          >
+            <b>{{ fw.icon }}</b>
+            <span>{{ fw.shortName }}</span>
+          </button>
+        </div>
+        <button v-if="!store.hud.isNightView" class="unequip-btn night-shortcut" @click="game?.switchToNightView()">🌙夜景</button>
+        <button class="unequip-btn" @click="selectFireworkTool(null)">收起</button>
+      </div>
       <div class="action-cluster desktop-only-actions">
+        <button
+          class="circle-btn util-mini"
+          :class="{ active: store.hud.sittingAnywhere }"
+          title="任意楼顶/岸边随处坐下看风景 (X)"
+          @click="game?.toggleSitAnywhere()"
+        >
+          <span>{{ store.hud.sittingAnywhere ? '起身' : '坐下' }}</span>
+        </button>
+        <button
+          class="circle-btn util-mini fw-toggle"
+          :class="{ active: !!equippedFirework }"
+          title="随时随地切出随身烟花 (4)"
+          @click="game?.cycleFireworkTool(true)"
+        >
+          <span>{{ equippedFirework ? equippedFirework.icon : '🎆' }}</span>
+        </button>
         <button class="circle-btn jump" @click="game?.triggerJump()">跳跃</button>
         <button
           v-if="equippedWeapon"
@@ -742,6 +904,16 @@ function downloadPostcard() {
           @pointercancel="stopDesktopFire"
         >
           <span>开火</span>
+        </button>
+        <button
+          v-else-if="equippedFirework"
+          class="circle-btn fire fw-fire"
+          @pointerdown="startDesktopFire"
+          @pointerup="stopDesktopFire"
+          @pointerleave="stopDesktopFire"
+          @pointercancel="stopDesktopFire"
+        >
+          <span>{{ equippedFirework.holdToFire ? '连发' : '燃放' }}</span>
         </button>
       </div>
     </div>
@@ -928,8 +1100,34 @@ function downloadPostcard() {
               <button class="guofeng-btn" @click="game?.teleportTo('ferris'); store.garageOpen = false">
                 🎡 去西北游乐园
               </button>
+              <button class="guofeng-btn" @click="game?.enterHuxinMagicArena(true); store.garageOpen = false">
+                🧊 湖心岛 · 魔方棋牌 (6大桌游)
+              </button>
               <button class="guofeng-btn" @click="game?.feedFish(); store.garageOpen = false">湖畔喂鱼 (H)</button>
+              <button class="guofeng-btn" :class="{ active: store.hud.sittingAnywhere }" @click="game?.toggleSitAnywhere(); store.garageOpen = false">
+                🪑 原地坐下看风景 (X)
+              </button>
               <button class="primary-btn" @click="takePostcard">📷 拍宣纸明信片</button>
+            </div>
+
+            <div class="section-label" style="margin-top: 16px">随身手持烟花（全图任意楼顶/草地随时切换即放，免费零门槛）</div>
+            <div class="btn-wrap">
+              <button
+                v-for="fw in FIREWORK_TOOLS"
+                :key="fw.id"
+                class="guofeng-btn"
+                :class="{ active: store.hud.fireworkId === fw.id }"
+                @click="selectFireworkTool(fw.id); store.garageOpen = false"
+              >
+                {{ fw.icon }} {{ fw.name }}
+              </button>
+              <button
+                v-if="store.hud.fireworkId"
+                class="guofeng-btn"
+                @click="selectFireworkTool(null); store.garageOpen = false"
+              >
+                收起烟花
+              </button>
             </div>
           </div>
 
@@ -1162,6 +1360,18 @@ function downloadPostcard() {
               <span><i class="lg-swatch visited" />点击地图或下方景点直达</span>
             </div>
           </div>
+          <div class="rooftop-strip">
+            <span class="rooftop-label">🌌 一键登顶赏景放烟花：</span>
+            <button
+              v-for="vp in ROOFTOP_VIEWPOINTS"
+              :key="vp.id"
+              class="rooftop-chip"
+              :title="vp.subtitle"
+              @click="game?.teleportToRooftop(vp.id); store.landmarksOpen = false"
+            >
+              {{ vp.name }}
+            </button>
+          </div>
           <div class="landmark-grid">
             <button
               v-for="lm in store.landmarks"
@@ -1197,6 +1407,12 @@ function downloadPostcard() {
     <!-- 明湖书院趣味出题弹窗（按需懒加载：解锁皮肤/武器 & 防沉迷） -->
     <QuizModal v-if="store.activeQuiz" />
     <DivinationModal v-if="store.divinationOpen" :game="game" />
+    <BoardGameModal
+      v-if="store.magicArenaOpen"
+      :game="game"
+      :player-name="store.playerNickname"
+      @close="store.magicArenaOpen = false"
+    />
 
     <!-- 多人联机对局结算弹窗（按需懒加载） -->
     <MatchResultModal v-if="store.matchResult" :game="game" />

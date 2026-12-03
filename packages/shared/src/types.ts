@@ -1,4 +1,14 @@
-import type { BgmScene, BoatStyle, EquippedWeaponId, GameMode, SeasonKey, SkinId, TeamId, VehicleMode } from './skins';
+import type {
+  BgmScene,
+  BoatStyle,
+  EquippedFireworkId,
+  EquippedWeaponId,
+  GameMode,
+  SeasonKey,
+  SkinId,
+  TeamId,
+  VehicleMode,
+} from './skins';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -86,6 +96,9 @@ export interface HudSnapshot {
   maxHp: number;
   skinId: SkinId;
   weaponId: EquippedWeaponId;
+  fireworkId: EquippedFireworkId;
+  sittingAnywhere: boolean;
+  isNightView: boolean;
   weaponCooldownRatio: number;
   aimTarget: AimTargetInfo | null;
   season: SeasonKey;

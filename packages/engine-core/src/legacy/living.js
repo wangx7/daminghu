@@ -352,6 +352,7 @@ export class LivingWorld {
       scene.add(im);
       return im;
     });
+    this._pedWriteCounts = new Int32Array(this.pedInstMeshes.length);
     this.pedestrians = [];
     for (let i = 0; i < 48; i++) {
       const side = i % 2 === 0 ? -1 : 1;
@@ -414,6 +415,7 @@ export class LivingWorld {
       scene.add(im);
       return im;
     });
+    this._koiWriteCounts = new Int32Array(this.koiInstMeshes.length);
     this.kois = [];
     const koiSpots = [
       [-212, 148], // 南门码头清澈浅水荷塘（参考图右下角同款岸边观鱼！）
@@ -758,7 +760,8 @@ export class LivingWorld {
     }
 
     // 2. 行人漫步（距离分级：<145m 全碰撞避让、145~250m 轻量推进、>250m 休眠且不写入 InstancedMesh！）
-    const pedWriteCounts = new Int32Array(this.pedInstMeshes.length);
+    const pedWriteCounts = this._pedWriteCounts;
+    pedWriteCounts.fill(0);
     for (let pi = 0; pi < this.pedestrians.length; pi++) {
       const p = this.pedestrians[pi];
       const pdx = p.x - px;
@@ -902,7 +905,8 @@ export class LivingWorld {
     if (babyCount > 0) uploadInstRange(this.babyDuckMesh.instanceMatrix, babyCount * 16);
 
     // 4. 3D 体素锦鲤（InstancedMesh 打包，180m 外休眠跳过水岸查表与渲染！）
-    const koiWriteCounts = new Int32Array(this.koiInstMeshes.length);
+    const koiWriteCounts = this._koiWriteCounts;
+    koiWriteCounts.fill(0);
     for (const k of this.kois) {
       let nearFood = null, nearFD = 85;
       for (const fs of this.foodSpots) {

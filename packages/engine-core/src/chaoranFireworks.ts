@@ -30,6 +30,7 @@ interface Shell {
   colorB: THREE.Color;
   scale: number;
   trailAcc: number;
+  allowLowVy?: boolean;
 }
 
 /**
@@ -334,6 +335,8 @@ export class ChaoranFireworksShow {
   private scheduleIdx = 0;
   private cycleTime = 0;
   private totalTime = 0;
+  private customActivitySec = 0;
+  private lastHandheldAudioAt = 0;
 
   private audioCtx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -370,6 +373,10 @@ export class ChaoranFireworksShow {
 
   getVirtualLights(): VirtualFireworkLight[] {
     return this.flashLights;
+  }
+
+  public hasActiveFx(): boolean {
+    return this.active || this.customActivitySec > 0 || this.shells.length > 0;
   }
 
   /**
@@ -563,12 +570,133 @@ export class ChaoranFireworksShow {
       // 立即触发 t = 0 的首批升空礼花
       this.drainSchedule();
     } else {
-      this.shells = [];
-      this.flashIntensities.fill(0);
-      for (const fl of this.flashLights) fl.intensity = 0;
-      if (this.initialized) this.clearBuffers();
+      if (this.customActivitySec <= 0) {
+        this.shells = [];
+        this.flashIntensities.fill(0);
+        for (const fl of this.flashLights) fl.intensity = 0;
+        if (this.initialized) this.clearBuffers();
+      } else {
+        this.group.visible = true;
+      }
     }
     return this.active;
+  }
+
+  /**
+   * 随时随地随身烟花通用接口：直接复用电影级 Additive+Bloom 星丝粒子池，零额外 WebGL DrawCall！
+   */
+  public launchCustomShell(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    maxAge: number,
+    style: HanabiStyle = 'chrysanthemum',
+    scale = 0.72,
+    paletteIdx = 0,
+    allowLowVy = false,
+  ) {
+    this.ensureInitialized();
+    this.group.visible = true;
+    this.customActivitySec = Math.max(this.customActivitySec, 9.5);
+    const pal = HANABI_PALETTES[((paletteIdx % HANABI_PALETTES.length) + HANABI_PALETTES.length) % HANABI_PALETTES.length];
+    this.shells.push({
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      age: 0,
+      maxAge,
+      style,
+      colorA: new THREE.Color(pal[0]),
+      colorB: new THREE.Color(pal[1]),
+      scale,
+      trailAcc: 0,
+      allowLowVy,
+    });
+  }
+
+  public emitCustomSpark(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    r: number,
+    g: number,
+    b: number,
+    life: number,
+    size: number,
+    drag = 0.94,
+    gravity = 9.5,
+    twinkle = true,
+  ) {
+    this.ensureInitialized();
+    this.group.visible = true;
+    this.customActivitySec = Math.max(this.customActivitySec, life + 0.6);
+    this.spawnSpark(x, y, z, vx, vy, vz, r, g, b, life, size, drag, gravity, 0.45, twinkle);
+  }
+
+  /** 随身烟花专属 WebAudio 音效（加特林连发噗噗声 / 礼花发射闷响 / 仙女棒与喷泉滋滋声） */
+  public playHandheldAudio(kind: 'gatling' | 'sparkler' | 'mortar' | 'fountain') {
+    const minGap = kind === 'gatling' ? 0.085 : kind === 'sparkler' || kind === 'fountain' ? 0.16 : 0.12;
+    if (this.totalTime - this.lastHandheldAudioAt < minGap) return;
+    this.lastHandheldAudioAt = this.totalTime;
+    const audio = this.getAudioCtx();
+    if (!audio) return;
+    const { ctx, dest } = audio;
+    const now = ctx.currentTime;
+
+    if (kind === 'gatling') {
+      // 轻脆有力的加特林烟花筒出膛“噗-啪”声
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(240 + Math.random() * 80, now);
+      osc.frequency.exponentialRampToValueAtTime(72, now + 0.09);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.085, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    } else if (kind === 'mortar') {
+      // 礼花升空浑厚“咚咻”声
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.24);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    } else {
+      // 仙女棒 / 地面喷泉细碎滋滋火花声
+      const src = ctx.createBufferSource();
+      src.buffer = this.ensureBrownNoise(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(kind === 'fountain' ? 1900 + Math.random() * 900 : 3200 + Math.random() * 1400, now);
+      bp.Q.setValueAtTime(1.8, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(kind === 'fountain' ? 0.036 : 0.018, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(dest);
+      src.start(now, Math.random() * 0.7, 0.16);
+    }
   }
 
   private clearBuffers() {
@@ -1163,17 +1291,25 @@ export class ChaoranFireworksShow {
   }
 
   update(dt: number) {
-    if (!this.active) return;
+    if (!this.active && this.customActivitySec <= 0) return;
     const safeDt = Math.min(dt, 0.05);
     this.totalTime += safeDt;
-    this.cycleTime += safeDt;
 
-    // 1. 盛大循环编排（44.5s 一幕完整起承转合，无缝循环）
-    if (this.cycleTime >= CYCLE_DURATION) {
-      this.cycleTime -= CYCLE_DURATION;
-      this.scheduleIdx = 0;
+    if (this.active) {
+      this.cycleTime += safeDt;
+      // 1. 盛大循环编排（44.5s 一幕完整起承转合，无缝循环）
+      if (this.cycleTime >= CYCLE_DURATION) {
+        this.cycleTime -= CYCLE_DURATION;
+        this.scheduleIdx = 0;
+      }
+      this.drainSchedule();
+    } else {
+      this.customActivitySec = Math.max(0, this.customActivitySec - safeDt);
+      if (this.customActivitySec <= 0 && this.shells.length === 0) {
+        this.group.visible = false;
+        return;
+      }
     }
-    this.drainSchedule();
 
     // 温柔的“东风”侧向风场（随时间缓慢起伏，让星雨斜斜飘落）
     const windZ = 2.6 + Math.sin(this.totalTime * 0.45) * 1.1;
@@ -1211,7 +1347,7 @@ export class ChaoranFireworksShow {
         );
       }
 
-      if (sh.age >= sh.maxAge || sh.vy <= 1.5) {
+      if (sh.age >= sh.maxAge || (!sh.allowLowVy && sh.vy <= 1.5)) {
         this.detonate(sh);
         this.shells.splice(i, 1);
       }

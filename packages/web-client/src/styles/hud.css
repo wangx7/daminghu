@@ -2715,3 +2715,266 @@ body,
     font-size: 11px;
   }
 }
+
+/* ===== 自由打字头顶冒泡聊天输入条（移动端贴软键盘优先适配） ===== */
+.mp-chat-toggle.active {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.92), rgba(180, 83, 9, 0.95));
+  border-color: #fde68a;
+  color: #fffbeb;
+}
+
+.chat-composer-shell {
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom) + 10px);
+  transform: translateX(-50%);
+  z-index: 65;
+  width: min(520px, calc(100vw - max(20px, env(safe-area-inset-left) + env(safe-area-inset-right) + 16px)));
+  padding: 8px 10px;
+  border-radius: 18px;
+  background: rgba(15, 23, 36, 0.88);
+  border: 1.5px solid rgba(229, 193, 123, 0.65);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  touch-action: manipulation;
+}
+
+.chat-quick-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 1px;
+}
+
+.chat-quick-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-emoji-btn {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 30px;
+  border-radius: 10px;
+  border: 1px solid rgba(229, 193, 123, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-emoji-btn:active {
+  transform: scale(0.92);
+}
+
+.chat-phrase-chip {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(229, 193, 123, 0.4);
+  background: rgba(30, 41, 59, 0.78);
+  color: #fef3c7;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-phrase-chip:active {
+  transform: scale(0.95);
+}
+
+.chat-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(229, 193, 123, 0.55);
+  background: rgba(255, 250, 238, 0.96);
+  color: #1f1710;
+  font-size: 16px; /* 防止 iOS Safari 聚焦时自动放大页面 */
+  outline: none;
+}
+
+.chat-text-input::placeholder {
+  color: #7a6a58;
+  font-size: 14px;
+}
+
+.chat-send-btn {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 15px;
+  border-radius: 12px;
+  border: 1px solid #fde68a;
+  background: linear-gradient(135deg, #d97706, #b45309);
+  color: #fffbeb;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.chat-close-btn {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* ===== 桌面端 & 移动端随身手持烟花 / 随处坐下控件 ===== */
+.circle-btn.util-mini {
+  width: 50px;
+  height: 50px;
+  font-size: 12px;
+  background: rgba(15, 23, 38, 0.78);
+  border: 1.5px solid rgba(229, 193, 123, 0.55);
+  color: #fef3c7;
+}
+
+.circle-btn.util-mini.active {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.92), rgba(180, 83, 9, 0.95));
+  border-color: #fde68a;
+  color: #fffbeb;
+}
+
+.circle-btn.fw-toggle {
+  font-size: 20px;
+}
+
+.circle-btn.fw-fire {
+  background: radial-gradient(circle at 32% 28%, #fbbf24, #dc2626 72%, #991b1b);
+  border-color: #fef08a;
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.55);
+}
+
+.firework-pill {
+  border-color: rgba(251, 191, 36, 0.72);
+}
+
+.unequip-btn.night-shortcut {
+  background: rgba(30, 58, 138, 0.85);
+  border-color: rgba(147, 197, 253, 0.65);
+  color: #e0f2fe;
+}
+
+.m-emoji {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.m-fw-chip.active {
+  background: linear-gradient(135deg, rgba(234, 88, 12, 0.92), rgba(217, 119, 6, 0.95));
+  border-color: #fef08a;
+}
+
+.m-fw-substrip {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.m-mini-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 224, 71, 0.65);
+  background: rgba(15, 23, 38, 0.82);
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+
+.m-mini-pill.night {
+  background: rgba(30, 58, 138, 0.88);
+  border-color: rgba(147, 197, 253, 0.72);
+  color: #e0f2fe;
+}
+
+.m-mini-pill.stow {
+  background: rgba(127, 29, 29, 0.84);
+  border-color: rgba(252, 165, 165, 0.55);
+}
+
+.m-fw-fire-btn {
+  background: radial-gradient(circle at 30% 25%, #fde047, #ea580c 60%, #b91c1c) !important;
+  border-color: #fef08a !important;
+  box-shadow: 0 0 20px rgba(251, 146, 60, 0.62) !important;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.m-fw-fire-ico {
+  font-size: 18px;
+  line-height: 1;
+}
+
+/* ===== 景点导览弹窗：精选楼顶一键登顶条 ===== */
+.rooftop-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(30, 41, 70, 0.72), rgba(55, 35, 65, 0.65));
+  border: 1px solid rgba(229, 193, 123, 0.45);
+}
+
+.rooftop-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-right: 4px;
+}
+
+.rooftop-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 224, 71, 0.55);
+  background: rgba(217, 119, 6, 0.25);
+  color: #fffbeb;
+  font-size: 12px;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.rooftop-chip:hover {
+  background: rgba(217, 119, 6, 0.55);
+}
+
+.rooftop-chip:active {
+  transform: scale(0.95);
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .m-vehicle-strip {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 220px;
+  }
+
+  .chat-composer-shell {
+    padding: 7px 8px;
+    border-radius: 15px;
+  }
+}

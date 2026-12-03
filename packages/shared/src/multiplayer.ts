@@ -1,4 +1,14 @@
-import type { BoatStyle, EquippedWeaponId, SkinId, TeamId, VehicleMode, WeaponId } from './skins';
+import type {
+  BoatStyle,
+  EquippedFireworkId,
+  EquippedWeaponId,
+  FireworkToolId,
+  SkinId,
+  TeamId,
+  VehicleMode,
+  WeaponId,
+} from './skins';
+import type { BoardGameKind } from './boardgames';
 
 export type RoomMode = 'coop_roam' | 'ffa' | 'team';
 export type TeamSize = 1 | 2 | 3 | 4 | 5;
@@ -69,6 +79,8 @@ export interface NetEntitySnapshot {
   vehicleMaxHp: number;
   skinId: SkinId;
   weaponId: EquippedWeaponId;
+  fireworkId?: EquippedFireworkId;
+  sitting?: boolean;
   hp: number;
   maxHp: number;
   alive: boolean;
@@ -120,13 +132,13 @@ export interface MatchResultSummary {
 }
 
 export const QUICK_CHAT_PHRASES: readonly string[] = [
+  '🎆 一起来放加特林烟花！',
+  '🌌 楼顶看大明湖夜景绝美！',
   '来超然楼集合！',
   '来西北游乐园坐过山车！',
   '一起坐泉水叮铛车！',
   '湖畔多人划船走起～',
   '一起飙敞篷跑车！',
-  '起飞看大明湖全景！',
-  '掩护我，冲鸭！',
   '漂亮！再来一局！',
 ];
 
@@ -158,6 +170,8 @@ export type ClientToHostMsg =
       name: string;
       skinId: SkinId;
       weaponId: EquippedWeaponId;
+      fireworkId?: EquippedFireworkId;
+      sitting?: boolean;
     }
   | {
       type: 'state';
@@ -172,6 +186,8 @@ export type ClientToHostMsg =
       boatStyle?: BoatStyle;
       skinId: SkinId;
       weaponId: EquippedWeaponId;
+      fireworkId?: EquippedFireworkId;
+      sitting?: boolean;
     }
   | {
       type: 'fire';
@@ -214,6 +230,26 @@ export type ClientToHostMsg =
       type: 'ride_action';
       rideId: string;
       action: 'launch' | 'bell';
+    }
+  | {
+      type: 'firework_cast';
+      tool: FireworkToolId;
+      x: number;
+      y: number;
+      z: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      seed: number;
+    }
+  | {
+      type: 'island_theme_request';
+      theme: BoardGameKind | null;
+    }
+  | {
+      type: 'table_action';
+      game: BoardGameKind;
+      payload: Record<string, unknown>;
     };
 
 export type HostToClientMsg =
@@ -312,4 +348,27 @@ export type HostToClientMsg =
       rideId: string;
       action: 'launch' | 'bell';
       actorName?: string;
+    }
+  | {
+      type: 'firework_cast_broadcast';
+      casterId: string;
+      tool: FireworkToolId;
+      x: number;
+      y: number;
+      z: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      seed: number;
+    }
+  | {
+      type: 'island_theme_sync';
+      theme: BoardGameKind | null;
+      actorName?: string;
+    }
+  | {
+      type: 'table_state_sync';
+      game: BoardGameKind;
+      state: Record<string, unknown>;
+      actorId?: string;
     };

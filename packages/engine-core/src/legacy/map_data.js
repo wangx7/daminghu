@@ -89,6 +89,17 @@ const EXTRA_CANAL_POLYS = [];
     }
     EXTRA_CANAL_POLYS.push([...leftSide, ...rightSide.reverse()]);
   }
+
+  // 清除九曲亭白石入水曲桥旁 OSM 栅格化残余的灰砖凸舌（z=49..62 归还开阔水域，使岸线平整并由白石曲桥凌波直连九曲亭）
+  for (let wz = 49; wz <= 62; wz++) {
+    const gz = wz - OSM_DATA.minZ;
+    if (gz < 0 || gz >= H) continue;
+    const row = gz * W;
+    for (let wx = -526; wx <= -512; wx++) {
+      const gx = wx - OSM_DATA.minX;
+      if (gx >= 0 && gx < W) GRID[row + gx] = TERRAIN.WATER;
+    }
+  }
 }
 
 // 供小地图直接渲染的真实水体（含补通支流）、14 座岛屿、真实建筑基底与全部园内主干道
@@ -291,7 +302,7 @@ export const LANDMARKS = [
   {
     id: 'southgate', name: '大明湖南门', tag: '百花洲入口',
     x: -217, z: 278, spawnX: -217, spawnZ: 294, spawnYaw: Math.PI,
-    poem: '大明湖经典南入口，南临百花洲与曲水亭街，北望湖心历下亭。',
+    poem: '“丹坊耀日”五间六柱七楼黄琉璃瓦大牌坊，西侧立清嘉庆《大眀湖》古碑，南临百花洲与曲水亭街，北望历下亭。',
     built: true,
   },
   {
@@ -332,8 +343,8 @@ export const LANDMARKS = [
   },
   {
     id: 'northgate', name: '大明湖北门', tag: '明湖北路',
-    x: -60, z: -421, spawnX: -60, spawnZ: -395, spawnYaw: 0,
-    poem: '大明湖北岸主入口，毗邻明湖楼与北岸林荫观光大道。',
+    x: -60, z: -421, spawnX: -60, spawnZ: -428, spawnYaw: 0,
+    poem: '青砖灰石仿古城墙半圆券拱门，顶列雉堞城垛，门前双石狮雄踞，外接北门护城河桥，内邻明湖楼与北极阁。',
     built: true,
   },
   {
@@ -356,8 +367,8 @@ export const LANDMARKS = [
   },
   {
     id: 'eastgate', name: '大明湖东门', tag: '东北主入口',
-    x: 513, z: -380, spawnX: 525, spawnZ: -362, spawnYaw: 0,
-    poem: '大明湖东北侧主入口，直连鹊华路北广场，沿鹊华路向南直抵超然楼与小东湖。',
+    x: 513, z: -380, spawnX: 528, spawnZ: -380, spawnYaw: -Math.PI / 2,
+    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间小青瓦彩绘大门与镇门双石狮迎客。',
     built: true,
   },
   {

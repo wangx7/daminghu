@@ -547,40 +547,55 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
   let signY = 6.8, signZ = 4.4;
 
   if (style === 'grand_square') {
-    // 四角重檐大方亭（当代「湖心亭」实景：边长约 10m、高约 11.6m，16 根红柱内外双环、重檐出厦、汉白玉石栏）
-    v.box(-5, 0, -5, 5, 1, 5, (px, py, pz) => ((px + pz) & 1) ? C.STONE : C.MARBLE);
-    for (let k = -5; k <= 5; k++) {
-      if (Math.abs(k) >= 2) {
-        v.set(k, 2, -5, C.MARBLE).set(k, 2, 5, C.MARBLE);
-        v.set(-5, 2, k, C.MARBLE).set(5, 2, k, C.MARBLE);
+    // 升级版高挑通透双层「湖心亭」（14m×14m、一层挑高 7m 无内柱阻挡、内置宽阶梯登二层 360° 观景露台、总高 20m！）
+    v.box(-7, 0, -7, 7, 1, 7, (px, py, pz) => ((px + pz) & 1) ? C.STONE : C.MARBLE);
+    // 汉白玉一层临水护栏（四面各留 5m 宽敞入口！）
+    for (let k = -7; k <= 7; k++) {
+      if (Math.abs(k) >= 3) {
+        v.set(k, 2, -7, C.MARBLE).set(k, 2, 7, C.MARBLE);
+        v.set(-7, 2, k, C.MARBLE).set(7, 2, k, C.MARBLE);
       }
     }
-    // 16 根朱红亭柱（外圈 12 根檐柱 + 内圈 4 根金柱，中心留出通透休息区）
+    // 12 根 7m 高朱红通天外柱（彻底移除内圈柱与中央石墩，为星核玉台与 6 位玩家留出超大通透空间！）
     for (const [px, pz] of [
-      [-4, -4], [4, -4], [-4, 4], [4, 4],
-      [-2, -4], [2, -4], [-2, 4], [2, 4],
-      [-4, -2], [-4, 2], [4, -2], [4, 2],
-      [-2, -2], [2, -2], [-2, 2], [2, 2],
+      [-6, -6], [6, -6], [-6, 6], [6, 6],
+      [-2, -6], [2, -6], [-2, 6], [2, 6],
+      [-6, -2], [-6, 2], [6, -2], [6, 2],
     ]) {
-      v.box(px, 2, pz, px, 5, pz, C.RED);
+      v.box(px, 2, pz, px, 8, pz, C.RED);
     }
-    v.box(-1, 2, -1, 1, 2, 1, C.STONE);
-    v.set(0, 2, 3, C.MARBLE).set(0, 2, -3, C.MARBLE).set(3, 2, 0, C.MARBLE).set(-3, 2, 0, C.MARBLE);
-    // 下层出厦重檐青瓦屋顶
-    v.box(-6, 6, -6, 6, 6, 6, C.ROOF);
-    v.box(-5, 7, -5, 5, 7, 5, C.ROOF);
-    for (const [cx, cz] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) {
-      v.set(cx, 7, cz, C.ROOF);
+    // 西侧贴边宽木阶梯（x=-5, z=-5..2，步步高升直通二层观景露台 y=9！）
+    for (let step = 0; step < 8; step++) {
+      v.box(-5, 2, -5 + step, -5, 2 + step, -5 + step, (step & 1) ? C.WOOD : C.WOOD_L);
     }
-    // 上层攒尖屋顶（从基座起通高控制在 12m，贴近实景 11.6m）
-    v.box(-3, 8, -3, 3, 8, 3, C.RED_D);
-    for (let s = 0; s < 3; s++) {
-      const r = 4 - s;
-      v.box(-r, 9 + s, -r, r, 9 + s, r, C.ROOF);
+    // 下层出厦飞檐 + 二层 360° 全景汉白玉观景大露台（y=9，预留楼梯口 x=-5..-4, z=-5..3）
+    v.box(-8, 9, -8, 8, 9, 8, (px, py, pz) => (Math.abs(px) <= 5 && Math.abs(pz) <= 5 ? C.MARBLE : C.ROOF));
+    for (let sz = -5; sz <= 3; sz++) {
+      v.del(-5, 9, sz);
+      v.del(-4, 9, sz);
     }
-    v.set(0, 12, 0, C.GOLD);
-    g.set(-4, 5, 5, C.LANTERN).set(4, 5, 5, C.LANTERN).set(-4, 5, -5, C.LANTERN).set(4, 5, -5, C.LANTERN);
-    signY = 5.25; signZ = 5.18;
+    for (const [cx, cz] of [[-8, -8], [8, -8], [-8, 8], [8, 8]]) {
+      v.set(cx, 10, cz, C.GOLD);
+    }
+    // 二层临湖汉白玉护栏 + 8 根上层朱红亭柱（y=10..14）
+    for (let k = -5; k <= 5; k++) {
+      if (Math.abs(k) >= 2) {
+        v.set(k, 10, -5, C.MARBLE).set(k, 10, 5, C.MARBLE);
+        v.set(-5, 10, k, C.MARBLE).set(5, 10, k, C.MARBLE);
+      }
+    }
+    for (const [px, pz] of [[-5, -5], [5, -5], [-5, 5], [5, 5], [0, -5], [0, 5], [-5, 0], [5, 0]]) {
+      v.box(px, 10, pz, px, 14, pz, C.RED);
+    }
+    // 二层重檐攒尖高顶（y=15..19 + 鎏金宝顶 y=20，亭顶大气挺拔！）
+    for (let s = 0; s < 5; s++) {
+      const r = 6 - s;
+      v.box(-r, 15 + s, -r, r, 15 + s, r, s === 0 ? C.ROOF_GREEN : C.ROOF);
+    }
+    v.set(0, 20, 0, C.GOLD);
+    g.set(-6, 8, 7, C.LANTERN).set(6, 8, 7, C.LANTERN).set(-6, 8, -7, C.LANTERN).set(6, 8, -7, C.LANTERN);
+    g.set(-5, 14, 5, C.GLOW_WARM).set(5, 14, 5, C.GLOW_WARM).set(-5, 14, -5, C.GLOW_WARM).set(5, 14, -5, C.GLOW_WARM);
+    signY = 8.15; signZ = 7.35;
   } else if (style === 'stone_hex_double') {
     // 六角石质双层檐古亭（灰山亭实景：高约 9m，立于灰山奇石之上，青石六柱、双层灰瓦飞檐、南北双面题匾）
     for (let px = -5; px <= 5; px++) for (let pz = -5; pz <= 5; pz++) {
@@ -715,7 +730,10 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
       }
     }
     for (let px = -4; px <= 4; px++) for (let pz = -4; pz <= 4; pz++) {
-      if (Math.abs(px) * 0.85 + Math.abs(pz) <= 5.2) v.box(px, 0, pz, px, 1, pz, C.MARBLE);
+      if (Math.abs(px) * 0.85 + Math.abs(pz) <= 5.2) {
+        if (name === '九曲亭') v.box(px, -4, pz, px, -1, pz, C.STONE_D);
+        v.box(px, 0, pz, px, 1, pz, C.MARBLE);
+      }
     }
     for (const [px, pz] of [[4, 0], [-4, 0], [2, 3], [-2, 3], [2, -3], [-2, -3]]) v.box(px, 2, pz, px, 6, pz, C.RED);
     v.set(0, 2, 0, C.STONE).set(0, 2, 2, C.MARBLE).set(0, 2, -2, C.MARBLE);
@@ -745,12 +763,12 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
   }
 
   const grp = placeVox(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 7);
-  const seatBaseY = style === 'haoran_rockery' ? 7.85 : 4.85;
-  const seatOffZ = style === 'haoran_rockery' ? 1.5 : 2.2;
+  const seatBaseY = style === 'haoran_rockery' ? 7.85 : style === 'grand_square' ? 12.02 : 4.85;
+  const seatOffZ = style === 'haoran_rockery' ? 1.5 : style === 'grand_square' ? 3.2 : 2.2;
   collider.addSeat({
     id: `seat_pav_${name}`,
     type: 'stool',
-    label: `🍵 按 E 键在「${name}」亭内石凳坐下赏景`,
+    label: style === 'grand_square' ? `🌌 按 E 键在「${name}」二层观景露台坐下赏全湖` : `🍵 按 E 键在「${name}」亭内石凳坐下赏景`,
     x,
     y: seatBaseY,
     z: z + seatOffZ,
@@ -762,7 +780,7 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
   grp.add(sign);
   if (style === 'grand_square') {
     const signBack = createSignboard({ title: '环波亭', subtitle: '宋环波亭旧址', width: 3.6, height: 1.35 });
-    signBack.position.set(0.5, signY, -4.18);
+    signBack.position.set(0.5, signY, -7.35);
     signBack.rotation.y = Math.PI;
     grp.add(signBack);
   } else if (style === 'stone_hex_double') {
@@ -1222,20 +1240,20 @@ function buildLakeIslandLandscapes(solidMat, glowMat, collider, snowMeshes) {
     const ox = -238, oz = -70;
     const v = new Vox(), g = new Vox();
 
-    // 1. 岛心十字对称青石与汉白玉花街铺装（中央 [-5..5] 留空避让环波亭/湖心亭石台基，彻底消除 121 格体素重叠！）
+    // 1. 岛心十字对称青石与汉白玉花街铺装（中央 [-7..7] 留空避让升级版 14m×14m 双层湖心亭石台基，彻底消除体素重叠！）
     for (let dx = -12; dx <= 12; dx++) {
       for (let dz = -10; dz <= 10; dz++) {
         if (!isLand(ox + dx, oz + dz)) continue;
-        if (Math.abs(dx) <= 5 && Math.abs(dz) <= 5) continue;
+        if (Math.abs(dx) <= 7 && Math.abs(dz) <= 7) continue;
         if (Math.abs(dx) <= 9 && Math.abs(dz) <= 9) {
           v.set(dx, 0, dz, ((dx + dz) & 1) ? C.MARBLE : C.STONE);
         }
       }
     }
-    stampPath(v, ox, oz, -19, 0, -7, 0, 1);
-    stampPath(v, ox, oz, 7, 0, 18, 0, 1);
-    stampPath(v, ox, oz, 0, -15, 0, -7, 1);
-    stampPath(v, ox, oz, 0, 7, 0, 16, 1);
+    stampPath(v, ox, oz, -19, 0, -9, 0, 1);
+    stampPath(v, ox, oz, 9, 0, 18, 0, 1);
+    stampPath(v, ox, oz, 0, -15, 0, -9, 1);
+    stampPath(v, ox, oz, 0, 9, 0, 16, 1);
 
     // 2. 环岛水际汉白玉莲花望柱栏杆（还原实景湖心岛标志性一圈白玉石栏，四面正中留 5m 亲水登岛阶梯口！）
     for (let dx = -21; dx <= 21; dx++) {
@@ -1665,8 +1683,8 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes) {
   return {
     ferris,
     playground,
-    update(t, nightFactor, dt = 0.016, remoteCoasterSynced = false) {
-      playground.update(dt, t, nightFactor, remoteCoasterSynced);
+    update(t, nightFactor, dt = 0.016, remoteCoasterSynced = false, focusPos = null) {
+      playground.update(dt, t, nightFactor, remoteCoasterSynced, focusPos);
       glowMat.emissiveIntensity = 0.25 + nightFactor * 1.6;
       yuhe.glowMat.emissiveIntensity = 0.14 + nightFactor * 0.88;
     },

@@ -3,6 +3,7 @@ import {
   SKIN_MAP,
   WEAPON_MAP,
   type BoatStyle,
+  type EquippedFireworkId,
   type EquippedWeaponId,
   type MinimapTargetDot,
   type NetEntitySnapshot,
@@ -13,6 +14,7 @@ import {
 } from '@daminghu/shared';
 import { selectBestAimTarget, type AimCandidate } from './combatBallistics';
 import { buildWeaponMesh } from './combatSystem';
+import { createFireworkToolMesh } from './handheldFireworks';
 import type { WorldCollider } from './legacy/collider.js';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { createEmptySeatPose, type PublicRideRegistry } from './rides/rideRegistry';
@@ -187,6 +189,7 @@ interface RemoteAvatar {
   root: THREE.Group;
   avatarHolder: THREE.Group;
   weaponHolder: THREE.Group;
+  fireworkHolder: THREE.Group;
   carShell: THREE.Group;
   heliShell: THREE.Group;
   heliRotor: THREE.Group;
@@ -200,6 +203,8 @@ interface RemoteAvatar {
 
   skinId: SkinId;
   weaponId: EquippedWeaponId;
+  fireworkId: EquippedFireworkId;
+  sitting: boolean;
   team: TeamId;
   name: string;
   hp: number;
@@ -376,6 +381,13 @@ export class RemotePlayerManager {
     }
     root.add(weaponHolder);
 
+    const fireworkHolder = new THREE.Group();
+    fireworkHolder.position.set(0.74, 0.94, 0.36);
+    if (snap.fireworkId) {
+      fireworkHolder.add(createFireworkToolMesh(snap.fireworkId));
+    }
+    root.add(fireworkHolder);
+
     const carShell = buildMiniCarShell(skin.palette.carPrimary);
     const heli = buildMiniHeliShell();
     const boatShell = buildMiniBoatShell();
@@ -383,7 +395,7 @@ export class RemotePlayerManager {
     const parachuteShell = buildMiniParachuteShell();
     root.add(carShell, heli.group, boatShell, swanBoatShell, parachuteShell);
 
-    const labelCanvas = this.platform.createCanvas(320, 112);
+    const labelCanvas = this.platform.createCanvas(420, 128);
     const labelCtx = labelCanvas.getContext('2d')!;
     const labelTex = new THREE.CanvasTexture(labelCanvas);
     labelTex.needsUpdate = true;
@@ -393,8 +405,8 @@ export class RemotePlayerManager {
       depthTest: false,
     });
     const labelSprite = new THREE.Sprite(spriteMat);
-    labelSprite.scale.set(4.6, 1.6, 1);
-    labelSprite.position.set(0, 3.6, 0);
+    labelSprite.scale.set(5.4, 1.65, 1);
+    labelSprite.position.set(0, 3.65, 0);
     root.add(labelSprite);
 
     this.scene.add(root);
@@ -405,6 +417,7 @@ export class RemotePlayerManager {
       root,
       avatarHolder,
       weaponHolder,
+      fireworkHolder,
       carShell,
       heliShell: heli.group,
       heliRotor: heli.rotor,
@@ -417,6 +430,8 @@ export class RemotePlayerManager {
       labelTex,
       skinId: snap.skinId,
       weaponId: snap.weaponId,
+      fireworkId: snap.fireworkId ?? null,
+      sitting: !!snap.sitting,
       team: snap.team,
       name: snap.name,
       hp: snap.hp,
@@ -479,23 +494,31 @@ export class RemotePlayerManager {
       ctx.closePath();
     };
 
-    // 快捷聊天气泡（在名牌上方）
+    // 头顶冒泡聊天气泡（在名牌上方，带朝下对话小三角）
     if (a.chatText) {
-      ctx.font = 'bold 20px "PingFang SC", "Microsoft YaHei", sans-serif';
-      const tw = Math.min(w - 24, ctx.measureText(a.chatText).width + 26);
+      ctx.font = 'bold 21px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const tw = Math.min(w - 20, Math.max(106, ctx.measureText(a.chatText).width + 32));
       const bx = (w - tw) / 2;
-      ctx.fillStyle = 'rgba(255, 248, 232, 0.94)';
-      ctx.strokeStyle = '#c89b45';
-      ctx.lineWidth = 2;
+      ctx.fillStyle = 'rgba(255, 250, 238, 0.96)';
+      ctx.strokeStyle = '#d4a24c';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      drawRoundRect(bx, 6, tw, 36, 12);
+      drawRoundRect(bx, 6, tw, 40, 16);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#2b2116';
+      ctx.fillStyle = 'rgba(255, 250, 238, 0.96)';
+      ctx.beginPath();
+      ctx.moveTo(w / 2 - 7, 45);
+      ctx.lineTo(w / 2 + 7, 45);
+      ctx.lineTo(w / 2, 54);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#251a10';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(a.chatText, w / 2, 24, tw - 16);
+      ctx.fillText(a.chatText, w / 2, 26, tw - 20);
     }
 
     // 阵营色名牌胶囊
@@ -512,23 +535,23 @@ export class RemotePlayerManager {
     ctx.strokeStyle = borderColor;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    drawRoundRect(nx, 48, nw, 34, 12);
+    drawRoundRect(nx, 58, nw, 34, 12);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(displayName, w / 2, 65, nw - 16);
+    ctx.fillText(displayName, w / 2, 75, nw - 16);
 
     // 血条
     const barW = 116;
     const barX = (w - barW) / 2;
     const ratio = Math.max(0, Math.min(1, a.hp / Math.max(1, a.maxHp)));
     ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-    ctx.fillRect(barX, 90, barW, 10);
+    ctx.fillRect(barX, 100, barW, 10);
     ctx.fillStyle = ratio > 0.45 ? '#22c55e' : '#ef4444';
-    ctx.fillRect(barX + 1, 91, (barW - 2) * ratio, 8);
+    ctx.fillRect(barX + 1, 101, (barW - 2) * ratio, 8);
 
     a.labelTex.needsUpdate = true;
     a.labelDirty = false;
@@ -670,6 +693,21 @@ export class RemotePlayerManager {
         }
       }
 
+      const nextFw = snap.fireworkId ?? null;
+      if (a.fireworkId !== nextFw) {
+        a.fireworkId = nextFw;
+        while (a.fireworkHolder.children.length > 0) {
+          const child = a.fireworkHolder.children[0];
+          a.fireworkHolder.remove(child);
+        }
+        if (nextFw) {
+          a.fireworkHolder.add(createFireworkToolMesh(nextFw));
+        }
+      }
+      a.sitting = !!snap.sitting;
+      a.fireworkHolder.visible = !!a.fireworkId && snap.vehicle !== 'heli' && snap.vehicle !== 'car';
+      a.fireworkHolder.position.y = a.sitting ? 0.72 : snap.vehicle === 'boat' ? 1.15 : 0.94;
+
       if (a.hp !== snap.hp || a.name !== snap.name || a.team !== snap.team) {
         a.hp = snap.hp;
         a.maxHp = snap.maxHp;
@@ -701,7 +739,7 @@ export class RemotePlayerManager {
     const a = this.avatars.get(senderId);
     if (!a) return;
     a.chatText = text;
-    a.chatExpireAt = this.platform.now() + 4500;
+    a.chatExpireAt = this.platform.now() + 5500;
     a.labelDirty = true;
   }
 
@@ -930,7 +968,11 @@ export class RemotePlayerManager {
       if (!a.passengerOf && !useDeterministicRideSnap) {
         a.root.rotation.x = 0;
         a.root.rotation.z = 0;
-        a.avatarHolder.scale.set(1, 1, 1);
+        if (a.sitting) {
+          a.avatarHolder.scale.set(1.06, 0.88, 1.06);
+        } else {
+          a.avatarHolder.scale.set(1, 1, 1);
+        }
 
         const targetDelay = Math.max(65, Math.min(190, a.avgIntervalMs * 1.15 + a.jitterMs * 1.5));
         a.interpDelayMs += (targetDelay - a.interpDelayMs) * delayBlend;

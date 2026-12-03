@@ -35,4 +35,13 @@ export {
   type RideSeatPose,
 } from './rides/rideRegistry';
 export { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
+export { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFireworks';
+export { OverheadChatBubble } from './overheadChatBubble';
+export { HuxinMagicArena, HUXIN_ARENA_CENTER, type ArenaSeatPose } from './boardgames/huxinMagicArena';
+export * from './boardgames/engines/jungleEngine';
+export * from './boardgames/engines/xiangqiEngine';
+export * from './boardgames/engines/gomokuEngine';
+export * from './boardgames/engines/checkersEngine';
+export * from './boardgames/engines/doudizhuEngine';
+export * from './boardgames/engines/mahjongEngine';
 export { disposeObject3D } from './threeDispose';

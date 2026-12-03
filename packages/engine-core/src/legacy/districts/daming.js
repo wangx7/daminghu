@@ -34,10 +34,10 @@ export function mount({ scene, voxelMat, collider, snowMeshes }) {
       waterPosts: wallsAndScenery.waterPosts,
       districtGroup,
     },
-    update(dt, elapsed, nightFactor, remoteCoasterSynced = false) {
+    update(dt, elapsed, nightFactor, remoteCoasterSynced = false, focusPos = null) {
       landmarks.update(elapsed, nightFactor);
       extraLandmarks.update(elapsed, nightFactor);
-      fullBuildings.update(elapsed, nightFactor, dt, remoteCoasterSynced);
+      fullBuildings.update(elapsed, nightFactor, dt, remoteCoasterSynced, focusPos);
       westNorth.update(nightFactor);
       wallsAndScenery.update(elapsed, nightFactor);
       springs.update(elapsed);

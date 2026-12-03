@@ -18,6 +18,10 @@ export interface RideSeatPose {
   pitch: number;
   roll: number;
   sitting: boolean;
+  qx?: number;
+  qy?: number;
+  qz?: number;
+  qw?: number;
 }
 
 export interface RideInteractMatch {

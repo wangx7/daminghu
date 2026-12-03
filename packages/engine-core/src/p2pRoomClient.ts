@@ -1,11 +1,15 @@
-import Peer, { type DataConnection, type PeerOptions } from 'peerjs';
+import type Peer from 'peerjs';
+import type { DataConnection, PeerOptions } from 'peerjs';
 import {
   DEFAULT_ROOM_CONFIG,
   WEAPON_MAP,
   type BoatStyle,
+  type BoardGameKind,
   type ChatBubbleEvent,
   type ClientToHostMsg,
+  type EquippedFireworkId,
   type EquippedWeaponId,
+  type FireworkToolId,
   type HostToClientMsg,
   type KillFeedItem,
   type MatchResultSummary,
@@ -43,6 +47,8 @@ export interface LocalPlayerNetState {
   boatStyle?: BoatStyle;
   skinId: SkinId;
   weaponId: EquippedWeaponId;
+  fireworkId?: EquippedFireworkId;
+  sitting?: boolean;
 }
 
 export interface PassengerSyncInfo {
@@ -71,6 +77,18 @@ export interface P2PRoomCallbacks {
   onForceExitVehicle?: (autoParachute: boolean, reason: string) => void;
   onKillFeed?: (item: KillFeedItem) => void;
   onChatBubble?: (event: ChatBubbleEvent) => void;
+  onFireworkCast?: (
+    casterId: string,
+    tool: FireworkToolId,
+    x: number,
+    y: number,
+    z: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    seed: number,
+  ) => void;
+  onIslandThemeSync?: (theme: BoardGameKind | null, actorName?: string) => void;
   onMatchEnd?: (result: MatchResultSummary) => void;
   onNotice?: (title: string, body: string) => void;
   onLocalHit?: (damage: number, eliminated: boolean, kind: 'player' | 'vehicle') => void;
@@ -247,12 +265,21 @@ function getSafeSpawnPoint(team: TeamId, slotIdx: number, collider?: WorldCollid
   return { ...base, y: Math.max(2, baseTerr?.height ?? 2) };
 }
 
+let peerCtorPromise: Promise<typeof Peer> | null = null;
+function loadPeerCtor(): Promise<typeof Peer> {
+  if (!peerCtorPromise) {
+    peerCtorPromise = import('peerjs').then((m) => ((m as { default?: typeof Peer }).default ?? m) as typeof Peer);
+  }
+  return peerCtorPromise;
+}
+
 export class P2PRoomClient {
   private callbacks: P2PRoomCallbacks;
   private collider: WorldCollider | null;
   private platform: PlatformAdapter;
   private networkOptions: P2PNetworkOptions;
   private peer: Peer | null = null;
+  private connectEpoch = 0;
   private hostConn: DataConnection | null = null;
   private guestConns = new Map<string, DataConnection>();
 
@@ -544,97 +571,106 @@ export class P2PRoomClient {
     this.emitRoom();
 
     const peerId = `${PEER_PREFIX}${this.roomCode}`;
-    const peer = new Peer(peerId, this.buildPeerOptions());
-    this.peer = peer;
-    this.bindVisibilityRecovery();
-
+    const epoch = ++this.connectEpoch;
     this.joinTimer = this.platform.setTimeout(() => {
       if (this.status === 'creating') {
         this.failConnection('连接信令服务器超时，请检查网络后重试');
       }
     }, SIGNAL_TIMEOUT_MS);
 
-    peer.on('open', (id) => {
-      this.clearJoinTimer();
-      this.clearReconnectTimer();
-      this.reconnectAttempts = 0;
-      this.statusHint = '';
+    void loadPeerCtor()
+      .then((PeerCtor) => {
+        if (this.connectEpoch !== epoch) return;
+        const peer = new PeerCtor(peerId, this.buildPeerOptions());
+        this.peer = peer;
+        this.bindVisibilityRecovery();
 
-      // 断线自动重连成功后再次触发 open，仅恢复信令，切勿清空现有房间成员
-      if (this.status === 'connected') {
-        this.emitRoom();
-        return;
-      }
+        peer.on('open', (id) => {
+          this.clearJoinTimer();
+          this.clearReconnectTimer();
+          this.reconnectAttempts = 0;
+          this.statusHint = '';
 
-      this.localPlayerId = id;
-      this.status = 'connected';
-      this.hostEntities.clear();
-      this.hostEntities.set(id, {
-        id,
-        name: this.localPlayerName,
-        isHost: true,
-        isBot: false,
-        team: 'red',
-        x: localState.x,
-        y: localState.y,
-        z: localState.z,
-        yaw: localState.yaw,
-        vehicle: localState.vehicle,
-        boatStyle: localState.boatStyle ?? 'rowboat',
-        passengerOf: null,
-        seatIndex: -1,
-        rideId: null,
-        rideSeatIndex: -1,
-        vehicleHp: getVehicleMaxHp(localState.vehicle),
-        vehicleMaxHp: getVehicleMaxHp(localState.vehicle),
-        skinId: localState.skinId,
-        weaponId: localState.weaponId,
-        hp: 100,
-        maxHp: 100,
-        alive: true,
-        kills: 0,
-        deaths: 0,
-        respawnTimer: 0,
-        respawnAt: 0,
-        lastFireAt: 0,
-        lastSeenAt: this.platform.now(),
-        lastChatAt: 0,
-        vehicleDamagedRatio: 1,
-        vehicleDamagedAt: 0,
-        botHomeX: localState.x,
-        botHomeZ: localState.z,
-        botPhase: 0,
-        botFireCd: 0,
+          // 断线自动重连成功后再次触发 open，仅恢复信令，切勿清空现有房间成员
+          if (this.status === 'connected') {
+            this.emitRoom();
+            return;
+          }
+
+          this.localPlayerId = id;
+          this.status = 'connected';
+          this.hostEntities.clear();
+          this.hostEntities.set(id, {
+            id,
+            name: this.localPlayerName,
+            isHost: true,
+            isBot: false,
+            team: 'red',
+            x: localState.x,
+            y: localState.y,
+            z: localState.z,
+            yaw: localState.yaw,
+            vehicle: localState.vehicle,
+            boatStyle: localState.boatStyle ?? 'rowboat',
+            passengerOf: null,
+            seatIndex: -1,
+            rideId: null,
+            rideSeatIndex: -1,
+            vehicleHp: getVehicleMaxHp(localState.vehicle),
+            vehicleMaxHp: getVehicleMaxHp(localState.vehicle),
+            skinId: localState.skinId,
+            weaponId: localState.weaponId,
+            hp: 100,
+            maxHp: 100,
+            alive: true,
+            kills: 0,
+            deaths: 0,
+            respawnTimer: 0,
+            respawnAt: 0,
+            lastFireAt: 0,
+            lastSeenAt: this.platform.now(),
+            lastChatAt: 0,
+            vehicleDamagedRatio: 1,
+            vehicleDamagedAt: 0,
+            botHomeX: localState.x,
+            botHomeZ: localState.z,
+            botPhase: 0,
+            botFireCd: 0,
+          });
+          this.emitRoom();
+          this.callbacks.onNotice?.('联机房间已创建', `房间码 ${this.roomCode}，好友扫码或点链接即可直连！`);
+        });
+
+        peer.on('connection', (conn) => {
+          this.setupHostGuestConnection(conn);
+        });
+
+        peer.on('disconnected', () => {
+          if (this.peer !== peer || peer.destroyed) return;
+          if (this.status === 'connected') {
+            this.scheduleSignalReconnect();
+          }
+        });
+
+        peer.on('error', (err) => {
+          if (this.peer !== peer) return;
+          // 房间已建好后遇到可恢复的网络/信令瞬断，保持现有对局并尝试自动重连信令
+          if (this.status === 'connected' && RECOVERABLE_PEER_ERRORS.has(err.type)) {
+            this.scheduleSignalReconnect();
+            return;
+          }
+          this.clearJoinTimer();
+          const msg =
+            err.type === 'unavailable-id'
+              ? '房间码冲突，请重新点击创建房间'
+              : `无法连接 P2P 信令服务（${err.type || 'unknown'}），请稍后重试`;
+          this.failConnection(msg);
+        });
+      })
+      .catch(() => {
+        if (this.connectEpoch !== epoch) return;
+        this.failConnection('联机模块加载失败，请检查网络连接后重试');
       });
-      this.emitRoom();
-      this.callbacks.onNotice?.('联机房间已创建', `房间码 ${this.roomCode}，好友扫码或点链接即可直连！`);
-    });
-
-    peer.on('connection', (conn) => {
-      this.setupHostGuestConnection(conn);
-    });
-
-    peer.on('disconnected', () => {
-      if (this.peer !== peer || peer.destroyed) return;
-      if (this.status === 'connected') {
-        this.scheduleSignalReconnect();
-      }
-    });
-
-    peer.on('error', (err) => {
-      if (this.peer !== peer) return;
-      // 房间已建好后遇到可恢复的网络/信令瞬断，保持现有对局并尝试自动重连信令
-      if (this.status === 'connected' && RECOVERABLE_PEER_ERRORS.has(err.type)) {
-        this.scheduleSignalReconnect();
-        return;
-      }
-      this.clearJoinTimer();
-      const msg =
-        err.type === 'unavailable-id'
-          ? '房间码冲突，请重新点击创建房间'
-          : `无法连接 P2P 信令服务（${err.type || 'unknown'}），请稍后重试`;
-      this.failConnection(msg);
-    });
   }
 
   private setupHostGuestConnection(conn: DataConnection) {
@@ -685,10 +721,7 @@ export class P2PRoomClient {
     this.reconnectAttempts = 0;
     this.emitRoom();
 
-    const peer = new Peer(this.buildPeerOptions());
-    this.peer = peer;
-    this.bindVisibilityRecovery();
-
+    const epoch = ++this.connectEpoch;
     // 阶段 1：连接信令服务器超时
     this.joinTimer = this.platform.setTimeout(() => {
       if (this.status === 'joining') {
@@ -696,118 +729,130 @@ export class P2PRoomClient {
       }
     }, SIGNAL_TIMEOUT_MS);
 
-    peer.on('open', (id) => {
-      if (this.peer !== peer) return;
-      // 仅在首次 joining 时发起对房主的 P2P 建连，避免重连信令时重复 connect
-      if (this.status !== 'joining') {
-        this.clearReconnectTimer();
-        this.reconnectAttempts = 0;
-        this.setStatusHint('');
-        return;
-      }
+    void loadPeerCtor()
+      .then((PeerCtor) => {
+        if (this.connectEpoch !== epoch) return;
+        const peer = new PeerCtor(this.buildPeerOptions());
+        this.peer = peer;
+        this.bindVisibilityRecovery();
 
-      this.localPlayerId = id;
-      this.clearJoinTimer();
-      this.setStatusHint('正在建立 P2P 通道（ICE 穿透中）...');
-
-      // 阶段 2：P2P ICE 打洞 + 房主握手超时（拆分后给予更充裕的手机跨网穿透时间）
-      this.joinTimer = this.platform.setTimeout(() => {
-        if (this.status === 'joining') {
-          this.failConnection(
-            '连接房主超时（房主可能已切后台掉线，或当前移动网络 NAT 限制较严；建议房主保持页面在前台或使用系统浏览器重试）',
-          );
-        }
-      }, P2P_CONNECT_TIMEOUT_MS);
-
-      // 使用 reliable: true + json 序列化，确保移动端 Safari/WebView 兼容且关键控制消息零丢包
-      const conn = peer.connect(`${PEER_PREFIX}${code}`, {
-        reliable: true,
-        serialization: 'json',
-      });
-      this.hostConn = conn;
-
-      // 监听底层 ICE 状态，便于移动端精准提示穿透进度与失败原因
-      const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
-      if (pc) {
-        pc.addEventListener('iceconnectionstatechange', () => {
-          if (this.hostConn !== conn || this.status !== 'joining') return;
-          if (pc.iceConnectionState === 'checking') {
-            this.setStatusHint('正在尝试穿透网络连接房主...');
-          } else if (pc.iceConnectionState === 'failed') {
-            this.failConnection('P2P 网络穿透失败（当前 4G/5G 或防火墙限制较严，请切换同一 Wi-Fi / 热点或更换浏览器重试）');
+        peer.on('open', (id) => {
+          if (this.peer !== peer) return;
+          // 仅在首次 joining 时发起对房主的 P2P 建连，避免重连信令时重复 connect
+          if (this.status !== 'joining') {
+            this.clearReconnectTimer();
+            this.reconnectAttempts = 0;
+            this.setStatusHint('');
+            return;
           }
-        });
-      }
 
-      const sendJoinPayload = () => {
-        this.sendToHost({
-          type: 'join',
-          name: this.localPlayerName,
-          skinId: localState.skinId,
-          weaponId: localState.weaponId,
-        });
-      };
+          this.localPlayerId = id;
+          this.clearJoinTimer();
+          this.setStatusHint('正在建立 P2P 通道（ICE 穿透中）...');
 
-      conn.on('open', () => {
-        if (this.hostConn !== conn) return;
-        this.setStatusHint('通道已打通，等待房主确认...');
-        sendJoinPayload();
-        // 若 2.5 秒后仍未收到 welcome（极端情况下首包竞态），补发一次 join
-        this.clearJoinRetryTimer();
-        this.joinRetryTimer = this.platform.setTimeout(() => {
-          this.joinRetryTimer = null;
-          if (this.status === 'joining' && this.hostConn === conn && conn.open) {
+          // 阶段 2：P2P ICE 打洞 + 房主握手超时（拆分后给予更充裕的手机跨网穿透时间）
+          this.joinTimer = this.platform.setTimeout(() => {
+            if (this.status === 'joining') {
+              this.failConnection(
+                '连接房主超时（房主可能已切后台掉线，或当前移动网络 NAT 限制较严；建议房主保持页面在前台或使用系统浏览器重试）',
+              );
+            }
+          }, P2P_CONNECT_TIMEOUT_MS);
+
+          // 使用 reliable: true + json 序列化，确保移动端 Safari/WebView 兼容且关键控制消息零丢包
+          const conn = peer.connect(`${PEER_PREFIX}${code}`, {
+            reliable: true,
+            serialization: 'json',
+          });
+          this.hostConn = conn;
+
+          // 监听底层 ICE 状态，便于移动端精准提示穿透进度与失败原因
+          const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
+          if (pc) {
+            pc.addEventListener('iceconnectionstatechange', () => {
+              if (this.hostConn !== conn || this.status !== 'joining') return;
+              if (pc.iceConnectionState === 'checking') {
+                this.setStatusHint('正在尝试穿透网络连接房主...');
+              } else if (pc.iceConnectionState === 'failed') {
+                this.failConnection('P2P 网络穿透失败（当前 4G/5G 或防火墙限制较严，请切换同一 Wi-Fi / 热点或更换浏览器重试）');
+              }
+            });
+          }
+
+          const sendJoinPayload = () => {
+            this.sendToHost({
+              type: 'join',
+              name: this.localPlayerName,
+              skinId: localState.skinId,
+              weaponId: localState.weaponId,
+            });
+          };
+
+          conn.on('open', () => {
+            if (this.hostConn !== conn) return;
+            this.setStatusHint('通道已打通，等待房主确认...');
             sendJoinPayload();
+            // 若 2.5 秒后仍未收到 welcome（极端情况下首包竞态），补发一次 join
+            this.clearJoinRetryTimer();
+            this.joinRetryTimer = this.platform.setTimeout(() => {
+              this.joinRetryTimer = null;
+              if (this.status === 'joining' && this.hostConn === conn && conn.open) {
+                sendJoinPayload();
+              }
+            }, 2500);
+          });
+
+          conn.on('data', (raw) => {
+            const msg = raw as HostToClientMsg;
+            if (!msg || typeof msg !== 'object') return;
+            this.handleHostMessage(msg);
+          });
+
+          conn.on('close', () => {
+            if (this.hostConn !== conn) return;
+            if (this.status === 'joining') {
+              this.failConnection('房主已退出或握手中断，请确认房间码后重试');
+            } else if (this.status === 'connected') {
+              this.callbacks.onNotice?.('房间已断开', '房主已关闭房间或网络连接中断');
+              this.leaveRoom(false);
+            }
+          });
+
+          conn.on('error', (err) => {
+            if (this.hostConn !== conn) return;
+            const errType = (err as { type?: string } | undefined)?.type;
+            this.failConnection(
+              `与房主建立 P2P 连接失败${errType ? `（${errType}）` : ''}，请确认房间码正确或更换网络重试`,
+            );
+          });
+        });
+
+        peer.on('disconnected', () => {
+          if (this.peer !== peer || peer.destroyed) return;
+          // 客端连上房主后，DataChannel 已独立于信令服务器，信令断开不影响对局
+          if (this.status === 'connected') {
+            this.scheduleSignalReconnect();
           }
-        }, 2500);
+        });
+
+        peer.on('error', (err) => {
+          if (this.peer !== peer) return;
+          if (this.status === 'connected' && RECOVERABLE_PEER_ERRORS.has(err.type)) {
+            this.scheduleSignalReconnect();
+            return;
+          }
+          this.clearJoinTimer();
+          const msg =
+            err.type === 'peer-unavailable'
+              ? `未找到房间 ${code}，请确认房主页面仍在打开状态且未切后台`
+              : `连接 P2P 房间失败（${err.type || 'unknown'}），请检查网络或重试`;
+          this.failConnection(msg);
+        });
+      })
+      .catch(() => {
+        if (this.connectEpoch !== epoch) return;
+        this.failConnection('联机模块加载失败，请检查网络连接后重试');
       });
-
-      conn.on('data', (raw) => {
-        const msg = raw as HostToClientMsg;
-        if (!msg || typeof msg !== 'object') return;
-        this.handleHostMessage(msg);
-      });
-
-      conn.on('close', () => {
-        if (this.hostConn !== conn) return;
-        if (this.status === 'joining') {
-          this.failConnection('房主已退出或握手中断，请确认房间码后重试');
-        } else if (this.status === 'connected') {
-          this.callbacks.onNotice?.('房间已断开', '房主已关闭房间或网络连接中断');
-          this.leaveRoom(false);
-        }
-      });
-
-      conn.on('error', (err) => {
-        if (this.hostConn !== conn) return;
-        const errType = (err as { type?: string } | undefined)?.type;
-        this.failConnection(
-          `与房主建立 P2P 连接失败${errType ? `（${errType}）` : ''}，请确认房间码正确或更换网络重试`,
-        );
-      });
-    });
-
-    peer.on('disconnected', () => {
-      if (this.peer !== peer || peer.destroyed) return;
-      // 客端连上房主后，DataChannel 已独立于信令服务器，信令断开不影响对局
-      if (this.status === 'connected') {
-        this.scheduleSignalReconnect();
-      }
-    });
-
-    peer.on('error', (err) => {
-      if (this.peer !== peer) return;
-      if (this.status === 'connected' && RECOVERABLE_PEER_ERRORS.has(err.type)) {
-        this.scheduleSignalReconnect();
-        return;
-      }
-      this.clearJoinTimer();
-      const msg =
-        err.type === 'peer-unavailable'
-          ? `未找到房间 ${code}，请确认房主页面仍在打开状态且未切后台`
-          : `连接 P2P 房间失败（${err.type || 'unknown'}），请检查网络或重试`;
-      this.failConnection(msg);
-    });
   }
 
   private failConnection(message: string) {
@@ -836,6 +881,7 @@ export class P2PRoomClient {
   }
 
   leaveRoom(notifyGuests = true) {
+    this.connectEpoch++;
     this.clearJoinTimer();
     if (this.isHost && notifyGuests) {
       this.broadcastToGuests({ type: 'room_closed', reason: '房主已解散房间' });
@@ -1104,13 +1150,71 @@ export class P2PRoomClient {
 
   sendQuickChat(text: string) {
     if (this.status !== 'connected' || !text.trim()) return;
-    const clean = text.trim().slice(0, 24);
+    const clean = text.trim().slice(0, 36);
     if (this.isHost) {
       const me = this.hostEntities.get(this.localPlayerId);
       const team = me?.team ?? 'none';
       this.broadcastChat(this.localPlayerId, this.localPlayerName, clean, team);
     } else {
       this.sendToHost({ type: 'chat', text: clean });
+    }
+  }
+
+  sendFireworkCast(
+    tool: FireworkToolId,
+    x: number,
+    y: number,
+    z: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    seed: number,
+  ) {
+    if (this.status !== 'connected') return;
+    const fx = Number(x.toFixed(2));
+    const fy = Number(y.toFixed(2));
+    const fz = Number(z.toFixed(2));
+    const fdx = Number(dx.toFixed(3));
+    const fdy = Number(dy.toFixed(3));
+    const fdz = Number(dz.toFixed(3));
+    if (this.isHost) {
+      this.broadcastToGuests({
+        type: 'firework_cast_broadcast',
+        casterId: this.localPlayerId,
+        tool,
+        x: fx,
+        y: fy,
+        z: fz,
+        dx: fdx,
+        dy: fdy,
+        dz: fdz,
+        seed,
+      });
+    } else {
+      this.sendToHost({
+        type: 'firework_cast',
+        tool,
+        x: fx,
+        y: fy,
+        z: fz,
+        dx: fdx,
+        dy: fdy,
+        dz: fdz,
+        seed,
+      });
+    }
+  }
+
+  requestIslandTheme(theme: BoardGameKind | null) {
+    if (this.status !== 'connected') return;
+    if (this.isHost) {
+      this.broadcastToGuests({
+        type: 'island_theme_sync',
+        theme,
+        actorName: this.localPlayerName,
+      });
+    } else {
+      this.sendToHost({ type: 'island_theme_request', theme });
     }
   }
 
@@ -1523,6 +1627,8 @@ export class P2PRoomClient {
       }
       entity.skinId = msg.skinId;
       entity.weaponId = msg.weaponId;
+      entity.fireworkId = msg.fireworkId ?? null;
+      entity.sitting = !!msg.sitting;
     } else if (msg.type === 'fire') {
       if (entity.alive && Number.isFinite(msg.yaw)) {
         const safePitch = typeof msg.pitch === 'number' && Number.isFinite(msg.pitch) ? msg.pitch : 0;
@@ -1537,12 +1643,43 @@ export class P2PRoomClient {
       }
     } else if (msg.type === 'chat') {
       if (typeof msg.text === 'string' && nowMs - entity.lastChatAt >= CHAT_MIN_INTERVAL_MS) {
-        const cleanText = msg.text.trim().slice(0, 24);
+        const cleanText = msg.text.trim().slice(0, 36);
         if (cleanText) {
           entity.lastChatAt = nowMs;
           this.broadcastChat(guestId, entity.name, cleanText, entity.team);
         }
       }
+    } else if (msg.type === 'firework_cast') {
+      if (
+        (msg.tool === 'gatling' || msg.tool === 'sparkler' || msg.tool === 'mortar' || msg.tool === 'fountain') &&
+        Number.isFinite(msg.x) &&
+        Number.isFinite(msg.y) &&
+        Number.isFinite(msg.z)
+      ) {
+        const payload: HostToClientMsg = {
+          type: 'firework_cast_broadcast',
+          casterId: guestId,
+          tool: msg.tool,
+          x: msg.x,
+          y: msg.y,
+          z: msg.z,
+          dx: Number.isFinite(msg.dx) ? msg.dx : 0,
+          dy: Number.isFinite(msg.dy) ? msg.dy : 1,
+          dz: Number.isFinite(msg.dz) ? msg.dz : 0,
+          seed: Number.isFinite(msg.seed) ? msg.seed : 0,
+        };
+        this.callbacks.onFireworkCast?.(guestId, payload.tool, payload.x, payload.y, payload.z, payload.dx, payload.dy, payload.dz, payload.seed);
+        this.broadcastToGuests(payload);
+      }
+    } else if (msg.type === 'island_theme_request') {
+      const validThemes = new Set(['jungle', 'xiangqi', 'gomoku', 'checkers', 'doudizhu', 'mahjong']);
+      const nextTheme: BoardGameKind | null = msg.theme && validThemes.has(msg.theme) ? msg.theme : null;
+      this.callbacks.onIslandThemeSync?.(nextTheme, entity.name);
+      this.broadcastToGuests({
+        type: 'island_theme_sync',
+        theme: nextTheme,
+        actorName: entity.name,
+      });
     } else if (msg.type === 'board_vehicle') {
       if (typeof msg.driverId === 'string') this.processBoardVehicle(guestId, msg.driverId);
     } else if (msg.type === 'leave_vehicle') {
@@ -1689,6 +1826,12 @@ export class P2PRoomClient {
         team: msg.team,
         timestamp: Date.now(),
       });
+    } else if (msg.type === 'firework_cast_broadcast') {
+      if (msg.casterId !== this.localPlayerId) {
+        this.callbacks.onFireworkCast?.(msg.casterId, msg.tool, msg.x, msg.y, msg.z, msg.dx, msg.dy, msg.dz, msg.seed);
+      }
+    } else if (msg.type === 'island_theme_sync') {
+      this.callbacks.onIslandThemeSync?.(msg.theme ?? null, msg.actorName);
     } else if (msg.type === 'match_end') {
       this.phase = 'ended';
     this.hostProjectiles = [];
@@ -2187,6 +2330,8 @@ export class P2PRoomClient {
         hostEntity.boatStyle = localState.boatStyle ?? 'rowboat';
         hostEntity.skinId = localState.skinId;
         hostEntity.weaponId = localState.weaponId;
+        hostEntity.fireworkId = localState.fireworkId ?? null;
+        hostEntity.sitting = !!localState.sitting;
       }
 
       // 房主权威对齐所有同乘乘客与公共设施乘客坐标，确保高速行车/过山车时命中判定与第三视角不滞后
@@ -2331,6 +2476,8 @@ export class P2PRoomClient {
             boatStyle: localState.boatStyle ?? 'rowboat',
             skinId: localState.skinId,
             weaponId: localState.weaponId,
+            fireworkId: localState.fireworkId ?? null,
+            sitting: !!localState.sitting,
           });
         }
       }
@@ -2365,6 +2512,8 @@ export class P2PRoomClient {
       vehicleMaxHp: e.vehicleMaxHp,
       skinId: e.skinId,
       weaponId: e.weaponId,
+      fireworkId: e.fireworkId ?? null,
+      sitting: !!e.sitting,
       hp: Math.round(e.hp),
       maxHp: e.maxHp,
       alive: e.alive,

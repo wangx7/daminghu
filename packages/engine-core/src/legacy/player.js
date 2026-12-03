@@ -286,6 +286,14 @@ export class TuanPlayer {
     this.root.add(this.car.group);
     this.root.add(this.car.headLight.anchor);
 
+    // 右手随身烟花挂点（独立于换肤网格，换装永不丢失）
+    this.fireworkHolder = new THREE.Group();
+    this.fireworkHolder.position.set(0.76, 0.95, 0.38);
+    this.root.add(this.fireworkHolder);
+    this.fireworkId = null;
+    this.fireworkFiring = false;
+    this.chatBubble = null;
+
     this.fxBits = new Bits(110);
     scene.add(this.fxBits.mesh);
     this.fxList = [];
@@ -314,10 +322,26 @@ export class TuanPlayer {
     this.activeRideKind = null;
     this.activeRideName = '';
     this.activeRideSeatIndex = -1;
-    this.activeRidePose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, sitting: true };
+    this.activeRidePose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, sitting: true, qx: 0, qy: 0, qz: 0, qw: 1, hasQuat: false };
     this.rideFirstPerson = false;
+    this.fpLookYaw = 0;
+    this.fpLookPitch = 0;
+    this._fpQuat = new THREE.Quaternion();
+    this._fpQuatInit = false;
+    this._fpTargetQuat = new THREE.Quaternion();
+    this._fpLookQuat = new THREE.Quaternion();
+    this._fpFinalQuat = new THREE.Quaternion();
+    this._fpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._fpFwd = new THREE.Vector3();
+    this._fpUp = new THREE.Vector3();
+    this._fpLookFwd = new THREE.Vector3();
+    this._fpLookUp = new THREE.Vector3();
     this.trampolines = [];
     this.onTrampolineBounce = null;
+    this.playgroundRef = null;
+    this.climbingRide = false;
+    this.onMovingPlatform = false;
+    this._lastRideSurfId = null;
     this.sittingSeat = null;     // 非空表示正坐在 3D 荷花花心 / 王莲 / 湖畔木长椅 / 石凳 / 名亭里！
     this.sitGraceTimer = 0;      // 刚坐下 0.35s 防误触起身保护
     this.smoothCamDist = 15;     // 相机防穿墙平滑距离
@@ -371,7 +395,11 @@ export class TuanPlayer {
     if (this.ridingCruise) return `🛥️ ${this.ridingCruise.name || '明湖画舫'}游湖中`;
     if (this.ridingFerrisCabin >= 0) return '🎡 乘坐大摩天轮';
     if (this.ridingBus) return '🚃 泉水叮铛车环游中';
-    if (this.sittingSeat) return this.sittingSeat.type === 'lotus' ? '🌸 坐 3D 荷花赏景中' : '🍵 湖畔闲坐赏景中';
+    if (this.sittingSeat) {
+      if (this.sittingSeat.type === 'lotus') return '🌸 坐 3D 荷花赏景中';
+      if (this.sittingSeat.type === 'rooftop') return '🌌 原地闲坐赏景中';
+      return '🍵 湖畔闲坐赏景中';
+    }
     if (this.inHeli) return '🚁 驾驶直升机';
     if (this.parachuting) return '🪂 降落伞滑翔中';
     if (this.inCar) return '🏎️ 敞篷跑车狂飙';
@@ -403,6 +431,9 @@ export class TuanPlayer {
     this.activeRideName = name;
     this.activeRideSeatIndex = seatIndex;
     this.rideFirstPerson = false;
+    this.fpLookYaw = 0;
+    this.fpLookPitch = 0;
+    this._fpQuatInit = false;
     this.velX = this.velY = this.velZ = 0;
   }
 
@@ -412,6 +443,10 @@ export class TuanPlayer {
     this.activeRideName = '';
     this.activeRideSeatIndex = -1;
     this.rideFirstPerson = false;
+    this.fpLookYaw = 0;
+    this.fpLookPitch = 0;
+    this._fpQuatInit = false;
+    this.tuanMesh.visible = true;
     this.root.rotation.order = 'XYZ';
     this.root.rotation.set(0, this.yaw, 0);
   }
@@ -427,9 +462,21 @@ export class TuanPlayer {
     this.activeRidePose.pitch = pose.pitch || 0;
     this.activeRidePose.roll = pose.roll || 0;
     this.activeRidePose.sitting = !!pose.sitting;
+    if (typeof pose.qw === 'number' && Number.isFinite(pose.qw)) {
+      this.activeRidePose.qx = pose.qx;
+      this.activeRidePose.qy = pose.qy;
+      this.activeRidePose.qz = pose.qz;
+      this.activeRidePose.qw = pose.qw;
+      this.activeRidePose.hasQuat = true;
+    } else {
+      this.activeRidePose.hasQuat = false;
+    }
 
     if (camera) {
-      const targetFov = 56 + Math.min(18, this.speed * 0.35);
+      const inCoasterFP = this.activeRideKind === 'coaster' && this.rideFirstPerson;
+      const targetFov = inCoasterFP
+        ? 62 + Math.min(18, this.speed * 0.52)
+        : 56 + Math.min(18, this.speed * 0.35);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 5);
         camera.updateProjectionMatrix();
@@ -493,6 +540,47 @@ export class TuanPlayer {
     this.heli.group.visible = true;
     this.velY = 5.0;
     this.pos.y += 0.6;
+    return true;
+  }
+
+  // 随处坐下看风景（任意楼顶、亭台、桥面或草地按 X / 手机坐下键即刻席地而坐，坐着也能发头顶聊天与放烟花！）
+  toggleSitAnywhere() {
+    if (this.sittingSeat) {
+      this.sittingSeat = null;
+      this.velY = 3.6;
+      this.onGround = false;
+      return false;
+    }
+    if (
+      this.inHeli ||
+      this.parachuting ||
+      this.inCar ||
+      this.inBoat ||
+      this.swimming ||
+      this.ridingBus ||
+      this.ridingCruise ||
+      this.ridingFerrisCabin >= 0 ||
+      this.activeRideId
+    ) {
+      return false;
+    }
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.speed = 0;
+    this.sittingSeat = {
+      id: 'sit_anywhere',
+      type: 'rooftop',
+      label: '原地闲坐赏景',
+      x: this.pos.x,
+      y: this.pos.y,
+      z: this.pos.z,
+      yaw: this.yaw,
+    };
+    this.sitGraceTimer = 0.35;
+    for (let i = 0; i < 6; i++) {
+      this._spawnFx(this.pos.x, this.pos.y + 0.35, this.pos.z, 0xffe8a3, 1.3, 0.2);
+    }
     return true;
   }
 
@@ -800,11 +888,19 @@ export class TuanPlayer {
       return;
     }
 
-    // 0.2 正在坐在 3D 荷花花心 / 湖畔长椅 / 石凳 / 名亭里惬意赏景！
+    // 0.2 正在坐在 3D 荷花花心 / 湖畔长椅 / 石凳 / 名亭 / 任意楼顶惬意赏景！
     if (this.sittingSeat) {
       this.sitGraceTimer = Math.max(0, this.sitGraceTimer - dt);
       this.pos.set(this.sittingSeat.x, this.sittingSeat.y, this.sittingSeat.z);
       this.speed = 0;
+      // 坐着放烟花时自动平滑转向准星朝向，方便坐楼顶 360° 扫射夜空！
+      if (this.fireworkId && this.fireworkFiring) {
+        const aimYaw = this.camYaw + Math.PI;
+        let diff = aimYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, dt * 12);
+      }
       if (this.sittingSeat.type === 'lotus' && Math.random() < 0.18) {
         this._spawnFx(this.pos.x + (Math.random() - 0.5) * 1.2, this.pos.y + 0.5, this.pos.z + (Math.random() - 0.5) * 1.2, 0xfff1a8, 0.75, 0.16);
       }
@@ -1187,27 +1283,28 @@ export class TuanPlayer {
       const shift = keys['ShiftLeft'] || keys['ShiftRight'];
       const walkSpd = this.swimming ? (shift ? 11 : 7) : (shift ? 15 : 9.5);
       const len = Math.hypot(fwd, right);
+      const aimLook = this.armed || !!(this.fireworkId && this.fireworkFiring);
       const stride = this.armed ? Math.min(1, len) : 1;
       let mx = 0, mz = 0;
       if (len > 0.01) {
         const nf = fwd / len, nr = right / len;
         mx = (fxCam * nf + rxCam * nr) * stride;
         mz = (fzCam * nf + rzCam * nr) * stride;
-        // 持枪战斗时始终面朝准星方向，支持左右横移走位对枪；空手漫游时面朝移动方向
-        const targetYaw = this.armed ? (this.camYaw + Math.PI) : Math.atan2(mx, mz);
+        // 持枪战斗或燃放烟花时始终面朝准星方向，支持边走边扫射夜空；空手漫游时面朝移动方向
+        const targetYaw = aimLook ? (this.camYaw + Math.PI) : Math.atan2(mx, mz);
         let diff = targetYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.yaw += diff * Math.min(1, dt * (this.armed ? 14 : 11));
+        this.yaw += diff * Math.min(1, dt * (aimLook ? 14 : 11));
         this.speed = THREE.MathUtils.lerp(this.speed, walkSpd * stride, dt * 8);
         this.walkPhase += dt * (shift ? 15 : 11) * stride;
       } else {
-        if (this.armed) {
+        if (aimLook) {
           const aimYaw = this.camYaw + Math.PI;
           let diff = aimYaw - this.yaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          this.yaw += diff * Math.min(1, dt * 10);
+          this.yaw += diff * Math.min(1, dt * 12);
         }
         this.speed = THREE.MathUtils.lerp(this.speed, 0, dt * 8);
       }
@@ -1218,7 +1315,7 @@ export class TuanPlayer {
         if (!this.collider.collidesBox(tx, this.pos.y, tz, 0.38, 1.4)) {
           this.pos.x = tx; this.pos.z = tz; return true;
         }
-        if (this.onGround || this.swimming) {
+        if (this.onGround || this.swimming || this.climbingRide) {
           for (const lift of [0.55, 1.15]) {
             if (!this.collider.collidesBox(tx, this.pos.y + lift, tz, 0.38, 1.4)) {
               this.pos.x = tx; this.pos.z = tz; this.pos.y += lift; return true;
@@ -1227,16 +1324,46 @@ export class TuanPlayer {
         }
         return false;
       };
-      if (Math.abs(mx * walkSpd * dt) > 1e-5) tryHorizontal(mx * walkSpd * dt, 0);
-      if (Math.abs(mz * walkSpd * dt) > 1e-5) tryHorizontal(0, mz * walkSpd * dt);
+      const stepX = mx * walkSpd * dt;
+      const stepZ = mz * walkSpd * dt;
+      const movedX = Math.abs(stepX) > 1e-5 ? tryHorizontal(stepX, 0) : true;
+      const movedZ = Math.abs(stepZ) > 1e-5 ? tryHorizontal(0, stepZ) : true;
+
+      // 游乐设施全员可攀爬（贴近游乐园任意立柱/钢架/城堡墙体/旋转木马中柱按前进即自动手脚并用攀爬登顶！）
+      let didClimbRide = false;
+      if (len > 0.05 && (!movedX || !movedZ) && this.playgroundRef?.isInPlaygroundZone?.(this.pos.x, this.pos.z)) {
+        const dirLenH = Math.hypot(mx, mz) || 1;
+        const pxAhead = this.pos.x + (mx / dirLenH) * 0.62;
+        const pzAhead = this.pos.z + (mz / dirLenH) * 0.62;
+        const hitRideWall =
+          this.collider.isSolidInStaticStructures(pxAhead, this.pos.y + 0.55, pzAhead) ||
+          this.collider.isSolidInStaticStructures(pxAhead, this.pos.y + 1.25, pzAhead);
+        if (hitRideWall && !this.collider.collidesBox(this.pos.x, this.pos.y + 0.38, this.pos.z, 0.36, 1.38)) {
+          this.velY = 6.6;
+          this.pos.y += this.velY * dt;
+          this.onGround = false;
+          this.swimming = false;
+          this.jumpCount = 0;
+          didClimbRide = true;
+          if (Math.random() < 0.28) {
+            this._spawnFx(pxAhead, this.pos.y + 0.4, pzAhead, 0xffe8a3, 1.4, 0.2);
+          }
+        }
+      }
+      this.climbingRide = didClimbRide;
+      this.onMovingPlatform = false;
 
       if (this.waterJumpCooldown > 0) this.waterJumpCooldown = Math.max(0, this.waterJumpCooldown - dt);
       const terr = sampleTerrain(this.pos.x, this.pos.z);
-      // 检查脚下是否有 3D 荷叶支撑平台或树冠踏板（荷叶踏波 / 轻功跃树稳稳站立，从下往上跳不顶头！）
-      const onLotusPad = this.collider.getLotusPadAt(this.pos.x, this.pos.z, 0.22);
+      // 检查是否直接跳上了游乐园动态设施（旋转木马转盘/起伏彩马/双人马车/顶棚、摩天轮吊篮、海盗船甲板、过山车车厢、秋千踏板！）
+      const rideSurf = !didClimbRide
+        ? this.playgroundRef?.queryMovingSurface?.(this.pos.x, this.pos.y, this.pos.z, this.velY)
+        : null;
+      // 检查脚下是否有 3D 荷叶支撑平台或树冠/轨道/滑道踏板（荷叶踏波 / 轻功跃树 / 爬轨道稳稳站立，从下往上跳不顶头！）
+      const onLotusPad = !rideSurf && !didClimbRide ? this.collider.getLotusPadAt(this.pos.x, this.pos.z, 0.22) : null;
       const padSupport = onLotusPad && this.pos.y >= onLotusPad.topY - 0.55 && this.velY <= 0.5;
       const nextStepY = this.pos.y + Math.min(0, this.velY) * dt;
-      const onCanopyPad = !padSupport
+      const onCanopyPad = !rideSurf && !didClimbRide && !padSupport
         ? this.collider.getCanopyPadAt?.(this.pos.x, this.pos.z, this.pos.y, 0.26, 0.56)
         : null;
       const canopySupport = !!(
@@ -1245,8 +1372,27 @@ export class TuanPlayer {
         this.pos.y >= onCanopyPad.topY - 0.56 &&
         nextStepY <= onCanopyPad.topY + 0.14
       );
-      const inWaterZone = !padSupport && !canopySupport && this.waterJumpCooldown <= 0 && terr.isWater && this.pos.y < 0.22 && !this.collider.collidesBox(this.pos.x, this.pos.y - 0.3, this.pos.z, 0.38, 0.2);
-      if (padSupport) {
+      const inWaterZone = !rideSurf && !didClimbRide && !padSupport && !canopySupport && this.waterJumpCooldown <= 0 && terr.isWater && this.pos.y < 0.22 && !this.collider.collidesBox(this.pos.x, this.pos.y - 0.3, this.pos.z, 0.38, 0.2);
+      if (didClimbRide) {
+        this._lastRideSurfId = null;
+      } else if (rideSurf) {
+        if (this._lastRideSurfId !== rideSurf.id && this.velY < -1.5) {
+          for (let i = 0; i < 6; i++) {
+            this._spawnFx(this.pos.x, rideSurf.topY + 0.12, this.pos.z, i % 2 ? 0xffd166 : 0xff8fab, 1.8, 0.22);
+          }
+        }
+        this.pos.x = THREE.MathUtils.clamp(this.pos.x + rideSurf.dx, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
+        this.pos.z = THREE.MathUtils.clamp(this.pos.z + rideSurf.dz, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
+        this.pos.y = rideSurf.topY;
+        if (rideSurf.dYaw) this.yaw += rideSurf.dYaw;
+        this.velY = 0;
+        this.swimming = false;
+        this.onGround = true;
+        this.onMovingPlatform = true;
+        this.jumpCount = 0;
+        this._lastRideSurfId = rideSurf.id;
+      } else if (padSupport) {
+        this._lastRideSurfId = null;
         const targetPadY = onLotusPad.topY - (onLotusPad.sink || 0);
         if (!this.onGround && this.velY < -3) {
           for (let i = 0; i < 6; i++) this._spawnFx(this.pos.x, 0.22, this.pos.z, 0xe8fbff, 1.8, 0.22);
@@ -1257,6 +1403,7 @@ export class TuanPlayer {
         this.onGround = true;
         this.jumpCount = 0;
       } else if (canopySupport) {
+        this._lastRideSurfId = null;
         if (!this.onGround && this.velY < -3) {
           for (let i = 0; i < 5; i++) this._spawnFx(this.pos.x, onCanopyPad.topY + 0.1, this.pos.z, 0x8be45c, 1.7, 0.22);
         }
@@ -1266,6 +1413,7 @@ export class TuanPlayer {
         this.onGround = true;
         this.jumpCount = 0;
       } else if (inWaterZone) {
+        this._lastRideSurfId = null;
         this.swimming = true;
         this.onGround = false;
         this.jumpCount = 0;
@@ -1274,6 +1422,7 @@ export class TuanPlayer {
         this.velY = 0;
         if (len > 0.01 && Math.random() < 0.45) this._spawnFx(this.pos.x, 0.15, this.pos.z, 0xe8f9ff, 1.5, 0.24);
       } else {
+        this._lastRideSurfId = null;
         this.swimming = false;
         const grounded = this.collider.hasGroundSupport(this.pos.x, this.pos.y, this.pos.z, 0.38);
         if (grounded && this.velY <= 0) {
@@ -1355,11 +1504,24 @@ export class TuanPlayer {
   _syncTransform(t, dt, nightFactor = 0) {
     this.root.position.copy(this.pos);
     if (this.activeRideId) {
-      this.root.rotation.order = 'YXZ';
-      this.root.rotation.set(this.activeRidePose.pitch, this.activeRidePose.yaw, this.activeRidePose.roll);
+      if (this.activeRidePose.hasQuat) {
+        this.root.quaternion.set(
+          this.activeRidePose.qx,
+          this.activeRidePose.qy,
+          this.activeRidePose.qz,
+          this.activeRidePose.qw,
+        );
+      } else {
+        this.root.rotation.order = 'YXZ';
+        this.root.rotation.set(this.activeRidePose.pitch, this.activeRidePose.yaw, this.activeRidePose.roll);
+      }
     } else {
       this.root.rotation.order = 'XYZ';
       this.root.rotation.set(0, this.yaw, 0);
+    }
+    const hideAvatarForFP = !!(this.activeRideId && this.activeRideKind === 'coaster' && this.rideFirstPerson);
+    if (this.tuanMesh.visible === hideAvatarForFP) {
+      this.tuanMesh.visible = !hideAvatarForFP;
     }
     this.tuanMesh.rotation.set(0, 0, 0);
     this.tuanMesh.scale.setScalar(0.115);
@@ -1411,32 +1573,107 @@ export class TuanPlayer {
       this.tuanMesh.rotation.z = Math.sin(t * 7) * 0.14;
     } else if (this.ridingBus) {
       this.tuanMesh.position.y = 0.15;
+    } else if (this.climbingRide) {
+      this.tuanMesh.position.y = 0.16 + Math.abs(Math.sin(t * 14)) * 0.14;
+      this.tuanMesh.rotation.x = -0.22;
+      this.tuanMesh.rotation.z = Math.sin(t * 14) * 0.15;
     } else {
       const hop = Math.abs(Math.sin(this.walkPhase)) * Math.min(1, this.speed / 6) * 0.3;
       this.tuanMesh.position.y = 0.12 + hop;
       this.tuanMesh.rotation.z = Math.sin(this.walkPhase) * Math.min(1, this.speed / 6) * 0.08;
     }
+
+    // 同步随身烟花模型姿态、炮管旋转与仰角瞄准（在第一人称过山车时隐藏）
+    if (this.fireworkHolder) {
+      const showFw = !!this.fireworkId && !hideAvatarForFP && !this.inHeli && !this.inCar;
+      this.fireworkHolder.visible = showFw;
+      if (showFw) {
+        const baseY = this.sittingSeat ? 0.72 : this.inBoat ? 1.15 : 0.96;
+        const recoil = this.fireworkFiring && this.fireworkId === 'gatling' ? Math.sin(t * 54) * 0.045 : 0;
+        this.fireworkHolder.position.set(0.74, baseY, 0.36 - recoil);
+        if (this.fireworkId === 'sparkler') {
+          this.fireworkHolder.rotation.set(
+            Math.sin(t * 3.1) * 0.14,
+            Math.cos(t * 2.4) * 0.18,
+            Math.sin(t * 2.8) * 0.12,
+          );
+        } else {
+          // 烟花炮口/礼花筒随镜头仰角抬高（抬仰角越大、炮口越朝天空）
+          const pitchAim = THREE.MathUtils.clamp(-0.22 + (this.camPitch ?? 0.14) * 0.85, -0.95, 0.45);
+          this.fireworkHolder.rotation.set(pitchAim, 0, 0);
+        }
+        const barrel = this.fireworkHolder.children[0]?.userData?.barrelSpin;
+        if (barrel) {
+          barrel.rotation.z += dt * (this.fireworkFiring ? 24 : 2.2);
+        }
+      }
+    }
+
+    // 同步头顶 3D 冒泡聊天气泡高度与弹性动画
+    if (this.chatBubble) {
+      const bubbleY = this.inHeli
+        ? 4.05
+        : this.inCar
+          ? 3.35
+          : this.sittingSeat
+            ? 2.55
+            : this.inBoat
+              ? 3.1
+              : 2.85;
+      this.chatBubble.setBaseHeight(bubbleY);
+      this.chatBubble.update(dt);
+    }
   }
 
   updateCamera(camera, dt = 0.016) {
-    // 过山车第一人称震撼前排视角：直接随轨道俯仰与弯道侧倾看大明湖！
+    // 过山车第一人称震撼前排视角：严格右手正交基 + 丝滑四元数随轨俯仰/弯道内倾 + 支持鼠标自由左右环顾大明湖！
     if (this.activeRideId && this.activeRideKind === 'coaster' && this.rideFirstPerson) {
-      const eu = new THREE.Euler(this.activeRidePose.pitch, this.activeRidePose.yaw, this.activeRidePose.roll, 'YXZ');
-      const fwd = new THREE.Vector3(0, 0, 1).applyEuler(eu);
-      const up = new THREE.Vector3(0, 1, 0).applyEuler(eu);
+      if (this.activeRidePose.hasQuat) {
+        this._fpTargetQuat.set(
+          this.activeRidePose.qx,
+          this.activeRidePose.qy,
+          this.activeRidePose.qz,
+          this.activeRidePose.qw,
+        );
+      } else {
+        this._fpEuler.set(this.activeRidePose.pitch, this.activeRidePose.yaw, this.activeRidePose.roll, 'YXZ');
+        this._fpTargetQuat.setFromEuler(this._fpEuler);
+      }
+      if (!this._fpQuatInit) {
+        this._fpQuat.copy(this._fpTargetQuat);
+        this._fpQuatInit = true;
+      } else {
+        const slerpT = 1 - Math.exp(-15 * Math.max(0.001, dt));
+        this._fpQuat.slerp(this._fpTargetQuat, slerpT);
+      }
+
+      // 车体局部基准：fwd = +Z（车头正前方），up = +Y（车厢头顶）
+      this._fpFwd.set(0, 0, 1).applyQuaternion(this._fpQuat);
+      this._fpUp.set(0, 1, 0).applyQuaternion(this._fpQuat);
+
+      // 叠加乘客自由转头偏移（fpLookYaw / fpLookPitch），方便沿途左右俯瞰大明湖与超然楼
+      this._fpEuler.set(this.fpLookPitch, this.fpLookYaw, 0, 'YXZ');
+      this._fpLookQuat.setFromEuler(this._fpEuler);
+      this._fpFinalQuat.copy(this._fpQuat).multiply(this._fpLookQuat);
+
+      this._fpLookFwd.set(0, 0, 1).applyQuaternion(this._fpFinalQuat);
+      this._fpLookUp.set(0, 1, 0).applyQuaternion(this._fpFinalQuat);
+
+      // 真实坐姿人眼位置：高于座面 1.32m、略向前探 0.36m（龙头与铁轨尽收眼底，零穿模）
       camera.position.set(
-        this.pos.x + up.x * 1.65 + fwd.x * 0.35,
-        this.pos.y + up.y * 1.65 + fwd.y * 0.35,
-        this.pos.z + up.z * 1.65 + fwd.z * 0.35,
+        this.pos.x + this._fpUp.x * 1.32 + this._fpFwd.x * 0.36,
+        this.pos.y + this._fpUp.y * 1.32 + this._fpFwd.y * 0.36,
+        this.pos.z + this._fpUp.z * 1.32 + this._fpFwd.z * 0.36,
       );
-      camera.up.copy(up);
+      camera.up.copy(this._fpLookUp);
       camera.lookAt(
-        camera.position.x + fwd.x * 40,
-        camera.position.y + fwd.y * 40,
-        camera.position.z + fwd.z * 40,
+        camera.position.x + this._fpLookFwd.x * 50,
+        camera.position.y + this._fpLookFwd.y * 50,
+        camera.position.z + this._fpLookFwd.z * 50,
       );
       return;
     }
+    this._fpQuatInit = false;
     if (camera.up.y !== 1 || camera.up.x !== 0 || camera.up.z !== 0) {
       camera.up.set(0, 1, 0);
     }

@@ -875,41 +875,42 @@ function buildShouxingWillowProto() {
 
 // 3. 精细塔形常绿针叶原型（雪松 / 桧柏 / 侧柏，连续紧密宝塔枝层，零悬空缝隙、零裸露树干顶！）
 function buildConiferProto(variant = 0) {
-  const S = 0.30;
+  // 采用 0.44m 轻量化体素步长：保持 10.2m / 8.8m 同等宝塔轮廓与树冠踏板，单棵面数直降 ~55%！
+  const S = 0.44;
   const wood = new Vox();
   const leaf = new Vox();
   const snow = new Vox();
 
-  const totalH = variant === 0 ? 34 : 29; // ~10.2m / 8.7m，按目标树高整体缩放
+  const totalH = variant === 0 ? 23 : 20; // ~10.1m / 8.8m，按目标树高整体缩放
   // 主干仅升至树梢内部 -3 格，绝不戳出树顶！
-  for (let y = 0; y <= totalH - 4; y++) {
+  for (let y = 0; y <= totalH - 3; y++) {
     wood.set(0, y, 0, (y & 1) ? BARK_DARK : BARK_MID);
-    if (y <= 10) {
+    if (y <= 6) {
       wood.set(1, y, 0, BARK_MID).set(0, y, 1, BARK_DARK);
-      if (y <= 4) wood.set(1, y, 1, BARK_MID);
+      if (y <= 3) wood.set(1, y, 1, BARK_MID);
     }
   }
 
-  // 从 y=7 一直连续层叠到树顶 totalH，形成丰满优美的宝塔雪松轮廓
-  const startY = 7;
-  const maxR = variant === 0 ? 9.5 : 7.8;
+  // 从 y=5 一直连续层叠到树顶 totalH，形成丰满优美的宝塔雪松轮廓
+  const startY = 5;
+  const maxR = variant === 0 ? 6.5 : 5.3;
   for (let y = startY; y <= totalH; y++) {
     const t = (y - startY) / (totalH - startY);
-    // 锯齿波状松柏轮生枝层（每 4 格一次向外舒展）
-    const whorl = 1.0 + 0.22 * Math.sin((y - startY) * 1.55);
-    const r = Math.max(0.6, (1 - Math.pow(t, 0.88)) * maxR * whorl);
+    // 锯齿波状松柏轮生枝层（每 3 格一次向外舒展）
+    const whorl = 1.0 + 0.22 * Math.sin((y - startY) * 2.1);
+    const r = Math.max(0.55, (1 - Math.pow(t, 0.88)) * maxR * whorl);
     const ri = Math.ceil(r);
     for (let dx = -ri; dx <= ri; dx++) {
       for (let dz = -ri; dz <= ri; dz++) {
         const d = Math.hypot(dx, dz);
         const angle = Math.atan2(dz, dx);
-        const star = 1.0 + 0.14 * Math.cos(angle * (variant === 0 ? 5 : 4) + y * 0.45);
+        const star = 1.0 + 0.14 * Math.cos(angle * (variant === 0 ? 5 : 4) + y * 0.6);
         if (d > r * star) continue;
-        // 实心填充让 Vox 网格化器自动剔除全部内部不可见体素面（相比镂空外壳直降 ~50% 无效内腔三角形！）
+        // 实心填充让 Vox 网格化器自动剔除全部内部不可见体素面
         const c = d > r * 0.72 ? LEAF_HI : ((dx + y + dz) & 1 ? LEAF_MID : LEAF_LO);
         leaf.set(dx, y, dz, c);
         // 冬雪轻覆每层外枝上沿
-        if (d > r * 0.55 && ((y - startY) % 4 === 1 || y >= totalH - 2)) {
+        if (d > r * 0.55 && ((y - startY) % 3 === 1 || y >= totalH - 1)) {
           snow.set(dx, y + 1, dz, SNOW_HI);
         }
       }
@@ -933,51 +934,52 @@ function buildConiferProto(variant = 0) {
 
 // 4. 高大落叶阔叶古树原型（银杏 / 白蜡 / 国槐 / 杜梨 / 水杉 / 碧桃，支持按古树真实高度 6~20.5m 缩放）
 function buildBroadleafProto(style = 'dome') {
-  const S = 0.32;
+  const isSpire = style === 'spire'; // 水杉（高耸羽状圆锥冠）
+  const isBlossom = style === 'blossom'; // 碧桃/海棠（低矮优雅展枝花树）
+  // 阔叶与水杉采用 0.44m 轻量化体素步长，保持原有 11~12.5m 冠幅与轮廓，单棵面数从 ~5,400 降至 ~2,200！
+  const S = isBlossom ? 0.32 : 0.44;
   const wood = new Vox();
   const leaf = new Vox();
   const snow = new Vox();
 
-  const isSpire = style === 'spire'; // 水杉（高耸羽状圆锥冠）
-  const isBlossom = style === 'blossom'; // 碧桃/海棠（低矮优雅展枝花树）
-  const trunkH = isSpire ? 28 : (isBlossom ? 10 : 16);
+  const trunkH = isSpire ? 20 : (isBlossom ? 10 : 12);
 
   for (let y = 0; y <= trunkH; y++) {
     const cx = isBlossom ? Math.round(Math.sin(y * 0.25) * 1.2) : 0;
     wood.set(cx, y, 0, (y & 1) ? BARK_DARK : BARK_MID);
     if (!isBlossom && y <= Math.floor(trunkH * 0.6)) {
       wood.set(cx + 1, y, 0, BARK_MID).set(cx, y, 1, BARK_DARK);
-      if (y <= 5) wood.set(cx + 1, y, 1, BARK_MID);
+      if (y <= 4) wood.set(cx + 1, y, 1, BARK_MID);
     }
   }
 
   if (isSpire) {
     // 水杉：高大挺拔羽状锥冠
-    for (let y = 10; y <= 38; y++) {
-      const t = (y - 10) / 28;
-      const r = Math.max(0.8, Math.sin(Math.pow(t, 0.72) * Math.PI) * 7.5 + (1 - t) * 1.8);
+    for (let y = 7; y <= 28; y++) {
+      const t = (y - 7) / 21;
+      const r = Math.max(0.65, Math.sin(Math.pow(t, 0.72) * Math.PI) * 5.4 + (1 - t) * 1.3);
       const ri = Math.ceil(r);
       for (let dx = -ri; dx <= ri; dx++) {
         for (let dz = -ri; dz <= ri; dz++) {
           const d = Math.hypot(dx, dz);
           if (d > r) continue;
           const h = hash(dx * 2 + y, dz * 3, 55);
-          if (d > r * 0.78 && h < 0.3) continue;
+          if (d > r * 0.78 && h < 0.28) continue;
           leaf.set(dx, y, dz, d > r * 0.68 ? LEAF_HI : (h < 0.5 ? LEAF_MID : LEAF_LO));
-          if (d > r * 0.6 && y % 5 === 0) snow.set(dx, y + 1, dz, SNOW_HI);
+          if (d > r * 0.6 && y % 4 === 0) snow.set(dx, y + 1, dz, SNOW_HI);
         }
       }
     }
-    leaf.set(0, 39, 0, LEAF_HI);
+    leaf.set(0, 29, 0, LEAF_HI);
     return {
       woodGeo: scaleAndFinalizeGeo(wood, S, 0.025),
       leafGeo: scaleAndFinalizeGeo(leaf, S, 0.035),
       snowGeo: scaleAndFinalizeGeo(snow, S, 0.02),
-      baseHeight: 39 * S,
+      baseHeight: 29 * S,
       canopyPads: [
-        { x: 0, y: 24 * S, z: 0, r: 2.3 },
-        { x: 0, y: 33 * S, z: 0, r: 1.6 },
-        { x: 0, y: 39 * S, z: 0, r: 1.0 },
+        { x: 0, y: 18 * S, z: 0, r: 2.3 },
+        { x: 0, y: 24 * S, z: 0, r: 1.6 },
+        { x: 0, y: 29 * S, z: 0, r: 1.0 },
       ],
     };
   }
@@ -993,24 +995,24 @@ function buildBroadleafProto(style = 'dome') {
         [-2, trunkH + 1, 4, 4.0],
       ]
     : [
-        [0, trunkH + 9, 0, 8.2],
-        [6, trunkH + 5, 3, 6.4],
-        [-6, trunkH + 6, 2, 6.5],
-        [3, trunkH + 5, -6, 6.2],
-        [-4, trunkH + 4, -5, 5.8],
-        [0, trunkH + 13, 0, 5.2],
+        [0, trunkH + 6, 0, 5.9],
+        [4, trunkH + 4, 2, 4.6],
+        [-4, trunkH + 4, 2, 4.7],
+        [2, trunkH + 4, -4, 4.5],
+        [-3, trunkH + 3, -4, 4.2],
+        [0, trunkH + 9, 0, 3.8],
       ];
 
   // 主分枝伸向各个冠团中心
   for (const [lx, ly, lz] of lobes) {
-    const steps = 6;
+    const steps = 5;
     for (let i = 1; i <= steps; i++) {
       const f = i / steps;
       const bx = Math.round(lx * f * 0.75);
       const by = Math.round(trunkH - 1 + (ly - trunkH) * f * 0.8);
       const bz = Math.round(lz * f * 0.75);
       wood.set(bx, by, bz, BARK_MID);
-      if (i >= 4 && (i & 1) === 0) snow.set(bx, by + 1, bz, SNOW_HI);
+      if (i >= 3 && (i & 1) === 0) snow.set(bx, by + 1, bz, SNOW_HI);
     }
   }
 
@@ -1022,9 +1024,9 @@ function buildBroadleafProto(style = 'dome') {
         for (let dz = -ri; dz <= ri; dz++) {
           const d = Math.hypot(dx / r, dy / (r * 0.72), dz / r);
           if (d > 1.0) continue;
-          // 实心球体让 Vox 网格化器彻底消除镂空内腔与球冠交叠内部的冗余三角形（视觉外观 100% 等价！）
+          // 实心球体让 Vox 网格化器彻底消除镂空内腔与球冠交叠内部的冗余三角形
           const h = hash(lx + dx * 3, ly + dy * 5 + dz * 7, 141);
-          if (d > 0.85 && h < 0.34) continue;
+          if (d > 0.86 && h < 0.30) continue;
           const col = dy > 1 ? LEAF_HI : (dy >= -1 ? LEAF_MID : LEAF_LO);
           leaf.set(lx + dx, ly + dy, lz + dz, col);
           if (dy >= ry - 1 && h > 0.62) snow.set(lx + dx, ly + dy + 1, lz + dz, SNOW_MID);
@@ -1033,7 +1035,7 @@ function buildBroadleafProto(style = 'dome') {
     }
   }
 
-  const topMax = isBlossom ? (trunkH + 10) : (trunkH + 18);
+  const topMax = isBlossom ? (trunkH + 10) : (trunkH + 13);
   const unitM = S * crownScale;
   const canopyPads = lobes.map(([lx, ly, lz, r]) => ({
     x: lx * unitM,

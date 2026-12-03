@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BOARD_GAME_CATALOG,
+  FIREWORK_TOOLS,
+  FIREWORK_TOOL_MAP,
   HEXAGRAMS_64,
+  ROOFTOP_VIEWPOINTS,
   SEASON_SKINS,
   SKIN_MAP,
   WEAPON_CATALOG,
@@ -30,6 +34,16 @@ import {
   type BallisticTarget,
 } from '../packages/engine-core/src/combatBallistics.ts';
 import { computeSeatWorldPos, computeVehicleSeatOffset, sampleMotionBuffer } from '../packages/engine-core/src/remotePlayerManager.ts';
+import { ChaoranFireworksShow } from '../packages/engine-core/src/chaoranFireworks.ts';
+import { HandheldFireworksSystem, createFireworkToolMesh } from '../packages/engine-core/src/handheldFireworks.ts';
+import { OverheadChatBubble } from '../packages/engine-core/src/overheadChatBubble.ts';
+import { HuxinMagicArena, HUXIN_ARENA_CENTER } from '../packages/engine-core/src/boardgames/huxinMagicArena.ts';
+import { createJungleState, getJungleLegalMoves, applyJungleMove, pickJungleAiMove } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
+import { createXiangqiState, getXiangqiLegalMoves, applyXiangqiMove, pickXiangqiAiMove } from '../packages/engine-core/src/boardgames/engines/xiangqiEngine.ts';
+import { createGomokuState, applyGomokuMove, pickGomokuAiMove } from '../packages/engine-core/src/boardgames/engines/gomokuEngine.ts';
+import { CHECKERS_HOLES, createCheckersState, getCheckersLegalMoves, applyCheckersMove, pickCheckersAiMove } from '../packages/engine-core/src/boardgames/engines/checkersEngine.ts';
+import { createDdzState, classifyDoudizhuHand, canBeatDoudizhu, applyDdzBid, applyDdzPlay, findDoudizhuHints, pickDdzAiPlay, createDdzDeck } from '../packages/engine-core/src/boardgames/engines/doudizhuEngine.ts';
+import { createMahjongState, canMahjongHu, evaluateMahjongFans, getMahjongTingList, applyMahjongDiscard, pickMahjongAiDiscard } from '../packages/engine-core/src/boardgames/engines/mahjongEngine.ts';
 import { WorldCollider, ensureSnowMeshesBuilt } from '../packages/engine-core/src/legacy/collider.js';
 import { Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
 import {
@@ -1549,22 +1563,57 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
     registry.removeRider('p1');
     registry.removeRider('p2');
 
-    // 过山车发车与高空俯冲（最高点 > 25m）及联机状态同步验证
+    // 过山车发车与高空俯冲（最高点 > 25m）、右手正交基四元数朝向及联机状态同步验证
     const coaster = refs.playground.coaster;
     const coasterRide = registry.get('coaster_nw')!;
     assert.equal(coasterRide.canLaunchNow?.(), true, 'Coaster should allow early launch while boarding');
+    const stationPose = createEmptySeatPose();
+    coaster.getSeatWorldPose(0, stationPose);
+    assert.ok(typeof stationPose.qw === 'number', 'Coaster seat pose should include quaternion');
+    const stationQuat = new THREE.Quaternion(stationPose.qx, stationPose.qy, stationPose.qz, stationPose.qw);
+    const stationFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(stationQuat);
+    const stationUp = new THREE.Vector3(0, 1, 0).applyQuaternion(stationQuat);
+    assert.ok(stationFwd.x > 0.9, `Coaster station forward should point +X along track, got (${stationFwd.x.toFixed(2)},${stationFwd.y.toFixed(2)},${stationFwd.z.toFixed(2)})`);
+    assert.ok(stationUp.y > 0.9, `Coaster station up should point +Y, got ${stationUp.y.toFixed(2)}`);
+
     coaster.launchNow();
     assert.equal(coasterRide.canLaunchNow?.(), false, 'Coaster should hide launch button once running');
     let maxCoasterY = 0;
     const pose = createEmptySeatPose();
+    const prevPos = new THREE.Vector3(stationPose.x, stationPose.y, stationPose.z);
     for (let i = 0; i < 400; i++) {
       coaster.update(0.05, 0, false);
       coaster.getSeatWorldPose(0, pose);
       if (pose.y > maxCoasterY) maxCoasterY = pose.y;
+      const curPos = new THREE.Vector3(pose.x, pose.y, pose.z);
+      const disp = curPos.clone().sub(prevPos);
+      if (disp.length() > 0.15) {
+        disp.normalize();
+        const q = new THREE.Quaternion(pose.qx, pose.qy, pose.qz, pose.qw);
+        const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+        assert.ok(fwd.dot(disp) > 0.75, `Coaster FP forward must align with travel tangent at step ${i}, dot=${fwd.dot(disp).toFixed(2)}`);
+        assert.ok(up.y > 0.55, `Coaster FP up must stay upright at step ${i}, up.y=${up.y.toFixed(2)}`);
+      }
+      prevPos.copy(curPos);
     }
     assert.ok(maxCoasterY >= 25.0, `Coaster should climb to >=25m overlooking the lake, got ${maxCoasterY.toFixed(1)}m`);
     const syncedCoaster = coaster.getSyncedState();
     coaster.applySyncedState(syncedCoaster);
+
+    // 游乐设施可玩性增强核验：旋转木马直跳转盘/彩马随转 + 滑滑梯顶台走进自动滑下 + 过山车轨道可踩踏
+    refs.playground.carousel.update(1.0, 0);
+    refs.playground.carousel.update(1.05, 0);
+    const deckSurf = refs.playground.queryMovingSurface(-778 + 4.0, 4.05, -280, 0);
+    assert.ok(deckSurf && deckSurf.id === 'carousel_deck', 'Standing on carousel deck should return moving turntable surface');
+    assert.ok(Math.abs(deckSurf.dYaw) > 0.005 && Math.hypot(deckSurf.dx, deckSurf.dz) > 0.01, 'Carousel turntable should carry player rotationally');
+    const horsePose = createEmptySeatPose();
+    refs.playground.carousel.getSeatWorldPose(0, horsePose);
+    const horseSurf = refs.playground.queryMovingSurface(horsePose.x, horsePose.y + 0.05, horsePose.z, 0);
+    assert.ok(horseSurf && horseSurf.id.startsWith('carousel_horse_'), 'Jumping onto a carousel horse should return horse moving surface');
+    const autoSlideLane = refs.playground.findAutoSlideLane(-814 - 2.0, 10.2, -252 + 5.2);
+    assert.equal(autoSlideLane, 0, 'Walking into top slide mouth should auto-trigger matching slide lane');
+    assert.ok(collider.getCanopyPadAt(-654, -338, 27.6, 0.5, 0.6), 'Coaster peak track should have walkable canopy pad');
 
     // 彩虹滑滑梯多人并发滑行直至到达终点触发自动下梯
     const sl1 = registry.assignRider('s1', 'slide_nw', -814, 2, -252, 0);
@@ -1605,4 +1654,149 @@ test('Vox excludeVox eliminates coplanar Z-fighting between solid and glow meshe
   assert.equal(gFull.index!.count - gDedup.index!.count, 12);
   // 原始 solid 数据表必须完整保留以供碰撞检测使用
   assert.equal(solid.has(1, 1, 0), true);
+});
+
+test('Phase 1 social & fireworks: 4 handheld tools, shared GPU burst pipeline, rooftop viewpoints, and 3D overhead chat bubble stack', () => {
+  assert.equal(FIREWORK_TOOLS.length, 4);
+  for (const fw of FIREWORK_TOOLS) {
+    assert.equal(FIREWORK_TOOL_MAP[fw.id].name, fw.name);
+    const mesh = createFireworkToolMesh(fw.id);
+    assert.ok(mesh.getObjectByName('tipAnchor'), `Firework tool ${fw.id} should provide tipAnchor`);
+  }
+  assert.ok(ROOFTOP_VIEWPOINTS.length >= 4);
+
+  const scene = new THREE.Scene();
+  const show = new ChaoranFireworksShow(scene, null);
+  const handheld = new HandheldFireworksSystem(scene, show);
+  assert.equal(show.hasActiveFx(), false);
+
+  handheld.cast('gatling', 0, 12, 0, 0, 0.4, 1, 1, false);
+  handheld.cast('mortar', 0, 12, 0, 0, 0.8, 1, 2, false);
+  handheld.cast('sparkler', 0, 12, 0, 0, 1, 0, 3, false);
+  handheld.cast('fountain', 0, 12, 0, 0, 1, 0, 4, false);
+  assert.equal(show.hasActiveFx(), true, 'Handheld fireworks must activate shared particle pipeline even when Chaoran show is off');
+  assert.equal(handheld.getActiveFountainCount(), 1);
+
+  for (let i = 0; i < 20; i++) {
+    handheld.emitSparklerTrail(0, 13, 0, 0.04, false);
+    handheld.update(0.05, 0, 0);
+    show.update(0.05);
+  }
+  handheld.dispose();
+  show.dispose();
+
+  // 头顶 3D 冒泡聊天气泡：支持 2 条堆叠、36 字截断、弹出上浮与超时自动消散
+  const bubble = new OverheadChatBubble();
+  bubble.push('  在超然楼顶看大明湖夜景放加特林烟花太爽啦！  ', 5.0);
+  bubble.push('第二句冒泡测试', 5.0);
+  bubble.push('第三句覆盖最旧', 5.0);
+  assert.equal(bubble.getActiveMessages().length, 2);
+  assert.equal(bubble.getActiveMessages()[0], '第三句覆盖最旧');
+  bubble.update(0.1);
+  assert.equal(bubble.sprite.visible, true);
+  for (let i = 0; i < 110; i++) bubble.update(0.05);
+  assert.equal(bubble.getActiveMessages().length, 0);
+  assert.equal(bubble.sprite.visible, false);
+  bubble.dispose();
+});
+
+test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle, Xiangqi, Gomoku, Checkers, Doudizhu, and 136-tile Mahjong', () => {
+  assert.equal(BOARD_GAME_CATALOG.length, 6);
+
+  // 1) 湖心岛星核魔方与全岛流光变身系统
+  const scene = new THREE.Scene();
+  const arena = new HuxinMagicArena(scene, null);
+  assert.equal(arena.seats.length, 6);
+  assert.equal(arena.isPlayerNear(HUXIN_ARENA_CENTER.x + 2, HUXIN_ARENA_CENTER.y, HUXIN_ARENA_CENTER.z), true);
+  for (const g of BOARD_GAME_CATALOG) {
+    arena.triggerTransform(g.id, false);
+    assert.equal(arena.activeTheme, g.id);
+    assert.equal(arena.transforming, true);
+    for (let i = 0; i < 36; i++) arena.update(0.05, i * 0.05);
+    assert.equal(arena.transforming, false);
+  }
+  arena.triggerTransform(null, false);
+  assert.equal(arena.activeTheme, null);
+  arena.dispose();
+
+  // 2) 🦁 狮虎兽（斗兽棋）：鼠吃象、狮虎跳河及河中有鼠禁跳
+  const jg = createJungleState();
+  // 清空测试局面验证鼠吃象与狮子跳河
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 7; c++) jg.board[r][c] = null;
+  jg.board[6][1] = { side: 'red', rank: 7 }; // 狮在河下岸
+  jg.board[5][6] = { side: 'red', rank: 1 }; // 鼠在岸上
+  jg.board[4][6] = { side: 'blue', rank: 8 }; // 象在岸上相邻格
+  const lionMoves = getJungleLegalMoves(jg, 6, 1);
+  assert.ok(lionMoves.some((m) => m.toR === 2 && m.toC === 1 && m.isJump), 'Lion must jump over clear river');
+  jg.board[4][1] = { side: 'blue', rank: 1 }; // 河中放蓝鼠阻挡
+  const blockedLion = getJungleLegalMoves(jg, 6, 1);
+  assert.equal(blockedLion.some((m) => m.toR === 2 && m.toC === 1), false, 'Rat in river must block lion jump');
+  const ratMoves = getJungleLegalMoves(jg, 5, 6);
+  assert.ok(ratMoves.some((m) => m.toR === 4 && m.toC === 6), 'Land rat must capture land elephant');
+  const jgInit = createJungleState();
+  const jgAi = pickJungleAiMove(jgInit);
+  assert.ok(jgAi && applyJungleMove(jgInit, jgAi.fromR, jgAi.fromC, jgAi.toR, jgAi.toC));
+
+  // 3) ♟️ 中国象棋：炮隔山打子 & 蹩马腿 & AI 合法走子
+  const xq = createXiangqiState();
+  const horseOpen = getXiangqiLegalMoves(xq, 9, 1);
+  assert.equal(horseOpen.length, 2, 'Initial horse has exactly 2 legal moves');
+  const xqAfterCannon = applyXiangqiMove(xq, 7, 1, 7, 4); // 红炮平中路
+  assert.ok(xqAfterCannon && xqAfterCannon.turn === 'black');
+  const xqAi = pickXiangqiAiMove(xqAfterCannon!);
+  assert.ok(xqAi && applyXiangqiMove(xqAfterCannon!, xqAi.fromR, xqAi.fromC, xqAi.toR, xqAi.toC));
+
+  // 4) ⚫ 五子棋：五连准确判胜 + AI 必堵四连
+  let gm = createGomokuState(15);
+  for (let i = 0; i < 4; i++) {
+    gm = applyGomokuMove(gm, 7, 3 + i)!; // 黑
+    gm = applyGomokuMove(gm, 0, i)!;     // 白
+  }
+  const gmWin = applyGomokuMove(gm, 7, 7)!;
+  assert.equal(gmWin.winner, 'black');
+  assert.equal(gmWin.winLine.length, 5);
+  assert.ok(pickGomokuAiMove(createGomokuState(15)));
+
+  // 5) ⭐ 中国跳棋：标准 121 孔六角星盘 & 连续多跳路径 & AI
+  assert.equal(CHECKERS_HOLES.length, 121, 'Chinese Checkers board must have exact 121 star holes');
+  const ck = createCheckersState(2);
+  const ckAi = pickCheckersAiMove(ck);
+  assert.ok(ckAi && applyCheckersMove(ck, ckAi.fromId, ckAi.toId));
+
+  // 6) 🃏 斗地主：54 张牌、顺子/炸弹/王炸牌型判定 & 叫分出牌闭环
+  const deck = createDdzDeck();
+  assert.equal(deck.length, 54);
+  const rocket = classifyDoudizhuHand([deck[52], deck[53]]);
+  assert.equal(rocket?.type, 'rocket');
+  const bomb3 = classifyDoudizhuHand([deck[0], deck[1], deck[2], deck[3]]);
+  assert.equal(bomb3?.type, 'bomb');
+  assert.equal(canBeatDoudizhu(rocket!, bomb3!), true);
+  assert.equal(canBeatDoudizhu(bomb3!, rocket!), false);
+  let ddz = createDdzState(42);
+  ddz = applyDdzBid(ddz, 0, 3)!;
+  assert.equal(ddz.phase, 'playing');
+  assert.equal(ddz.landlord, 0);
+  assert.equal(ddz.hands[0].length, 20);
+  const hints = findDoudizhuHints(ddz.hands[0], null);
+  assert.ok(hints.length > 0);
+  ddz = applyDdzPlay(ddz, 0, hints[0].map((c) => c.id))!;
+  const aiCards = pickDdzAiPlay(ddz, ddz.turn);
+  assert.ok(applyDdzPlay(ddz, ddz.turn, aiCards));
+
+  // 7) 🀄 136 张大众国标麻将：清一色/七小对/胡牌判定/听牌提示/打牌循环
+  const mj = createMahjongState(99);
+  assert.equal(mj.hands[0].length, 14);
+  assert.equal(mj.wall.length, 136 - 53);
+  const pureWanHu = [0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 2, 2, 4, 4];
+  assert.equal(canMahjongHu(pureWanHu, 0), true);
+  const fanRes = evaluateMahjongFans(pureWanHu, [], true, false, false);
+  assert.ok(fanRes.fans.some((f) => f.name === '清一色'), 'Must recognize 清一色');
+  assert.ok(fanRes.fans.some((f) => f.name === '一条龙'), 'Must recognize 一条龙');
+  const sevenPairs = [0, 0, 2, 2, 5, 5, 10, 10, 19, 19, 27, 27, 31, 31];
+  assert.equal(canMahjongHu(sevenPairs, 0), true);
+  assert.ok(evaluateMahjongFans(sevenPairs, [], false, false, false).fans.some((f) => f.name === '七小对'));
+  const tingList = getMahjongTingList([0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 2, 2, 4], [], new Int8Array(34));
+  assert.ok(tingList.some((x) => x.tile === 4 && x.remain === 4));
+  const aiDiscard = pickMahjongAiDiscard(mj, 0);
+  assert.ok(applyMahjongDiscard(mj, 0, aiDiscard));
 });

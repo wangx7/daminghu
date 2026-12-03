@@ -802,22 +802,60 @@ function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
 function buildEastExpansion(solidMat, glowMat, collider, snowMeshes) {
   const all = new THREE.Group();
 
-  // A) 众泉汇流 · 鹊华烟雨石牌坊 (612, 2, 94) —— 实景南向题「众泉汇流」、北向题「鹊华烟雨」，北望中轴正框五孔鹊华桥！
+  // A) 众泉汇流 · 鹊华烟雨冲天式汉白玉大石牌坊 (612, 2, 94) —— 1:1 复刻实景：通体浅灰白石、四柱冲天云纹望柱头、卷云抱鼓石、纯石雕斗拱单檐、石刻青绿字「众泉汇流 / 鹊华烟雨」！
   {
     const v = new Vox(), g = new Vox();
-    for (const px of [-6, -3, 3, 6]) {
-      v.box(px, 0, -1, px, 10, 1, C.MARBLE);
-      v.set(px, 11, 0, C.STONE);
+    // 四根冲天式石方柱（明间宽 5m，左右次间各 3m）+ 须弥石座 + 卷云石抱鼓石 + 冲出檐顶的云纹望柱头
+    for (const px of [-7, -3, 3, 7]) {
+      const isMain = Math.abs(px) === 3;
+      const colTop = isMain ? 12 : 10;
+      // 须弥石座与前后卷云抱鼓石
+      v.box(px - 1, 0, -1, px + 1, 0, 1, C.STONE_D);
+      v.box(px, 1, -2, px, 2, 2, C.STONE);
+      v.set(px, 3, -1, C.MARBLE).set(px, 3, 1, C.MARBLE);
+      // 冲天石方柱本体
+      v.box(px, 1, 0, px, colTop, 0, C.MARBLE);
+      // 冲出石檐之上的云纹望柱头（实景冲天牌坊最鲜明特征！）
+      v.box(px, colTop + 1, 0, px, colTop + 2, 0, C.STONE);
     }
-    v.box(-7, 7, -1, 7, 8, 1, C.MARBLE);
-    v.box(-5, 11, -2, 5, 11, 2, C.ROOF);
-    v.box(-3, 12, -1, 3, 12, 1, C.GOLD);
-    g.set(-6, 7, 2, C.LANTERN).set(6, 7, 2, C.LANTERN);
+
+    // 明间石额枋 + 石雕雀替 + 石斗拱 + 仿木石瓦单檐顶（y = 6..10）
+    v.box(-3, 7, 0, 3, 8, 0, C.MARBLE);
+    v.set(-2, 6, 0, C.STONE).set(2, 6, 0, C.STONE); // 明间石雀替
+    v.box(-3, 9, -1, 3, 9, 1, (x) => (x & 1) ? C.STONE_D : C.STONE); // 石斗拱
+    v.box(-4, 10, -2, 4, 10, 2, (x, y, z) => (Math.abs(z) === 2 && (x & 1)) ? C.MARBLE : C.STONE); // 仿木石瓦顶
+
+    // 左右次间石额枋 + 石斗拱 + 低一级石瓦单檐顶（y = 5..8）
+    for (const s of [-1, 1]) {
+      const x0 = s < 0 ? -7 : 3;
+      const x1 = s < 0 ? -3 : 7;
+      v.box(x0, 6, 0, x1, 7, 0, C.MARBLE);
+      v.box(x0, 8, -1, x1, 8, 1, (x) => (x & 1) ? C.STONE_D : C.STONE);
+      v.box(s < 0 ? -8 : 3, 9, -2, s < 0 ? -3 : 8, 9, 2, C.STONE);
+    }
+
     const grp = finalizeBuilding(v, g, solidMat, glowMat, 612, 2, 94, collider, snowMeshes, 7);
-    const signS = createSignboard({ title: '众泉汇流', width: 5.0, height: 1.85, bgColor: '#23303d' });
-    signS.position.set(0.5, 9.65, 2.18);
-    const signN = createSignboard({ title: '鹊华烟雨', width: 5.0, height: 1.85, bgColor: '#23303d' });
-    signN.position.set(0.5, 9.65, -1.18);
+    // 实景为浅灰白花岗岩石底阴刻青碧绿大字「众泉汇流」（南面）与「鹊华烟雨」（北面）
+    const signS = createSignboard({
+      title: '众泉汇流',
+      width: 5.2,
+      height: 1.55,
+      bgColor: '#d9d5cb',
+      borderColor: '#b5b0a4',
+      textColor: '#2d7a64',
+      seal: '',
+    });
+    signS.position.set(0.5, 8.0, 1.18);
+    const signN = createSignboard({
+      title: '鹊华烟雨',
+      width: 5.2,
+      height: 1.55,
+      bgColor: '#d9d5cb',
+      borderColor: '#b5b0a4',
+      textColor: '#2d7a64',
+      seal: '',
+    });
+    signN.position.set(0.5, 8.0, -0.18);
     signN.rotation.y = Math.PI;
     grp.add(signS, signN);
     all.add(grp);

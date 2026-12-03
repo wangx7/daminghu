@@ -51,6 +51,9 @@ function mountGame() {
         onChatBubble: (evt) => store.pushChatBubble(evt),
         onMatchEnd: (res) => store.setMatchResult(res),
         onOpenDivination: () => store.openDivination(),
+        onOpenMagicArena: () => {
+          store.magicArenaOpen = true;
+        },
       },
       {
         playerName: store.playerNickname,
@@ -98,6 +101,8 @@ watch(
     hasPostcard: !!store.postcard,
     hasResult: !!store.matchResult,
     divinationOpen: store.divinationOpen,
+    magicArenaOpen: store.magicArenaOpen,
+    chatOpen: store.chatOpen,
   }),
   (state) => {
     const anyModal =
@@ -106,7 +111,9 @@ watch(
       state.hasQuiz ||
       state.hasPostcard ||
       state.hasResult ||
-      state.divinationOpen;
+      state.divinationOpen ||
+      state.magicArenaOpen ||
+      state.chatOpen;
     // 玩法大厅全标签均挂载左侧 3D 展台，打开车库即暂停主场景渲染避免双 WebGL 争抢帧率
     const showcaseActive = state.garageOpen;
     game.value?.setInputBlocked(anyModal);

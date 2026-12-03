@@ -314,26 +314,114 @@ function buildWestHistoricBuildings(solidMat, glowMat, collider, snowMeshes) {
   };
   root.add(buildCourtyardHall('王尽美旧居', '中共一大代表纪念地', -605, 118, 9, 6, 0));
 
-  // 西南门内迎门词碑影壁 (-842, 188)：宽约 10.2m、高 3.4m 黑色大理石毛泽东手书《采桑子·重阳》照壁，还原入园障景转折看湖体验！
+  // 西南门内迎门词碑影壁 (-842, 188)：1:1 复刻实景纯黑光面大理石毛泽东手书《采桑子·重阳》流金草书巨碑 + 两级条石台座 + 四周绿篱草坪！
   {
     const v = new Vox(), g = new Vox();
-    v.box(-6, 0, -1, 6, 0, 1, C.MARBLE);
-    v.box(-5, 1, 0, 5, 4, 0, 0x1e2228); // 11m 宽黑色大理石碑体（实景 10.2m × 3.4m）
-    v.box(-6, 4, 0, -6, 4, 0, C.MARBLE).box(6, 4, 0, 6, 4, 0, C.MARBLE);
-    v.box(-5, 5, 0, 5, 5, 0, C.STONE_D);
-    g.set(-5, 4, 1, C.LANTERN).set(5, 4, 1, C.LANTERN);
+    // 环绕巨碑的茂密翠绿矮灌木绿篱与两级浅米灰条石须弥基座
+    v.box(-7, 0, -2, 7, 0, 2, (x, y, z) => (Math.abs(x) === 7 || Math.abs(z) === 2) ? 0x3b8c3f : C.STONE_D);
+    v.box(-6, 1, -1, 6, 1, 1, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+    // 11m 宽 × 4m 高极简庄严纯黑光面大理石整碑（无顶盖、无多余灯笼，完全贴合实景！）
+    v.box(-5, 2, 0, 5, 5, 0, 0x14171c);
     const sg = place(v, g, solidMat, glowMat, -842, 2, 188, collider, snowMeshes, 5, -0.35);
-    const frontPoem = createSignboard({
-      title: '人生易老天难老 岁岁重阳',
-      subtitle: '毛泽东手书《采桑子·重阳》词碑',
-      width: 8.6,
-      height: 2.5,
-      bgColor: '#16191e',
-      borderColor: '#b9994c',
-      textColor: '#f5d77f',
-      seal: '',
-    });
-    frontPoem.position.set(0.5, 2.85, 1.18);
+
+    // 专属高分辨率竖排全文黑金行草《采桑子·重阳》碑面贴图（从右至左 11 列鎏金书法 + 左侧大号落款「毛泽东」）
+    const buildMaoCalligraphyFace = () => {
+      if (typeof document === 'undefined') return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 420;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      // 抛光黑大理石微纹理底色
+      const bg = ctx.createLinearGradient(0, 0, 1024, 420);
+      bg.addColorStop(0, '#12151a');
+      bg.addColorStop(0.5, '#191d24');
+      bg.addColorStop(1, '#101318');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 1024, 420);
+
+      // 鎏金流光文字渐变
+      const gold = ctx.createLinearGradient(0, 20, 0, 400);
+      gold.addColorStop(0, '#fff3b8');
+      gold.addColorStop(0.45, '#f2c85b');
+      gold.addColorStop(1, '#c9962c');
+      ctx.fillStyle = gold;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetX = 2;
+      ctx.shadowOffsetY = 2;
+
+      // 从右至左竖排《采桑子·重阳》全文（还原实景气势磅礴的纵列布局）
+      const cols = [
+        '人生易老',
+        '天难老，',
+        '岁岁重阳。',
+        '今又重阳，',
+        '战地黄花',
+        '分外香。',
+        '一年一度',
+        '秋风劲，',
+        '不似春光。',
+        '胜似春光，',
+        '寥廓江天',
+        '万里霜。',
+      ];
+      const rightX = 950;
+      const colGap = 62;
+      ctx.font = 'italic bold 46px WK, "STKaiti", "KaiTi", serif';
+      cols.forEach((colText, ci) => {
+        const cx = rightX - ci * colGap;
+        const chars = [...colText];
+        const stepY = 330 / Math.max(4, chars.length);
+        const startY = 48 + (ci % 2 === 1 ? 18 : 0);
+        chars.forEach((ch, ri) => {
+          ctx.fillText(ch, cx + Math.sin(ri * 1.4 + ci) * 3, startY + ri * stepY);
+        });
+      });
+
+      // 最左侧奔放落款「毛泽东」
+      ctx.font = 'italic bold 66px WK, "STKaiti", "KaiTi", serif';
+      const sig = ['毛', '泽', '东'];
+      sig.forEach((ch, idx) => {
+        ctx.fillText(ch, 118 + (idx === 1 ? -6 : 4), 108 + idx * 96);
+      });
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.28,
+        metalness: 0.35,
+        emissive: new THREE.Color('#4a3812'),
+        emissiveMap: tex,
+        emissiveIntensity: 0.22,
+      });
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 3.85), mat);
+      plane.position.set(0.5, 4.0, 1.06);
+      return plane;
+    };
+
+    const calligFace = buildMaoCalligraphyFace();
+    if (calligFace) {
+      sg.add(calligFace);
+    } else {
+      const frontPoem = createSignboard({
+        title: '人生易老天难老 岁岁重阳',
+        subtitle: '毛泽东手书《采桑子·重阳》词碑',
+        width: 8.6,
+        height: 2.5,
+        bgColor: '#16191e',
+        borderColor: '#b9994c',
+        textColor: '#f5d77f',
+        seal: '',
+      });
+      frontPoem.position.set(0.5, 4.0, 1.18);
+      sg.add(frontPoem);
+    }
+
     const backPoem = createSignboard({
       title: '胜似春光 寥廓江天万里霜',
       subtitle: '湖光荷影 · 步移景异',
@@ -344,9 +432,9 @@ function buildWestHistoricBuildings(solidMat, glowMat, collider, snowMeshes) {
       textColor: '#f5d77f',
       seal: '',
     });
-    backPoem.position.set(0.5, 2.85, -0.18);
+    backPoem.position.set(0.5, 4.0, -0.18);
     backPoem.rotation.y = Math.PI;
-    sg.add(frontPoem, backPoem);
+    sg.add(backPoem);
     root.add(sg);
   }
   return root;
