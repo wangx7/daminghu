@@ -3,8 +3,20 @@ import type { BoardGameKind } from '@daminghu/shared';
 import type { DdzCard } from '../engines/doudizhuEngine';
 import type { MjClaimOption, MjTingEntry } from '../engines/mahjongEngine';
 
-export type ArenaViewStage = 'idle' | 'cube' | 'transforming' | 'playing';
+export type ArenaViewStage = 'idle' | 'cube' | 'transforming' | 'playing' | 'spectating';
 export type TabletopCameraMode = 'scenic' | 'topdown';
+
+export interface TabletopMultiplayerContext {
+  enabled: boolean;
+  isHost: boolean;
+  /** 本地玩家执掌的逻辑座位号（0..N-1）；观战者为 -1 */
+  mySeat: number;
+  /** 已被真人入座占用的逻辑座位号列表（其余席位自动由国风 AI 茶友补齐） */
+  humanSeats: number[];
+  seatNames?: Record<number, string>;
+  onPushState?: (serializedState: unknown) => void;
+  onSendAction?: (move: unknown) => void;
+}
 
 export interface DdzHudBridge {
   phase: 'bidding' | 'playing' | 'ended';
@@ -59,6 +71,9 @@ export interface TabletopHudSnapshot {
   confirmLabel?: string | null;
   checkersPlayerCount?: 2 | 3 | 6;
   gomokuConfirmMode?: boolean;
+  isSpectating?: boolean;
+  mySeat?: number;
+  humanPlayerCount?: number;
   ddz?: DdzHudBridge | null;
   mj?: MjHudBridge | null;
 }
@@ -84,6 +99,17 @@ export interface ITabletop3DGame {
   getHudData(): Partial<TabletopHudSnapshot>;
   /** 通用操作（悔棋、重开、确认落子/跳跃、切换人机、斗地主/麻将快捷指令） */
   performAction(action: string, payload?: unknown): void;
+  /** 可选：前景 3D 手牌横划多选开始（若命中手牌则返回 true，接管本轮拖拽不转镜头） */
+  beginDragSelect?(ndcX: number, ndcY: number, camera: THREE.Camera): boolean;
+  /** 可选：前景 3D 手牌横划多选更新 */
+  updateDragSelect?(ndcX: number, ndcY: number, camera: THREE.Camera): void;
+  /** 可选：前景 3D 手牌横划多选结束 */
+  endDragSelect?(): void;
+  /** 可选：联机同桌上下文与状态同步钩子 */
+  setMultiplayerContext?(ctx: TabletopMultiplayerContext): void;
+  exportState?(): unknown;
+  importState?(snapshot: unknown): void;
+  applyRemoteMove?(fromSeat: number, move: unknown): void;
   /** 清理计时器并释放专属 3D 网格（保留共享缓存材质与几何体） */
   dispose(): void;
 }

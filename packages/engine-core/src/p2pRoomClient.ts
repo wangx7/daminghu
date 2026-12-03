@@ -11,6 +11,7 @@ import {
   type EquippedWeaponId,
   type FireworkToolId,
   type HostToClientMsg,
+  type HuxinTableSeatOccupant,
   type KillFeedItem,
   type MatchResultSummary,
   type NetEntitySnapshot,
@@ -89,6 +90,14 @@ export interface P2PRoomCallbacks {
     seed: number,
   ) => void;
   onIslandThemeSync?: (theme: BoardGameKind | null, actorName?: string) => void;
+  onTableStateSync?: (payload: {
+    game: BoardGameKind | null;
+    seats: HuxinTableSeatOccupant[];
+    state: unknown;
+    actorId?: string;
+  }) => void;
+  onTableLaunchFromGuest?: (game: BoardGameKind, actorName: string) => void;
+  onTableMoveFromGuest?: (playerId: string, seat: number, move: unknown) => void;
   onMatchEnd?: (result: MatchResultSummary) => void;
   onNotice?: (title: string, body: string) => void;
   onLocalHit?: (damage: number, eliminated: boolean, kind: 'player' | 'vehicle') => void;
@@ -242,6 +251,70 @@ const VALID_VEHICLES = new Set<VehicleMode>([
 const GUEST_INACTIVITY_TIMEOUT_MS = 25000;
 const CHAT_MIN_INTERVAL_MS = 800;
 const VEHICLE_REPAIR_COOLDOWN_MS = 15000;
+const VALID_BOARD_GAMES = new Set<BoardGameKind>(['jungle', 'xiangqi', 'gomoku', 'checkers', 'doudizhu', 'mahjong']);
+
+function getMaxSeatsForBoardGame(game: BoardGameKind | null): number {
+  if (!game) return 6;
+  if (game === 'jungle' || game === 'xiangqi' || game === 'gomoku') return 2;
+  if (game === 'doudizhu') return 3;
+  if (game === 'mahjong') return 4;
+  return 6;
+}
+
+/**
+ * 为指定接收方座位脱敏棋牌快照，杜绝跨网偷窥暗牌/盲牌：
+ * - 狮虎兽（暗棋）：未翻开盲牌脱敏花色与阶位，仅保留占位
+ * - 斗地主：对局未结束时隐藏非本人手牌具体点数，仅保留张数
+ * - 麻将：对局未结束时隐藏非本人手牌与牌墙具体牌面，仅保留张数
+ */
+export function maskTableStateForSeat(game: BoardGameKind | null, rawState: unknown, recipientSeat: number): unknown {
+  if (!game || !rawState || typeof rawState !== 'object') return rawState;
+  const s = rawState as Record<string, any>;
+
+  if (game === 'jungle' && Array.isArray(s.board) && !s.winner) {
+    return {
+      ...s,
+      board: s.board.map((row: any[]) =>
+        row.map((cell) =>
+          cell && !cell.revealed ? { id: cell.id, side: 'red', rank: 1, revealed: false } : cell,
+        ),
+      ),
+    };
+  }
+
+  if (game === 'doudizhu' && s.phase !== 'ended' && Array.isArray(s.hands)) {
+    return {
+      ...s,
+      kitty:
+        s.phase === 'bidding' && Array.isArray(s.kitty)
+          ? s.kitty.map((_: unknown, idx: number) => ({ id: -200 - idx, rank: 3, suit: '♠', label: '?', isRed: false }))
+          : s.kitty,
+      hands: s.hands.map((hand: any[], seatIdx: number) =>
+        seatIdx === recipientSeat
+          ? hand
+          : hand.map((_: unknown, i: number) => ({
+              id: -1000 - seatIdx * 30 - i,
+              rank: 3,
+              suit: '♠',
+              label: '?',
+              isRed: false,
+            })),
+      ),
+    };
+  }
+
+  if (game === 'mahjong' && s.phase !== 'ended' && Array.isArray(s.hands)) {
+    return {
+      ...s,
+      wall: Array.isArray(s.wall) ? new Array(s.wall.length).fill(0) : [],
+      hands: s.hands.map((hand: number[], seatIdx: number) =>
+        seatIdx === recipientSeat ? hand : new Array(hand.length).fill(0),
+      ),
+    };
+  }
+
+  return rawState;
+}
 
 function getSafeSpawnPoint(team: TeamId, slotIdx: number, collider?: WorldCollider | null): { x: number; y: number; z: number; yaw: number } {
   // 大明湖正南门广场（红队）、南岸北广场（蓝队）与正南门内空旷广场（自由，避开南门牌坊 z=294！）
@@ -313,6 +386,10 @@ export class P2PRoomClient {
   private rideRegistry: PublicRideRegistry | null = null;
   private getWorldRidesState: (() => WorldRidesSyncState | undefined) | null = null;
   private tmpRidePose = createEmptySeatPose();
+  private activeIslandTheme: BoardGameKind | null = null;
+  private tableGame: BoardGameKind | null = null;
+  private tableSeats: HuxinTableSeatOccupant[] = [];
+  private tableRawState: unknown = null;
 
   private syncAcc = 0;
   private msgSeq = 1;
@@ -687,6 +764,7 @@ export class P2PRoomClient {
       if (entity) {
         this.ejectPassengersOf(guestId, entity.vehicle === 'heli' && entity.y > 5.5, '司机已离开房间');
         this.rideRegistry?.removeRider(guestId);
+        this.removePlayerFromTableSeats(guestId);
         this.hostEntities.delete(guestId);
         this.callbacks.onNotice?.('好友离开', `「${entity.name}」已退出房间`);
         this.broadcastRoomSync();
@@ -916,6 +994,10 @@ export class P2PRoomClient {
     this.localPassengerVehicle = null;
     this.localRideId = null;
     this.localRideSeatIndex = -1;
+    this.activeIslandTheme = null;
+    this.tableGame = null;
+    this.tableSeats = [];
+    this.tableRawState = null;
     // 仅在确实处于乘客状态时才通知引擎离座，避免建房/进房误清除正在驾驶的载具
     if (wasPassenger) {
       this.callbacks.onPassengerSync?.({ driverId: null, seatIndex: -1, driverVehicle: null, autoParachute: false });
@@ -1208,6 +1290,7 @@ export class P2PRoomClient {
   requestIslandTheme(theme: BoardGameKind | null) {
     if (this.status !== 'connected') return;
     if (this.isHost) {
+      this.activeIslandTheme = theme;
       this.broadcastToGuests({
         type: 'island_theme_sync',
         theme,
@@ -1215,6 +1298,129 @@ export class P2PRoomClient {
       });
     } else {
       this.sendToHost({ type: 'island_theme_request', theme });
+    }
+  }
+
+  /** 请求认领湖心亭棋牌桌空闲真人座位（若满席则自动进入自由围观席） */
+  claimTableSeat() {
+    if (this.status !== 'connected') return;
+    if (this.isHost) {
+      this.processClaimTableSeat(this.localPlayerId);
+    } else {
+      this.sendToHost({ type: 'table_action', action: 'claim_seat' });
+    }
+  }
+
+  /** 离座让出湖心亭棋牌座位（若有对局进行中，空位自动由国风 AI 茶友无缝接管！） */
+  leaveTableSeat() {
+    if (this.status !== 'connected') return;
+    if (this.isHost) {
+      this.removePlayerFromTableSeats(this.localPlayerId);
+    } else {
+      this.sendToHost({ type: 'table_action', action: 'leave_seat' });
+    }
+  }
+
+  /** 请求在联机棋牌桌上开启指定桌游 */
+  requestTableLaunch(game: BoardGameKind) {
+    if (this.status !== 'connected') return;
+    if (this.isHost) {
+      this.tableGame = game;
+      this.activeIslandTheme = game;
+      this.pruneExcessSeatsForGame(game);
+      this.broadcastTableState(this.localPlayerId);
+    } else {
+      this.sendToHost({ type: 'table_action', action: 'launch_game', game });
+    }
+  }
+
+  /** 房主权威推送最新桌面棋牌状态（按每位接收者座位自动脱敏暗牌后定向广播给全房间含围观好友！） */
+  pushHostTableState(rawState: unknown, gameOverride?: BoardGameKind | null) {
+    if (this.status !== 'connected' || !this.isHost) return;
+    if (gameOverride !== undefined) {
+      this.tableGame = gameOverride;
+    }
+    this.tableRawState = rawState;
+    this.broadcastTableState(this.localPlayerId);
+  }
+
+  /** 客机向房主提交一步棋牌动作 */
+  sendTableGameMove(move: unknown) {
+    if (this.status !== 'connected' || this.isHost) return;
+    this.sendToHost({ type: 'table_action', action: 'game_move', move });
+  }
+
+  private pruneExcessSeatsForGame(game: BoardGameKind | null) {
+    const maxS = getMaxSeatsForBoardGame(game);
+    this.tableSeats = this.tableSeats.filter((s) => s.seat >= 0 && s.seat < maxS);
+  }
+
+  private processClaimTableSeat(playerId: string) {
+    const ent = this.hostEntities.get(playerId);
+    if (!ent) return;
+    const existing = this.tableSeats.find((s) => s.playerId === playerId);
+    if (existing) {
+      existing.playerName = ent.name;
+      existing.skinId = ent.skinId;
+      this.broadcastTableState(playerId);
+      return;
+    }
+    const maxS = getMaxSeatsForBoardGame(this.tableGame);
+    const taken = new Set(this.tableSeats.map((s) => s.seat));
+    let assigned = -1;
+    for (let i = 0; i < maxS; i++) {
+      if (!taken.has(i)) {
+        assigned = i;
+        break;
+      }
+    }
+    if (assigned >= 0) {
+      this.tableSeats.push({
+        seat: assigned,
+        playerId,
+        playerName: ent.name,
+        skinId: ent.skinId,
+      });
+    }
+    this.broadcastTableState(playerId);
+  }
+
+  private removePlayerFromTableSeats(playerId: string) {
+    const before = this.tableSeats.length;
+    this.tableSeats = this.tableSeats.filter((s) => s.playerId !== playerId);
+    if (this.tableSeats.length === 0 && before > 0) {
+      this.tableGame = null;
+      this.tableRawState = null;
+    }
+    if (this.tableSeats.length !== before) {
+      this.broadcastTableState(playerId);
+    }
+  }
+
+  private sendMaskedTableStateToGuest(guestId: string, conn: DataConnection, actorId?: string) {
+    if (!conn.open) return;
+    const occ = this.tableSeats.find((s) => s.playerId === guestId);
+    const recipientSeat = occ ? occ.seat : -1;
+    conn.send({
+      type: 'table_state_sync',
+      game: this.tableGame,
+      seats: this.tableSeats,
+      state: maskTableStateForSeat(this.tableGame, this.tableRawState, recipientSeat),
+      actorId,
+    } satisfies HostToClientMsg);
+  }
+
+  private broadcastTableState(actorId?: string) {
+    // 1. 通知房主本地引擎刷新真人座席列表
+    this.callbacks.onTableStateSync?.({
+      game: this.tableGame,
+      seats: [...this.tableSeats],
+      state: this.tableRawState,
+      actorId,
+    });
+    // 2. 按各客机真实座位脱敏私密暗牌后逐一定向推送（未入座围观玩家收到全暗牌脱敏态，可实时在桌上看到 3D 走子/出牌！）
+    for (const [gid, conn] of this.guestConns.entries()) {
+      this.sendMaskedTableStateToGuest(gid, conn, actorId);
     }
   }
 
@@ -1584,6 +1790,16 @@ export class P2PRoomClient {
         members: snap.members,
       } satisfies HostToClientMsg);
 
+      if (this.activeIslandTheme !== null) {
+        conn.send({
+          type: 'island_theme_sync',
+          theme: this.activeIslandTheme,
+        } satisfies HostToClientMsg);
+      }
+      if (this.tableGame !== null || this.tableSeats.length > 0) {
+        this.sendMaskedTableStateToGuest(guestId, conn);
+      }
+
       this.callbacks.onNotice?.('好友加入房间', `「${memberName}」已进入大明湖房间！`);
       this.broadcastRoomSync();
       this.emitRoom();
@@ -1672,14 +1888,39 @@ export class P2PRoomClient {
         this.broadcastToGuests(payload);
       }
     } else if (msg.type === 'island_theme_request') {
-      const validThemes = new Set(['jungle', 'xiangqi', 'gomoku', 'checkers', 'doudizhu', 'mahjong']);
-      const nextTheme: BoardGameKind | null = msg.theme && validThemes.has(msg.theme) ? msg.theme : null;
+      const nextTheme: BoardGameKind | null = msg.theme && VALID_BOARD_GAMES.has(msg.theme) ? msg.theme : null;
+      this.activeIslandTheme = nextTheme;
       this.callbacks.onIslandThemeSync?.(nextTheme, entity.name);
       this.broadcastToGuests({
         type: 'island_theme_sync',
         theme: nextTheme,
         actorName: entity.name,
       });
+    } else if (msg.type === 'table_action') {
+      if (msg.action === 'claim_seat') {
+        this.processClaimTableSeat(guestId);
+      } else if (msg.action === 'leave_seat') {
+        this.removePlayerFromTableSeats(guestId);
+      } else if (msg.action === 'launch_game' && msg.game && VALID_BOARD_GAMES.has(msg.game)) {
+        // 确保发起人已入座
+        if (!this.tableSeats.some((s) => s.playerId === guestId)) {
+          this.processClaimTableSeat(guestId);
+        }
+        this.tableGame = msg.game;
+        this.activeIslandTheme = msg.game;
+        this.pruneExcessSeatsForGame(msg.game);
+        this.broadcastToGuests({
+          type: 'island_theme_sync',
+          theme: msg.game,
+          actorName: entity.name,
+        });
+        this.callbacks.onTableLaunchFromGuest?.(msg.game, entity.name);
+      } else if (msg.action === 'game_move') {
+        const occ = this.tableSeats.find((s) => s.playerId === guestId);
+        if (occ) {
+          this.callbacks.onTableMoveFromGuest?.(guestId, occ.seat, msg.move);
+        }
+      }
     } else if (msg.type === 'board_vehicle') {
       if (typeof msg.driverId === 'string') this.processBoardVehicle(guestId, msg.driverId);
     } else if (msg.type === 'leave_vehicle') {
@@ -1832,6 +2073,13 @@ export class P2PRoomClient {
       }
     } else if (msg.type === 'island_theme_sync') {
       this.callbacks.onIslandThemeSync?.(msg.theme ?? null, msg.actorName);
+    } else if (msg.type === 'table_state_sync') {
+      this.callbacks.onTableStateSync?.({
+        game: msg.game ?? null,
+        seats: Array.isArray(msg.seats) ? msg.seats : [],
+        state: msg.state,
+        actorId: msg.actorId,
+      });
     } else if (msg.type === 'match_end') {
       this.phase = 'ended';
     this.hostProjectiles = [];
@@ -2426,6 +2674,7 @@ export class P2PRoomClient {
             this.guestConns.delete(gid);
             this.ejectPassengersOf(gid, ent.vehicle === 'heli' && ent.y > 5.5, '司机已断线');
             this.rideRegistry?.removeRider(gid);
+            this.removePlayerFromTableSeats(gid);
             this.hostEntities.delete(gid);
             try {
               staleConn?.close();

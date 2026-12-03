@@ -14,14 +14,25 @@ import {
 } from '../engines/xiangqiEngine';
 import { disposeObject3D } from '../../threeDispose';
 import {
-  createSeatedAiCompanion,
+  createSeatedGuofengCompanion,
+  getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
   stepPieceTweens,
   type PieceHopTween,
+  type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getXiangqiBoardTexture, getXiangqiPieceTexture } from './tileTextures';
-import type { ITabletop3DGame, TabletopCallbacks, TabletopHudSnapshot } from './types';
+import {
+  getXiangqiBoardTexture,
+  getXiangqiCheckSealTexture,
+  getXiangqiPieceTexture,
+} from './tileTextures';
+import type {
+  ITabletop3DGame,
+  TabletopCallbacks,
+  TabletopHudSnapshot,
+  TabletopMultiplayerContext,
+} from './types';
 
 const BOARD_W = 2.84;
 const BOARD_H = 3.16;
@@ -31,6 +42,7 @@ const CELL_X = (BOARD_W - PAD_X * 2) / 8;
 const CELL_Z = (BOARD_H - PAD_Z * 2) / 9;
 
 const PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.118, 0.126, 0.072, 24));
+const MINI_PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.075, 0.08, 0.042, 18));
 const RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.098, 0.145, 24).rotateX(-Math.PI / 2));
 const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.095, 0.105, 0.018, 18));
 
@@ -74,20 +86,24 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   private state: XiangqiState = createXiangqiState();
   private vsAi = true;
+  private mp: TabletopMultiplayerContext | null = null;
   private selected: [number, number] | null = null;
   private legalMoves: XiangqiMove[] = [];
+  private capturedPieces: XiangqiPiece[] = [];
   private aiThinking = false;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
 
   private boardSlab: THREE.Mesh;
   private pieceGroup = new THREE.Group();
+  private capturedGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
   private selectRing: THREE.Mesh;
   private lastFromRing: THREE.Mesh;
   private lastToRing: THREE.Mesh;
+  private checkSealSprite: THREE.Sprite;
   private tweens: PieceHopTween[] = [];
-  private companion: ReturnType<typeof createSeatedAiCompanion>;
+  private companion: SeatedCompanionHandle;
 
   constructor(callbacks: TabletopCallbacks) {
     this.callbacks = callbacks;
@@ -110,6 +126,16 @@ export class XiangqiTable3D implements ITabletop3DGame {
     this.boardSlab.userData.isBoardSurface = true;
     this.root.add(this.boardSlab);
 
+    // 桌侧左右雕花收子圆木盒（收纳被吃的 3D 木棋子）
+    const bowlFeltMat = new THREE.MeshStandardMaterial({ color: 0x450a0a, roughness: 0.7 });
+    for (const [bx, bz] of [[-1.84, -0.68], [1.84, 0.68]]) {
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.25, 0.09, 20), frameMat);
+      bowl.position.set(bx, 0.045, bz);
+      const felt = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.24, 0.02, 20), bowlFeltMat);
+      felt.position.set(bx, 0.085, bz);
+      this.root.add(bowl, felt);
+    }
+
     this.selectRing = new THREE.Mesh(RING_GEO, GOLD_RING_MAT);
     this.selectRing.visible = false;
     const lastMat = new THREE.MeshBasicMaterial({
@@ -122,15 +148,50 @@ export class XiangqiTable3D implements ITabletop3DGame {
     this.lastToRing = new THREE.Mesh(RING_GEO, lastMat);
     this.lastFromRing.visible = false;
     this.lastToRing.visible = false;
-    this.root.add(this.selectRing, this.lastFromRing, this.lastToRing, this.markerGroup, this.pieceGroup);
 
-    this.companion = createSeatedAiCompanion(0x1f2937, 0xd97706, 0, -2.55, true);
+    // 将军时悬浮在受将方帅/将头顶的 3D 朱砂鎏金「將」字光印
+    const sealTex = getXiangqiCheckSealTexture();
+    const sealMat = new THREE.SpriteMaterial({
+      ...(sealTex ? { map: sealTex } : { color: 0xef4444 }),
+      transparent: true,
+      depthWrite: false,
+    });
+    this.checkSealSprite = new THREE.Sprite(sealMat);
+    this.checkSealSprite.scale.set(0.46, 0.46, 1);
+    this.checkSealSprite.visible = false;
+
+    this.root.add(
+      this.selectRing,
+      this.lastFromRing,
+      this.lastToRing,
+      this.checkSealSprite,
+      this.markerGroup,
+      this.capturedGroup,
+      this.pieceGroup,
+    );
+
+    const [cx, cz] = getStoolLocalXZ(3);
+    this.companion = createSeatedGuofengCompanion(3, cx, cz, 'winter_snow');
     this.root.add(this.companion.group);
 
     this.rebuildPieces();
   }
 
-  private createPieceMesh(piece: XiangqiPiece, r: number, c: number): THREE.Mesh {
+  private get mySide(): 'red' | 'black' | null {
+    if (this.mp?.enabled) {
+      if (this.mp.mySeat === 0) return 'red';
+      if (this.mp.mySeat === 1) return 'black';
+      return null;
+    }
+    return 'red';
+  }
+
+  private isBlackHuman(): boolean {
+    if (this.mp?.enabled) return this.mp.humanSeats.includes(1);
+    return !this.vsAi;
+  }
+
+  private createPieceMesh(piece: XiangqiPiece, r: number, c: number, mini = false): THREE.Mesh {
     const label = XIANGQI_LABELS[piece.side][piece.type];
     const tex = getXiangqiPieceTexture(piece.side, label);
     const topMat = new THREE.MeshStandardMaterial({
@@ -138,11 +199,13 @@ export class XiangqiTable3D implements ITabletop3DGame {
       roughness: 0.34,
       metalness: 0.08,
     });
-    const mesh = new THREE.Mesh(PIECE_GEO, [WOOD_EDGE_MAT, topMat, WOOD_EDGE_MAT]);
-    const [x, z] = gridToLocal(r, c);
-    mesh.position.set(x, 0.122, z);
+    const mesh = new THREE.Mesh(mini ? MINI_PIECE_GEO : PIECE_GEO, [WOOD_EDGE_MAT, topMat, WOOD_EDGE_MAT]);
+    if (!mini) {
+      const [x, z] = gridToLocal(r, c);
+      mesh.position.set(x, 0.122, z);
+      mesh.userData.cell = [r, c];
+    }
     mesh.rotation.y = Math.PI / 2;
-    mesh.userData.cell = [r, c];
     return mesh;
   }
 
@@ -153,13 +216,27 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.pieceGroup.remove(ch);
       disposeObject3D(ch);
     }
+    while (this.capturedGroup.children.length > 0) {
+      const ch = this.capturedGroup.children[0];
+      this.capturedGroup.remove(ch);
+      disposeObject3D(ch);
+    }
 
+    let checkedKingPos: [number, number] | null = null;
     for (let r = 0; r < XIANGQI_ROWS; r++) {
       for (let c = 0; c < XIANGQI_COLS; c++) {
         const p = this.state.board[r][c];
         if (!p) continue;
         const mesh = this.createPieceMesh(p, r, c);
+        // 若联机对家坐在北席（执黑），棋子字面旋转朝向北席便于阅读
+        if (this.mySide === 'black') {
+          mesh.rotation.y = -Math.PI / 2;
+        }
         this.pieceGroup.add(mesh);
+
+        if (this.state.inCheck && p.type === 'K' && p.side === this.state.turn) {
+          checkedKingPos = gridToLocal(r, c);
+        }
 
         if (animateMove && animateMove.toR === r && animateMove.toC === c) {
           const [fx, fz] = gridToLocal(animateMove.fromR, animateMove.fromC);
@@ -174,6 +251,28 @@ export class XiangqiTable3D implements ITabletop3DGame {
           });
         }
       }
+    }
+
+    // 渲染两侧木盒中的被吃棋子堆叠
+    let redCapIdx = 0;
+    let blkCapIdx = 0;
+    for (const cp of this.capturedPieces) {
+      const m = this.createPieceMesh(cp, 0, 0, true);
+      const isRed = cp.side === 'red';
+      const idx = isRed ? redCapIdx++ : blkCapIdx++;
+      const bx = isRed ? -1.84 : 1.84;
+      const bz = isRed ? -0.68 : 0.68;
+      const ringR = (idx % 5) * 0.032;
+      const ang = idx * 2.1;
+      m.position.set(bx + Math.cos(ang) * ringR, 0.115 + Math.floor(idx / 4) * 0.038, bz + Math.sin(ang) * ringR);
+      this.capturedGroup.add(m);
+    }
+
+    if (checkedKingPos && !this.state.winner) {
+      this.checkSealSprite.position.set(checkedKingPos[0], 0.46, checkedKingPos[1]);
+      this.checkSealSprite.visible = true;
+    } else {
+      this.checkSealSprite.visible = false;
     }
 
     if (this.state.lastMove) {
@@ -231,8 +330,17 @@ export class XiangqiTable3D implements ITabletop3DGame {
     this.aiThinking = false;
   }
 
+  private pushMultiplayerIfHost() {
+    if (this.mp?.enabled && this.mp.isHost) {
+      this.mp.onPushState?.(this.exportState());
+    }
+  }
+
   private scheduleAiIfNeeded() {
-    if (!this.vsAi || this.state.winner || this.state.turn !== 'black') return;
+    if (this.state.winner || this.state.turn !== 'black') return;
+    if (this.mp?.enabled && !this.mp.isHost) return;
+    if (this.isBlackHuman()) return;
+
     this.aiThinking = true;
     this.callbacks.onHudChange();
     this.aiTimer = setTimeout(() => {
@@ -241,10 +349,17 @@ export class XiangqiTable3D implements ITabletop3DGame {
       if (mv) {
         const next = applyXiangqiMove(this.state, mv.fromR, mv.fromC, mv.toR, mv.toC);
         if (next) {
+          if (mv.captured) this.capturedPieces.push(mv.captured);
           this.state = next;
           this.rebuildPieces(mv);
-          if (next.winner) this.callbacks.onBanter(`♟️ ${next.winReason}`);
-          else if (next.inCheck) this.callbacks.onBanter('⚔️ 黑方将军！');
+          if (next.winner) {
+            this.companion.cheer();
+            this.callbacks.onBanter(`♟️ ${next.winReason}`);
+          } else if (next.inCheck) {
+            this.companion.say('看招 · 将军！');
+            this.callbacks.onBanter('⚔️ 黑方将军！');
+          }
+          this.pushMultiplayerIfHost();
         }
       }
       this.aiThinking = false;
@@ -258,7 +373,11 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   public handleRaycastHit(hitObject: THREE.Object3D, hitPointLocal?: THREE.Vector3): void {
     if (this.state.winner || this.aiThinking) return;
-    if (this.vsAi && this.state.turn !== 'red') return;
+    if (this.mp?.enabled) {
+      if (!this.mySide || this.state.turn !== this.mySide) return;
+    } else if (this.vsAi && this.state.turn !== 'red') {
+      return;
+    }
 
     let cell = hitObject.userData.cell as [number, number] | undefined;
     if (!cell && hitObject.userData.isBoardSurface && hitPointLocal) {
@@ -270,13 +389,21 @@ export class XiangqiTable3D implements ITabletop3DGame {
     if (this.selected) {
       const mv = this.legalMoves.find((m) => m.toR === r && m.toC === c);
       if (mv) {
+        if (this.mp?.enabled && !this.mp.isHost) {
+          this.selected = null;
+          this.refreshSelectionVisuals();
+          this.mp.onSendAction?.({ fromR: mv.fromR, fromC: mv.fromC, toR: mv.toR, toC: mv.toC });
+          return;
+        }
         const next = applyXiangqiMove(this.state, mv.fromR, mv.fromC, mv.toR, mv.toC);
         this.selected = null;
         if (next) {
+          if (mv.captured) this.capturedPieces.push(mv.captured);
           this.state = next;
           this.rebuildPieces(mv);
           if (next.winner) this.callbacks.onBanter(`♟️ ${next.winReason}`);
           else if (next.inCheck) this.callbacks.onBanter('⚔️ 将军！');
+          this.pushMultiplayerIfHost();
           if (!next.winner) this.scheduleAiIfNeeded();
         }
         this.callbacks.onHudChange();
@@ -300,9 +427,13 @@ export class XiangqiTable3D implements ITabletop3DGame {
       const s = 1 + Math.sin(elapsed * 5.2) * 0.08;
       this.selectRing.scale.set(s, s, 1);
     }
-    this.companion.group.visible = this.vsAi;
-    this.companion.group.position.y = this.companion.baseY + Math.sin(elapsed * 1.9) * 0.03;
-    this.companion.turnHalo.visible = this.vsAi && (this.aiThinking || this.state.turn === 'black');
+    if (this.checkSealSprite.visible) {
+      const pulse = 0.44 + Math.sin(elapsed * 6.5) * 0.06;
+      this.checkSealSprite.scale.set(pulse, pulse, 1);
+      this.checkSealSprite.position.y = 0.46 + Math.sin(elapsed * 4.5) * 0.04;
+    }
+    const showAi = !this.isBlackHuman();
+    this.companion.update(dt, elapsed, showAi && (this.aiThinking || this.state.turn === 'black'), showAi);
   }
 
   public getHudData(): Partial<TabletopHudSnapshot> {
@@ -310,41 +441,116 @@ export class XiangqiTable3D implements ITabletop3DGame {
       turnText: this.state.winner
         ? `🏆 ${this.state.winReason}`
         : this.aiThinking
-          ? '🤖 黑方茶友运筹中…'
+          ? '🤖 黑方茶友沉思落子中…'
           : this.state.inCheck
-            ? `⚠️ 将军！请${this.state.turn === 'red' ? '红方' : '黑方'}应将`
+            ? `⚔️ 将军！轮到${this.state.turn === 'red' ? '红方' : '黑方'}应将`
             : this.state.turn === 'red'
-              ? '🔴 红方执先行 · 直点 3D 棋子'
+              ? '🔴 红方回合 · 直点 3D 棋子行棋'
               : '⚫ 黑方回合',
       turnTone: this.state.winner ? 'win' : this.state.inCheck ? 'danger' : this.aiThinking ? 'thinking' : 'normal',
-      ruleHint: '直接点击 3D 檀木棋子与绿光落点 · 完整蹩马腿/塞象眼/将帅照面',
-      canUndo: this.state.history.length > 0,
+      ruleHint: '楚河汉界 · 马走日象飞田 · 炮隔山打子 · 拖拽空白可环视大明湖',
+      canUndo: !this.mp?.enabled && this.state.history.length > 0,
       vsAi: this.vsAi,
-      confirmLabel: null,
     };
   }
 
   public performAction(action: string): void {
-    if (action === 'undo') {
+    if (this.mp?.enabled && !this.mp.isHost) {
+      if (action === 'restart') this.mp.onSendAction?.({ action: 'restart' });
+      return;
+    }
+    if (action === 'undo' && !this.mp?.enabled) {
       this.clearAiTimer();
       this.selected = null;
-      this.state = undoXiangqiMove(this.state, this.vsAi ? 2 : 1);
+      const steps = this.vsAi ? 2 : 1;
+      for (let i = 0; i < steps && this.state.history.length > 0; i++) {
+        const lastHist = this.state.history[this.state.history.length - 1];
+        if (lastHist.move.captured && this.capturedPieces.length > 0) {
+          this.capturedPieces.pop();
+        }
+        this.state = undoXiangqiMove(this.state, 1);
+      }
       this.rebuildPieces();
       this.callbacks.onHudChange();
     } else if (action === 'restart') {
       this.clearAiTimer();
       this.selected = null;
+      this.capturedPieces = [];
       this.state = createXiangqiState();
       this.rebuildPieces();
+      this.pushMultiplayerIfHost();
       this.callbacks.onHudChange();
-    } else if (action === 'toggleAi') {
+    } else if (action === 'toggleAi' && !this.mp?.enabled) {
       this.vsAi = !this.vsAi;
       this.performAction('restart');
     }
   }
 
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+    this.mp = ctx;
+    this.rebuildPieces();
+    if (ctx.enabled && ctx.isHost) {
+      this.scheduleAiIfNeeded();
+    }
+  }
+
+  public exportState(): unknown {
+    return {
+      board: this.state.board,
+      turn: this.state.turn,
+      inCheck: this.state.inCheck,
+      winner: this.state.winner,
+      winReason: this.state.winReason,
+      lastMove: this.state.lastMove,
+      capturedPieces: this.capturedPieces,
+    };
+  }
+
+  public importState(snapshot: unknown): void {
+    const s = snapshot as (Partial<XiangqiState> & { capturedPieces?: XiangqiPiece[] }) | null;
+    if (!s || !Array.isArray(s.board)) return;
+    this.selected = null;
+    this.capturedPieces = Array.isArray(s.capturedPieces) ? s.capturedPieces : [];
+    this.state = {
+      board: s.board,
+      turn: s.turn ?? 'red',
+      inCheck: !!s.inCheck,
+      winner: s.winner ?? null,
+      winReason: s.winReason ?? '',
+      lastMove: s.lastMove ?? null,
+      history: [],
+    };
+    this.rebuildPieces(this.state.lastMove ?? undefined);
+  }
+
+  public applyRemoteMove(fromSeat: number, move: unknown): void {
+    if (!this.mp?.enabled || !this.mp.isHost) return;
+    const m = move as { action?: string; fromR?: number; fromC?: number; toR?: number; toC?: number };
+    if (m?.action === 'restart') {
+      this.performAction('restart');
+      return;
+    }
+    const expectedSide = fromSeat === 0 ? 'red' : 'black';
+    if (this.state.turn !== expectedSide) return;
+    if (typeof m.fromR === 'number' && typeof m.fromC === 'number' && typeof m.toR === 'number' && typeof m.toC === 'number') {
+      const legal = getXiangqiLegalMoves(this.state, m.fromR, m.fromC).find((x) => x.toR === m.toR && x.toC === m.toC);
+      if (!legal) return;
+      const next = applyXiangqiMove(this.state, m.fromR, m.fromC, m.toR, m.toC);
+      if (next) {
+        if (legal.captured) this.capturedPieces.push(legal.captured);
+        this.state = next;
+        this.rebuildPieces(legal);
+        this.pushMultiplayerIfHost();
+        if (!next.winner) this.scheduleAiIfNeeded();
+        this.callbacks.onHudChange();
+      }
+    }
+  }
+
   public dispose(): void {
     this.clearAiTimer();
+    this.companion.dispose();
+    this.checkSealSprite.material.dispose();
     disposeObject3D(this.root);
   }
 }

@@ -3,64 +3,89 @@ import {
   JUNGLE_COLS,
   JUNGLE_NAMES,
   JUNGLE_ROWS,
+  applyJungleAction,
+  applyJungleFlip,
   applyJungleMove,
   createJungleState,
-  getJungleDenOwner,
-  getJungleLegalMoves,
-  getJungleTrapOwner,
-  isJungleRiver,
-  pickJungleAiMove,
+  getJunglePieceMoves,
+  pickJungleAiAction,
   undoJungleMove,
-  type JungleMove,
+  type JungleAction,
   type JunglePiece,
+  type JungleRank,
+  type JungleSide,
   type JungleState,
 } from '../engines/jungleEngine';
 import { disposeObject3D } from '../../threeDispose';
 import {
-  createSeatedAiCompanion,
+  createSeatedGuofengCompanion,
+  getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
   stepPieceTweens,
   type PieceHopTween,
+  type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getJunglePieceTexture } from './tileTextures';
-import type { ITabletop3DGame, TabletopCallbacks, TabletopHudSnapshot } from './types';
+import { getJungleMysteryBackTexture, getJunglePieceTexture } from './tileTextures';
+import type {
+  ITabletop3DGame,
+  TabletopCallbacks,
+  TabletopHudSnapshot,
+  TabletopMultiplayerContext,
+} from './types';
 
-const CELL = 0.355;
-const BOARD_W = JUNGLE_COLS * CELL;
-const BOARD_H = JUNGLE_ROWS * CELL;
+const CELL = 0.56;
+const HALF_SPAN = ((JUNGLE_COLS - 1) * CELL) / 2; // 0.84m
 
-const PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.145, 0.152, 0.085, 24));
-const RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.105, 0.155, 24).rotateX(-Math.PI / 2));
-const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.125, 0.135, 0.02, 20));
-const CELL_TILE_GEO = keepAliveGeo(new THREE.BoxGeometry(CELL - 0.025, 0.05, CELL - 0.025));
+const BLOCK_GEO = keepAliveGeo(new THREE.BoxGeometry(0.45, 0.095, 0.45));
+const DEAD_BLOCK_GEO = keepAliveGeo(new THREE.BoxGeometry(0.24, 0.055, 0.24));
+const RECESS_GEO = keepAliveGeo(new THREE.BoxGeometry(0.5, 0.018, 0.5));
+const SELECT_FRAME_GEO = keepAliveGeo(new THREE.RingGeometry(0.25, 0.31, 4).rotateX(-Math.PI / 2).rotateY(Math.PI / 4));
+const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.14, 0.15, 0.02, 20));
+const BURST_RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.16, 0.26, 28).rotateX(-Math.PI / 2));
 
-const RED_SIDE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.35, metalness: 0.25 }));
-const BLUE_SIDE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.35, metalness: 0.25 }));
-const GOLD_RING_MAT = keepAliveMat(
-  new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
+// 暗牌侧面统一使用鎏金乌檀木色，严防从侧面偷窥未翻开棋子的红蓝归属！
+const BLOCK_SIDE_MAT = keepAliveMat(
+  new THREE.MeshStandardMaterial({ color: 0x2c1d12, roughness: 0.34, metalness: 0.28 }),
 );
-const LEGAL_PAD_MAT = keepAliveMat(
+
+const RECESS_MAT = keepAliveMat(
+  new THREE.MeshStandardMaterial({ color: 0x132620, roughness: 0.42, metalness: 0.12 }),
+);
+
+const SELECT_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
+);
+const STEP_PAD_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
     color: 0x4ade80,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.84,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   }),
 );
-const JUMP_PAD_MAT = keepAliveMat(
+const CAPTURE_PAD_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
-    color: 0xfacc15,
+    color: 0xf87171,
     transparent: true,
     opacity: 0.88,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   }),
 );
+const MUTUAL_PAD_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  }),
+);
 
-function cellToLocal(r: number, c: number): [number, number] {
-  return [(c - (JUNGLE_COLS - 1) / 2) * CELL, (r - (JUNGLE_ROWS - 1) / 2) * CELL];
+function gridToLocal(r: number, c: number): [number, number] {
+  return [-HALF_SPAN + c * CELL, -HALF_SPAN + r * CELL];
 }
 
 export class JungleTable3D implements ITabletop3DGame {
@@ -69,177 +94,257 @@ export class JungleTable3D implements ITabletop3DGame {
 
   private state: JungleState = createJungleState();
   private vsAi = true;
+  private mp: TabletopMultiplayerContext | null = null;
   private selected: [number, number] | null = null;
-  private legalMoves: JungleMove[] = [];
+  private legalMoves: Extract<JungleAction, { kind: 'move' }>[] = [];
   private aiThinking = false;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
 
-  private interactiveMeshes: THREE.Object3D[] = [];
+  private tileMeshes: THREE.Object3D[] = [];
   private pieceGroup = new THREE.Group();
+  private deadGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
-  private riverMat: THREE.MeshStandardMaterial;
-  private selectRing: THREE.Mesh;
+  private selectFrame: THREE.Mesh;
+  private lastActionFrame: THREE.Mesh;
+  private burstRing: THREE.Mesh;
+  private burstMat: THREE.MeshBasicMaterial;
+  private burstTimer = 0;
   private tweens: PieceHopTween[] = [];
-  private companion: ReturnType<typeof createSeatedAiCompanion>;
+  private companion: SeatedCompanionHandle;
 
   constructor(callbacks: TabletopCallbacks) {
     this.callbacks = callbacks;
-    this.root.name = 'table3d_jungle';
+    this.root.name = 'table3d_jungle_blind4x4';
 
-    // 雕花红木棋盘底框
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x2f1c11, roughness: 0.5, metalness: 0.15 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W + 0.22, 0.08, BOARD_H + 0.22), frameMat);
-    base.position.y = 0.02;
-    this.root.add(base);
+    // 1. 精雕红木鎏金 4×4 十六格方盘底座
+    const rosewoodMat = new THREE.MeshStandardMaterial({ color: 0x3b2012, roughness: 0.42, metalness: 0.16 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.25, metalness: 0.72 });
+    const jadeTopMat = new THREE.MeshStandardMaterial({ color: 0x1b3b32, roughness: 0.36, metalness: 0.1 });
 
-    const grassMatA = new THREE.MeshStandardMaterial({ color: 0x4d9b58, roughness: 0.72 });
-    const grassMatB = new THREE.MeshStandardMaterial({ color: 0x5fb06a, roughness: 0.72 });
-    this.riverMat = new THREE.MeshStandardMaterial({
-      color: 0x1e90d6,
-      emissive: new THREE.Color(0x0284c7),
-      emissiveIntensity: 0.28,
-      roughness: 0.18,
-      metalness: 0.3,
-      transparent: true,
-      opacity: 0.9,
-    });
-    const trapMat = new THREE.MeshStandardMaterial({ color: 0xd9a74a, roughness: 0.55 });
-    const denRedMat = new THREE.MeshStandardMaterial({
-      color: 0xc2410c,
-      emissive: new THREE.Color(0x7c2d12),
-      emissiveIntensity: 0.25,
-      roughness: 0.4,
-    });
-    const denBlueMat = new THREE.MeshStandardMaterial({
-      color: 0x1d4ed8,
-      emissive: new THREE.Color(0x1e3a8a),
-      emissiveIntensity: 0.25,
-      roughness: 0.4,
-    });
+    const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.085, 2.58), rosewoodMat);
+    boardFrame.position.y = 0.032;
+    const boardInner = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.026, 2.38), jadeTopMat);
+    boardInner.position.y = 0.078;
+    const goldBorder = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.02, 2.44), goldMat);
+    goldBorder.position.y = 0.072;
+    this.root.add(boardFrame, goldBorder, boardInner);
 
+    // 16 枚青玉凹槽格（每格均可点击选子或落子）
     for (let r = 0; r < JUNGLE_ROWS; r++) {
       for (let c = 0; c < JUNGLE_COLS; c++) {
-        const [x, z] = cellToLocal(r, c);
-        const river = isJungleRiver(r, c);
-        const den = getJungleDenOwner(r, c);
-        const trap = getJungleTrapOwner(r, c);
-
-        const mat = river
-          ? this.riverMat
-          : den === 'red'
-            ? denRedMat
-            : den === 'blue'
-              ? denBlueMat
-              : trap
-                ? trapMat
-                : (r + c) % 2 === 0
-                  ? grassMatA
-                  : grassMatB;
-        const tile = new THREE.Mesh(CELL_TILE_GEO, mat);
-        tile.position.set(x, river ? 0.048 : den ? 0.075 : 0.062, z);
-        tile.userData.cell = [r, c];
-        this.root.add(tile);
-        this.interactiveMeshes.push(tile);
+        const [x, z] = gridToLocal(r, c);
+        const recess = new THREE.Mesh(RECESS_GEO, RECESS_MAT);
+        recess.position.set(x, 0.092, z);
+        recess.userData.cell = [r, c];
+        this.root.add(recess);
+        this.tileMeshes.push(recess);
       }
     }
 
-    this.selectRing = new THREE.Mesh(RING_GEO, GOLD_RING_MAT);
-    this.selectRing.visible = false;
-    this.root.add(this.selectRing, this.markerGroup, this.pieceGroup);
+    // 2. 左右两侧雕花阵亡兽牌收纳木匣（展示被吃与同归于尽的 3D 兽牌！）
+    for (const sx of [-1.62, 1.62]) {
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.06, 2.28), rosewoodMat);
+      tray.position.set(sx, 0.03, 0);
+      const trayFelt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 0.015, 2.18),
+        new THREE.MeshStandardMaterial({ color: sx < 0 ? 0x450a0a : 0x172554, roughness: 0.65 }),
+      );
+      trayFelt.position.set(sx, 0.062, 0);
+      this.root.add(tray, trayFelt);
+    }
 
-    // 蓝方 AI 明湖茶友坐于正北对岸
-    this.companion = createSeatedAiCompanion(0x1d4ed8, 0xfde68a, 0, -2.55, true);
+    // 3. 选中高亮框、上一步标记与翻牌/同归于尽冲击光环
+    this.selectFrame = new THREE.Mesh(SELECT_FRAME_GEO, SELECT_MAT);
+    this.selectFrame.visible = false;
+
+    const lastMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+    });
+    this.lastActionFrame = new THREE.Mesh(SELECT_FRAME_GEO, lastMat);
+    this.lastActionFrame.visible = false;
+
+    this.burstMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.burstRing = new THREE.Mesh(BURST_RING_GEO, this.burstMat);
+    this.burstRing.visible = false;
+
+    this.root.add(this.selectFrame, this.lastActionFrame, this.burstRing, this.markerGroup, this.deadGroup, this.pieceGroup);
+
+    // 4. 对岸 3 号红木圆凳上的真实四季国风茶友（秋枫雅帽）
+    const [cx, cz] = getStoolLocalXZ(3);
+    this.companion = createSeatedGuofengCompanion(3, cx, cz, 'autumn_maple');
     this.root.add(this.companion.group);
 
     this.rebuildPieces();
   }
 
-  private createPieceMesh(piece: JunglePiece, r: number, c: number): THREE.Mesh {
-    const info = JUNGLE_NAMES[piece.rank];
-    const tex = getJunglePieceTexture(piece.side, info.icon, info.name, piece.rank);
-    const sideMat = piece.side === 'red' ? RED_SIDE_MAT : BLUE_SIDE_MAT;
-    const topMat = new THREE.MeshStandardMaterial({
-      ...(tex ? { map: tex } : { color: piece.side === 'red' ? 0xef4444 : 0x3b82f6 }),
-      roughness: 0.3,
-      metalness: 0.12,
-    });
-    // CylinderGeometry 材质顺序：[侧面, 顶面, 底面]
-    const mesh = new THREE.Mesh(PIECE_GEO, [sideMat, topMat, sideMat]);
-    const [x, z] = cellToLocal(r, c);
-    mesh.position.set(x, 0.132, z);
-    // 旋转顶面文字朝向玩家（+Z 方向）
-    mesh.rotation.y = Math.PI / 2;
-    mesh.userData.cell = [r, c];
-    return mesh;
+  private get mySeat(): 0 | 1 | -1 {
+    if (this.mp?.enabled) {
+      return this.mp.mySeat === 0 || this.mp.mySeat === 1 ? this.mp.mySeat : -1;
+    }
+    return 0;
   }
 
-  private rebuildPieces(animateMove?: { fromR: number; fromC: number; toR: number; toC: number; isJump?: boolean }) {
+  private isSeatHuman(seat: 0 | 1): boolean {
+    if (this.mp?.enabled) {
+      return this.mp.humanSeats.includes(seat);
+    }
+    return seat === 0 || !this.vsAi;
+  }
+
+  private buildBeastBlock(piece: JunglePiece, isMiniDead = false): THREE.Mesh {
+    const meta = JUNGLE_NAMES[piece.rank];
+    const frontTex = getJunglePieceTexture(piece.side, meta.icon, meta.name, piece.rank);
+    const backTex = getJungleMysteryBackTexture();
+
+    const frontMat = new THREE.MeshStandardMaterial({
+      ...(frontTex ? { map: frontTex } : { color: piece.side === 'red' ? 0xdc2626 : 0x2563eb }),
+      roughness: 0.28,
+      metalness: 0.12,
+    });
+    const backMat = new THREE.MeshStandardMaterial({
+      ...(backTex ? { map: backTex } : { color: 0x0f172a }),
+      roughness: 0.32,
+      metalness: 0.25,
+    });
+
+    // BoxGeometry 6 面顺序: +X, -X, +Y(正面兽牌), -Y(背面祥云盲牌), +Z, -Z
+    const mats = [BLOCK_SIDE_MAT, BLOCK_SIDE_MAT, frontMat, backMat, BLOCK_SIDE_MAT, BLOCK_SIDE_MAT];
+    return new THREE.Mesh(isMiniDead ? DEAD_BLOCK_GEO : BLOCK_GEO, mats);
+  }
+
+  private triggerBurst(x: number, z: number, colorHex: number) {
+    this.burstRing.position.set(x, 0.115, z);
+    this.burstRing.scale.setScalar(0.5);
+    this.burstMat.color.setHex(colorHex);
+    this.burstMat.opacity = 0.95;
+    this.burstRing.visible = true;
+    this.burstTimer = 0.42;
+  }
+
+  private rebuildPieces(animateAction?: JungleAction | null) {
     this.tweens.length = 0;
     while (this.pieceGroup.children.length > 0) {
       const ch = this.pieceGroup.children[0];
       this.pieceGroup.remove(ch);
       disposeObject3D(ch);
     }
-    this.interactiveMeshes = this.interactiveMeshes.filter((m) => m.parent === this.root);
+    while (this.deadGroup.children.length > 0) {
+      const ch = this.deadGroup.children[0];
+      this.deadGroup.remove(ch);
+      disposeObject3D(ch);
+    }
 
     for (let r = 0; r < JUNGLE_ROWS; r++) {
       for (let c = 0; c < JUNGLE_COLS; c++) {
         const p = this.state.board[r][c];
         if (!p) continue;
-        const mesh = this.createPieceMesh(p, r, c);
+        const mesh = this.buildBeastBlock(p, false);
+        const [x, z] = gridToLocal(r, c);
+        mesh.position.set(x, 0.146, z);
+        // 未翻开盲牌翻转 180° 使 -Y 祥云暗面朝上；已翻开则 0° 使 +Y 神兽浮雕朝上！
+        mesh.rotation.z = p.revealed ? 0 : Math.PI;
+        mesh.userData.cell = [r, c];
         this.pieceGroup.add(mesh);
-        this.interactiveMeshes.push(mesh);
 
-        if (animateMove && animateMove.toR === r && animateMove.toC === c) {
-          const [fx, fz] = cellToLocal(animateMove.fromR, animateMove.fromC);
-          const [tx, tz] = cellToLocal(r, c);
-          mesh.position.set(fx, 0.132, fz);
+        if (animateAction?.kind === 'flip' && animateAction.r === r && animateAction.c === c) {
+          mesh.rotation.z = Math.PI;
           this.tweens.push({
             object: mesh,
-            waypoints: [new THREE.Vector3(fx, 0.132, fz), new THREE.Vector3(tx, 0.132, tz)],
-            duration: animateMove.isJump ? 0.44 : 0.24,
-            arcHeight: animateMove.isJump ? 0.56 : 0.18,
+            waypoints: [new THREE.Vector3(x, 0.146, z), new THREE.Vector3(x, 0.146, z)],
+            duration: 0.36,
+            arcHeight: 0.42,
+            elapsed: 0,
+            flipFromZ: Math.PI,
+            flipToZ: 0,
+          });
+          this.triggerBurst(x, z, p.side === 'red' ? 0xf87171 : 0x60a5fa);
+        } else if (animateAction?.kind === 'move' && animateAction.toR === r && animateAction.toC === c) {
+          const [fx, fz] = gridToLocal(animateAction.fromR, animateAction.fromC);
+          mesh.position.set(fx, 0.146, fz);
+          this.tweens.push({
+            object: mesh,
+            waypoints: [new THREE.Vector3(fx, 0.146, fz), new THREE.Vector3(x, 0.146, z)],
+            duration: 0.28,
+            arcHeight: animateAction.outcome === 'capture' ? 0.34 : 0.22,
             elapsed: 0,
           });
+          if (animateAction.outcome === 'capture') {
+            this.triggerBurst(x, z, 0xfacc15);
+          }
         }
       }
     }
+
+    if (animateAction?.kind === 'move' && animateAction.outcome === 'mutual') {
+      const [mx, mz] = gridToLocal(animateAction.toR, animateAction.toC);
+      this.triggerBurst(mx, mz, 0xfde047);
+    }
+
+    // 渲染两侧木匣中的阵亡 3D 兽牌（左侧红方阵亡，右侧蓝方阵亡）
+    const renderTray = (ranks: JungleRank[], side: JungleSide, trayX: number) => {
+      ranks.forEach((rk, idx) => {
+        const m = this.buildBeastBlock({ id: -1, side, rank: rk, revealed: true }, true);
+        const z = -0.92 + idx * 0.265;
+        m.position.set(trayX, 0.095, z);
+        this.deadGroup.add(m);
+      });
+    };
+    renderTray(this.state.deadRed, 'red', -1.62);
+    renderTray(this.state.deadBlue, 'blue', 1.62);
+
+    const last = this.state.lastAction;
+    if (last) {
+      const [lx, lz] = last.kind === 'flip' ? gridToLocal(last.r, last.c) : gridToLocal(last.toR, last.toC);
+      this.lastActionFrame.position.set(lx, 0.104, lz);
+      this.lastActionFrame.visible = true;
+    } else {
+      this.lastActionFrame.visible = false;
+    }
+
     this.refreshSelectionVisuals();
   }
 
   private refreshSelectionVisuals() {
     while (this.markerGroup.children.length > 0) {
-      const ch = this.markerGroup.children[0];
-      this.markerGroup.remove(ch);
+      this.markerGroup.remove(this.markerGroup.children[0]);
     }
-
     if (this.selected) {
       const [sr, sc] = this.selected;
-      const [sx, sz] = cellToLocal(sr, sc);
-      this.selectRing.position.set(sx, 0.095, sz);
-      this.selectRing.visible = true;
-      this.legalMoves = getJungleLegalMoves(this.state, sr, sc);
-
+      const [sx, sz] = gridToLocal(sr, sc);
+      this.selectFrame.position.set(sx, 0.106, sz);
+      this.selectFrame.visible = true;
+      this.legalMoves = getJunglePieceMoves(this.state, sr, sc);
       for (const mv of this.legalMoves) {
-        const [tx, tz] = cellToLocal(mv.toR, mv.toC);
-        const pad = new THREE.Mesh(PAD_GEO, mv.isJump ? JUMP_PAD_MAT : LEGAL_PAD_MAT);
-        pad.position.set(tx, 0.095, tz);
+        const [tx, tz] = gridToLocal(mv.toR, mv.toC);
+        const mat =
+          mv.outcome === 'mutual' ? MUTUAL_PAD_MAT : mv.outcome === 'capture' ? CAPTURE_PAD_MAT : STEP_PAD_MAT;
+        const pad = new THREE.Mesh(PAD_GEO, mat);
+        pad.position.set(tx, 0.108, tz);
         pad.userData.cell = [mv.toR, mv.toC];
         this.markerGroup.add(pad);
       }
     } else {
-      this.selectRing.visible = false;
+      this.selectFrame.visible = false;
       this.legalMoves = [];
     }
 
-    // 选中棋子略微浮空高亮
     for (const ch of this.pieceGroup.children) {
       const cell = ch.userData.cell as [number, number] | undefined;
       if (!cell) continue;
       const isSel = !!(this.selected && this.selected[0] === cell[0] && this.selected[1] === cell[1]);
       if (!this.tweens.some((tw) => tw.object === ch)) {
-        ch.position.y = isSel ? 0.23 : 0.132;
+        ch.position.y = isSel ? 0.24 : 0.146;
       }
     }
   }
@@ -252,56 +357,133 @@ export class JungleTable3D implements ITabletop3DGame {
     this.aiThinking = false;
   }
 
+  private pushMultiplayerIfHost() {
+    if (this.mp?.enabled && this.mp.isHost) {
+      this.mp.onPushState?.(this.exportState());
+    }
+  }
+
+  private announceAction(prevSides: [JungleSide | null, JungleSide | null], next: JungleState, byCompanion: boolean) {
+    const act = next.lastAction;
+    if (prevSides[0] === null && next.seatSides[0] !== null && act?.kind === 'flip' && act.piece) {
+      const myCol = next.seatSides[0] === 'red' ? '🔴红兽' : '🔵蓝兽';
+      const msg = `✨ 首翻定色！主位执${myCol}`;
+      if (byCompanion) this.companion.say('定色开战，请赐教！');
+      this.callbacks.onBanter(msg);
+      return;
+    }
+    if (act?.kind === 'move') {
+      if (act.outcome === 'mutual') {
+        const nm = JUNGLE_NAMES[act.mover.rank].name;
+        if (byCompanion) this.companion.say(`双${nm}同归于尽！`);
+        this.callbacks.onBanter(`💥 双${nm}硬碰硬 · 同归于尽！`);
+      } else if (act.outcome === 'capture' && act.mover.rank === 1 && act.captured?.rank === 8) {
+        if (byCompanion) this.companion.cheer();
+        this.callbacks.onBanter('🐭 奇兵突袭！灵鼠钻鼻克巨象！');
+      }
+    }
+    if (next.winner) {
+      if (byCompanion) this.companion.cheer();
+      this.callbacks.onBanter(`🏆 ${next.winReason}`);
+    }
+  }
+
   private scheduleAiIfNeeded() {
-    if (!this.vsAi || this.state.winner || this.state.turn !== 'blue') return;
+    if (this.state.winner) return;
+    if (this.mp?.enabled && !this.mp.isHost) return;
+    if (this.isSeatHuman(this.state.turnSeat)) return;
+
     this.aiThinking = true;
     this.callbacks.onHudChange();
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
-      const mv = pickJungleAiMove(this.state);
-      if (mv) {
-        const next = applyJungleMove(this.state, mv.fromR, mv.fromC, mv.toR, mv.toC);
+      const act = pickJungleAiAction(this.state);
+      if (act) {
+        const prevSides: [JungleSide | null, JungleSide | null] = [...this.state.seatSides] as [
+          JungleSide | null,
+          JungleSide | null,
+        ];
+        const next = applyJungleAction(this.state, act);
         if (next) {
           this.state = next;
-          this.rebuildPieces(mv);
-          if (next.winner) this.callbacks.onBanter(`🏆 ${next.winReason}`);
+          this.rebuildPieces(next.lastAction);
+          this.announceAction(prevSides, next, true);
+          this.pushMultiplayerIfHost();
         }
       }
       this.aiThinking = false;
       this.callbacks.onHudChange();
-    }, 450);
+      this.scheduleAiIfNeeded();
+    }, 480);
+  }
+
+  private executePlayerAction(act: JungleAction) {
+    if (this.mp?.enabled && !this.mp.isHost) {
+      this.selected = null;
+      this.refreshSelectionVisuals();
+      this.mp.onSendAction?.(act);
+      return;
+    }
+    const prevSides: [JungleSide | null, JungleSide | null] = [...this.state.seatSides] as [
+      JungleSide | null,
+      JungleSide | null,
+    ];
+    const next = applyJungleAction(this.state, act);
+    this.selected = null;
+    if (!next) return;
+    this.state = next;
+    this.rebuildPieces(next.lastAction);
+    this.announceAction(prevSides, next, false);
+    this.pushMultiplayerIfHost();
+    this.scheduleAiIfNeeded();
+    this.callbacks.onHudChange();
   }
 
   public getInteractiveObjects(): THREE.Object3D[] {
-    return [...this.interactiveMeshes, ...this.markerGroup.children];
+    return [...this.pieceGroup.children, ...this.markerGroup.children, ...this.tileMeshes];
   }
 
   public handleRaycastHit(hitObject: THREE.Object3D): void {
-    const cell = hitObject.userData.cell as [number, number] | undefined;
-    if (!cell || this.state.winner || this.aiThinking) return;
-    if (this.vsAi && this.state.turn !== 'red') return;
-    const [r, c] = cell;
+    if (this.state.winner || this.aiThinking) return;
+    if (this.mp?.enabled) {
+      if (this.mySeat < 0 || this.state.turnSeat !== this.mySeat) return;
+    } else if (this.vsAi && this.state.turnSeat !== 0) {
+      return;
+    }
 
+    const cell = hitObject.userData.cell as [number, number] | undefined;
+    if (!cell) return;
+    const [r, c] = cell;
+    const target = this.state.board[r][c];
+
+    // 1. 若已选中一枚己方明牌，优先检查是否点击了合法走吃目标格
     if (this.selected) {
       const mv = this.legalMoves.find((m) => m.toR === r && m.toC === c);
       if (mv) {
-        const next = applyJungleMove(this.state, mv.fromR, mv.fromC, mv.toR, mv.toC);
+        this.executePlayerAction(mv);
+        return;
+      }
+      // 点同一枚已选棋子则取消选中
+      if (this.selected[0] === r && this.selected[1] === c) {
         this.selected = null;
-        if (next) {
-          this.state = next;
-          this.rebuildPieces(mv);
-          if (mv.isJump) this.callbacks.onBanter('🦁 狮虎飞跃大河！');
-          else if (mv.captured?.rank === 8) this.callbacks.onBanter('🐭 小鼠偷吃大象啦！');
-          if (next.winner) this.callbacks.onBanter(`🏆 ${next.winReason}`);
-          else this.scheduleAiIfNeeded();
-        }
+        this.refreshSelectionVisuals();
         this.callbacks.onHudChange();
         return;
       }
     }
 
-    const p = this.state.board[r][c];
-    if (p && p.side === this.state.turn) {
+    // 2. 若点击的是未翻开的盲牌（且当前未处于走子目标，直接翻面！）
+    if (target && !target.revealed) {
+      const nextPreview = applyJungleFlip(this.state, r, c);
+      if (nextPreview) {
+        this.executePlayerAction({ kind: 'flip', r, c });
+      }
+      return;
+    }
+
+    // 3. 点击己方已翻开明牌则选中它展示走吃光圈
+    const activeSide = this.state.seatSides[this.state.turnSeat];
+    if (target && target.revealed && activeSide && target.side === activeSide) {
       this.selected = [r, c];
     } else {
       this.selected = null;
@@ -312,35 +494,58 @@ export class JungleTable3D implements ITabletop3DGame {
 
   public update(dt: number, elapsed: number): void {
     stepPieceTweens(this.tweens, dt);
-    this.riverMat.emissiveIntensity = 0.22 + Math.sin(elapsed * 2.4) * 0.08;
-    if (this.selectRing.visible) {
+    if (this.selectFrame.visible) {
       const s = 1 + Math.sin(elapsed * 5.2) * 0.07;
-      this.selectRing.scale.set(s, s, 1);
+      this.selectFrame.scale.set(s, s, 1);
     }
-    this.companion.group.visible = this.vsAi;
-    this.companion.group.position.y = this.companion.baseY + Math.sin(elapsed * 2.0) * 0.03;
-    this.companion.turnHalo.visible = this.vsAi && (this.aiThinking || this.state.turn === 'blue');
+    if (this.burstTimer > 0) {
+      this.burstTimer = Math.max(0, this.burstTimer - dt);
+      const p = 1 - this.burstTimer / 0.42;
+      this.burstRing.scale.setScalar(0.5 + p * 1.45);
+      this.burstMat.opacity = (1 - p) * 0.9;
+      if (this.burstTimer === 0) this.burstRing.visible = false;
+    }
+    const showAi = !this.isSeatHuman(1);
+    this.companion.update(dt, elapsed, showAi && (this.aiThinking || this.state.turnSeat === 1), showAi);
   }
 
   public getHudData(): Partial<TabletopHudSnapshot> {
+    const localSeat: 0 | 1 = this.mySeat === 1 ? 1 : 0;
+    const mySide = this.state.seatSides[localSeat];
+    const turnSide = this.state.seatSides[this.state.turnSeat];
+    const sideBadge = (s: JungleSide | null) => (s === 'red' ? '🔴红兽' : s === 'blue' ? '🔵蓝兽' : '🎲待首翻定色');
+
+    let turnText: string;
+    if (this.state.winner) {
+      turnText = this.state.winner === 'draw' ? `🤝 ${this.state.winReason}` : `🏆 ${this.state.winReason}`;
+    } else if (this.aiThinking) {
+      turnText = `🤖 茶友（${sideBadge(turnSide)}）思考翻走中…`;
+    } else if (this.state.seatSides[0] === null) {
+      turnText =
+        this.state.turnSeat === localSeat
+          ? '🎲 请点击桌上任意 3D 盲牌翻面定色！'
+          : '🎲 等待对家首翻定色…';
+    } else if (this.state.turnSeat === localSeat) {
+      turnText = `${sideBadge(mySide)} 你的回合 · 点盲牌翻面或点明兽走吃`;
+    } else {
+      turnText = `${sideBadge(turnSide)} 对方回合`;
+    }
+
     return {
-      turnText: this.state.winner
-        ? `🏆 ${this.state.winReason}`
-        : this.aiThinking
-          ? '🤖 蓝方茶友思考中…'
-          : this.state.turn === 'red'
-            ? '🔴 红方回合 · 点 3D 棋子走棋'
-            : '🔵 蓝方回合',
+      turnText,
       turnTone: this.state.winner ? 'win' : this.aiThinking ? 'thinking' : 'normal',
-      ruleHint: '象>狮>虎>豹>狼>狗>猫>鼠，鼠吃象且可入河，狮虎可跃河',
-      canUndo: this.state.history.length > 0,
+      ruleHint: `你执${sideBadge(mySide)} ｜ 象8>狮7>虎6>豹5>狼4>狗3>猫2>鼠1 · 鼠吃象 · 同级同归于尽`,
+      canUndo: !this.mp?.enabled && this.state.history.length > 0,
       vsAi: this.vsAi,
-      confirmLabel: null,
     };
   }
 
   public performAction(action: string): void {
-    if (action === 'undo') {
+    if (this.mp?.enabled && !this.mp.isHost) {
+      if (action === 'restart') this.mp.onSendAction?.({ kind: 'restart' });
+      return;
+    }
+    if (action === 'undo' && !this.mp?.enabled) {
       this.clearAiTimer();
       this.selected = null;
       this.state = undoJungleMove(this.state, this.vsAi ? 2 : 1);
@@ -351,15 +556,71 @@ export class JungleTable3D implements ITabletop3DGame {
       this.selected = null;
       this.state = createJungleState();
       this.rebuildPieces();
+      this.pushMultiplayerIfHost();
+      this.scheduleAiIfNeeded();
       this.callbacks.onHudChange();
-    } else if (action === 'toggleAi') {
+    } else if (action === 'toggleAi' && !this.mp?.enabled) {
       this.vsAi = !this.vsAi;
       this.performAction('restart');
     }
   }
 
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext): void {
+    this.mp = ctx;
+    if (ctx.enabled && ctx.isHost) {
+      this.scheduleAiIfNeeded();
+    }
+  }
+
+  public exportState(): unknown {
+    return {
+      board: this.state.board,
+      turnSeat: this.state.turnSeat,
+      seatSides: this.state.seatSides,
+      deadRed: this.state.deadRed,
+      deadBlue: this.state.deadBlue,
+      quietMoves: this.state.quietMoves,
+      winner: this.state.winner,
+      winnerSeat: this.state.winnerSeat,
+      winReason: this.state.winReason,
+      lastAction: this.state.lastAction,
+    };
+  }
+
+  public importState(snapshot: unknown): void {
+    const s = snapshot as Partial<JungleState> | null;
+    if (!s || !Array.isArray(s.board)) return;
+    this.selected = null;
+    this.state = {
+      board: s.board,
+      turnSeat: s.turnSeat ?? 0,
+      seatSides: s.seatSides ?? [null, null],
+      deadRed: s.deadRed ?? [],
+      deadBlue: s.deadBlue ?? [],
+      quietMoves: s.quietMoves ?? 0,
+      winner: s.winner ?? null,
+      winnerSeat: s.winnerSeat ?? null,
+      winReason: s.winReason ?? '',
+      lastAction: s.lastAction ?? null,
+      history: [],
+    };
+    this.rebuildPieces(this.state.lastAction);
+  }
+
+  public applyRemoteMove(fromSeat: number, move: unknown): void {
+    if (!this.mp?.enabled || !this.mp.isHost) return;
+    const m = move as JungleAction | { kind: 'restart' };
+    if (m && m.kind === 'restart') {
+      this.performAction('restart');
+      return;
+    }
+    if (fromSeat !== this.state.turnSeat) return;
+    this.executePlayerAction(m as JungleAction);
+  }
+
   public dispose(): void {
     this.clearAiTimer();
+    this.companion.dispose();
     disposeObject3D(this.root);
   }
 }

@@ -1,31 +1,59 @@
 export type JungleSide = 'red' | 'blue';
 export type JungleRank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type JungleCombatOutcome = 'capture' | 'mutual' | 'illegal';
 
 export interface JunglePiece {
+  id: number;
   side: JungleSide;
   rank: JungleRank;
+  revealed: boolean;
 }
 
-export interface JungleMove {
-  fromR: number;
-  fromC: number;
-  toR: number;
-  toC: number;
-  isJump?: boolean;
-  captured?: JunglePiece | null;
+export type JungleAction =
+  | {
+      kind: 'flip';
+      r: number;
+      c: number;
+      piece?: JunglePiece;
+    }
+  | {
+      kind: 'move';
+      fromR: number;
+      fromC: number;
+      toR: number;
+      toC: number;
+      outcome: 'step' | 'capture' | 'mutual';
+      mover: JunglePiece;
+      captured: JunglePiece | null;
+    };
+
+export interface JungleHistoryEntry {
+  board: Array<Array<JunglePiece | null>>;
+  turnSeat: 0 | 1;
+  seatSides: [JungleSide | null, JungleSide | null];
+  deadRed: JungleRank[];
+  deadBlue: JungleRank[];
+  quietMoves: number;
+  lastAction: JungleAction | null;
 }
 
 export interface JungleState {
-  board: Array<Array<JunglePiece | null>>; // 9 rows × 7 cols
-  turn: JungleSide;
-  winner: JungleSide | null;
+  board: Array<Array<JunglePiece | null>>; // 4 rows × 4 cols（标准十六格斗兽暗棋）
+  turnSeat: 0 | 1;
+  /** 首翻定色：第 1 次翻出什么颜色即执该色，对家自动执另一色 */
+  seatSides: [JungleSide | null, JungleSide | null];
+  deadRed: JungleRank[];
+  deadBlue: JungleRank[];
+  quietMoves: number;
+  winner: JungleSide | 'draw' | null;
+  winnerSeat: 0 | 1 | null;
   winReason: string;
-  lastMove: JungleMove | null;
-  history: Array<{ move: JungleMove; prevTurn: JungleSide }>;
+  lastAction: JungleAction | null;
+  history: JungleHistoryEntry[];
 }
 
-export const JUNGLE_ROWS = 9;
-export const JUNGLE_COLS = 7;
+export const JUNGLE_ROWS = 4;
+export const JUNGLE_COLS = 4;
 
 export const JUNGLE_NAMES: Record<JungleRank, { name: string; icon: string }> = {
   8: { name: '象', icon: '🐘' },
@@ -38,261 +66,436 @@ export const JUNGLE_NAMES: Record<JungleRank, { name: string; icon: string }> = 
   1: { name: '鼠', icon: '🐭' },
 };
 
-export function isJungleRiver(r: number, c: number): boolean {
-  return r >= 3 && r <= 5 && (c === 1 || c === 2 || c === 4 || c === 5);
-}
-
-export function getJungleTrapOwner(r: number, c: number): JungleSide | null {
-  if ((r === 0 && (c === 2 || c === 4)) || (r === 1 && c === 3)) return 'blue';
-  if ((r === 8 && (c === 2 || c === 4)) || (r === 7 && c === 3)) return 'red';
-  return null;
-}
-
-export function getJungleDenOwner(r: number, c: number): JungleSide | null {
-  if (r === 0 && c === 3) return 'blue';
-  if (r === 8 && c === 3) return 'red';
-  return null;
-}
-
-export function createJungleState(): JungleState {
-  const board: Array<Array<JunglePiece | null>> = Array.from({ length: JUNGLE_ROWS }, () =>
-    Array.from({ length: JUNGLE_COLS }, () => null),
-  );
-  // 蓝方（上方 rows 0..2）经典初始阵型
-  const blueInit: Array<[number, number, JungleRank]> = [
-    [0, 0, 7], // 狮
-    [0, 6, 6], // 虎
-    [1, 1, 3], // 狗
-    [1, 5, 2], // 猫
-    [2, 0, 1], // 鼠
-    [2, 2, 5], // 豹
-    [2, 4, 4], // 狼
-    [2, 6, 8], // 象
-  ];
-  for (const [r, c, rank] of blueInit) {
-    board[r][c] = { side: 'blue', rank };
-    // 红方（下方 rows 6..8）严格中心对称
-    board[JUNGLE_ROWS - 1 - r][JUNGLE_COLS - 1 - c] = { side: 'red', rank };
-  }
-  return {
-    board,
-    turn: 'red',
-    winner: null,
-    winReason: '',
-    lastMove: null,
-    history: [],
-  };
-}
-
-function canCapture(
-  attacker: JunglePiece,
-  fromR: number,
-  fromC: number,
-  defender: JunglePiece,
-  toR: number,
-  toC: number,
-): boolean {
-  if (attacker.side === defender.side) return false;
-  // 敌方踩入己方陷阱时战力归零，任意己方兽可吃！
-  if (getJungleTrapOwner(toR, toC) === attacker.side) return true;
-
-  const attInWater = isJungleRiver(fromR, fromC);
-  const defInWater = isJungleRiver(toR, toC);
-  // 水陆隔离：水中的鼠不可直接吃岸上任何兽（包括象），岸上的鼠也不可直接吃水中的鼠
-  if (attInWater !== defInWater) return false;
-
-  // 经典「鼠吃象」特例（且象不可吃鼠）
-  if (attacker.rank === 1 && defender.rank === 8) return true;
-  if (attacker.rank === 8 && defender.rank === 1) return false;
-  return attacker.rank >= defender.rank;
-}
-
-const DIRS: Array<[number, number]> = [
+const DIRS: ReadonlyArray<readonly [number, number]> = [
   [-1, 0],
   [1, 0],
   [0, -1],
   [0, 1],
 ];
 
-export function getJungleLegalMoves(state: JungleState, r: number, c: number): JungleMove[] {
-  if (state.winner) return [];
-  const p = state.board[r]?.[c];
-  if (!p || p.side !== state.turn) return [];
+function cloneBoard(board: Array<Array<JunglePiece | null>>): Array<Array<JunglePiece | null>> {
+  return board.map((row) => row.map((cell) => (cell ? { ...cell } : null)));
+}
 
-  const moves: JungleMove[] = [];
-  for (const [dr, dc] of DIRS) {
-    let nr = r + dr;
-    let nc = c + dc;
-    let isJump = false;
-    if (nr < 0 || nr >= JUNGLE_ROWS || nc < 0 || nc >= JUNGLE_COLS) continue;
+/**
+ * 斗兽暗棋相克判定：
+ * - 象(8) > 狮(7) > 虎(6) > 豹(5) > 狼(4) > 狗(3) > 猫(2) > 鼠(1)
+ * - 特例：鼠(1) 吃 象(8)，象(8) 不能吃 鼠(1)
+ * - 同级相遇（如象撞象、虎撞虎、鼠撞鼠）：同归于尽（'mutual'）！
+ */
+export function resolveJungleCombat(attackerRank: JungleRank, defenderRank: JungleRank): JungleCombatOutcome {
+  if (attackerRank === defenderRank) return 'mutual';
+  if (attackerRank === 1 && defenderRank === 8) return 'capture';
+  if (attackerRank === 8 && defenderRank === 1) return 'illegal';
+  return attackerRank > defenderRank ? 'capture' : 'illegal';
+}
 
-    // 狮(7)与虎(6)可沿直线跳过小河（若河道路径中无鼠阻挡）
-    if (isJungleRiver(nr, nc)) {
-      if (p.rank === 1) {
-        // 鼠可直接涉水进入河格
-      } else if (p.rank === 7 || p.rank === 6) {
-        let blockedByRat = false;
-        while (nr >= 0 && nr < JUNGLE_ROWS && nc >= 0 && nc < JUNGLE_COLS && isJungleRiver(nr, nc)) {
-          if (state.board[nr][nc] !== null) {
-            blockedByRat = true;
-            break;
-          }
-          nr += dr;
-          nc += dc;
-        }
-        if (blockedByRat || nr < 0 || nr >= JUNGLE_ROWS || nc < 0 || nc >= JUNGLE_COLS) continue;
-        isJump = true;
-      } else {
-        continue;
-      }
+/** 创建全新 4×4 十六格盲牌翻面「狮虎兽」棋局（16 枚棋子洗混全部背面朝上扣置） */
+export function createJungleState(rng: () => number = Math.random): JungleState {
+  const pool: JunglePiece[] = [];
+  let nextId = 0;
+  for (const side of ['red', 'blue'] as const) {
+    for (let rank = 1 as JungleRank; rank <= 8; rank = (rank + 1) as JungleRank) {
+      pool.push({
+        id: nextId++,
+        side,
+        rank,
+        revealed: false,
+      });
     }
+  }
+  // Fisher-Yates 洗牌
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
 
-    // 不可走入己方兽穴
-    if (getJungleDenOwner(nr, nc) === p.side) continue;
+  const board: Array<Array<JunglePiece | null>> = Array.from({ length: JUNGLE_ROWS }, (_, r) =>
+    Array.from({ length: JUNGLE_COLS }, (__, c) => pool[r * JUNGLE_COLS + c]),
+  );
 
+  return {
+    board,
+    turnSeat: 0,
+    seatSides: [null, null],
+    deadRed: [],
+    deadBlue: [],
+    quietMoves: 0,
+    winner: null,
+    winnerSeat: null,
+    winReason: '',
+    lastAction: null,
+    history: [],
+  };
+}
+
+/** 获取指定已翻开明牌在当前回合的所有合法走吃动作（暗牌阻挡不可穿、不可盲吃） */
+export function getJunglePieceMoves(state: JungleState, r: number, c: number): Extract<JungleAction, { kind: 'move' }>[] {
+  if (state.winner) return [];
+  const activeSide = state.seatSides[state.turnSeat];
+  if (!activeSide) return [];
+  const p = state.board[r]?.[c];
+  if (!p || !p.revealed || p.side !== activeSide) return [];
+
+  const moves: Extract<JungleAction, { kind: 'move' }>[] = [];
+  for (const [dr, dc] of DIRS) {
+    const nr = r + dr;
+    const nc = c + dc;
+    if (nr < 0 || nr >= JUNGLE_ROWS || nc < 0 || nc >= JUNGLE_COLS) continue;
     const target = state.board[nr][nc];
-    if (!target || canCapture(p, r, c, target, nr, nc)) {
-      moves.push({ fromR: r, fromC: c, toR: nr, toC: nc, isJump, captured: target });
+    if (!target) {
+      moves.push({
+        kind: 'move',
+        fromR: r,
+        fromC: c,
+        toR: nr,
+        toC: nc,
+        outcome: 'step',
+        mover: { ...p },
+        captured: null,
+      });
+      continue;
+    }
+    // 未翻开暗牌阻挡通路，不可盲吃！
+    if (!target.revealed || target.side === p.side) continue;
+    const combat = resolveJungleCombat(p.rank, target.rank);
+    if (combat === 'capture' || combat === 'mutual') {
+      moves.push({
+        kind: 'move',
+        fromR: r,
+        fromC: c,
+        toR: nr,
+        toC: nc,
+        outcome: combat,
+        mover: { ...p },
+        captured: { ...target },
+      });
     }
   }
   return moves;
 }
 
-export function getAllJungleMoves(state: JungleState): JungleMove[] {
-  const out: JungleMove[] = [];
+/** 获取当前回合全部合法动作（翻任意暗牌 + 走/吃任意己方明牌） */
+export function getAllJungleActions(state: JungleState): JungleAction[] {
+  if (state.winner) return [];
+  const actions: JungleAction[] = [];
+  const activeSide = state.seatSides[state.turnSeat];
+
   for (let r = 0; r < JUNGLE_ROWS; r++) {
     for (let c = 0; c < JUNGLE_COLS; c++) {
-      if (state.board[r][c]?.side === state.turn) {
-        out.push(...getJungleLegalMoves(state, r, c));
+      const cell = state.board[r][c];
+      if (!cell) continue;
+      if (!cell.revealed) {
+        actions.push({ kind: 'flip', r, c });
+      } else if (activeSide && cell.side === activeSide) {
+        actions.push(...getJunglePieceMoves(state, r, c));
       }
     }
   }
-  return out;
+  return actions;
 }
 
-export function applyJungleMove(state: JungleState, fromR: number, fromC: number, toR: number, toC: number): JungleState | null {
-  const legal = getJungleLegalMoves(state, fromR, fromC).find((m) => m.toR === toR && m.toC === toC);
+function countRemainingSides(board: Array<Array<JunglePiece | null>>): { red: number; blue: number; dark: number } {
+  let red = 0;
+  let blue = 0;
+  let dark = 0;
+  for (let r = 0; r < JUNGLE_ROWS; r++) {
+    for (let c = 0; c < JUNGLE_COLS; c++) {
+      const p = board[r][c];
+      if (!p) continue;
+      if (p.side === 'red') red++;
+      else blue++;
+      if (!p.revealed) dark++;
+    }
+  }
+  return { red, blue, dark };
+}
+
+/** 翻开指定格子的暗牌（若是全场第 1 翻则自动触发首翻定色！） */
+export function applyJungleFlip(state: JungleState, r: number, c: number): JungleState | null {
+  if (state.winner) return null;
+  const cell = state.board[r]?.[c];
+  if (!cell || cell.revealed) return null;
+
+  const snap: JungleHistoryEntry = {
+    board: cloneBoard(state.board),
+    turnSeat: state.turnSeat,
+    seatSides: [...state.seatSides] as [JungleSide | null, JungleSide | null],
+    deadRed: [...state.deadRed],
+    deadBlue: [...state.deadBlue],
+    quietMoves: state.quietMoves,
+    lastAction: state.lastAction,
+  };
+
+  const nextBoard = cloneBoard(state.board);
+  const flipped = nextBoard[r][c]!;
+  flipped.revealed = true;
+
+  const nextSeatSides: [JungleSide | null, JungleSide | null] = [...state.seatSides] as [
+    JungleSide | null,
+    JungleSide | null,
+  ];
+  if (nextSeatSides[0] === null || nextSeatSides[1] === null) {
+    const mySeat = state.turnSeat;
+    const otherSeat = (1 - mySeat) as 0 | 1;
+    nextSeatSides[mySeat] = flipped.side;
+    nextSeatSides[otherSeat] = flipped.side === 'red' ? 'blue' : 'red';
+  }
+
+  const nextTurnSeat = (1 - state.turnSeat) as 0 | 1;
+  const action: JungleAction = { kind: 'flip', r, c, piece: { ...flipped } };
+
+  const nextState: JungleState = {
+    board: nextBoard,
+    turnSeat: nextTurnSeat,
+    seatSides: nextSeatSides,
+    deadRed: [...state.deadRed],
+    deadBlue: [...state.deadBlue],
+    quietMoves: 0,
+    winner: null,
+    winnerSeat: null,
+    winReason: '',
+    lastAction: action,
+    history: [...state.history, snap],
+  };
+
+  // 若翻完最后一枚暗牌后对家无任何可动棋子（被困毙），直接判当前翻牌方获胜
+  if (getAllJungleActions(nextState).length === 0) {
+    const mySide = nextSeatSides[state.turnSeat]!;
+    const oppSide = nextSeatSides[nextTurnSeat]!;
+    nextState.winner = mySide;
+    nextState.winnerSeat = state.turnSeat;
+    nextState.winReason = `${oppSide === 'red' ? '红方' : '蓝方'}被困无路可走，${mySide === 'red' ? '红方' : '蓝方'}获胜！`;
+  }
+
+  return nextState;
+}
+
+/** 执行己方已翻开兽牌的走子 / 吃子 / 同归于尽 */
+export function applyJungleMove(
+  state: JungleState,
+  fromR: number,
+  fromC: number,
+  toR: number,
+  toC: number,
+): JungleState | null {
+  const legal = getJunglePieceMoves(state, fromR, fromC).find((m) => m.toR === toR && m.toC === toC);
   if (!legal) return null;
 
-  const nextBoard = state.board.map((row) => row.slice());
-  const mover = nextBoard[fromR][fromC]!;
-  nextBoard[toR][toC] = mover;
-  nextBoard[fromR][fromC] = null;
+  const snap: JungleHistoryEntry = {
+    board: cloneBoard(state.board),
+    turnSeat: state.turnSeat,
+    seatSides: [...state.seatSides] as [JungleSide | null, JungleSide | null],
+    deadRed: [...state.deadRed],
+    deadBlue: [...state.deadBlue],
+    quietMoves: state.quietMoves,
+    lastAction: state.lastAction,
+  };
 
-  const opp: JungleSide = state.turn === 'red' ? 'blue' : 'red';
-  let winner: JungleSide | null = null;
+  const nextBoard = cloneBoard(state.board);
+  const mover = nextBoard[fromR][fromC]!;
+  const target = nextBoard[toR][toC];
+  const deadRed = [...state.deadRed];
+  const deadBlue = [...state.deadBlue];
+
+  const pushDead = (p: JunglePiece) => {
+    if (p.side === 'red') deadRed.push(p.rank);
+    else deadBlue.push(p.rank);
+  };
+
+  nextBoard[fromR][fromC] = null;
+  if (legal.outcome === 'mutual' && target) {
+    // 同级相遇同归于尽：双方棋子同时阵亡移出棋盘！
+    nextBoard[toR][toC] = null;
+    pushDead(mover);
+    pushDead(target);
+  } else {
+    if (target) pushDead(target);
+    nextBoard[toR][toC] = mover;
+  }
+
+  const nextQuiet = legal.outcome === 'step' ? state.quietMoves + 1 : 0;
+  const nextTurnSeat = (1 - state.turnSeat) as 0 | 1;
+  const mySide = state.seatSides[state.turnSeat]!;
+  const oppSide = state.seatSides[nextTurnSeat]!;
+  const counts = countRemainingSides(nextBoard);
+
+  let winner: JungleSide | 'draw' | null = null;
+  let winnerSeat: 0 | 1 | null = null;
   let winReason = '';
 
-  if (getJungleDenOwner(toR, toC) === opp) {
-    winner = state.turn;
-    winReason = `${state.turn === 'red' ? '红方' : '蓝方'}攻入对方兽穴获胜！`;
-  } else {
-    let oppCount = 0;
-    for (let r = 0; r < JUNGLE_ROWS; r++) {
-      for (let c = 0; c < JUNGLE_COLS; c++) {
-        if (nextBoard[r][c]?.side === opp) oppCount++;
-      }
-    }
-    if (oppCount === 0) {
-      winner = state.turn;
-      winReason = `${state.turn === 'red' ? '红方' : '蓝方'}全歼敌兽获胜！`;
-    }
+  const myRemain = mySide === 'red' ? counts.red : counts.blue;
+  const oppRemain = oppSide === 'red' ? counts.red : counts.blue;
+
+  if (myRemain === 0 && oppRemain === 0) {
+    winner = 'draw';
+    winReason = '最后双兽同归于尽 · 握手言和！';
+  } else if (oppRemain === 0) {
+    winner = mySide;
+    winnerSeat = state.turnSeat;
+    winReason = `${mySide === 'red' ? '红方' : '蓝方'}全歼敌兽获胜！`;
+  } else if (myRemain === 0) {
+    winner = oppSide;
+    winnerSeat = nextTurnSeat;
+    winReason = `${oppSide === 'red' ? '红方' : '蓝方'}余兽存活获胜！`;
+  } else if (nextQuiet >= 40) {
+    winner = 'draw';
+    winReason = '连续40步无翻牌无吃子 · 握手言和！';
   }
 
   const nextState: JungleState = {
     board: nextBoard,
-    turn: opp,
+    turnSeat: nextTurnSeat,
+    seatSides: [...state.seatSides] as [JungleSide | null, JungleSide | null],
+    deadRed,
+    deadBlue,
+    quietMoves: nextQuiet,
     winner,
+    winnerSeat,
     winReason,
-    lastMove: legal,
-    history: [...state.history, { move: legal, prevTurn: state.turn }],
+    lastAction: legal,
+    history: [...state.history, snap],
   };
 
-  if (!winner && getAllJungleMoves(nextState).length === 0) {
-    nextState.winner = state.turn;
-    nextState.winReason = `${opp === 'red' ? '红方' : '蓝方'}无子可走，${state.turn === 'red' ? '红方' : '蓝方'}获胜！`;
+  if (!winner && getAllJungleActions(nextState).length === 0) {
+    nextState.winner = mySide;
+    nextState.winnerSeat = state.turnSeat;
+    nextState.winReason = `${oppSide === 'red' ? '红方' : '蓝方'}困毙无路可走，${mySide === 'red' ? '红方' : '蓝方'}获胜！`;
   }
+
   return nextState;
+}
+
+/** 通用应用一步动作（翻牌或走吃） */
+export function applyJungleAction(state: JungleState, action: JungleAction): JungleState | null {
+  if (action.kind === 'flip') {
+    return applyJungleFlip(state, action.r, action.c);
+  }
+  return applyJungleMove(state, action.fromR, action.fromC, action.toR, action.toC);
 }
 
 export function undoJungleMove(state: JungleState, steps = 1): JungleState {
   let cur = state;
   for (let i = 0; i < steps && cur.history.length > 0; i++) {
-    const last = cur.history[cur.history.length - 1];
-    const b = cur.board.map((row) => row.slice());
-    b[last.move.fromR][last.move.fromC] = b[last.move.toR][last.move.toC];
-    b[last.move.toR][last.move.toC] = last.move.captured ?? null;
-    const prevHist = cur.history.slice(0, -1);
+    const snap = cur.history[cur.history.length - 1];
     cur = {
-      board: b,
-      turn: last.prevTurn,
+      board: cloneBoard(snap.board),
+      turnSeat: snap.turnSeat,
+      seatSides: [...snap.seatSides] as [JungleSide | null, JungleSide | null],
+      deadRed: [...snap.deadRed],
+      deadBlue: [...snap.deadBlue],
+      quietMoves: snap.quietMoves,
       winner: null,
+      winnerSeat: null,
       winReason: '',
-      lastMove: prevHist.length ? prevHist[prevHist.length - 1].move : null,
-      history: prevHist,
+      lastAction: snap.lastAction,
+      history: cur.history.slice(0, -1),
     };
   }
   return cur;
 }
 
-const RANK_VAL: Record<JungleRank, number> = {
-  1: 55, // 鼠能克象且能下水，价值高于普通低阶兽
+const RANK_SCORE: Record<JungleRank, number> = {
+  1: 68, // 鼠可猎象，战略价值极高！
   2: 24,
   3: 34,
-  4: 46,
-  5: 62,
+  4: 48,
+  5: 64,
   6: 88,
-  7: 105,
-  8: 118,
+  7: 112,
+  8: 132,
 };
 
-function evalJungle(state: JungleState, aiSide: JungleSide): number {
-  if (state.winner === aiSide) return 100000;
-  if (state.winner && state.winner !== aiSide) return -100000;
-  let score = 0;
-  const enemyDenR = aiSide === 'red' ? 0 : 8;
-  const myDenR = aiSide === 'red' ? 8 : 0;
-  for (let r = 0; r < JUNGLE_ROWS; r++) {
-    for (let c = 0; c < JUNGLE_COLS; c++) {
-      const p = state.board[r][c];
-      if (!p) continue;
-      const distToGoal = Math.abs(r - (p.side === aiSide ? enemyDenR : myDenR)) + Math.abs(c - 3);
-      const val = RANK_VAL[p.rank] + Math.max(0, 12 - distToGoal) * 3.5;
-      if (p.side === aiSide) score += val;
-      else score -= val;
-    }
+function isThreatenedAt(board: Array<Array<JunglePiece | null>>, r: number, c: number, piece: JunglePiece): boolean {
+  for (const [dr, dc] of DIRS) {
+    const nr = r + dr;
+    const nc = c + dc;
+    const adj = board[nr]?.[nc];
+    if (!adj || !adj.revealed || adj.side === piece.side) continue;
+    const res = resolveJungleCombat(adj.rank, piece.rank);
+    if (res === 'capture') return true;
   }
-  return score;
+  return false;
 }
 
-export function pickJungleAiMove(state: JungleState): JungleMove | null {
-  const moves = getAllJungleMoves(state);
-  if (moves.length === 0) return null;
-  const aiSide = state.turn;
-  let best = moves[0];
+/** 智能斗兽暗棋 AI：兼顾吃大子、小鼠猎象、避开天敌、安全翻暗牌与兑子判断 */
+export function pickJungleAiAction(state: JungleState): JungleAction | null {
+  const actions = getAllJungleActions(state);
+  if (actions.length === 0) return null;
+
+  const aiSeat = state.turnSeat;
+  const aiSide = state.seatSides[aiSeat];
+  // 若首翻未定色，随机翻一张中心或四角盲牌
+  if (!aiSide) {
+    return actions[Math.floor(Math.random() * actions.length)];
+  }
+
+  let best: JungleAction = actions[0];
   let bestScore = -Infinity;
 
-  for (const m of moves) {
-    const s1 = applyJungleMove(state, m.fromR, m.fromC, m.toR, m.toC);
-    if (!s1) continue;
-    if (s1.winner === aiSide) return m;
-    // 1 层极小化前瞻（防送吃 / 防对方直接进巢）
-    const oppMoves = getAllJungleMoves(s1);
-    let worstReply = evalJungle(s1, aiSide);
-    if (oppMoves.length > 0) {
-      worstReply = Infinity;
-      for (const om of oppMoves) {
-        const s2 = applyJungleMove(s1, om.fromR, om.fromC, om.toR, om.toC);
-        if (!s2) continue;
-        const sc = evalJungle(s2, aiSide);
-        if (sc < worstReply) worstReply = sc;
+  for (const act of actions) {
+    let score = Math.random() * 4.5;
+
+    if (act.kind === 'move') {
+      const next = applyJungleMove(state, act.fromR, act.fromC, act.toR, act.toC);
+      if (!next) continue;
+      if (next.winner === aiSide) return act;
+      if (next.winner && next.winner !== aiSide) {
+        score -= 50000;
+      } else if (act.outcome === 'capture' && act.captured) {
+        score += RANK_SCORE[act.captured.rank] * 1.45;
+        if (act.mover.rank === 1 && act.captured.rank === 8) score += 95; // 鼠吃象暴击奖励！
+        if (isThreatenedAt(next.board, act.toR, act.toC, act.mover)) {
+          score -= RANK_SCORE[act.mover.rank] * 0.92;
+        }
+      } else if (act.outcome === 'mutual' && act.captured) {
+        // 同归于尽：若原本己方正被威胁或对方是高阶核心，果断兑子！
+        const wasInDanger = isThreatenedAt(state.board, act.fromR, act.fromC, act.mover);
+        score += wasInDanger ? 48 : act.mover.rank >= 7 ? 16 : 8;
+      } else {
+        // 普通走步：若原位置正被天敌紧贴，优先逃跑！
+        const wasInDanger = isThreatenedAt(state.board, act.fromR, act.fromC, act.mover);
+        const nowInDanger = isThreatenedAt(next.board, act.toR, act.toC, act.mover);
+        if (wasInDanger && !nowInDanger) score += RANK_SCORE[act.mover.rank] * 0.95;
+        if (!wasInDanger && nowInDanger) score -= RANK_SCORE[act.mover.rank] * 1.15;
+
+        // 追击相邻较弱敌兽
+        for (const [dr, dc] of DIRS) {
+          const adj = next.board[act.toR + dr]?.[act.toC + dc];
+          if (adj && adj.revealed && adj.side !== aiSide) {
+            if (resolveJungleCombat(act.mover.rank, adj.rank) === 'capture') {
+              score += RANK_SCORE[adj.rank] * 0.34;
+            }
+          }
+        }
+        score += 6;
+      }
+    } else {
+      // 翻暗牌评估（注意：真实暗棋 AI 绝不偷看暗牌底面，仅根据周围已知明牌推理风险！）
+      score += 26;
+      for (const [dr, dc] of DIRS) {
+        const adj = state.board[act.r + dr]?.[act.c + dc];
+        if (!adj || !adj.revealed) continue;
+        if (adj.side === aiSide) {
+          // 紧挨自家大象翻牌有翻出敌鼠风险；紧挨自家狮虎则较安全可顺手吃小兽
+          if (adj.rank === 8) score -= 14;
+          else if (adj.rank >= 6) score += 8;
+          else if (adj.rank <= 2) score -= 8;
+        } else {
+          // 紧挨敌方高阶兽翻牌容易白送给对方吃，除非敌方是大象（有翻出己方鼠反杀的惊喜）
+          if (adj.rank >= 6 && adj.rank < 8) score -= 16;
+          else if (adj.rank <= 3) score += 6;
+        }
       }
     }
-    const jitter = Math.random() * 2.5;
-    if (worstReply + jitter > bestScore) {
-      bestScore = worstReply + jitter;
-      best = m;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = act;
     }
   }
+
   return best;
 }

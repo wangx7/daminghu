@@ -1,6 +1,6 @@
 export type SeasonKey = 'spring' | 'summer' | 'autumn' | 'winter';
 export type SkinId = 'spring_willow' | 'summer_lotus' | 'autumn_maple' | 'winter_snow';
-export type WeaponId = 'spring_blaster' | 'lotus_mortar' | 'quehua_bow';
+export type WeaponId = 'spring_blaster' | 'lotus_mortar' | 'quehua_bow' | 'gatling_firework';
 export type EquippedWeaponId = WeaponId | null;
 export type FireworkToolId = 'gatling' | 'sparkler' | 'mortar' | 'fountain';
 export type EquippedFireworkId = FireworkToolId | null;

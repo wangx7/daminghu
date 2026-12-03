@@ -23,7 +23,7 @@ export {
   MINIMAP_BOUNDS,
   MINIMAP_ASPECT,
 } from './minimapRenderer';
-export { P2PRoomClient, compute3DRayHit } from './p2pRoomClient';
+export { P2PRoomClient, compute3DRayHit, maskTableStateForSeat } from './p2pRoomClient';
 export { RemotePlayerManager, computeSeatWorldPos, computeVehicleSeatOffset } from './remotePlayerManager';
 export {
   PublicRideRegistry,

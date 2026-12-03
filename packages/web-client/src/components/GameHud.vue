@@ -571,7 +571,7 @@ function downloadPostcard() {
 
     <!-- 屏幕中央动态准星 + 实时锁敌变红/目标距离 + 命中叉 (Hitmarker) + 伤害飘字 -->
     <div
-      v-if="showCrosshair && equippedWeapon"
+      v-if="showCrosshair && equippedWeapon && equippedWeapon.id !== 'gatling_firework'"
       class="aim-crosshair"
       :class="[
         equippedWeapon.id,
@@ -841,7 +841,7 @@ function downloadPostcard() {
       </button>
     </div>
 
-    <!-- 右下角：桌面端随时切出随身烟花 / 坐下 / 跳跃；拿起武器或烟花后浮现快捷切换栏；手机端动作键交由 MobileControls 接管 -->
+    <!-- 右下角：桌面端坐下 / 跳跃；装备武器（含第 4 槽炫彩加特林烟花筒）后才浮现快捷武器槽与开火键，空手时零常驻干扰 -->
     <div class="hud-br">
       <div v-if="equippedWeapon" class="armed-pill interactive">
         <div class="quick-weapon-slots">
@@ -854,27 +854,25 @@ function downloadPostcard() {
             @click="handleWeaponAction(w.id)"
           >
             <b>{{ w.slot }}</b>
-            <span>{{ w.name.slice(0, 2) }}</span>
+            <span>{{ w.id === 'gatling_firework' ? '烟花' : w.name.slice(0, 2) }}</span>
           </button>
         </div>
+        <button
+          v-if="equippedWeapon.id === 'gatling_firework' && equippedFirework"
+          class="unequip-btn"
+          title="切换烟花弹药款式 (B)"
+          @click="game?.cycleFireworkTool(false)"
+        >
+          {{ equippedFirework.icon }}{{ equippedFirework.shortName }}
+        </button>
+        <button
+          v-if="equippedWeapon.id === 'gatling_firework' && !store.hud.isNightView"
+          class="unequip-btn night-shortcut"
+          @click="game?.switchToNightView()"
+        >
+          🌙夜景
+        </button>
         <button class="unequip-btn" @click="handleWeaponAction(null)">收起</button>
-      </div>
-      <div v-else-if="equippedFirework" class="armed-pill firework-pill desktop-only-actions interactive">
-        <div class="quick-weapon-slots">
-          <button
-            v-for="fw in FIREWORK_TOOLS"
-            :key="fw.id"
-            class="slot-chip"
-            :class="{ active: store.hud.fireworkId === fw.id }"
-            :title="fw.description"
-            @click="selectFireworkTool(fw.id)"
-          >
-            <b>{{ fw.icon }}</b>
-            <span>{{ fw.shortName }}</span>
-          </button>
-        </div>
-        <button v-if="!store.hud.isNightView" class="unequip-btn night-shortcut" @click="game?.switchToNightView()">🌙夜景</button>
-        <button class="unequip-btn" @click="selectFireworkTool(null)">收起</button>
       </div>
       <div class="action-cluster desktop-only-actions">
         <button
@@ -885,36 +883,18 @@ function downloadPostcard() {
         >
           <span>{{ store.hud.sittingAnywhere ? '起身' : '坐下' }}</span>
         </button>
-        <button
-          class="circle-btn util-mini fw-toggle"
-          :class="{ active: !!equippedFirework }"
-          title="随时随地切出随身烟花 (4)"
-          @click="game?.cycleFireworkTool(true)"
-        >
-          <span>{{ equippedFirework ? equippedFirework.icon : '🎆' }}</span>
-        </button>
         <button class="circle-btn jump" @click="game?.triggerJump()">跳跃</button>
         <button
           v-if="equippedWeapon"
           class="circle-btn fire"
-          :class="{ cooling: store.hud.weaponCooldownRatio > 0.02 }"
+          :class="{ 'fw-fire': equippedWeapon.id === 'gatling_firework', cooling: equippedWeapon.id !== 'gatling_firework' && store.hud.weaponCooldownRatio > 0.02 }"
           :style="{ '--cd-deg': `${Math.round(store.hud.weaponCooldownRatio * 360)}deg` }"
           @pointerdown="startDesktopFire"
           @pointerup="stopDesktopFire"
           @pointerleave="stopDesktopFire"
           @pointercancel="stopDesktopFire"
         >
-          <span>开火</span>
-        </button>
-        <button
-          v-else-if="equippedFirework"
-          class="circle-btn fire fw-fire"
-          @pointerdown="startDesktopFire"
-          @pointerup="stopDesktopFire"
-          @pointerleave="stopDesktopFire"
-          @pointercancel="stopDesktopFire"
-        >
-          <span>{{ equippedFirework.holdToFire ? '连发' : '燃放' }}</span>
+          <span>{{ equippedWeapon.id === 'gatling_firework' ? (equippedFirework?.holdToFire ? '连发' : '燃放') : '开火' }}</span>
         </button>
       </div>
     </div>
@@ -1109,26 +1089,6 @@ function downloadPostcard() {
                 🪑 原地坐下看风景 (X)
               </button>
               <button class="primary-btn" @click="takePostcard">📷 拍宣纸明信片</button>
-            </div>
-
-            <div class="section-label" style="margin-top: 16px">随身手持烟花（全图任意楼顶/草地随时切换即放，免费零门槛）</div>
-            <div class="btn-wrap">
-              <button
-                v-for="fw in FIREWORK_TOOLS"
-                :key="fw.id"
-                class="guofeng-btn"
-                :class="{ active: store.hud.fireworkId === fw.id }"
-                @click="selectFireworkTool(fw.id); store.garageOpen = false"
-              >
-                {{ fw.icon }} {{ fw.name }}
-              </button>
-              <button
-                v-if="store.hud.fireworkId"
-                class="guofeng-btn"
-                @click="selectFireworkTool(null); store.garageOpen = false"
-              >
-                收起烟花
-              </button>
             </div>
           </div>
 

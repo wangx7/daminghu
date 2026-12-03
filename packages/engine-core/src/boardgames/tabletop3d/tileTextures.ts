@@ -33,41 +33,114 @@ function getOrCreateTexture(
   return tex;
 }
 
-/** 1. 狮虎兽（斗兽棋）3D 棋子顶面纹理 */
+/** 1. 狮虎兽（4×4 斗兽暗棋）3D 方牌正面浮雕纹理（红玛瑙 / 蓝青金 + 阶位角标） */
 export function getJunglePieceTexture(side: 'red' | 'blue', icon: string, name: string, rank: number): THREE.CanvasTexture | null {
-  return getOrCreateTexture(`jg:${side}:${rank}`, 192, 192, (ctx, w, h) => {
+  return getOrCreateTexture(`jg2:${side}:${rank}`, 224, 224, (ctx, w, h) => {
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    if (side === 'red') {
+      bg.addColorStop(0, '#991b1b');
+      bg.addColorStop(0.5, '#dc2626');
+      bg.addColorStop(1, '#7f1d1d');
+    } else {
+      bg.addColorStop(0, '#1e3a8a');
+      bg.addColorStop(0.5, '#2563eb');
+      bg.addColorStop(1, '#172554');
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // 雕花鎏金双边框与四角瑞纹折角
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.lineWidth = 3;
+    ctx.strokeRect(20, 20, w - 40, h - 40);
+
+    // 左上角战力阶位角标（1~8 一眼辨强弱；1阶鼠特标★克象！）
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '900 28px "PingFang SC", Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(rank === 1 ? '1★' : `${rank}`, 28, 24);
+
+    // 中心神兽大图标 + 楷书大字
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '82px "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+    ctx.fillText(icon, w / 2, h * 0.43);
+
+    ctx.fillStyle = '#fffbeb';
+    ctx.font = '900 46px "STKaiti", "KaiTi", "PingFang SC", serif';
+    ctx.fillText(name, w / 2, h * 0.78);
+  });
+}
+
+/** 1B. 狮虎兽（4×4 斗兽暗棋）未翻开乌木鎏金祥云牌背纹理 */
+export function getJungleMysteryBackTexture(): THREE.CanvasTexture | null {
+  return getOrCreateTexture('jg2:back', 224, 224, (ctx, w, h) => {
+    const bg = ctx.createRadialGradient(w / 2, h / 2, 16, w / 2, h / 2, 140);
+    bg.addColorStop(0, '#1e293b');
+    bg.addColorStop(0.6, '#0f172a');
+    bg.addColorStop(1, '#090d16');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // 鎏金回纹双框
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(22, 22, w - 44, h - 44);
+
+    // 中心瑞兽星盘圆环
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 62, 0, Math.PI * 2);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 48, 0, Math.PI * 2);
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#fde68a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 54px "STKaiti", "KaiTi", "PingFang SC", serif';
+    ctx.fillText('兽', w / 2, h / 2 + 2);
+  });
+}
+
+/** 2B. 中国象棋「將」字立体悬浮光印纹理 */
+export function getXiangqiCheckSealTexture(): THREE.CanvasTexture | null {
+  return getOrCreateTexture('xq:check_seal', 192, 192, (ctx, w, h) => {
     const cx = w / 2;
     const cy = h / 2;
-    const grad = ctx.createRadialGradient(cx - 18, cy - 20, 12, cx, cy, 90);
-    if (side === 'red') {
-      grad.addColorStop(0, '#ff6b6b');
-      grad.addColorStop(0.65, '#c81e1e');
-      grad.addColorStop(1, '#7f1d1d');
-    } else {
-      grad.addColorStop(0, '#60a5fa');
-      grad.addColorStop(0.65, '#1d4ed8');
-      grad.addColorStop(1, '#1e3a8a');
-    }
-    ctx.fillStyle = grad;
+    const g = ctx.createRadialGradient(cx, cy, 8, cx, cy, 90);
+    g.addColorStop(0, 'rgba(239, 68, 68, 0.96)');
+    g.addColorStop(0.65, 'rgba(185, 28, 28, 0.88)');
+    g.addColorStop(1, 'rgba(127, 29, 29, 0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(cx, cy, 92, 0, Math.PI * 2);
     ctx.fill();
 
-    // 鎏金外环
-    ctx.strokeStyle = '#fde68a';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.arc(cx, cy, 84, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 70, 0, Math.PI * 2);
     ctx.stroke();
 
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '900 84px "STKaiti", "KaiTi", serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '72px "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
-    ctx.fillText(icon, cx, cy - 18);
-
-    ctx.fillStyle = '#fffbeb';
-    ctx.font = '900 42px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(name, cx, cy + 44);
+    ctx.fillText('將', cx, cy + 4);
   });
 }
 
@@ -238,38 +311,56 @@ export function getGomokuBoardTexture(): THREE.CanvasTexture | null {
   });
 }
 
-/** 5. 斗地主 3D 扑克牌正面纹理 */
+/** 5. 斗地主高清 3D 扑克牌正面纹理（专为近景 3D 弧形立牌托架优化，超清角标秒识牌！） */
 export function getPokerCardTexture(card: DdzCard): THREE.CanvasTexture | null {
-  return getOrCreateTexture(`ddz:${card.suit}:${card.rank}`, 160, 224, (ctx, w, h) => {
-    ctx.fillStyle = card.suit === 'joker' ? '#fefce8' : '#ffffff';
+  return getOrCreateTexture(`ddz2:${card.suit}:${card.rank}`, 224, 320, (ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    if (card.suit === 'joker') {
+      grad.addColorStop(0, '#fefce8');
+      grad.addColorStop(1, '#fef08a');
+    } else {
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(1, '#f8fafc');
+    }
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
+
     ctx.strokeStyle = card.suit === 'joker' ? '#eab308' : '#cbd5e1';
     ctx.lineWidth = 8;
-    ctx.strokeRect(4, 4, w - 8, h - 8);
+    ctx.strokeRect(5, 5, w - 10, h - 10);
 
     ctx.fillStyle = card.isRed ? '#dc2626' : '#0f172a';
     if (card.suit === 'joker') {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = '900 44px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText('J', 18, 16);
+      ctx.fillText('O', 18, 60);
+      ctx.fillText('K', 18, 104);
+
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '900 44px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillText(card.rank === 17 ? '大' : '小', w / 2, h * 0.34);
-      ctx.fillText('王', w / 2, h * 0.62);
-      ctx.font = '32px sans-serif';
-      ctx.fillText('👑', w / 2, h * 0.84);
+      ctx.font = '900 68px "STKaiti", "PingFang SC", sans-serif';
+      ctx.fillText(card.rank === 17 ? '大' : '小', w * 0.58, h * 0.36);
+      ctx.fillText('王', w * 0.58, h * 0.64);
+      ctx.font = '48px sans-serif';
+      ctx.fillText('👑', w * 0.58, h * 0.86);
       return;
     }
 
+    // 左上超清大角标（叠牌露出左侧 40% 时依然 100% 清晰可读！）
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = '900 42px "PingFang SC", Arial, sans-serif';
-    ctx.fillText(card.label, 14, 12);
-    ctx.font = '34px sans-serif';
-    ctx.fillText(card.suit, 16, 56);
+    ctx.font = card.label === '10' ? '900 54px Arial, sans-serif' : '900 62px Arial, sans-serif';
+    ctx.fillText(card.label, 16, 14);
+    ctx.font = '50px sans-serif';
+    ctx.fillText(card.suit, 18, 78);
 
+    // 牌心大花色
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '82px sans-serif';
-    ctx.fillText(card.suit, w / 2 + 6, h * 0.62);
+    ctx.font = '116px sans-serif';
+    ctx.fillText(card.suit, w * 0.56, h * 0.6);
   });
 }
 
@@ -294,38 +385,41 @@ export function getPokerBackTexture(): THREE.CanvasTexture | null {
   });
 }
 
-/** 7. 大众国标麻将 3D 象牙牌面纹理（含左上角数字角标，远看秒认！） */
+/** 7. 大众国标麻将高清 3D 象牙牌面纹理（含左上角数字角标与温润凹刻边框，近景立牌架秒认！） */
 export function getMahjongTileTexture(tile: number): THREE.CanvasTexture | null {
-  return getOrCreateTexture(`mj:${tile}`, 144, 192, (ctx, w, h) => {
+  return getOrCreateTexture(`mj2:${tile}`, 192, 256, (ctx, w, h) => {
     const meta = MJ_TILE_META[tile];
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#fffdf7');
-    grad.addColorStop(1, '#ede8dc');
+    grad.addColorStop(0, '#fffef9');
+    grad.addColorStop(1, '#ede6d6');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#d6cfc2';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, w - 6, h - 6);
+    ctx.strokeStyle = '#d4cbb8';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+    ctx.strokeStyle = 'rgba(180, 165, 140, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(14, 14, w - 28, h - 28);
 
     ctx.fillStyle = meta.color;
     // 左上角阿拉伯数字角标（手机/3D视角一秒读牌！）
     if (meta.num > 0) {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.font = '900 32px Arial, sans-serif';
-      ctx.fillText(String(meta.num), 14, 10);
+      ctx.font = '900 40px Arial, sans-serif';
+      ctx.fillText(String(meta.num), 20, 16);
     }
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (meta.bottomText) {
-      ctx.font = '900 66px "STKaiti", "PingFang SC", serif';
-      ctx.fillText(meta.topText, w / 2, h * 0.44);
-      ctx.font = '900 42px "PingFang SC", serif';
+      ctx.font = '900 88px "STKaiti", "KaiTi", "PingFang SC", serif';
+      ctx.fillText(meta.topText, w / 2, h * 0.43);
+      ctx.font = '900 58px "STKaiti", "PingFang SC", serif';
       ctx.fillText(meta.bottomText, w / 2, h * 0.78);
     } else {
-      ctx.font = '900 84px "STKaiti", "PingFang SC", serif';
+      ctx.font = '900 112px "STKaiti", "KaiTi", "PingFang SC", serif';
       ctx.fillText(meta.topText, w / 2, h * 0.54);
     }
   });

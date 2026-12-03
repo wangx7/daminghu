@@ -22,7 +22,7 @@ import {
   pickQuizQuestion,
   textToDivinationNumbers,
 } from '../packages/shared/src/index.ts';
-import { P2PRoomClient, compute3DRayHit } from '../packages/engine-core/src/p2pRoomClient.ts';
+import { P2PRoomClient, compute3DRayHit, maskTableStateForSeat } from '../packages/engine-core/src/p2pRoomClient.ts';
 import { PublicRideRegistry, createEmptySeatPose } from '../packages/engine-core/src/rides/rideRegistry.ts';
 import type { PlatformAdapter } from '../packages/engine-core/src/platformAdapter.ts';
 import {
@@ -38,7 +38,17 @@ import { ChaoranFireworksShow } from '../packages/engine-core/src/chaoranFirewor
 import { HandheldFireworksSystem, createFireworkToolMesh } from '../packages/engine-core/src/handheldFireworks.ts';
 import { OverheadChatBubble } from '../packages/engine-core/src/overheadChatBubble.ts';
 import { HuxinMagicArena, HUXIN_ARENA_CENTER } from '../packages/engine-core/src/boardgames/huxinMagicArena.ts';
-import { createJungleState, getJungleLegalMoves, applyJungleMove, pickJungleAiMove } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
+import {
+  JUNGLE_COLS,
+  JUNGLE_ROWS,
+  applyJungleAction,
+  applyJungleFlip,
+  applyJungleMove,
+  createJungleState,
+  getJunglePieceMoves,
+  pickJungleAiAction,
+  resolveJungleCombat,
+} from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
 import { createXiangqiState, getXiangqiLegalMoves, applyXiangqiMove, pickXiangqiAiMove } from '../packages/engine-core/src/boardgames/engines/xiangqiEngine.ts';
 import { createGomokuState, applyGomokuMove, pickGomokuAiMove } from '../packages/engine-core/src/boardgames/engines/gomokuEngine.ts';
 import { CHECKERS_HOLES, createCheckersState, getCheckersLegalMoves, applyCheckersMove, pickCheckersAiMove } from '../packages/engine-core/src/boardgames/engines/checkersEngine.ts';
@@ -76,10 +86,16 @@ test('shared catalog: skins and weapons integrity', () => {
   for (const s of SEASON_SKINS) {
     assert.equal(SKIN_MAP[s.id]?.name, s.name);
   }
-  assert.equal(WEAPON_CATALOG.length, 3);
+  assert.equal(WEAPON_CATALOG.length, 4);
   for (const w of WEAPON_CATALOG) {
     assert.equal(WEAPON_MAP[w.id]?.name, w.name);
-    assert.ok(w.damage > 0 && w.cooldownSec > 0 && w.maxRange > 0);
+    if (w.id === 'gatling_firework') {
+      assert.equal(w.slot, 4);
+      assert.equal(w.damage, 0);
+    } else {
+      assert.ok(w.damage > 0);
+    }
+    assert.ok(w.cooldownSec > 0 && w.maxRange > 0);
   }
 });
 
@@ -1725,6 +1741,14 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
     assert.equal(arena.getHudSnapshot().activeGame, g.id);
     assert.equal(arena.updateTabletopCamera(testCam, 0.016, 16 / 9), true);
     assert.equal(arena.updateTabletopCamera(testCam, 0.016, 390 / 844), true);
+    // 验证环视镜头时主角绝不消失（圆凳不空置！）
+    assert.equal(arena.shouldHideLocalAvatarBody(), true);
+    arena.orbitCamera(140, 0);
+    assert.equal(arena.shouldHideLocalAvatarBody(), false);
+    // 验证自由围观视角
+    arena.enterSpectatorSession();
+    assert.equal(arena.stage, 'spectating');
+    assert.equal(arena.shouldHideLocalAvatarBody(), false);
   }
   arena.leaveTableSession();
   assert.equal(arena.stage, 'idle');
@@ -1732,23 +1756,49 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
   assert.equal(arena.activeTheme, null);
   arena.dispose();
 
-  // 2) 🦁 狮虎兽（斗兽棋）：鼠吃象、狮虎跳河及河中有鼠禁跳
-  const jg = createJungleState();
-  // 清空测试局面验证鼠吃象与狮子跳河
-  for (let r = 0; r < 9; r++) for (let c = 0; c < 7; c++) jg.board[r][c] = null;
-  jg.board[6][1] = { side: 'red', rank: 7 }; // 狮在河下岸
-  jg.board[5][6] = { side: 'red', rank: 1 }; // 鼠在岸上
-  jg.board[4][6] = { side: 'blue', rank: 8 }; // 象在岸上相邻格
-  const lionMoves = getJungleLegalMoves(jg, 6, 1);
-  assert.ok(lionMoves.some((m) => m.toR === 2 && m.toC === 1 && m.isJump), 'Lion must jump over clear river');
-  jg.board[4][1] = { side: 'blue', rank: 1 }; // 河中放蓝鼠阻挡
-  const blockedLion = getJungleLegalMoves(jg, 6, 1);
-  assert.equal(blockedLion.some((m) => m.toR === 2 && m.toC === 1), false, 'Rat in river must block lion jump');
-  const ratMoves = getJungleLegalMoves(jg, 5, 6);
-  assert.ok(ratMoves.some((m) => m.toR === 4 && m.toC === 6), 'Land rat must capture land elephant');
+  // 2) 🦁 狮虎兽（4×4 十六格盲牌翻面斗兽暗棋）：全暗开局、首翻定色、暗牌阻挡、鼠吃象、同级同归于尽！
   const jgInit = createJungleState();
-  const jgAi = pickJungleAiMove(jgInit);
-  assert.ok(jgAi && applyJungleMove(jgInit, jgAi.fromR, jgAi.fromC, jgAi.toR, jgAi.toC));
+  assert.equal(JUNGLE_ROWS, 4);
+  assert.equal(JUNGLE_COLS, 4);
+  assert.deepEqual(jgInit.seatSides, [null, null]);
+  let darkCnt = 0;
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      if (jgInit.board[r][c] && !jgInit.board[r][c]!.revealed) darkCnt++;
+    }
+  }
+  assert.equal(darkCnt, 16, 'All 16 beast blocks must start face-down');
+
+  const jgFlipped = applyJungleFlip(jgInit, 0, 0)!;
+  assert.ok(jgFlipped && jgFlipped.board[0][0]?.revealed === true);
+  assert.equal(jgFlipped.seatSides[0], jgFlipped.board[0][0]!.side);
+  assert.equal(jgFlipped.seatSides[1], jgFlipped.board[0][0]!.side === 'red' ? 'blue' : 'red');
+
+  // 相克与同归于尽判定
+  assert.equal(resolveJungleCombat(1, 8), 'capture', 'Mouse (1) must eat Elephant (8)');
+  assert.equal(resolveJungleCombat(8, 1), 'illegal', 'Elephant (8) must NOT eat Mouse (1)');
+  assert.equal(resolveJungleCombat(7, 7), 'mutual', 'Same rank Lions (7 vs 7) must mutually perish');
+
+  const jgCustom = createJungleState();
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) jgCustom.board[r][c] = null;
+  jgCustom.turnSeat = 0;
+  jgCustom.seatSides = ['red', 'blue'];
+  jgCustom.board[1][1] = { id: 1, side: 'red', rank: 1, revealed: true }; // 红鼠
+  jgCustom.board[1][2] = { id: 2, side: 'blue', rank: 8, revealed: true }; // 蓝象（可吃）
+  jgCustom.board[0][1] = { id: 3, side: 'blue', rank: 2, revealed: false }; // 未翻暗牌（阻挡不可盲吃）
+  jgCustom.board[2][1] = { id: 4, side: 'blue', rank: 1, revealed: true }; // 蓝鼠（同级同归于尽）
+  const ratMoves = getJunglePieceMoves(jgCustom, 1, 1);
+  assert.ok(ratMoves.some((m) => m.toR === 1 && m.toC === 2 && m.outcome === 'capture'), 'Revealed mouse eats revealed elephant');
+  assert.equal(ratMoves.some((m) => m.toR === 0 && m.toC === 1), false, 'Dark tile must block movement & blind capture');
+  assert.ok(ratMoves.some((m) => m.toR === 2 && m.toC === 1 && m.outcome === 'mutual'), 'Equal rank mouse triggers mutual destruction');
+
+  const afterMutual = applyJungleMove(jgCustom, 1, 1, 2, 1)!;
+  assert.equal(afterMutual.board[1][1], null);
+  assert.equal(afterMutual.board[2][1], null);
+  assert.equal(afterMutual.deadRed.includes(1) && afterMutual.deadBlue.includes(1), true);
+
+  const jgAi = pickJungleAiAction(jgInit);
+  assert.ok(jgAi && applyJungleAction(jgInit, jgAi));
 
   // 3) ♟️ 中国象棋：炮隔山打子 & 蹩马腿 & AI 合法走子
   const xq = createXiangqiState();
@@ -1812,4 +1862,18 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
   assert.ok(tingList.some((x) => x.tile === 4 && x.remain === 4));
   const aiDiscard = pickMahjongAiDiscard(mj, 0);
   assert.ok(applyMahjongDiscard(mj, 0, aiDiscard));
+
+  // 8) 🛡️ 联机同桌与围观防窥脱敏校验（盲牌/底牌/对手手牌零泄露）
+  const maskedJg = maskTableStateForSeat('jungle', jgFlipped, 1) as typeof jgFlipped;
+  assert.equal(maskedJg.board[0][0]?.rank, jgFlipped.board[0][0]?.rank, 'Revealed tile rank stays visible');
+  assert.equal(maskedJg.board[1][1]?.rank, 1, 'Unrevealed blind tile rank is masked');
+
+  const maskedDdz = maskTableStateForSeat('doudizhu', ddz, 1) as typeof ddz;
+  assert.equal(maskedDdz.hands[1][0].id, ddz.hands[1][0].id, 'Recipient sees own hand');
+  assert.equal(maskedDdz.hands[0][0].label, '?', 'Opponent hand is masked');
+  assert.equal(maskedDdz.hands[0].length, ddz.hands[0].length, 'Opponent card count is preserved');
+
+  const maskedMjSpectator = maskTableStateForSeat('mahjong', mj, -1) as typeof mj;
+  assert.equal(maskedMjSpectator.hands[0].length, 14, 'Spectator sees exact tile count');
+  assert.ok(maskedMjSpectator.hands[0].every((t) => t === 0), 'Spectator cannot peek private tiles');
 });

@@ -163,7 +163,12 @@ export interface P2PNetworkOptions {
   }>;
 }
 
-// ===== P2P 星型协议消息定义 =====
+export interface HuxinTableSeatOccupant {
+  seat: number;
+  playerId: string;
+  playerName: string;
+  skinId: SkinId;
+}
 export type ClientToHostMsg =
   | {
       type: 'join';
@@ -248,8 +253,9 @@ export type ClientToHostMsg =
     }
   | {
       type: 'table_action';
-      game: BoardGameKind;
-      payload: Record<string, unknown>;
+      action: 'claim_seat' | 'leave_seat' | 'launch_game' | 'game_move';
+      game?: BoardGameKind;
+      move?: unknown;
     };
 
 export type HostToClientMsg =
@@ -368,7 +374,8 @@ export type HostToClientMsg =
     }
   | {
       type: 'table_state_sync';
-      game: BoardGameKind;
-      state: Record<string, unknown>;
+      game: BoardGameKind | null;
+      seats: HuxinTableSeatOccupant[];
+      state: unknown;
       actorId?: string;
     };

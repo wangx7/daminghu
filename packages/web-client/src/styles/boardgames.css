@@ -370,7 +370,12 @@
 }
 
 /* 棋类单行极简底部胶囊 */
+.tt-bottom-dock.passthrough {
+  pointer-events: none;
+}
+
 .tt-confirm-btn {
+  pointer-events: auto;
   padding: 9px 22px;
   border-radius: 999px;
   border: 1.5px solid #86efac;
@@ -383,6 +388,7 @@
 }
 
 .tt-board-ctrl-bar {
+  pointer-events: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -407,14 +413,15 @@
   }
 }
 
-/* 斗地主 & 麻将透明悬浮底部手牌区 */
+/* 斗地主 & 麻将极简透明操作圆章条（100% 让出近景 3D 红木立牌架！） */
 .tt-action-strip {
+  pointer-events: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 5px 10px;
+  padding: 5px 12px;
   border-radius: 999px;
   background: rgba(10, 17, 30, 0.72);
   border: 1px solid rgba(253, 230, 138, 0.34);
@@ -432,51 +439,6 @@
   font-weight: 800;
   color: #fde047;
   padding: 0 4px;
-}
-
-.tt-bottom-dock.cards {
-  width: min(920px, 100%);
-}
-
-.tt-ddz-hand {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 3px;
-  padding: 8px 6px 4px;
-  border-radius: 16px;
-  background: rgba(10, 17, 30, 0.56);
-  backdrop-filter: blur(6px);
-  touch-action: none;
-  user-select: none;
-}
-
-.tt-poker-card {
-  width: clamp(32px, 8.4vw, 44px);
-  height: clamp(46px, 11.8vw, 60px);
-  border-radius: 7px;
-  border: 1.5px solid #cbd5e1;
-  background: linear-gradient(180deg, #ffffff, #f1f5f9);
-  color: #0f172a;
-  font-size: clamp(12px, 3vw, 15px);
-  font-weight: 900;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  line-height: 1.05;
-  cursor: pointer;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
-  transition: transform 0.12s ease;
-}
-
-.tt-poker-card.red { color: #dc2626; }
-.tt-poker-card.joker { background: linear-gradient(180deg, #fefce8, #fde68a); }
-.tt-poker-card.selected {
-  transform: translateY(-12px);
-  border-color: #f59e0b;
-  box-shadow: 0 0 0 2px #fde047, 0 8px 16px rgba(0, 0, 0, 0.45);
 }
 
 .tt-mj-btn {
@@ -514,69 +476,4 @@
   font-style: normal;
   margin-left: 2px;
   color: #86efac;
-}
-
-.tt-mj-hand {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 3px;
-  padding: 8px 6px 4px;
-  border-radius: 16px;
-  background: rgba(10, 17, 30, 0.56);
-  backdrop-filter: blur(6px);
-}
-
-.tt-mj-tile {
-  position: relative;
-  width: clamp(32px, 8.2vw, 42px);
-  height: clamp(44px, 11.4vw, 58px);
-  border-radius: 7px;
-  border: 1.5px solid #cbd5e1;
-  border-bottom: 3px solid #047857;
-  background: linear-gradient(180deg, #fffdf7, #ede8dc);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-weight: 900;
-  line-height: 1.05;
-  cursor: pointer;
-  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35);
-  transition: transform 0.12s ease;
-}
-
-.tt-mj-tile em {
-  font-style: normal;
-  font-size: clamp(13px, 3.4vw, 17px);
-}
-
-.tt-mj-tile small {
-  font-size: clamp(9px, 2vw, 11px);
-}
-
-.tt-mj-tile.selected {
-  transform: translateY(-11px);
-  border-color: #f59e0b;
-  box-shadow: 0 0 0 2px #fde047, 0 8px 14px rgba(0, 0, 0, 0.45);
-}
-
-.tt-mj-num {
-  position: absolute;
-  top: 2px;
-  left: 3px;
-  font-size: 9px;
-  opacity: 0.72;
-}
-
-.tt-mj-ting-dot {
-  position: absolute;
-  top: -6px;
-  right: -3px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: #f59e0b;
-  color: #fff;
-  font-size: 9px;
 }

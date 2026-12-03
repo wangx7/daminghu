@@ -76,7 +76,7 @@ export interface GameCallbacks {
   onKillFeed?: (item: KillFeedItem) => void;
   onHitFeedback?: (event: HitFeedbackEvent) => void;
   onPlayerDamaged?: (damage: number, remainingHp: number) => void;
-  onWeaponSlotHotkey?: (slot: 1 | 2 | 3) => void;
+  onWeaponSlotHotkey?: (slot: 1 | 2 | 3 | 4) => void;
   onRoomUpdate?: (snapshot: RoomSnapshot) => void;
   onChatBubble?: (event: ChatBubbleEvent) => void;
   onMatchEnd?: (result: MatchResultSummary) => void;
@@ -140,6 +140,7 @@ export class DamingLakeGame {
   private room: P2PRoomClient;
 
   private fireworkId: EquippedFireworkId = null;
+  private selectedFireworkAmmo: FireworkToolId = 'gatling';
   private fireworkCooldown = 0;
   private sparklerBurnSec = 0;
   private fireworkCastSeq = 1;
@@ -147,7 +148,15 @@ export class DamingLakeGame {
   private fireworkTipAnchor: THREE.Object3D | null = null;
   private _tmpFwTip = new THREE.Vector3();
   private _tmpSweepCam = new THREE.Vector3();
-  private tablePointer: { id: number; startX: number; startY: number; lastX: number; lastY: number; dragged: boolean } | null = null;
+  private tablePointer: {
+    id: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    dragged: boolean;
+    mode: 'orbit' | 'card-drag';
+  } | null = null;
 
   private keys: Record<string, boolean> = {};
   private virtualInput = { moveX: 0, moveZ: 0 };
@@ -488,6 +497,62 @@ export class DamingLakeGame {
           this.callbacks.onNotice?.('湖心岛', '流光回扫，湖心岛恢复静谧原貌');
         }
       },
+      onTableStateSync: (sync) => {
+        const myId = this.room.currentPlayerId;
+        const myOcc = sync.seats.find((s) => s.playerId === myId);
+        const mySeat = myOcc ? myOcc.seat : -1;
+        const seatNames: Record<number, string> = {};
+        for (const s of sync.seats) {
+          seatNames[s.seat] = s.playerName;
+        }
+        const mpCtx = {
+          enabled: true,
+          isHost: this.room.isHostAuthority,
+          mySeat,
+          humanSeats: sync.seats.map((s) => s.seat),
+          seatNames,
+          onPushState: (rawState: unknown) => this.room.pushHostTableState(rawState),
+          onSendAction: (move: unknown) => this.room.sendTableGameMove(move),
+        };
+
+        // 若本地玩家已认领到真实座位，将物理坐姿精准对齐到该席对应的外圈红木圆凳，让全场好友看见你端坐其上！
+        if (mySeat >= 0 && (this.huxinArena.stage === 'playing' || this.huxinArena.stage === 'cube' || this.huxinArena.stage === 'transforming')) {
+          const seatPose = this.huxinArena.getGameSeatWorldPose(sync.game, mySeat);
+          this.player.pos.set(seatPose.x, seatPose.y, seatPose.z);
+          this.player.yaw = seatPose.yaw;
+          this.player.sittingSeat = {
+            id: `huxin_arena_seat_${mySeat}`,
+            type: 'rooftop',
+            label: '湖心亭星核雅座',
+            x: seatPose.x,
+            y: seatPose.y,
+            z: seatPose.z,
+            yaw: seatPose.yaw,
+          };
+        } else if (mySeat < 0 && this.huxinArena.stage === 'playing') {
+          // 席位已满时自动切入近景围观看棋！
+          this.huxinArena.enterSpectatorSession(this.camera.position);
+          this.callbacks.onNotice?.('👀 已进入围观席', '本桌对弈席位已满，可自由环视看棋并发送头顶冒泡弹幕！');
+        }
+
+        if (this.room.isHostAuthority) {
+          this.huxinArena.setMultiplayerContext(mpCtx);
+        } else {
+          this.huxinArena.syncRemoteTableGame(sync.game, sync.state, mpCtx);
+          if (sync.game && mySeat >= 0 && (this.huxinArena.stage === 'cube' || this.huxinArena.stage === 'transforming')) {
+            this.huxinArena.stage = 'playing';
+          }
+        }
+      },
+      onTableLaunchFromGuest: (game, actorName) => {
+        this.huxinArena.launchGameOnTable(game);
+        this.callbacks.onIslandThemeChanged?.(game);
+        const meta = BOARD_GAME_MAP[game];
+        this.callbacks.onNotice?.(`✨ ${actorName} 开启了「${meta.name}」`, meta.themeSubtitle);
+      },
+      onTableMoveFromGuest: (_playerId, seat, move) => {
+        this.huxinArena.getActiveGame3D()?.applyRemoteMove?.(seat, move);
+      },
       onMatchEnd: (result) => this.callbacks.onMatchEnd?.(result),
       onNotice: (title, body) => this.callbacks.onNotice?.(title, body),
       onLocalHit: (damage, eliminated, kind) => {
@@ -542,11 +607,18 @@ export class DamingLakeGame {
       if (this.combat.weaponId !== null) e.preventDefault();
     };
     this.boundPointerDown = (e: PointerEvent) => {
-      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，拖拽 360° 环视湖景与桌面！
+      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，立牌架横划多选，空白拖拽 360° 环视湖景与桌面！
       if (this.huxinArena.stage !== 'idle') {
         if (e.pointerType !== 'touch' && e.button !== 0) return;
         if (e.pointerType === 'touch') e.preventDefault();
         this.boundUnlockAudio();
+        let mode: 'orbit' | 'card-drag' = 'orbit';
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+          mode = this.huxinArena.beginPointerInteraction(ndcX, ndcY, this.camera);
+        }
         this.tablePointer = {
           id: e.pointerId,
           startX: e.clientX,
@@ -554,6 +626,7 @@ export class DamingLakeGame {
           lastX: e.clientX,
           lastY: e.clientY,
           dragged: false,
+          mode,
         };
         return;
       }
@@ -586,7 +659,14 @@ export class DamingLakeGame {
         if (!this.tablePointer.dragged && Math.hypot(e.clientX - this.tablePointer.startX, e.clientY - this.tablePointer.startY) > 5) {
           this.tablePointer.dragged = true;
         }
-        if (this.tablePointer.dragged) {
+        if (this.tablePointer.mode === 'card-drag') {
+          const rect = canvas.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+            this.huxinArena.updatePointerCardDrag(ndcX, ndcY, this.camera);
+          }
+        } else if (this.tablePointer.dragged) {
           this.huxinArena.orbitCamera(dx, dy);
         }
         return;
@@ -626,6 +706,11 @@ export class DamingLakeGame {
       if (this.tablePointer && this.tablePointer.id === e.pointerId) {
         const tp = this.tablePointer;
         this.tablePointer = null;
+        if (tp.mode === 'card-drag') {
+          this.huxinArena.endPointerCardDrag();
+          this.bgm.playUiClick();
+          return;
+        }
         if (!tp.dragged && this.huxinArena.stage !== 'idle') {
           const rect = canvas.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
@@ -890,7 +975,7 @@ export class DamingLakeGame {
   }
 
   private syncArmedCameraState() {
-    const isArmed = this.combat.weaponId !== null;
+    const isArmed = this.combat.weaponId !== null && this.combat.weaponId !== 'gatling_firework';
     const wasArmed = !!this.player.armed;
     this.player.armed = isArmed;
     // 刚拔枪时若镜头俯角过大，自动回正到舒适平视角度，方便直接瞄准远处敌人
@@ -900,28 +985,41 @@ export class DamingLakeGame {
   }
 
   setWeapon(weaponId: EquippedWeaponId) {
-    if (weaponId !== null && this.fireworkId !== null) {
-      this.setFireworkTool(null, true);
-    }
     this.combat.setWeapon(weaponId);
-    if (weaponId === null) {
-      this.mouseAutoFire = false;
-      this.lastAimTargetId = null;
+    if (weaponId === 'gatling_firework') {
       this.releasePointerLock();
+      this.lastAimTargetId = null;
+      this.setFireworkTool(this.selectedFireworkAmmo, true);
+      const cfg = FIREWORK_TOOL_MAP[this.selectedFireworkAmmo];
+      this.callbacks.onNotice?.(`🎆 已装备 4 号武器「炫彩加特林烟花筒」`, `当前弹药：${cfg.name}（按 B 键或点栏内按钮切换款式）`);
+    } else {
+      if (this.fireworkId !== null) {
+        this.setFireworkTool(null, true);
+      }
+      if (weaponId === null) {
+        this.mouseAutoFire = false;
+        this.lastAimTargetId = null;
+        this.releasePointerLock();
+      }
     }
     this.syncArmedCameraState();
     this.bgm.playUiClick();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   /**
-   * 随时随地装备/收起随身手持烟花（与武器平级，全图任意地点想放就放！）
+   * 内部切换 4 号烟花武器的弹药款式（加特林 / 仙女棒 / 高空礼花筒 / 地面喷泉）
    */
   setFireworkTool(toolId: EquippedFireworkId, silent = false) {
-    if (toolId !== null && this.combat.weaponId !== null) {
+    if (toolId !== null) {
+      this.selectedFireworkAmmo = toolId;
+      if (this.combat.weaponId !== 'gatling_firework') {
+        this.combat.setWeapon('gatling_firework');
+        this.syncArmedCameraState();
+        this.releasePointerLock();
+      }
+    } else if (this.combat.weaponId === 'gatling_firework') {
       this.combat.setWeapon(null);
-      this.syncArmedCameraState();
-      this.releasePointerLock();
     }
     this.fireworkId = toolId;
     this.player.fireworkId = toolId;
@@ -1085,12 +1183,14 @@ export class DamingLakeGame {
     this.boundUnlockAudio();
     if (this.localRideId) this.leavePublicRide();
     this.director.stopTour();
+    if (this.combat.weaponId !== null) {
+      this.setWeapon(null);
+    }
     if (autoTeleport) {
       this.player._clearVehicles?.();
       this.player.swimming = false;
       this.world.primeAround(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.z, 2);
     }
-    // 固定坐西朝东（Seat 0），直望 11m 无遮挡大明湖全景与超然楼！
     const seatIdx = 0;
     const seat = this.huxinArena.getSeatPose(seatIdx);
     this.player.velX = 0;
@@ -1110,9 +1210,32 @@ export class DamingLakeGame {
       yaw: seat.yaw,
     };
     this.player.sitGraceTimer = 0.4;
-    // 隐藏本地主角模型避免草帽挡住 3D 棋桌（对局离座时自动恢复）
-    if (this.player.root) this.player.root.visible = false;
+    if (this.player.root) this.player.root.visible = true;
     this.huxinArena.enterTableSession(this.camera.position);
+    if (this.room.active) {
+      this.room.claimTableSeat();
+    } else {
+      this.huxinArena.setMultiplayerContext(null);
+    }
+    if (this.player.tuanMesh) {
+      this.player.tuanMesh.visible = !this.huxinArena.shouldHideLocalAvatarBody();
+    }
+    this.bgm.playUiClick();
+    this.callbacks.onOpenMagicArena?.();
+    this.emitHud(true);
+  }
+
+  /** 不入座自由近景围观湖心亭正在进行的 3D 棋局（所有圆凳角色完整可见，支持发头顶冒泡弹幕！） */
+  enterHuxinSpectator() {
+    if (!this.huxinArena.hasActiveTableGame) {
+      this.enterHuxinMagicArena(false);
+      return;
+    }
+    this.boundUnlockAudio();
+    this.director.stopTour();
+    if (this.player.root) this.player.root.visible = true;
+    if (this.player.tuanMesh) this.player.tuanMesh.visible = true;
+    this.huxinArena.enterSpectatorSession(this.camera.position);
     this.bgm.playUiClick();
     this.callbacks.onOpenMagicArena?.();
     this.emitHud(true);
@@ -1120,8 +1243,12 @@ export class DamingLakeGame {
 
   leaveHuxinMagicArena() {
     if (this.player.root) this.player.root.visible = true;
+    if (this.player.tuanMesh) this.player.tuanMesh.visible = true;
     this.tablePointer = null;
-    this.huxinArena.leaveTableSession();
+    if (this.room.active) {
+      this.room.leaveTableSeat();
+    }
+    this.huxinArena.leaveTableSession(this.room.active);
     if (this.player.sittingSeat?.id?.startsWith?.('huxin_arena_seat_')) {
       this.player.sittingSeat = null;
       this.player.velY = 3.2;
@@ -1139,9 +1266,18 @@ export class DamingLakeGame {
 
   launchMagicArenaGame(kind: BoardGameKind) {
     this.boundUnlockAudio();
+    if (this.room.active && !this.room.isHostAuthority) {
+      this.room.requestTableLaunch(kind);
+      this.huxinArena.triggerTransform(kind, true);
+      this.callbacks.onIslandThemeChanged?.(kind);
+      const meta = BOARD_GAME_MAP[kind];
+      this.callbacks.onNotice?.(`✨ 湖心岛流光变身 · ${meta.themeTitle}`, meta.themeSubtitle);
+      return;
+    }
     this.huxinArena.launchGameOnTable(kind);
     this.callbacks.onIslandThemeChanged?.(kind);
     if (this.room.active) {
+      this.room.requestTableLaunch(kind);
       this.room.requestIslandTheme(kind);
     }
     const meta = BOARD_GAME_MAP[kind];
@@ -2198,7 +2334,13 @@ export class DamingLakeGame {
     if (e.code === 'Digit1') this.callbacks.onWeaponSlotHotkey?.(1);
     if (e.code === 'Digit2') this.callbacks.onWeaponSlotHotkey?.(2);
     if (e.code === 'Digit3') this.callbacks.onWeaponSlotHotkey?.(3);
-    if (e.code === 'Digit4') this.cycleFireworkTool(true);
+    if (e.code === 'Digit4') {
+      if (this.combat.weaponId === 'gatling_firework') {
+        this.setWeapon(null);
+      } else {
+        this.callbacks.onWeaponSlotHotkey?.(4);
+      }
+    }
     if (e.code === 'KeyE') this.triggerEAction();
     if (e.code === 'KeyG') this.toggleHeli();
     if (e.code === 'KeyR') this.toggleCar();
@@ -2209,6 +2351,8 @@ export class DamingLakeGame {
         this.callbacks.onNotice?.('泉水叮铛车车速', `已切换为「${modeText}」`);
       } else if (this.player.inBoat) {
         this.toggleBoatStyle();
+      } else if (this.combat.weaponId === 'gatling_firework') {
+        this.cycleFireworkTool(false);
       }
     }
     if (e.code === 'KeyX') {
@@ -2230,6 +2374,10 @@ export class DamingLakeGame {
     if (e.code === 'KeyV') {
       if (this.localRideId === 'coaster_nw') {
         this.toggleRideCamera();
+      } else if (this.huxinArena.stage === 'idle' && this.canInteractWithHuxinArena() && this.huxinArena.hasActiveTableGame) {
+        this.enterHuxinSpectator();
+      } else if (this.huxinArena.stage !== 'idle') {
+        this.toggleTabletopCameraMode();
       } else {
         this.toggleDirector();
       }
@@ -2388,6 +2536,13 @@ export class DamingLakeGame {
       }
     }
     if (this.canInteractWithHuxinArena()) {
+      if (this.huxinArena.hasActiveTableGame) {
+        return {
+          nearPrompt: '🎲 桌上棋局进行中 · 按 E 入座同玩，或按 V 近景围观看棋聊天！',
+          actionLabel: '入座同玩',
+          actionCanAct: true,
+        };
+      }
       return {
         nearPrompt: '🧊 按 E 键或点右侧入座「湖心亭 · 星核魔方」（狮虎兽/象棋/五子棋/跳棋/斗地主/麻将）',
         actionLabel: '入座魔方',
@@ -2687,7 +2842,17 @@ export class DamingLakeGame {
 
         if (this.huxinArena.stage !== 'idle') {
           this.huxinArena.updateTabletopCamera(this.camera, dt, this.camera.aspect);
+          if (this.player.tuanMesh) {
+            this.player.tuanMesh.visible = !this.huxinArena.shouldHideLocalAvatarBody();
+          }
         } else {
+          if (this.camera.fov !== 56) {
+            this.camera.fov = 56;
+            this.camera.updateProjectionMatrix();
+          }
+          if (this.player.tuanMesh && !this.player.tuanMesh.visible) {
+            this.player.tuanMesh.visible = true;
+          }
           this.player.updateCamera(this.camera, dt);
         }
         this.world.update(this.player.pos.x, this.player.pos.z, chunkBudget.max, chunkBudget.budgetMs);

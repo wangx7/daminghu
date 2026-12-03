@@ -9,6 +9,7 @@ import type {
   TabletopCallbacks,
   TabletopCameraMode,
   TabletopHudSnapshot,
+  TabletopMultiplayerContext,
 } from './tabletop3d/types';
 
 type TabletopFactory = (kind: BoardGameKind, callbacks: TabletopCallbacks) => ITabletop3DGame;
@@ -88,12 +89,16 @@ export class HuxinMagicArena {
   private boardMount: THREE.Group;
   private activeGame3D: ITabletop3DGame | null = null;
   private boardPopTimer = 0;
+  private mpContext: TabletopMultiplayerContext | null = null;
+  private seatCameraYawOffset = 0;
 
   // 精雕立体 3D 星核魔方（支持 360° 拖拽自由旋转 + 甩转惯性）
   private magicCube: HuxinMagicCube;
   private tableAuraMat: THREE.MeshBasicMaterial;
   private tableLight: THREE.PointLight;
   private lanterns: THREE.Group[] = [];
+  private stoolNodes: THREE.Group[] = [];
+  private teaSteamPuffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
 
   // 全岛流光扫过冲击波层（水平扫描光环 + 垂直流光光幕 + 天穹光罩）
   private sweepGroup: THREE.Group;
@@ -174,7 +179,7 @@ export class HuxinMagicArena {
     tableAura.position.y = 1.005;
     this.group.add(tableAura);
 
-    // 桌缘东角青瓷小茶具（茶壶 + 两只茶盏，营造湖上雅弈氛围！）
+    // 桌缘东角青瓷小茶具（茶壶 + 两只茶盏 + 袅袅升起的 3D 茶烟热气，营造湖上雅弈氛围！）
     const porcelainMat = new THREE.MeshStandardMaterial({ color: 0x99d6c6, roughness: 0.18, metalness: 0.1 });
     const pot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10).scale(1, 0.78, 1), porcelainMat);
     pot.position.set(1.98, 1.11, -1.05);
@@ -183,6 +188,20 @@ export class HuxinMagicArena {
     const cup2 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 10), porcelainMat);
     cup2.position.set(2.12, 1.05, -0.82);
     this.group.add(pot, cup1, cup2);
+
+    const steamGeo = new THREE.SphereGeometry(0.052, 8, 6);
+    for (let i = 0; i < 4; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf8fafc,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const puff = new THREE.Mesh(steamGeo, mat);
+      puff.position.set(1.98, 1.24, -1.05);
+      this.group.add(puff);
+      this.teaSteamPuffs.push({ mesh: puff, mat });
+    }
 
     // 亭内四角悬垂暖金丝绸宫灯（贴合四角屋檐，绝不挡住桌心魔方与湖景！）
     for (const [lx, lz] of [[-5.1, -5.1], [5.1, -5.1], [-5.1, 5.1], [5.1, 5.1]]) {
@@ -202,15 +221,19 @@ export class HuxinMagicArena {
     const stoolGeo = new THREE.CylinderGeometry(0.46, 0.38, 0.56, 8);
     const ringGeo = new THREE.TorusGeometry(0.5, 0.04, 6, 16).rotateX(Math.PI / 2);
     for (let i = 0; i < 6; i++) {
-      // i = 0 => ang = PI (正西侧 -X，面向正东 +X 大明湖开阔全景！)
       const ang = Math.PI + (i / 6) * Math.PI * 2;
       const sx = Math.cos(ang) * 3.95;
       const sz = Math.sin(ang) * 3.95;
+      const stoolNode = new THREE.Group();
+      stoolNode.position.set(sx, 0, sz);
       const stool = new THREE.Mesh(stoolGeo, stoolTopMat);
-      stool.position.set(sx, 0.28, sz);
+      stool.position.y = 0.28;
       const sRing = new THREE.Mesh(ringGeo, goldMat);
-      sRing.position.set(sx, 0.56, sz);
-      this.group.add(stool, sRing);
+      sRing.position.y = 0.56;
+      stoolNode.add(stool, sRing);
+      this.group.add(stoolNode);
+      this.stoolNodes.push(stoolNode);
+
       const yawToCenter = Math.atan2(-sx, -sz);
       this.seats.push({
         seatIndex: i,
@@ -299,6 +322,118 @@ export class HuxinMagicArena {
     return this.seats[((seatIndex % this.seats.length) + this.seats.length) % this.seats.length];
   }
 
+  /** 根据 6 人六角雅座或 4 人东南西北麻将方阵动态切换外圈红木圆凳排布，确保人人端坐真圆凳绝不悬空！ */
+  public applyStoolLayout(mode: 'hex6' | 'quad4') {
+    if (mode === 'quad4') {
+      // 0: 正西(+Z local), 1: 正南(+X local), 2: 正东(-Z local), 3: 正北(-X local)
+      const angles = [Math.PI, Math.PI * 0.5, 0, Math.PI * 1.5];
+      for (let i = 0; i < this.stoolNodes.length; i++) {
+        if (i < 4) {
+          const ang = angles[i];
+          const sx = Math.cos(ang) * 3.95;
+          const sz = Math.sin(ang) * 3.95;
+          this.stoolNodes[i].visible = true;
+          this.stoolNodes[i].position.set(sx, 0, sz);
+        } else {
+          this.stoolNodes[i].visible = false;
+        }
+      }
+    } else {
+      for (let i = 0; i < this.stoolNodes.length; i++) {
+        const ang = Math.PI + (i / 6) * Math.PI * 2;
+        const sx = Math.cos(ang) * 3.95;
+        const sz = Math.sin(ang) * 3.95;
+        this.stoolNodes[i].visible = true;
+        this.stoolNodes[i].position.set(sx, 0, sz);
+      }
+    }
+  }
+
+  /** 按逻辑座位计算外圈世界坐标圆凳位姿（支持 4 人麻将与 6 人圆桌） */
+  public getGameSeatWorldPose(kind: BoardGameKind | null, gameSeatIndex: number, checkersCount: 2 | 3 | 6 = 2): ArenaSeatPose {
+    if (kind === 'mahjong') {
+      const angles = [Math.PI, Math.PI * 0.5, 0, Math.PI * 1.5];
+      const ang = angles[((gameSeatIndex % 4) + 4) % 4];
+      const sx = Math.cos(ang) * 3.95;
+      const sz = Math.sin(ang) * 3.95;
+      return {
+        seatIndex: gameSeatIndex,
+        x: HUXIN_ARENA_CENTER.x + sx,
+        y: HUXIN_ARENA_CENTER.y + 0.54,
+        z: HUXIN_ARENA_CENTER.z + sz,
+        yaw: Math.atan2(-sx, -sz),
+      };
+    }
+    const mapByKind: Record<string, number[]> = {
+      jungle: [0, 3],
+      xiangqi: [0, 3],
+      gomoku: [0, 3],
+      doudizhu: [0, 4, 2],
+      checkers: checkersCount === 2 ? [0, 3] : checkersCount === 3 ? [0, 2, 4] : [0, 1, 2, 3, 4, 5],
+    };
+    const list = (kind && mapByKind[kind]) || [0, 3];
+    const stoolIdx = list[((gameSeatIndex % list.length) + list.length) % list.length];
+    return this.getSeatPose(stoolIdx);
+  }
+
+  /** 计算指定逻辑座位在 boardMount 局部系中的基准水平朝向角，让每位入座真人都从自己圆凳正视桌面！ */
+  public setSeatCameraForGameSeat(kind: BoardGameKind | null, gameSeatIndex: number, checkersCount: 2 | 3 | 6 = 2) {
+    if (gameSeatIndex < 0) {
+      this.seatCameraYawOffset = 0;
+      return;
+    }
+    if (kind === 'mahjong') {
+      // 0->0, 1->+PI/2 (+X), 2->PI (-Z), 3->-PI/2 (-X)
+      const offsets = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
+      this.seatCameraYawOffset = offsets[((gameSeatIndex % 4) + 4) % 4];
+      return;
+    }
+    const mapByKind: Record<string, number[]> = {
+      jungle: [0, 3],
+      xiangqi: [0, 3],
+      gomoku: [0, 3],
+      doudizhu: [0, 4, 2],
+      checkers: checkersCount === 2 ? [0, 3] : checkersCount === 3 ? [0, 2, 4] : [0, 1, 2, 3, 4, 5],
+    };
+    const list = (kind && mapByKind[kind]) || [0, 3];
+    const stoolIdx = list[((gameSeatIndex % list.length) + list.length) % list.length];
+    // getStoolLocalXZ(stoolIdx) = [-sin(ang)*R, cos(ang)*R] => atan2(x, z) = -ang
+    this.seatCameraYawOffset = -(stoolIdx / 6) * Math.PI * 2;
+  }
+
+  /**
+   * 仅当本地主角处于正前方近景赏景第一视角（头饰紧贴相机前侧）时隐藏本地躯干网格；
+   * 一旦玩家旋转环视镜头（|orbitYaw| >= 0.32）、切换俯瞰、流光变身或处于观战模式，立即显形坐在圆凳上的主角，绝无空凳！
+   */
+  public shouldHideLocalAvatarBody(): boolean {
+    if (this.stage === 'idle' || this.stage === 'spectating' || this.stage === 'transforming') {
+      return false;
+    }
+    if (this.cameraMode === 'topdown') {
+      return false;
+    }
+    return Math.abs(this.orbitYaw) < 0.32;
+  }
+
+  public get hasActiveTableGame(): boolean {
+    return this.activeGame3D !== null;
+  }
+
+  public getActiveGame3D(): ITabletop3DGame | null {
+    return this.activeGame3D;
+  }
+
+  public setMultiplayerContext(ctx: TabletopMultiplayerContext | null) {
+    this.mpContext = ctx;
+    if (ctx && this.activeGame3D) {
+      this.activeGame3D.setMultiplayerContext?.(ctx);
+      if (ctx.mySeat >= 0) {
+        this.setSeatCameraForGameSeat(this.activeGame3D.kind, ctx.mySeat);
+      }
+      this.emitHudSnapshot();
+    }
+  }
+
   /** 进入 3D 湖心亭对弈桌：打开桌心 3D 魔方或恢复已有棋局，切入黄金赏景桌面视角 */
   public enterTableSession(initialCamPos?: THREE.Vector3) {
     this.orbitYaw = 0;
@@ -314,27 +449,55 @@ export class HuxinMagicArena {
     this.stage = this.activeGame3D ? 'playing' : 'cube';
     this.magicCube.root.visible = this.stage === 'cube';
     if (this.stage === 'cube') {
+      this.applyStoolLayout('hex6');
+      this.seatCameraYawOffset = 0;
       this.magicCube.alignToGame(this.selectedCubeGame, false);
     }
     this.emitHudSnapshot();
   }
 
-  /** 离座返回自由漫游（保留湖心岛全息变身主题继续供全湖观赏！） */
-  public leaveTableSession() {
+  /** 以自由围观者身份切入近景看棋（不占用任何圆凳座席，全桌在座角色 100% 可见，且可发头顶冒泡弹幕！） */
+  public enterSpectatorSession(initialCamPos?: THREE.Vector3) {
+    if (!this.activeGame3D) return;
+    this.orbitYaw = 0.42;
+    this.orbitPitch = 0.08;
+    this.seatCameraYawOffset = 0;
+    this.cameraMode = 'scenic';
+    if (initialCamPos) {
+      this.camPosSmooth.copy(initialCamPos);
+      this.camLookSmooth.set(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 1.3, HUXIN_ARENA_CENTER.z);
+      this.camInit = true;
+    } else {
+      this.camInit = false;
+    }
+    this.stage = 'spectating';
+    this.magicCube.root.visible = false;
+    this.emitHudSnapshot();
+  }
+
+  /** 离座返回自由漫游（联机棋局进行中时保留 3D 棋盘在桌上实时跳动供周围玩家围观！） */
+  public leaveTableSession(keepBoardForMultiplayer = false) {
     this.stage = 'idle';
     this.pendingStartGame = null;
     this.camInit = false;
     this.orbitYaw = 0;
     this.orbitPitch = 0;
-    // 若当前没有进行中棋局则展示旋转魔方；若桌上有棋局也可收起恢复魔方悬停
-    this.clearActiveGame3D();
-    this.magicCube.root.visible = true;
+    this.seatCameraYawOffset = 0;
+    if (!keepBoardForMultiplayer) {
+      this.clearActiveGame3D();
+      this.applyStoolLayout('hex6');
+      this.magicCube.root.visible = true;
+    } else {
+      this.magicCube.root.visible = !this.activeGame3D;
+    }
     this.emitHudSnapshot();
   }
 
   /** 切回桌心 3D 魔方选局（隐藏旧棋盘，魔方浮现旋转） */
   public openCubeSelector() {
     this.clearActiveGame3D();
+    this.applyStoolLayout('hex6');
+    this.seatCameraYawOffset = 0;
     this.pendingStartGame = null;
     this.stage = 'cube';
     this.orbitYaw = 0;
@@ -357,6 +520,7 @@ export class HuxinMagicArena {
     this.selectedCubeGame = kind;
     this.pendingStartGame = kind;
     this.clearActiveGame3D();
+    this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
     this.stage = 'transforming';
     this.orbitYaw = 0;
     this.orbitPitch = 0;
@@ -367,6 +531,53 @@ export class HuxinMagicArena {
     this.emitHudSnapshot();
   }
 
+  /** 供联机旁观者或同桌客机在收到房主棋局同步时直接在桌上具象化并更新 3D 棋盘（即使玩家在亭边步行也能实时看见每一步落子/翻牌！） */
+  public syncRemoteTableGame(
+    kind: BoardGameKind | null,
+    serializedState: unknown,
+    mpCtx: TabletopMultiplayerContext | null,
+  ) {
+    this.mpContext = mpCtx;
+    if (!kind) {
+      this.clearActiveGame3D();
+      this.applyStoolLayout('hex6');
+      this.magicCube.root.visible = true;
+      if (this.stage === 'playing' || this.stage === 'spectating') {
+        this.stage = 'cube';
+      }
+      this.emitHudSnapshot();
+      return;
+    }
+    this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
+    const applySync = (factory: TabletopFactory) => {
+      if (!this.activeGame3D || this.activeGame3D.kind !== kind) {
+        this.clearActiveGame3D();
+        const inst = factory(kind, {
+          onHudChange: () => this.emitHudSnapshot(),
+          onBanter: (txt) => this.onBanter?.(txt),
+        });
+        this.boardMount.add(inst.root);
+        this.activeGame3D = inst;
+        this.magicCube.root.visible = false;
+      }
+      if (this.mpContext) {
+        this.activeGame3D.setMultiplayerContext?.(this.mpContext);
+        if (this.mpContext.mySeat >= 0) {
+          this.setSeatCameraForGameSeat(kind, this.mpContext.mySeat);
+        }
+      }
+      if (serializedState !== undefined && serializedState !== null) {
+        this.activeGame3D.importState?.(serializedState);
+      }
+      this.emitHudSnapshot();
+    };
+    if (cachedTabletopFactory) {
+      applySync(cachedTabletopFactory);
+    } else {
+      void preloadTabletopFactory().then(applySync);
+    }
+  }
+
   public toggleCameraMode() {
     this.cameraMode = this.cameraMode === 'scenic' ? 'topdown' : 'scenic';
     this.orbitYaw = 0;
@@ -374,7 +585,7 @@ export class HuxinMagicArena {
     this.emitHudSnapshot();
   }
 
-  /** 选魔方阶段拖拽直接 360° 自由旋转 3D 星核魔方（带甩转惯性并自动高亮正对晶面！）；对局阶段拖拽 360° 环视大明湖与棋桌 */
+  /** 选魔方阶段拖拽直接 360° 自由旋转 3D 星核魔方（带甩转惯性并自动高亮正对晶面！）；对局/观战阶段拖拽 360° 环视大明湖与棋桌 */
   public orbitCamera(deltaX: number, deltaY: number) {
     if (this.stage === 'cube') {
       const front = this.magicCube.dragRotate(deltaX, deltaY);
@@ -385,9 +596,31 @@ export class HuxinMagicArena {
       }
       return;
     }
-    if (this.stage === 'playing') {
+    if (this.stage === 'playing' || this.stage === 'spectating') {
       this.orbitYaw -= deltaX * 0.0055;
       this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + deltaY * 0.004, -0.32, 0.45);
+    }
+  }
+
+  /** 按下指针时检测是否落在前景 3D 手牌托架上（若是则开启 3D 连拖多选手牌，不旋转镜头！） */
+  public beginPointerInteraction(ndcX: number, ndcY: number, camera: THREE.Camera): 'card-drag' | 'orbit' {
+    if (this.stage === 'playing' && this.activeGame3D?.beginDragSelect) {
+      if (this.activeGame3D.beginDragSelect(ndcX, ndcY, camera)) {
+        return 'card-drag';
+      }
+    }
+    return 'orbit';
+  }
+
+  public updatePointerCardDrag(ndcX: number, ndcY: number, camera: THREE.Camera) {
+    if (this.stage === 'playing') {
+      this.activeGame3D?.updateDragSelect?.(ndcX, ndcY, camera);
+    }
+  }
+
+  public endPointerCardDrag() {
+    if (this.stage === 'playing') {
+      this.activeGame3D?.endDragSelect?.();
     }
   }
 
@@ -441,18 +674,32 @@ export class HuxinMagicArena {
 
   private mountGame3D(kind: BoardGameKind) {
     const applyMount = (factory: TabletopFactory) => {
-      if (this.stage === 'idle') return;
+      if (this.stage === 'idle' && !this.mpContext?.enabled) return;
       this.clearActiveGame3D();
+      this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
       const inst = factory(kind, {
         onHudChange: () => this.emitHudSnapshot(),
         onBanter: (txt) => this.onBanter?.(txt),
       });
+      if (this.mpContext) {
+        inst.setMultiplayerContext?.(this.mpContext);
+        if (this.mpContext.mySeat >= 0) {
+          this.setSeatCameraForGameSeat(kind, this.mpContext.mySeat);
+        }
+      } else {
+        this.seatCameraYawOffset = 0;
+      }
       inst.root.scale.setScalar(0.01);
       this.boardMount.add(inst.root);
       this.activeGame3D = inst;
       this.boardPopTimer = 0.38;
       this.magicCube.root.visible = false;
-      this.stage = 'playing';
+      if (this.stage !== 'idle' && this.stage !== 'spectating') {
+        this.stage = 'playing';
+      }
+      if (this.mpContext?.enabled && this.mpContext.isHost && inst.exportState) {
+        this.mpContext.onPushState?.(inst.exportState());
+      }
       this.emitHudSnapshot();
     };
 
@@ -473,11 +720,26 @@ export class HuxinMagicArena {
       turnTone: 'normal',
       ruleHint: '直接点击桌上 3D 魔方晶面或下方快捷图标开局',
       canUndo: false,
+      isSpectating: this.stage === 'spectating',
+      mySeat: this.mpContext ? this.mpContext.mySeat : 0,
+      humanPlayerCount: this.mpContext ? this.mpContext.humanSeats.length : 1,
       ddz: null,
       mj: null,
     };
-    if (this.stage === 'playing' && this.activeGame3D) {
-      return { ...base, ...this.activeGame3D.getHudData() };
+    if ((this.stage === 'playing' || this.stage === 'spectating') && this.activeGame3D) {
+      const data = this.activeGame3D.getHudData();
+      if (this.stage === 'spectating') {
+        return {
+          ...base,
+          ...data,
+          isSpectating: true,
+          canUndo: false,
+          confirmLabel: null,
+          ddz: data.ddz ? { ...data.ddz, isMyBid: false, isMyPlay: false, hand: [] } : null,
+          mj: data.mj ? { ...data.mj, isMyTurn: false, claimOptions: [], hand: [] } : null,
+        };
+      }
+      return { ...base, ...data };
     }
     return base;
   }
@@ -572,7 +834,12 @@ export class HuxinMagicArena {
   public updateTabletopCamera(camera: THREE.PerspectiveCamera, dt: number, aspect: number): boolean {
     if (this.stage === 'idle') return false;
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    const portraitBoost = aspect < 1.05 ? Math.min(1.58, 1.06 / Math.max(0.46, aspect)) : 1.0;
+    const targetFov = aspect < 0.85 ? 68 : 56;
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
+    }
+    const portraitBoost = aspect < 1.05 ? Math.min(1.42, 1.04 / Math.max(0.52, aspect)) : 1.0;
 
     if (this.stage === 'transforming') {
       // 全岛 1.45s 宏大流光扫过俯瞰运镜
@@ -594,36 +861,46 @@ export class HuxinMagicArena {
       this._tmpTargetLook.set(0, 1.12, -0.95);
       this.boardMount.localToWorld(this._tmpTargetLook);
     } else {
-      // 对局阶段：赏景对弈视角 vs 俯瞰策略视角
+      // 对局与观战阶段：赏景对弈视角 vs 俯瞰策略视角（支持联机按真实座位旋转朝向！）
       const isCardGame = this.activeGame3D?.kind === 'doudizhu' || this.activeGame3D?.kind === 'mahjong';
       let baseDist: number;
       let baseElev: number;
-      let lookZ: number;
+      let lookDistForward: number;
       let lookY: number;
 
       if (this.cameraMode === 'topdown') {
-        baseDist = (isCardGame ? 4.3 : 4.0) * portraitBoost;
+        baseDist = (isCardGame ? 4.4 : 4.0) * portraitBoost;
         baseElev = 1.22 + this.orbitPitch * 0.55; // ~70°
-        lookZ = isCardGame ? 0.16 : 0.04;
+        lookDistForward = isCardGame ? -0.18 : -0.04;
         lookY = 0.06;
+      } else if (isCardGame) {
+        // 斗地主/麻将近景立体立牌托架黄金视角：
+        // 桌面端与 390px 手机竖屏均 100% 完整收纳 14 张 3D 麻将牌 / 20 张 3D 扑克牌，零裁边！
+        baseDist = aspect < 0.85 ? 4.68 : 4.18 * portraitBoost;
+        baseElev = (aspect < 0.85 ? 0.48 : 0.45) + this.orbitPitch;
+        lookDistForward = aspect < 0.85 ? 0.32 : 0.36;
+        lookY = aspect < 0.85 ? 0.26 : 0.22;
       } else {
-        // 黄金赏景视角（~32° 低倾角远眺）：下半画面铺开立体 3D 棋桌，上半画面直望大明湖波光、夕阳晚霞与超然楼！
-        baseDist = (isCardGame ? 4.35 : 4.1) * portraitBoost;
+        // 棋类黄金赏景视角（~32° 低倾角远眺）：下半画面铺开立体 3D 棋桌，上半画面直望大明湖波光、夕阳晚霞与超然楼！
+        baseDist = 4.1 * portraitBoost;
         baseElev = (aspect < 0.85 ? 0.58 : 0.53) + this.orbitPitch;
-        lookZ = isCardGame ? -0.58 : -0.68;
+        lookDistForward = 0.68;
         lookY = aspect < 0.85 ? 0.42 : 0.46;
       }
 
-      const clampedElev = THREE.MathUtils.clamp(baseElev, 0.34, 1.42);
+      const totalYaw = this.seatCameraYawOffset + this.orbitYaw;
+      const clampedElev = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
       const horiz = Math.cos(clampedElev) * baseDist;
       const vert = Math.sin(clampedElev) * baseDist;
-      const lx = Math.sin(this.orbitYaw) * horiz;
-      const lz = Math.cos(this.orbitYaw) * horiz;
+      const lx = Math.sin(totalYaw) * horiz;
+      const lz = Math.cos(totalYaw) * horiz;
 
       this._tmpTargetPos.set(lx, vert + 0.15, lz);
       this.boardMount.localToWorld(this._tmpTargetPos);
 
-      this._tmpTargetLook.set(0, lookY, lookZ);
+      const lookX = -Math.sin(this.seatCameraYawOffset) * lookDistForward;
+      const lookZ = -Math.cos(this.seatCameraYawOffset) * lookDistForward;
+      this._tmpTargetLook.set(lookX, lookY, lookZ);
       this.boardMount.localToWorld(this._tmpTargetLook);
     }
 
@@ -651,10 +928,25 @@ export class HuxinMagicArena {
     const targetIntensity = dist < 38 ? (this.stage !== 'idle' ? 4.4 : 3.2) : 0;
     this.tableLight.intensity = THREE.MathUtils.lerp(this.tableLight.intensity, targetIntensity, Math.min(1, safeDt * 6));
 
-    // 亭内四角丝绸宫灯随湖风轻摆
+    // 亭内四角丝绸宫灯随湖风轻摆 + 青瓷茶壶袅袅升起 3D 热茶烟
     for (let i = 0; i < this.lanterns.length; i++) {
       this.lanterns[i].rotation.z = Math.sin(elapsed * 1.4 + i * 1.5) * 0.055;
       this.lanterns[i].rotation.x = Math.cos(elapsed * 1.1 + i * 1.2) * 0.04;
+    }
+    const showSteam = dist < 38;
+    for (let i = 0; i < this.teaSteamPuffs.length; i++) {
+      const sp = this.teaSteamPuffs[i];
+      sp.mesh.visible = showSteam;
+      if (showSteam) {
+        const phase = (elapsed * 0.38 + i * 0.25) % 1;
+        sp.mesh.position.set(
+          1.98 + Math.sin(elapsed * 1.7 + i * 2.1) * 0.065 * phase,
+          1.22 + phase * 0.72,
+          -1.05 + Math.cos(elapsed * 1.4 + i * 1.6) * 0.065 * phase,
+        );
+        sp.mesh.scale.setScalar(0.65 + phase * 1.45);
+        sp.mat.opacity = Math.sin(phase * Math.PI) * 0.26;
+      }
     }
 
     // 1. 精雕立体 3D 万象星核魔方（支持 360° 拖拽自由旋转 + 惯性甩转 + 自动识别朝前晶面！）

@@ -30,7 +30,7 @@ export interface BoardGameMeta {
 export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
   {
     id: 'jungle',
-    name: '狮虎兽（斗兽棋）',
+    name: '狮虎兽（斗兽暗棋）',
     shortName: '狮虎兽',
     icon: '🦁',
     minPlayers: 2,
@@ -40,8 +40,8 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     accentColor: 0xfacc15,
     cssGlow: '#22c55e',
     themeTitle: '翡翠秘境 · 万兽灵域',
-    themeSubtitle: '象狮虎豹狼狗猫鼠 · 狮虎跳河 · 鼠可克象',
-    description: '经典 7×9 水陆斗兽棋，鼠下水克象、狮虎跃河、踏陷阱归零、入兽穴即胜！',
+    themeSubtitle: '16枚祥云盲牌翻面 · 首翻定色 · 鼠克象 · 同级归尽',
+    description: '经典 4×4 十六格翻面暗棋！16枚盲牌洗混扣置，首翻定红蓝，象狮虎豹狼狗猫鼠相克，鼠吃象、同级同归于尽！',
     implemented: true,
   },
   {

@@ -29,7 +29,7 @@ const isPassiveRide = computed(
     store.hud.vehicle === 'swing',
 );
 const hasWeapon = computed(() => store.hud.weaponId !== null);
-const hasFirework = computed(() => store.hud.fireworkId !== null);
+const isFireworkWeapon = computed(() => store.hud.weaponId === 'gatling_firework');
 const currentFirework = computed(() => (store.hud.fireworkId ? FIREWORK_TOOL_MAP[store.hud.fireworkId] : null));
 const canSitAnywhere = computed(
   () =>
@@ -285,16 +285,6 @@ onBeforeUnmount(() => {
           </button>
 
           <button
-            class="m-chip-btn m-fw-chip"
-            :class="{ active: hasFirework }"
-            aria-label="随身烟花"
-            @pointerdown="(e) => onTap(() => game?.cycleFireworkTool(true), e)"
-          >
-            <span class="m-emoji">{{ currentFirework ? currentFirework.icon : '🎆' }}</span>
-            <span>{{ currentFirework ? currentFirework.shortName : '烟花' }}</span>
-          </button>
-
-          <button
             v-if="canSitAnywhere"
             class="m-chip-btn"
             :class="{ active: store.hud.sittingAnywhere }"
@@ -306,10 +296,10 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <!-- 装备随身烟花时的轻量换款/收起/切夜快捷行（不遮挡视野） -->
-        <div v-if="hasFirework" class="m-fw-substrip">
+        <!-- 仅当从武器库装备 4 号烟花武器时显示弹药切换/收起条（平时绝不常驻遮挡！） -->
+        <div v-if="isFireworkWeapon" class="m-fw-substrip">
           <button class="m-mini-pill" @pointerdown="(e) => onTap(() => game?.cycleFireworkTool(false), e)">
-            换款
+            {{ currentFirework?.icon ?? '🎆' }}换弹
           </button>
           <button
             v-if="!store.hud.isNightView"
@@ -318,7 +308,7 @@ onBeforeUnmount(() => {
           >
             🌙切夜
           </button>
-          <button class="m-mini-pill stow" @pointerdown="(e) => onTap(() => game?.setFireworkTool(null), e)">
+          <button class="m-mini-pill stow" @pointerdown="(e) => onTap(() => game?.setWeapon(null), e)">
             收起
           </button>
         </div>
@@ -364,7 +354,21 @@ onBeforeUnmount(() => {
           </button>
 
           <button
-            v-if="hasWeapon"
+            v-if="isFireworkWeapon"
+            class="m-circle-btn m-fire-btn m-fw-fire-btn"
+            :class="{ active: held.Fire }"
+            @pointerdown="onFireDown"
+            @pointermove="onFireMove"
+            @pointerup="onFireUp"
+            @pointercancel="onFireUp"
+            @lostpointercapture="onFireUp"
+          >
+            <span class="m-fw-fire-ico">{{ currentFirework?.icon ?? '🎆' }}</span>
+            <span>{{ currentFirework?.holdToFire ? '连发' : '燃放' }}</span>
+          </button>
+
+          <button
+            v-else-if="hasWeapon"
             class="m-circle-btn m-fire-btn"
             :class="{ active: held.Fire, cooling: store.hud.weaponCooldownRatio > 0.02 }"
             :style="{ '--cd-deg': `${Math.round(store.hud.weaponCooldownRatio * 360)}deg` }"
@@ -375,20 +379,6 @@ onBeforeUnmount(() => {
             @lostpointercapture="onFireUp"
           >
             <span>开火</span>
-          </button>
-
-          <button
-            v-else-if="hasFirework"
-            class="m-circle-btn m-fire-btn m-fw-fire-btn"
-            :class="{ active: held.Fire }"
-            @pointerdown="onFireDown"
-            @pointermove="onFireMove"
-            @pointerup="onFireUp"
-            @pointercancel="onFireUp"
-            @lostpointercapture="onFireUp"
-          >
-            <span class="m-fw-fire-ico">{{ currentFirework?.icon }}</span>
-            <span>{{ currentFirework?.holdToFire ? '连发' : '燃放' }}</span>
           </button>
         </div>
       </div>
