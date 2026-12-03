@@ -2046,3 +2046,63 @@ test('boardgame rules: xiangqi checkmate/undo, gomoku five-in-row, ddz pattern r
   }
   assert.ok(anyMove > 0, 'Opening position must offer legal checkers moves');
 });
+
+test('tabletop3d interaction: ddz/mahjong drag-select and gomoku settlement summary', () => {
+  const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
+  const aimCamera = (game: ReturnType<typeof createTabletop3DGame>) => {
+    game.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const o of game.getInteractiveObjects()) box.expandByObject(o);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    cam.position.set(center.x, center.y + Math.max(size.x, size.z, 1) * 1.2, center.z + Math.max(size.x, size.z, 1) * 1.2);
+    cam.lookAt(center);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+  };
+  const ndcOf = (obj: THREE.Object3D) => {
+    const v = new THREE.Vector3();
+    obj.getWorldPosition(v);
+    v.project(cam);
+    return v;
+  };
+
+  for (const kind of ['doudizhu', 'mahjong'] as const) {
+    const game = createTabletop3DGame(kind, { onHudChange: () => {}, onBanter: () => {}, onPlaySfx: () => {} });
+    assert.equal(typeof game.beginDragSelect, 'function', `${kind} must support drag select`);
+    // 斗地主叫地主阶段/麻将均已发牌，手牌可交互
+    const hand = game.getInteractiveObjects().filter((o) => o.userData.handIdx !== undefined);
+    assert.ok(hand.length >= 13, `${kind} should expose >=13 hand tiles/cards, got ${hand.length}`);
+    aimCamera(game);
+    // 点在空白处不应接管拖拽
+    assert.equal(game.beginDragSelect!(0.99, 0.99, cam), false);
+    const first = ndcOf(hand[0]);
+    if (Math.abs(first.x) < 1 && Math.abs(first.y) < 1 && first.z < 1) {
+      const started = game.beginDragSelect!(first.x, first.y, cam);
+      if (started) {
+        const last = ndcOf(hand[Math.min(3, hand.length - 1)]);
+        game.updateDragSelect!(last.x, last.y, cam);
+        game.endDragSelect!();
+      }
+    }
+    game.dispose();
+  }
+
+  // 五子棋结算：导入已分胜负的盘面 → 结算卡字段完整，matchKey 稳定
+  const gm3D = createTabletop3DGame('gomoku', { onHudChange: () => {}, onBanter: () => {} });
+  const board = Array.from({ length: 15 }, () => Array<'black' | 'white' | null>(15).fill(null));
+  const winLine: Array<[number, number]> = [];
+  for (let c = 3; c < 8; c++) {
+    board[7][c] = 'black';
+    winLine.push([7, c]);
+  }
+  gm3D.importState!({ board, turn: 'white', winner: 'black', winLine, lastMove: [7, 7] });
+  const st = gm3D.getHudData().settlement;
+  assert.ok(st, 'Won position must produce a settlement summary');
+  assert.ok(['win', 'lose', 'draw'].includes(st!.outcome));
+  assert.ok(st!.matchKey.startsWith('gomoku_'));
+  assert.ok(st!.stamp.length > 0 && st!.title.length > 0);
+  assert.ok(st!.badges.length > 0 && st!.stats.length > 0);
+  assert.equal(gm3D.getHudData().settlement?.matchKey, st!.matchKey, 'matchKey must be stable across reads');
+  gm3D.dispose();
+});
