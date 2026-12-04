@@ -28,7 +28,7 @@ export interface BuiltHuxinTheme {
 
 function tagProp(obj: THREE.Object3D, radialDist: number): THREE.Object3D {
   obj.userData.radialDist = radialDist;
-  obj.userData.baseScaleY = obj.scale.y;
+  obj.userData.baseScale = obj.scale.clone();
   return obj;
 }
 
@@ -40,7 +40,7 @@ function makeHoloTextPlane(
   borderHex: string,
   textHex: string,
   subtitle = '',
-): THREE.Mesh {
+): THREE.Sprite {
   let tex: THREE.CanvasTexture | null = null;
   if (typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
@@ -70,17 +70,17 @@ function makeHoloTextPlane(
       tex.colorSpace = THREE.SRGBColorSpace;
     }
   }
-  const mat = new THREE.MeshBasicMaterial({
+  const mat = new THREE.SpriteMaterial({
     ...(tex ? { map: tex } : { color: new THREE.Color(borderHex) }),
     transparent: true,
     opacity: 0.92,
-    side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
-  mesh.userData.noStaticBatch = true;
-  return mesh;
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(width, height, 1);
+  sprite.userData.noStaticBatch = true;
+  return sprite;
 }
 
 function addFloorRing(parent: THREE.Group, rInner: number, rOuter: number, colorHex: number, y = -1.72) {

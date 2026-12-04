@@ -139,6 +139,9 @@ export interface TabletopHudSnapshot {
   humanPlayerCount?: number;
   bgmScene?: BgmScene;
   bgmTitle?: string;
+  loadingProgress?: number;
+  loadingLabel?: string;
+  loadingError?: string | null;
   settlement?: TabletopSettlementSummary | null;
   settlementHidden?: boolean;
   jungle?: JungleHudBridge | null;

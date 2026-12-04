@@ -5,6 +5,7 @@ import { disposeObject3D } from '../threeDispose';
 import { HuxinMagicCube } from './huxinMagicCube';
 import { SettlementStage3D } from './tabletop3d/settlementStage3D';
 import { buildHuxinThemeGroup } from './huxinThemes';
+import { loadTabletopFactory, type TabletopFactory } from './tabletop3d/loader';
 import type {
   ArenaViewStage,
   ITabletop3DGame,
@@ -13,21 +14,6 @@ import type {
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
 } from './tabletop3d/types';
-
-type TabletopFactory = (kind: BoardGameKind, callbacks: TabletopCallbacks) => ITabletop3DGame;
-let cachedTabletopFactory: TabletopFactory | null = null;
-let tabletopFactoryPromise: Promise<TabletopFactory> | null = null;
-
-function preloadTabletopFactory(): Promise<TabletopFactory> {
-  if (cachedTabletopFactory) return Promise.resolve(cachedTabletopFactory);
-  if (!tabletopFactoryPromise) {
-    tabletopFactoryPromise = import('./tabletop3d').then((m) => {
-      cachedTabletopFactory = m.createTabletop3DGame;
-      return m.createTabletop3DGame;
-    });
-  }
-  return tabletopFactoryPromise;
-}
 
 /** 湖心岛 · 湖心亭万象星核玉台世界坐标（一层全景大开间中心略偏东，坐西朝东直望大明湖与超然楼！） */
 export const HUXIN_ARENA_CENTER = { x: -237.4, y: 4.02, z: -70.0 };
@@ -132,6 +118,13 @@ export class HuxinMagicArena {
   private sweepDuration = 1.45;
   private sweepTargetTheme: BoardGameKind | null = null;
   private pendingStartGame: BoardGameKind | null = null;
+  private tableFactories = new Map<BoardGameKind, TabletopFactory>();
+  private tableFactoryLoads = new Map<BoardGameKind, Promise<TabletopFactory>>();
+  private loadingKind: BoardGameKind | null = null;
+  private loadingProgress = 0;
+  private loadingLabel = '';
+  private loadingError: string | null = null;
+  private lastLoadingPercentEmitted = -1;
 
   // 镜头平滑插值与自由环视偏移
   private orbitYaw = 0;
@@ -521,6 +514,9 @@ export class HuxinMagicArena {
       this.applyStoolLayout('hex6');
       this.seatCameraYawOffset = 0;
       this.magicCube.alignToGame(this.selectedCubeGame, false);
+      void this.preloadTabletopFactory(this.selectedCubeGame).catch((error: unknown) => {
+        console.warn('[HuxinMagicArena] Tabletop preload failed:', error);
+      });
     }
     this.emitHudSnapshot();
   }
@@ -578,6 +574,9 @@ export class HuxinMagicArena {
     this.magicCube.alignToGame(kind, false);
     const meta = BOARD_GAME_MAP[kind];
     this.tableAuraMat.color.setHex(meta.sweepColor);
+    void this.preloadTabletopFactory(kind).catch((error: unknown) => {
+      console.warn('[HuxinMagicArena] Tabletop preload failed:', error);
+    });
     this.emitHudSnapshot();
   }
 
@@ -586,6 +585,11 @@ export class HuxinMagicArena {
     this.mountGen++;
     this.selectedCubeGame = kind;
     this.pendingStartGame = kind;
+    this.loadingKind = kind;
+    this.loadingProgress = 18;
+    this.loadingLabel = `正在准备${BOARD_GAME_MAP[kind].shortName}桌面`;
+    this.loadingError = null;
+    this.lastLoadingPercentEmitted = 18;
     this.clearActiveGame3D();
     this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
     if (!backgroundOnly) {
@@ -593,8 +597,10 @@ export class HuxinMagicArena {
       this.resetCameraPose();
     }
     this.magicCube.root.visible = true;
-    // 在 1.45s 流光扫岛动画期间并行按需加载 3D 桌游引擎分包，首屏零体积负担！
-    void preloadTabletopFactory();
+    // 在流光扫岛期间只加载本次玩法，并在模块未就绪时继续显示进度。
+    void this.requestTabletopFactory(kind, true).catch((error: unknown) => {
+      console.error('[HuxinMagicArena] Tabletop launch failed:', error);
+    });
     this.triggerTransform(kind, !backgroundOnly);
     this.emitHudSnapshot();
   }
@@ -650,10 +656,12 @@ export class HuxinMagicArena {
       }
       this.emitHudSnapshot();
     };
-    if (cachedTabletopFactory) {
-      applySync(cachedTabletopFactory);
-    } else {
-      void preloadTabletopFactory().then(applySync);
+    const cachedFactory = this.tableFactories.get(kind);
+    if (cachedFactory) applySync(cachedFactory);
+    else {
+      void this.requestTabletopFactory(kind, false).then(applySync).catch((error: unknown) => {
+        console.error('[HuxinMagicArena] Remote tabletop load failed:', error);
+      });
     }
   }
 
@@ -829,6 +837,54 @@ export class HuxinMagicArena {
     }
   }
 
+  private async preloadTabletopFactory(kind: BoardGameKind): Promise<TabletopFactory> {
+    const cached = this.tableFactories.get(kind);
+    if (cached) return cached;
+    const existing = this.tableFactoryLoads.get(kind);
+    if (existing) return existing;
+
+    const promise = loadTabletopFactory(kind)
+      .then((factory) => {
+        this.tableFactories.set(kind, factory);
+        this.tableFactoryLoads.delete(kind);
+        return factory;
+      })
+      .catch((error: unknown) => {
+        this.tableFactoryLoads.delete(kind);
+        throw error;
+      });
+    this.tableFactoryLoads.set(kind, promise);
+    return promise;
+  }
+
+  private async requestTabletopFactory(kind: BoardGameKind, reportLoading: boolean): Promise<TabletopFactory> {
+    try {
+      const factory = await this.preloadTabletopFactory(kind);
+      if (this.disposed || (reportLoading && this.loadingKind !== kind)) return factory;
+      if (reportLoading) {
+        this.loadingProgress = Math.max(this.loadingProgress, 88);
+        this.loadingLabel = `正在点亮${BOARD_GAME_MAP[kind].shortName}牌桌`;
+        this.emitHudSnapshot();
+        if (!this.transforming && this.pendingStartGame === kind) {
+          this.pendingStartGame = null;
+          this.mountGame3D(kind);
+        }
+      }
+      return factory;
+    } catch (error) {
+      if (reportLoading && !this.disposed && this.loadingKind === kind) {
+        this.loadingError = error instanceof Error ? error.message : '游戏资源加载失败';
+        this.loadingLabel = '桌面加载失败，请返回选局后重试';
+        this.pendingStartGame = null;
+        this.stage = 'cube';
+        this.transforming = false;
+        this.magicCube.root.visible = true;
+        this.emitHudSnapshot();
+      }
+      throw error;
+    }
+  }
+
   private mountGame3D(kind: BoardGameKind) {
     const gen = ++this.mountGen;
     const applyMount = (factory: TabletopFactory) => {
@@ -864,10 +920,13 @@ export class HuxinMagicArena {
       this.emitHudSnapshot();
     };
 
-    if (cachedTabletopFactory) {
-      applyMount(cachedTabletopFactory);
+    const cachedFactory = this.tableFactories.get(kind);
+    if (cachedFactory) {
+      applyMount(cachedFactory);
     } else {
-      void preloadTabletopFactory().then(applyMount);
+      void this.requestTabletopFactory(kind, true).then(applyMount).catch((error: unknown) => {
+        console.error('[HuxinMagicArena] Tabletop mount failed:', error);
+      });
     }
   }
 
@@ -894,6 +953,9 @@ export class HuxinMagicArena {
       humanPlayerCount: this.mpContext ? this.mpContext.humanSeats.length : 1,
       bgmScene: desiredMeta ? desiredMeta.bgmScene : 'board_cube',
       bgmTitle: desiredMeta ? desiredMeta.bgmTitle : '《湖心星枢》',
+      loadingProgress: this.stage === 'transforming' ? this.loadingProgress : undefined,
+      loadingLabel: this.stage === 'transforming' ? this.loadingLabel : undefined,
+      loadingError: this.loadingError,
       ddz: null,
       mj: null,
     };
@@ -972,7 +1034,8 @@ export class HuxinMagicArena {
       if (k === kind) {
         tg.visible = true;
         for (const ch of tg.children) {
-          ch.scale.setScalar(0.001);
+          const baseScale = (ch.userData.baseScale as THREE.Vector3 | undefined) ?? new THREE.Vector3(1, 1, 1);
+          ch.scale.copy(baseScale).multiplyScalar(0.001);
         }
       } else {
         tg.visible = false;
@@ -1115,7 +1178,7 @@ export class HuxinMagicArena {
           } else {
             const minHorizNear = b.nearZ * cosE + b.nearHalfW / (0.9 * tanHalfH);
             const minHorizCenter = b.halfW / (0.9 * tanHalfH);
-            baseDist = Math.max(4.18, minHorizNear, minHorizCenter);
+            baseDist = Math.max(3.68, minHorizNear, minHorizCenter);
           }
         } else {
           lookDistForward = kind === 'billiards' ? (isPortrait ? 0.16 : 0.68) : 0;
@@ -1240,6 +1303,7 @@ export class HuxinMagicArena {
     if (this.transforming) {
       this.sweepAge += safeDt;
       const p = Math.min(1, this.sweepAge / this.sweepDuration);
+      this.loadingProgress = Math.max(this.loadingProgress, Math.floor(18 + p * 68));
       const easeOut = 1 - Math.pow(1 - p, 2.4);
       const waveR = 1.4 + easeOut * 26.5;
 
@@ -1259,7 +1323,8 @@ export class HuxinMagicArena {
             const d = typeof ch.userData.radialDist === 'number' ? ch.userData.radialDist : 6;
             const localP = THREE.MathUtils.clamp((waveR - d + 2.5) / 4.5, 0, 1);
             const pop = localP < 0.7 ? (localP / 0.7) * 1.08 : 1.08 - ((localP - 0.7) / 0.3) * 0.08;
-            ch.scale.setScalar(Math.max(0.001, pop));
+            const baseScale = (ch.userData.baseScale as THREE.Vector3 | undefined) ?? new THREE.Vector3(1, 1, 1);
+            ch.scale.copy(baseScale).multiplyScalar(Math.max(0.001, pop));
           }
         }
       }
@@ -1270,15 +1335,33 @@ export class HuxinMagicArena {
         if (this.sweepTargetTheme) {
           const tg = this.themeGroups.get(this.sweepTargetTheme);
           if (tg) {
-            for (const ch of tg.children) ch.scale.setScalar(1);
+            for (const ch of tg.children) {
+              const baseScale = (ch.userData.baseScale as THREE.Vector3 | undefined) ?? new THREE.Vector3(1, 1, 1);
+              ch.scale.copy(baseScale);
+            }
           }
         }
         // 流光扫完，直接在 3D 桌面上弹出具象化的 3D 棋盘/牌桌！
         if (this.pendingStartGame) {
           const toMount = this.pendingStartGame;
-          this.pendingStartGame = null;
-          this.mountGame3D(toMount);
+          if (this.tableFactories.has(toMount)) {
+            this.pendingStartGame = null;
+            this.loadingProgress = 100;
+            this.mountGame3D(toMount);
+          } else {
+            this.loadingProgress = 90;
+            this.loadingLabel = `等待${BOARD_GAME_MAP[toMount].shortName}资源完成`;
+            this.emitHudSnapshot();
+          }
         }
+      }
+    }
+
+    if (this.stage === 'transforming' && this.lastLoadingPercentEmitted !== this.loadingProgress) {
+      const bucket = Math.floor(this.loadingProgress / 2) * 2;
+      if (bucket !== this.lastLoadingPercentEmitted) {
+        this.lastLoadingPercentEmitted = bucket;
+        this.emitHudSnapshot();
       }
     }
 

@@ -79,6 +79,14 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
     assert.equal(arena.activeTheme, g.id);
     assert.equal(arena.transforming, true);
     assert.equal(arena.stage, 'transforming');
+    assert.ok((arena.getHudSnapshot().loadingProgress ?? 0) >= 18, `${g.id}: loading progress starts visibly`);
+    if (g.id === 'xiangqi') {
+      let holoSprites = 0;
+      arena.group.traverse((object) => {
+        if (object instanceof THREE.Sprite && object.userData.noStaticBatch) holoSprites++;
+      });
+      assert.ok(holoSprites > 0, 'Xiangqi holo banners must billboard to the active camera');
+    }
     await new Promise((r) => setTimeout(r, 10));
     for (let i = 0; i < 36; i++) arena.update(0.05, i * 0.05);
     await new Promise((r) => setTimeout(r, 10));

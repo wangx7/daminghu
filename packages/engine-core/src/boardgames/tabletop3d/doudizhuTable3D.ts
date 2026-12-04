@@ -73,8 +73,8 @@ function getPokerFaceMat(card: DdzCard): THREE.MeshStandardMaterial {
     new THREE.MeshStandardMaterial({
       ...(tex ? { map: tex, emissiveMap: tex } : { color: 0xffffff }),
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.42,
-      roughness: 0.26,
+      emissiveIntensity: 0.2,
+      roughness: 0.34,
       metalness: 0.02,
     }),
   );
@@ -429,7 +429,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     if (this.mySeat < 0) return;
     const hand = this.state.hands[this.mySeat] ?? [];
     const m = hand.length;
-    const spacing = m > 1 ? Math.min(0.188, 2.94 / (m - 1)) : 0;
+    const spacing = m > 1 ? Math.min(0.202, 3.12 / (m - 1)) : 0;
     this.myHandGroup.children.forEach((ch) => {
       const mesh = ch as THREE.Mesh;
       const cid = mesh.userData.cardId as number | undefined;

@@ -63,8 +63,8 @@ function getTileFaceMat(tile: number): THREE.MeshStandardMaterial {
     new THREE.MeshStandardMaterial({
       ...(tex ? { map: tex, emissiveMap: tex } : { color: 0xfffdf7 }),
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.42,
-      roughness: 0.22,
+      emissiveIntensity: 0.22,
+      roughness: 0.3,
       metalness: 0.04,
     }),
   );

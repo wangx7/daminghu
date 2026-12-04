@@ -44,7 +44,6 @@ export { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFirew
 export { OverheadChatBubble } from './overheadChatBubble';
 export { HuxinMagicArena, HUXIN_ARENA_CENTER, type ArenaSeatPose } from './boardgames/huxinMagicArena';
 export {
-  createTabletop3DGame,
   type ArenaViewStage,
   type DdzHudBridge,
   type ITabletop3DGame,
@@ -53,7 +52,7 @@ export {
   type TabletopHudSnapshot,
   type TabletopSettlementStat,
   type TabletopSettlementSummary,
-} from './boardgames/tabletop3d';
+} from './boardgames/tabletop3d/types';
 export * from './boardgames/engines/jungleEngine';
 export * from './boardgames/engines/xiangqiEngine';
 export * from './boardgames/engines/gomokuEngine';

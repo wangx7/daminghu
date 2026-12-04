@@ -20,10 +20,11 @@
 }
 
 .magic-sweep-banner {
-  padding: 12px 24px;
-  border-radius: 20px;
-  background: rgba(10, 18, 34, 0.72);
-  border: 1.5px solid var(--glow, #38bdf8);
+  width: min(360px, calc(100vw - 32px));
+  padding: 14px 20px 12px;
+  border-radius: 18px;
+  background: rgba(8, 14, 24, 0.84);
+  border: 1px solid color-mix(in srgb, var(--glow, #38bdf8) 70%, transparent);
   box-shadow: 0 0 32px color-mix(in srgb, var(--glow, #38bdf8) 55%, transparent);
   backdrop-filter: blur(8px);
   text-align: center;
@@ -46,8 +47,26 @@
 
 .magic-sweep-banner p {
   margin: 3px 0 0;
-  font-size: 12px;
-  color: #e2e8f0;
+  font-size: 11px;
+  color: #fef3c7;
+  font-variant-numeric: tabular-nums;
+}
+
+.tt-load-track {
+  width: 100%;
+  height: 5px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.tt-load-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f6d365, var(--glow, #38bdf8));
+  transition: width 0.16s linear;
 }
 
 @keyframes sweepBannerPop {
@@ -71,14 +90,14 @@
 
 .tt-top-bar {
   pointer-events: auto;
-  width: min(760px, 100%);
+  width: min(900px, 100%);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
   border-radius: 999px;
-  background: rgba(10, 17, 30, 0.68);
+  background: rgba(8, 14, 24, 0.72);
   border: 1px solid color-mix(in srgb, var(--glow, #38bdf8) 52%, rgba(253, 230, 138, 0.5));
   backdrop-filter: blur(8px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
@@ -104,6 +123,7 @@
 
 .tt-title-meta strong {
   font-size: 13px;
+  font-weight: 750;
   color: #fffbeb;
   line-height: 1.15;
   white-space: nowrap;
@@ -137,13 +157,25 @@
   padding: 6px 10px;
   border-radius: 999px;
   border: 1px solid rgba(253, 230, 138, 0.42);
-  background: rgba(18, 28, 46, 0.8);
+  background: rgba(18, 28, 46, 0.72);
   color: #fef3c7;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
   transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.tt-chip:hover {
+  background: rgba(35, 47, 68, 0.9);
+}
+
+.tt-chip:focus-visible,
+.tt-launch-btn:focus-visible,
+.tt-quick-dot:focus-visible,
+.tt-crystal-arrow:focus-visible {
+  outline: 2px solid #fef08a;
+  outline-offset: 2px;
 }
 
 .tt-chip:active {
@@ -302,6 +334,10 @@
   margin-right: 3px;
   vertical-align: middle;
 }
+
+.tt-color-dot.red { background: #ef4444; }
+.tt-color-dot.blue { background: #3b82f6; }
+.tt-color-dot.black { background: #111827; border: 1px solid #94a3b8; }
 
 /* 斗地主记牌器与规则速查卡 */
 .tt-counter-pop {
@@ -473,6 +509,14 @@
   box-shadow: 0 2px 10px rgba(250, 204, 21, 0.55);
 }
 
+.tt-cue-rail-knob::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f8fafc;
+}
+
 .tt-cue-rail-sub {
   font-size: 9px;
   color: #cbd5e1;
@@ -551,6 +595,18 @@
 .tt-drag-hint {
   font-size: 11px;
   color: rgba(254, 243, 199, 0.88);
+  text-align: center;
+}
+
+.tt-load-error {
+  max-width: 420px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(127, 29, 29, 0.86);
+  border: 1px solid rgba(252, 165, 165, 0.55);
+  color: #fff1f2;
+  font-size: 11px;
+  line-height: 1.35;
   text-align: center;
 }
 
@@ -710,7 +766,7 @@
   gap: 6px;
   padding: 5px 12px;
   border-radius: 999px;
-  background: rgba(10, 17, 30, 0.72);
+  background: rgba(8, 14, 24, 0.76);
   border: 1px solid rgba(253, 230, 138, 0.34);
   backdrop-filter: blur(8px);
 }

@@ -1272,7 +1272,7 @@ export function getPokerCardTexture(card: DdzCard): THREE.CanvasTexture | null {
     },
     false,
   );
-  if (tex) tex.anisotropy = 8;
+  if (tex) tex.anisotropy = 16;
   return tex;
 }
 
@@ -1873,7 +1873,7 @@ export function getMahjongTileTexture(tile: number): THREE.CanvasTexture | null 
     },
     false,
   );
-  if (tex) tex.anisotropy = 8;
+  if (tex) tex.anisotropy = 16;
   return tex;
 }
 

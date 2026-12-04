@@ -354,7 +354,7 @@ function buildRealisticPokerCard(
   return merged;
 }
 
-export const VOX_CARD_HERO_GEO = buildRealisticPokerCard(0.276, 0.394, 0.005, 'z');
+export const VOX_CARD_HERO_GEO = buildRealisticPokerCard(0.304, 0.434, 0.005, 'z');
 export const VOX_CARD_FLAT_GEO = buildRealisticPokerCard(0.244, 0.01, 0.346, 'y');
 export const VOX_CARD_AI_GEO = buildRealisticPokerCard(0.19, 0.27, 0.009, 'z');
 
