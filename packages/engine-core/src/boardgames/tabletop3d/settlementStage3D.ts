@@ -142,8 +142,8 @@ export class SettlementStage3D {
       this.group.getWorldPosition(this._wp);
       this._look.set(camWorld.x, this._wp.y, camWorld.z);
       this.group.lookAt(this._look);
+      this.group.rotateZ(Math.sin(elapsed * 1.3) * 0.015);
     }
-    this.group.rotation.z = Math.sin(elapsed * 1.3) * 0.015;
 
     this.trophyBody.rotation.y += dt * 1.8;
     this.ringA.rotation.z += dt * 1.2;

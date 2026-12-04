@@ -59,6 +59,7 @@ import {
 } from '../packages/engine-core/src/boardgames/engines/mahjongEngine.ts';
 import { getAllJungleActions } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
 import { createTabletop3DGame } from '../packages/engine-core/src/boardgames/tabletop3d/index.ts';
+import { SettlementStage3D } from '../packages/engine-core/src/boardgames/tabletop3d/settlementStage3D.ts';
 import { GuofengBgmEngine } from '../packages/engine-core/src/bgmEngine.ts';
 import * as THREE from 'three';
 import { createFakePlatform } from './helpers/fakePlatform.ts';
@@ -550,6 +551,33 @@ test('tabletop3d settlement: all 6 games build a complete, stable settlement car
     verify('jungle', jg.getHudData().settlement, w === 'draw' ? ['draw'] : ['win', 'lose']);
     jg.dispose();
   }
+});
+
+test('tabletop3d settlement: plaque stays upright while the camera completes an orbit', () => {
+  const parent = new THREE.Group();
+  parent.rotation.y = -Math.PI / 2;
+  const settlement = new SettlementStage3D();
+  settlement.group.visible = true;
+  parent.add(settlement.group);
+  parent.updateMatrixWorld(true);
+
+  const worldUp = new THREE.Vector3();
+  const worldNormal = new THREE.Vector3();
+  const worldPosition = new THREE.Vector3();
+  for (let i = 0; i <= 16; i++) {
+    const yaw = -Math.PI + (i / 16) * Math.PI * 2;
+    const camera = new THREE.Vector3(Math.sin(yaw) * 5, 3, Math.cos(yaw) * 5);
+    settlement.update(0.016, i * 0.1, camera);
+    settlement.group.updateWorldMatrix(true, false);
+    worldUp.set(0, 1, 0).transformDirection(settlement.group.matrixWorld);
+    worldNormal.set(0, 0, 1).transformDirection(settlement.group.matrixWorld);
+    settlement.group.getWorldPosition(worldPosition);
+
+    assert.ok(worldUp.y > 0.99, `plaque flipped upside down at yaw ${yaw.toFixed(2)}`);
+    camera.y = worldPosition.y;
+    assert.ok(worldNormal.dot(camera.sub(worldPosition).normalize()) > 0.99, `plaque stopped facing camera at yaw ${yaw.toFixed(2)}`);
+  }
+  settlement.dispose();
 });
 
 test('boardgames regression: mahjong rules, ddz dual-patterns, gomoku double-jump-four, xiangqi O(1) check & tabletop3d cancelDragSelect', () => {

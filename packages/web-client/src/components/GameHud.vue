@@ -807,7 +807,7 @@ function downloadPostcard() {
         <!-- 左侧：3D 旋转展示台（全端全标签常显） -->
         <div class="garage-left">
           <div class="garage-brand">
-            <span class="brand-tag">大明湖 · 3D 试衣与军械台</span>
+            <span class="brand-tag">大明湖 · 明湖藏珍阁</span>
             <template v-if="store.garageTab === 'weapons'">
               <h3>{{ previewWeapon ? previewWeapon.name : '空手悠闲漫游' }}</h3>
               <p>{{ previewWeapon ? `${previewWeapon.role} · 皮肤：${previewSkin.name}` : `当前穿戴：${previewSkin.name} · 无对战模式` }}</p>
@@ -834,14 +834,14 @@ function downloadPostcard() {
         <div class="garage-right">
           <div class="garage-tabs-bar">
             <div class="garage-tabs">
-              <button :class="{ active: store.garageTab === 'modes' }" @click="store.garageTab = 'modes'">玩法载具</button>
-              <button :class="{ active: store.garageTab === 'actions' }" @click="store.garageTab = 'actions'">动作道具</button>
-              <button :class="{ active: store.garageTab === 'multiplayer' }" @click="store.garageTab = 'multiplayer'">联机开黑</button>
-              <button :class="{ active: store.garageTab === 'skins' }" @click="store.garageTab = 'skins'">皮肤库</button>
-              <button :class="{ active: store.garageTab === 'weapons' }" @click="store.garageTab = 'weapons'">武器库</button>
-              <button :class="{ active: store.garageTab === 'scene' }" @click="store.garageTab = 'scene'">景致丝竹</button>
-              <button :class="{ active: store.garageTab === 'guardian' }" @click="store.garageTab = 'guardian'">出题护眼</button>
-              <button :class="{ active: store.garageTab === 'guide' }" @click="store.garageTab = 'guide'">游玩教程</button>
+              <button :class="{ active: store.garageTab === 'modes' }" @click="store.garageTab = 'modes'">行游</button>
+              <button :class="{ active: store.garageTab === 'actions' }" @click="store.garageTab = 'actions'">百戏</button>
+              <button :class="{ active: store.garageTab === 'multiplayer' }" @click="store.garageTab = 'multiplayer'">同游</button>
+              <button :class="{ active: store.garageTab === 'skins' }" @click="store.garageTab = 'skins'">华服</button>
+              <button :class="{ active: store.garageTab === 'weapons' }" @click="store.garageTab = 'weapons'">兵器</button>
+              <button :class="{ active: store.garageTab === 'scene' }" @click="store.garageTab = 'scene'">山水</button>
+              <button :class="{ active: store.garageTab === 'guardian' }" @click="store.garageTab = 'guardian'">书院</button>
+              <button :class="{ active: store.garageTab === 'guide' }" @click="store.garageTab = 'guide'">游册</button>
             </div>
             <button class="close-btn" @click="store.garageOpen = false">✕</button>
           </div>
@@ -1051,7 +1051,7 @@ function downloadPostcard() {
             <MultiplayerPanel :game="game" />
           </div>
 
-          <!-- Tab 4: 景致与梦幻西游风丝竹 BGM -->
+          <!-- Tab 4: 景致与仙侠国风丝竹 BGM -->
           <div v-else-if="store.garageTab === 'scene'" class="garage-body">
             <div class="section-label">大明湖景致与演出</div>
             <div class="btn-wrap">
@@ -1084,7 +1084,7 @@ function downloadPostcard() {
               </button>
             </div>
 
-            <div class="section-label" style="margin-top: 16px">丝竹国风背景音乐（梦幻西游同款五声音阶）</div>
+            <div class="section-label" style="margin-top: 16px">原创丝竹国风背景音乐（借鉴高山流水的留白与流水意象）</div>
             <div class="btn-wrap">
               <button class="guofeng-btn" :class="{ active: store.hud.bgmEnabled }" @click="game?.toggleBgm()">
                 BGM：{{ store.hud.bgmEnabled ? '开启' : '关闭' }}
@@ -1216,7 +1216,7 @@ function downloadPostcard() {
                 <ul class="guide-list">
                   <li><b>四季与时辰</b>：<kbd>Q</kbd> 切换春夏秋冬（含冬日冰湖积雪），<kbd>T</kbd> 切换清晨/正午/晚照/夜景。</li>
                   <li><b>标志演出</b>：<kbd>L</kbd> 点亮超然楼，<kbd>M</kbd> 观赏明湖秀水幕烟花，<kbd>H</kbd> 湖畔喂鱼，<kbd>V</kbd> 导演运镜巡游。</li>
-                  <li><b>宣纸明信片 & BGM</b>：一键生成带诗词朱砂印章的高清明信片；内置梦幻西游风五声音阶动态配乐。</li>
+                  <li><b>宣纸明信片 & BGM</b>：一键生成带诗词朱砂印章的高清明信片；内置原创五声音阶动态配乐。</li>
                 </ul>
                 <div class="btn-wrap" style="margin-top: 4px">
                   <button class="guofeng-btn" @click="store.garageTab = 'scene'">切换景致与丝竹</button>

@@ -2122,19 +2122,21 @@ export class P2PRoomClient {
     const z = shooter.z;
     const safePitch = Number.isFinite(pitch) ? pitch : 0;
 
-    const weapon = WEAPON_MAP[weaponId] || WEAPON_MAP.spring_blaster;
-    // 服务端冷却校验（留 20% 网络抖动容差，防止异常高频刷弹）
+    if (!Object.prototype.hasOwnProperty.call(WEAPON_MAP, weaponId)) return;
+    const safeWeaponId = weaponId;
+    const weapon = WEAPON_MAP[safeWeaponId];
+    // 仅容忍少量网络计时误差，禁止把固定冷却整体缩短 20%。
     const now = this.platform.now();
-    const minCdMs = weapon.cooldownSec * 800;
+    const minCdMs = Math.max(0, weapon.cooldownSec * 1000 - 25);
     if (!shooter.isBot && shooter.lastFireAt > 0 && now - shooter.lastFireAt < minCdMs) {
       return;
     }
     shooter.lastFireAt = now;
 
     // 广播视觉弹道给其他玩家
-    this.broadcastToGuests({ type: 'projectile_fx', shooterId, x, y, z, yaw, pitch: safePitch, weaponId });
+    this.broadcastToGuests({ type: 'projectile_fx', shooterId, x, y, z, yaw, pitch: safePitch, weaponId: safeWeaponId });
     if (shooterId !== this.localPlayerId) {
-      this.callbacks.onProjectileFx?.(shooterId, x, y, z, yaw, weaponId, safePitch);
+      this.callbacks.onProjectileFx?.(shooterId, x, y, z, yaw, safeWeaponId, safePitch);
     }
 
     if (this.phase !== 'playing' || this.config.mode === 'coop_roam') return;
@@ -2154,7 +2156,7 @@ export class P2PRoomClient {
     if (weapon.gravity > 0 && weapon.splashRadius > 0) {
       this.hostProjectiles.push({
         shooterId,
-        weaponId,
+        weaponId: safeWeaponId,
         originX,
         originY,
         originZ,
@@ -2187,13 +2189,13 @@ export class P2PRoomClient {
       for (const sh of trace.splashHits) {
         const target = this.hostEntities.get(sh.targetId);
         if (target?.alive) {
-          this.applyAuthoritativeHitToTarget(shooter, target, weaponId, sh.damage);
+          this.applyAuthoritativeHitToTarget(shooter, target, safeWeaponId, sh.damage);
         }
       }
     } else if (trace.directTargetId) {
       const target = this.hostEntities.get(trace.directTargetId);
       if (target?.alive) {
-        this.applyAuthoritativeHitToTarget(shooter, target, weaponId, weapon.damage);
+        this.applyAuthoritativeHitToTarget(shooter, target, safeWeaponId, weapon.damage);
       }
     }
   }

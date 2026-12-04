@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
     <!-- 未进房状态：建房 / 输码加入 -->
     <template v-if="!isConnected">
       <div class="mp-hero">
-        <strong>🌐 WebRTC P2P 跨网络直连开黑（零服务器 · 扫码即玩）</strong>
+        <strong>🌐 明湖同游 · 结伴踏青</strong>
         <p>支持自由同游、个人混战（FFA）及 1v1 ~ 5v5 红蓝对抗，好友不在同一 Wi-Fi 也能点链接直连！</p>
       </div>
 

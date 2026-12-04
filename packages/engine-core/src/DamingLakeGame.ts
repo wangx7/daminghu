@@ -36,7 +36,7 @@ import {
   type WorldRidesSyncState,
 } from '@daminghu/shared';
 import { GuofengBgmEngine } from './bgmEngine';
-import { selectBestAimTarget, type AimCandidate } from './combatBallistics';
+import { computeBallisticAimDirection, selectBestAimTarget, type AimCandidate } from './combatBallistics';
 import { ChaoranFireworksShow, CHAORAN_FIREWORKS_VIEW } from './chaoranFireworks';
 import { CombatSystem } from './combatSystem';
 import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
@@ -1617,7 +1617,7 @@ export class DamingLakeGame {
     this._tmpAimTarget.copy(camPos).addScaledVector(this._tmpCamDir, aimDist);
 
     const candidates: AimCandidate[] = this.combat.getAimCandidates();
-    if (this.room.active) {
+    if (this.room.isCombatMatch) {
       const netCandidates = this.remotePlayers.getAimCandidates(this.room.localTeam, this.room.currentRoomMode);
       for (let i = 0; i < netCandidates.length; i++) {
         candidates.push(netCandidates[i]);
@@ -1671,22 +1671,26 @@ export class DamingLakeGame {
     const aimResult = this.resolveAimRaycast();
     if (!aimResult) return;
 
-    // 2. 由枪口指向准星落点，并对抛物线重力武器按实际水平射距精确补偿弹道下坠
-    this._tmpMuzzle.set(this.player.pos.x, this.player.pos.y + 1.45, this.player.pos.z);
-    if (weapon.gravity > 0) {
-      const horizDist = Math.hypot(
-        this._tmpAimTarget.x - this._tmpMuzzle.x,
-        this._tmpAimTarget.z - this._tmpMuzzle.z,
-      );
-      const flightTime = Math.min(2.2, horizDist / Math.max(10, weapon.projectileSpeed * 0.88));
-      this._tmpAimTarget.y += 0.5 * weapon.gravity * flightTime * flightTime;
-    }
-    this._tmpAimDir.copy(this._tmpAimTarget).sub(this._tmpMuzzle);
-    if (this._tmpAimDir.lengthSq() < 1e-4) {
-      this._tmpAimDir.copy(this._tmpCamDir);
-    } else {
-      this._tmpAimDir.normalize();
-    }
+    // 先确定真实枪口位置，再求低抛弹道，避免近距离目标出现视差与重力补偿偏移。
+    const provisional = computeBallisticAimDirection({
+      origin: { x: this.player.pos.x, y: this.player.pos.y + 1.45, z: this.player.pos.z },
+      target: this._tmpAimTarget,
+      projectileSpeed: weapon.projectileSpeed,
+      gravity: 0,
+    });
+    const provisionalYaw = Math.atan2(provisional.x, provisional.z);
+    this._tmpMuzzle.set(
+      this.player.pos.x + Math.sin(provisionalYaw) * 1.4,
+      this.player.pos.y + 1.45,
+      this.player.pos.z + Math.cos(provisionalYaw) * 1.4,
+    );
+    const launchDir = computeBallisticAimDirection({
+      origin: this._tmpMuzzle,
+      target: this._tmpAimTarget,
+      projectileSpeed: weapon.projectileSpeed,
+      gravity: weapon.gravity,
+    });
+    this._tmpAimDir.set(launchDir.x, launchDir.y, launchDir.z).normalize();
     const fireYaw = Math.atan2(this._tmpAimDir.x, this._tmpAimDir.z);
     const firePitch = Math.asin(THREE.MathUtils.clamp(this._tmpAimDir.y, -0.92, 0.92));
 

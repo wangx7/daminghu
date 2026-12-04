@@ -3,6 +3,7 @@ import test from 'node:test';
 import { WEAPON_MAP } from '../packages/shared/src/index.ts';
 import { compute3DRayHit } from '../packages/engine-core/src/p2pRoomClient.ts';
 import {
+  computeBallisticAimDirection,
   computeSplashFalloff,
   resolveBallisticSegment,
   selectBestAimTarget,
@@ -153,6 +154,33 @@ test('lotus_mortar parabola & splash: ground impact between two targets splashes
   for (const h of trace.splashHits) {
     assert.equal(h.damage, Math.round(mortar.damage * computeSplashFalloff(h.distance, mortar.splashRadius)));
     assert.ok(h.damage > 0 && h.damage < mortar.damage);
+  }
+});
+
+test('ballistic aim: low-arc direction lands mortar and bow on the selected point', () => {
+  for (const weapon of [WEAPON_MAP.lotus_mortar, WEAPON_MAP.quehua_bow]) {
+    const origin = { x: 0, y: 3.5, z: 1.4 };
+    const target = { x: 7, y: 5.2, z: 52 };
+    const dir = computeBallisticAimDirection({
+      origin,
+      target,
+      projectileSpeed: weapon.projectileSpeed,
+      gravity: weapon.gravity,
+    });
+    const trace = traceAuthoritativeBallistic({
+      originX: origin.x,
+      originY: origin.y,
+      originZ: origin.z,
+      dirX: dir.x,
+      dirY: dir.y,
+      dirZ: dir.z,
+      weapon,
+      targets: [{ id: 'aim', ...target, hitRadius: 0.45 + weapon.projectileRadius }],
+      getGroundHeight: () => 0,
+      stepDt: 1 / 120,
+    });
+
+    assert.equal(trace.directTargetId, 'aim', `${weapon.id} should follow the crosshair low arc`);
   }
 });
 

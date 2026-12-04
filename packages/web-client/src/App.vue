@@ -182,21 +182,22 @@ onBeforeUnmount(() => {
   <div class="game-stage" :class="`quality-${store.hud.quality}`">
     <div ref="stageRef" class="webgl-host" />
     <GameHud v-if="initState === 'ready'" :game="game" />
-    <div v-else-if="initState === 'loading' && !hasBootSplash" class="modal-backdrop" role="status" aria-live="polite">
-      <div class="quiz-card" style="max-width: 360px; text-align: center;">
-        <h3>🪷 大明湖画卷载入中</h3>
-        <p style="margin: 10px 0 14px; font-size: 13px; opacity: 0.85;">{{ loadLabel }}（{{ Math.round(loadPercent) }}%）</p>
-        <div style="height: 6px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden;">
-          <div :style="{ width: `${loadPercent}%`, height: '100%', background: 'linear-gradient(90deg, #52b788, #f4c44e)', transition: 'width 0.25s ease' }" />
+    <div v-else-if="initState === 'loading' && !hasBootSplash" class="modal-backdrop app-status-backdrop" role="status" aria-live="polite">
+      <div class="app-status-card">
+        <span class="app-status-kicker">MINGHU · WORLD</span>
+        <h3>大明湖画卷载入中</h3>
+        <p>{{ loadLabel }}</p>
+        <div class="app-progress-track">
+          <div class="app-progress-fill" :style="{ width: `${loadPercent}%` }" />
         </div>
+        <span class="app-progress-value">{{ Math.round(loadPercent) }}%</span>
       </div>
     </div>
-    <div v-else-if="initState === 'error'" class="modal-backdrop" role="alertdialog" aria-modal="true">
-      <div class="quiz-card" style="max-width: 440px; text-align: center;">
+    <div v-else-if="initState === 'error'" class="modal-backdrop app-status-backdrop" role="alertdialog" aria-modal="true">
+      <div class="app-status-card error">
+        <span class="app-status-kicker">SCENE · OFFLINE</span>
         <h3>3D 场景初始化失败</h3>
-        <p style="margin: 12px 0 18px; line-height: 1.6; opacity: 0.9;">
-          {{ initError }}
-        </p>
+        <p>{{ initError }}</p>
         <button class="primary-btn" @click="mountGame">重新初始化</button>
       </div>
     </div>

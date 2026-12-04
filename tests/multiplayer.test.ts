@@ -236,6 +236,59 @@ test('room host mortar flight: hits moving target that enters impact zone during
   assert.ok(movingTarget.hp < 100, 'moving target HP should decrease upon impact');
 });
 
+test('room host fire cooldown: a 20 percent shortcut is rejected and 25 ms clock tolerance is retained', () => {
+  const fake = createFakePlatform(1000);
+  const room = new P2PRoomClient({}, null, fake.platform);
+  const r = room as any;
+  r.status = 'connected';
+  r.isHost = true;
+  r.phase = 'playing';
+  r.localPlayerId = 'host-1';
+  r.config = { mode: 'ffa', teamSize: 2, matchDurationSec: 180, fillBots: false };
+  const shooter = {
+    id: 'host-1',
+    name: '房主',
+    isHost: true,
+    isBot: false,
+    team: 'none',
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot',
+    passengerOf: null,
+    seatIndex: -1,
+    vehicleHp: 0,
+    vehicleMaxHp: 0,
+    skinId: 'summer_lotus',
+    weaponId: 'spring_blaster',
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    kills: 0,
+    deaths: 0,
+    respawnTimer: 0,
+    respawnAt: 0,
+    lastFireAt: fake.platform.now() - 180,
+    botHomeX: 0,
+    botHomeZ: 0,
+    botPhase: 0,
+    botFireCd: 0,
+  };
+  r.hostEntities.set(shooter.id, shooter);
+
+  const before = shooter.lastFireAt;
+  r.processAuthoritativeFire(shooter.id, 0, 2, 0, 0, 'spring_blaster', 0);
+  assert.equal(shooter.lastFireAt, before, '180 ms must not bypass the 220 ms blaster cooldown');
+
+  r.processAuthoritativeFire(shooter.id, 0, 2, 0, 0, 'unknown_weapon', 0);
+  assert.equal(shooter.lastFireAt, before, 'unknown runtime weapon ids must be rejected');
+
+  fake.advanceMs(15);
+  r.processAuthoritativeFire(shooter.id, 0, 2, 0, 0, 'spring_blaster', 0);
+  assert.equal(shooter.lastFireAt, fake.platform.now(), 'the 25 ms clock tolerance should allow 195 ms');
+});
+
 test('room network options: default ICE includes TURN fallback and custom iceServers override defaults', () => {
   const { platform } = createFakePlatform();
   const defaultRoom = new P2PRoomClient({}, null, platform);

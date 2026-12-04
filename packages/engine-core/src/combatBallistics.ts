@@ -371,6 +371,42 @@ export interface AimSelectionResult {
   angularError: number;
 }
 
+export function computeBallisticAimDirection(params: {
+  origin: Vec3Like;
+  target: Vec3Like;
+  projectileSpeed: number;
+  gravity: number;
+}): Vec3Like {
+  const { origin, target, projectileSpeed, gravity } = params;
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
+  const dz = target.z - origin.z;
+  const horizontalDistance = Math.hypot(dx, dz);
+  const speed = Math.max(0.01, projectileSpeed);
+
+  if (gravity <= 0 || horizontalDistance < 0.05) {
+    const distance = Math.hypot(dx, dy, dz) || 1;
+    return { x: dx / distance, y: dy / distance, z: dz / distance };
+  }
+
+  const k = (gravity * horizontalDistance * horizontalDistance) / (2 * speed * speed);
+  const discriminant = horizontalDistance * horizontalDistance - 4 * k * (dy + k);
+  if (discriminant < 0) {
+    const flightTime = Math.min(2.2, horizontalDistance / (speed * 0.88));
+    const compensatedY = dy + 0.5 * gravity * flightTime * flightTime;
+    const distance = Math.hypot(dx, compensatedY, dz) || 1;
+    return { x: dx / distance, y: compensatedY / distance, z: dz / distance };
+  }
+
+  const slope = (horizontalDistance - Math.sqrt(discriminant)) / (2 * k);
+  const yawLength = Math.hypot(1, slope);
+  return {
+    x: (dx / horizontalDistance) / yawLength,
+    y: slope / yawLength,
+    z: (dz / horizontalDistance) / yawLength,
+  };
+}
+
 /**
  * 准星辅助选目标（优先级：直接指向 > 模式优先类别 > 偏离准星角度最小，并对当前锁定目标提供防抖余量）
  */

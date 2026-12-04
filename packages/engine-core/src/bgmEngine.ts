@@ -38,6 +38,9 @@ interface PatternSpec {
   bpm: number;
   lead: LeadInstrument;
   pluck: PluckInstrument;
+  reverb?: number;
+  leadGain?: number;
+  pluckGain?: number;
   steps: NoteStep[];
 }
 
@@ -51,11 +54,14 @@ const N = {
 };
 
 const PATTERNS: Record<BgmScene, PatternSpec> = {
-  // 白昼漫游：仿梦幻西游·建邺城/江南野外 舒缓温润 D 宫古筝 + 竹笛（从容悠然，不急促）
+  // 白昼漫游：取高山流水的疏密与回环意象，写成原创 D 宫古筝 + 竹笛旋律。
   day: {
     bpm: 78,
     lead: 'flute',
     pluck: 'guzheng',
+    reverb: 0.12,
+    leadGain: 0.92,
+    pluckGain: 0.94,
     steps: [
       { melody: N.A4, pluck: N.D4, bass: N.D3, dur: 1.8 },
       { pluck: N.A4 },
@@ -92,11 +98,14 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
     ],
   },
 
-  // 超然夜色 / 明湖秀：仿梦幻西游·长安月夜 悠扬雅致古琴 + 洞箫
+  // 超然夜色 / 明湖秀：以古琴泛音与洞箫留白营造湖面月色。
   night: {
     bpm: 66,
     lead: 'xiao',
     pluck: 'guqin',
+    reverb: 0.2,
+    leadGain: 0.92,
+    pluckGain: 0.9,
     steps: [
       { melody: N.A4, pluck: N.D3, dur: 2.1 },
       { pluck: N.A3 },
@@ -117,7 +126,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
     ],
   },
 
-  // 局域网 / 练习对战：仿梦幻西游·比武切磋 沉稳明朗琵琶 + 竹笛（节奏从容不急躁）
+  // 局域网 / 练习对战：沉稳明朗琵琶 + 竹笛，以强弱拍推进而不刺耳。
   battle: {
     bpm: 88,
     lead: 'flute',
@@ -142,7 +151,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
     ],
   },
 
-  // 结婚 / 结义仪式：仿梦幻西游·长安喜庆 温润明丽礼乐
+  // 结婚 / 结义仪式：温润明丽礼乐。
   ceremony: {
     bpm: 84,
     lead: 'flute',
@@ -167,7 +176,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
     ],
   },
 
-  // 🧊 湖心亭星核魔方待机：《湖心星枢》—— 仿梦幻西游·东海湾/仙境 空灵 G 宫编钟 + 古筝琶音
+  // 🧊 湖心亭星核魔方待机：《湖心星枢》——空灵 G 宫编钟 + 古筝琶音。
   board_cube: {
     bpm: 70,
     lead: 'chime',
@@ -193,7 +202,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 
   // 🦁 1. 狮虎兽（斗兽暗棋）专属配乐：《万兽灵踪》
-  // 仿梦幻西游·花果山/青丘闲步：舒缓灵动 A 羽调式竹笛 + 中阮轻拨，闲适带一点林间趣味
+  // 舒缓灵动 A 羽调式竹笛 + 中阮轻拨，闲适带一点林间趣味。
   board_jungle: {
     bpm: 76,
     lead: 'flute',
@@ -235,7 +244,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 
   // ♟️ 2. 中国象棋专属配乐：《楚汉风云》
-  // 仿梦幻西游·长安书院/方寸山雅弈：沉着从容 E 羽洞箫 + 琵琶疏落伴奏，运筹帷幄而不焦躁
+  // 沉着从容 E 羽洞箫 + 琵琶疏落伴奏，运筹帷幄而不焦躁。
   board_xiangqi: {
     bpm: 72,
     lead: 'xiao',
@@ -277,7 +286,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 
   // ⚫ 3. 五子棋专属配乐：《竹院手谈》
-  // 仿梦幻西游·化生寺/长寿村禅韵：温润深沉古琴滑弦 + 空谷幽箫 + 清磬余音
+  // 温润深沉古琴滑弦 + 空谷幽箫 + 清磬余音。
   board_gomoku: {
     bpm: 64,
     lead: 'xiao',
@@ -319,7 +328,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 
   // ⭐ 4. 中国跳棋专属配乐：《六芒星跃》
-  // 仿梦幻西游·傲来国渔港清风：晶莹云锣编钟 + 轻柔扬琴慢板，清朗明快而不赶拍
+  // 晶莹云锣编钟 + 轻柔扬琴慢板，清朗明快而不赶拍。
   board_checkers: {
     bpm: 76,
     lead: 'chime',
@@ -361,7 +370,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 
   // 🃏 5. 欢乐斗地主专属配乐：《金殿欢歌》
-  // 仿梦幻西游·长安城茶楼酒肆：悠然愉悦 D 宫竹笛 + 古筝，朗润欢快绝不急促
+  // 悠然愉悦 D 宫竹笛 + 古筝，朗润欢快绝不急促。
   board_doudizhu: {
     bpm: 82,
     lead: 'flute',
@@ -429,7 +438,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 
   // 🀄 6. 大众国标麻将专属配乐：《雀阁茗香》
-  // 仿梦幻西游·西梁女国/江南茶社：温婉松弛 F 宫曲笛 + 中阮慢摇，品茗搓麻最惬意
+  // 温婉松弛 F 宫曲笛 + 中阮慢摇，品茗搓麻最惬意。
   board_mahjong: {
     bpm: 74,
     lead: 'flute',
@@ -471,21 +480,6 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 };
 
-const MUSIC_PROFILE: Record<BgmScene, 'day' | 'night' | 'battle' | 'board_cube'> = {
-  day: 'day',
-  ceremony: 'day',
-  night: 'night',
-  battle: 'battle',
-  board_cube: 'board_cube',
-  board_jungle: 'board_cube',
-  board_xiangqi: 'board_cube',
-  board_gomoku: 'board_cube',
-  board_checkers: 'board_cube',
-  board_doudizhu: 'board_cube',
-  board_mahjong: 'board_cube',
-  board_billiards: 'board_cube',
-};
-
 const MARBLE_SCALE = [N.D5, N.E5, N.Fs5, N.A5, N.B5, N.D6, N.E6, N.G6];
 
 /**
@@ -498,6 +492,9 @@ export class GuofengBgmEngine {
   private ctx: AudioContext | null = null;
   private bgmGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  private outputBus: DynamicsCompressorNode | null = null;
+  private reverb: ConvolverNode | null = null;
+  private reverbGain: GainNode | null = null;
   private timer: number | null = null;
   private stepIdx = 0;
   private nextNoteTime = 0;
@@ -544,13 +541,29 @@ export class GuofengBgmEngine {
     if (!ctx) return null;
 
     this.ctx = ctx;
+    this.outputBus = this.ctx.createDynamicsCompressor();
+    this.outputBus.threshold.value = -18;
+    this.outputBus.knee.value = 18;
+    this.outputBus.ratio.value = 3;
+    this.outputBus.attack.value = 0.012;
+    this.outputBus.release.value = 0.24;
+    this.outputBus.connect(this.ctx.destination);
+
     this.bgmGain = this.ctx.createGain();
     this.bgmGain.gain.value = this.bgmEnabled ? this.bgmVolume * this.duckFactor : 0;
-    this.bgmGain.connect(this.ctx.destination);
+    this.bgmGain.connect(this.outputBus);
+
+    this.reverb = this.ctx.createConvolver();
+    this.reverb.buffer = this.createReverbImpulse(this.ctx, 1.65, 2.7);
+    this.reverbGain = this.ctx.createGain();
+    this.reverbGain.gain.value = PATTERNS[this.scene].reverb ?? 0.12;
+    this.bgmGain.connect(this.reverb);
+    this.reverb.connect(this.reverbGain);
+    this.reverbGain.connect(this.outputBus);
 
     this.sfxGain = this.ctx.createGain();
     this.sfxGain.gain.value = this.sfxEnabled ? this.sfxVolume : 0;
-    this.sfxGain.connect(this.ctx.destination);
+    this.sfxGain.connect(this.outputBus);
 
     this.unlocked = true;
     this.nextNoteTime = this.ctx.currentTime + 0.04;
@@ -567,10 +580,15 @@ export class GuofengBgmEngine {
       if (this.bgmGain && this.bgmEnabled) {
         const now = this.ctx.currentTime;
         const target = this.bgmVolume * this.duckFactor;
-        this.bgmGain.gain.setValueAtTime(Math.max(0.02, target * 0.45), now);
-        this.bgmGain.gain.setTargetAtTime(target, now + 0.03, 0.14);
+        this.bgmGain.gain.cancelScheduledValues(now);
+        this.bgmGain.gain.setValueAtTime(this.bgmGain.gain.value, now);
+        this.bgmGain.gain.linearRampToValueAtTime(Math.min(0.018, target * 0.12), now + 0.12);
+        this.bgmGain.gain.setTargetAtTime(target, now + 0.26, 0.18);
       }
-      this.nextNoteTime = this.ctx.currentTime + 0.05;
+      if (this.reverbGain) {
+        this.reverbGain.gain.setTargetAtTime(PATTERNS[next].reverb ?? 0.12, this.ctx.currentTime, 0.18);
+      }
+      this.nextNoteTime = this.ctx.currentTime + 0.28;
       this.startLoop();
     }
   }
@@ -628,7 +646,7 @@ export class GuofengBgmEngine {
       if (!this.ctx || !this.bgmGain || !this.bgmEnabled || this.platform.isHidden()) return;
       if (this.ctx.state === 'suspended') return;
 
-      const pattern = PATTERNS[MUSIC_PROFILE[this.scene]] ?? PATTERNS.day;
+      const pattern = PATTERNS[this.scene];
       const stepSec = (60 / pattern.bpm) * 0.5; // 八分音符基准步长
       const now = this.ctx.currentTime;
       if (this.nextNoteTime < now - 0.24 || this.nextNoteTime > now + 1.5) {
@@ -647,15 +665,25 @@ export class GuofengBgmEngine {
   }
 
   private scheduleStep(spec: PatternSpec, step: NoteStep, when: number, stepSec: number) {
+    const localStep = this.stepIdx - 1;
+    const phraseLength = spec.steps.length;
+    const cycle = Math.floor(localStep / phraseLength);
+    const phraseBeat = localStep % Math.max(1, Math.floor(phraseLength / 2));
+    const accent = phraseBeat === 0 ? 1.0 : phraseBeat % 4 === 0 ? 0.9 : 0.78;
+
     if (step.bass) {
-      this.playPluck('guqin', step.bass, when, 0.15);
+      this.playPluck('guqin', step.bass, when, 0.12 * (spec.pluckGain ?? 1));
     }
     if (step.pluck) {
-      this.playPluck(spec.pluck, step.pluck, when);
+      this.playPluck(spec.pluck, step.pluck, when, accent * (spec.pluckGain ?? 1));
     }
     if (step.melody) {
       const noteDur = stepSec * (step.dur ?? 1.35);
-      this.playLead(spec.lead, step.melody, when, noteDur);
+      const variation = cycle % 4 === 3 && phraseBeat % 2 === 1 ? 0.94 : 1;
+      this.playLead(spec.lead, step.melody, when, noteDur, (spec.leadGain ?? 1) * variation);
+      if (cycle % 2 === 1 && localStep % 8 === 6) {
+        this.playPluck('guqin', step.melody / 2, when + noteDur * 0.42, 0.045);
+      }
     }
     if (step.drum) {
       this.playDrum(step.drum, when);
@@ -674,12 +702,29 @@ export class GuofengBgmEngine {
     };
   }
 
+  private createReverbImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * seconds);
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
+      const data = impulse.getChannelData(channel);
+      let seed = 0x12345678 ^ (channel * 0x9e3779b9);
+      for (let i = 0; i < length; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+        const noise = (seed >>> 0) / 0xffffffff * 2 - 1;
+        data[i] = noise * Math.pow(1 - i / length, decay);
+      }
+    }
+    return impulse;
+  }
+
   // 多音色弹拨乐器合成：古筝 / 古琴 / 琵琶 / 中阮 / 扬琴
   private playPluck(kind: PluckInstrument, freq: number, when: number, gainScale = 1.0) {
     if (!this.ctx || !this.bgmGain) return;
     const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
+    const overtone = this.ctx.createOscillator();
+    const overtoneGain = this.ctx.createGain();
 
     let decay = 0.68;
     let peak = 0.21 * gainScale;
@@ -738,16 +783,27 @@ export class GuofengBgmEngine {
     gain.gain.linearRampToValueAtTime(peak, when + attack);
     gain.gain.exponentialRampToValueAtTime(0.0008, when + decay);
 
+    overtone.type = 'sine';
+    overtone.frequency.setValueAtTime(freq * (kind === 'pipa' ? 3 : 2), when);
+    overtoneGain.gain.setValueAtTime(0.0006, when);
+    overtoneGain.gain.linearRampToValueAtTime(peak * (kind === 'guqin' ? 0.08 : 0.12), when + 0.003);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0006, when + decay * 0.48);
+
     osc.connect(filter);
+    overtone.connect(overtoneGain);
+    overtoneGain.connect(filter);
     filter.connect(gain);
     gain.connect(this.bgmGain);
     this.autoDisconnect(osc, [osc, filter, gain]);
+    this.autoDisconnect(overtone, [overtone, overtoneGain]);
     osc.start(when);
+    overtone.start(when);
     osc.stop(when + decay + 0.03);
+    overtone.stop(when + decay * 0.5);
   }
 
   // 多音色主旋律乐器合成：竹笛 / 洞箫 / 云锣编钟 / 欢快喜笛
-  private playLead(kind: LeadInstrument, freq: number, when: number, durSec: number) {
+  private playLead(kind: LeadInstrument, freq: number, when: number, durSec: number, gainScale = 1) {
     if (!this.ctx || !this.bgmGain) return;
 
     if (kind === 'chime') {
@@ -764,11 +820,11 @@ export class GuofengBgmEngine {
       osc2.frequency.setValueAtTime(freq * 2.0, when);
 
       g1.gain.setValueAtTime(0.0008, when);
-      g1.gain.linearRampToValueAtTime(0.16, when + 0.008);
+      g1.gain.linearRampToValueAtTime(0.16 * gainScale, when + 0.008);
       g1.gain.exponentialRampToValueAtTime(0.0008, when + len);
 
       g2.gain.setValueAtTime(0.0008, when);
-      g2.gain.linearRampToValueAtTime(0.055, when + 0.005);
+      g2.gain.linearRampToValueAtTime(0.055 * gainScale, when + 0.005);
       g2.gain.exponentialRampToValueAtTime(0.0008, when + len * 0.55);
 
       osc1.connect(g1);
@@ -799,7 +855,7 @@ export class GuofengBgmEngine {
       lfo.frequency.value = 4.2;
       lfoGain.gain.value = freq * 0.0065;
       gain.gain.setValueAtTime(0.0008, when);
-      gain.gain.linearRampToValueAtTime(0.17, when + Math.min(0.075, len * 0.3));
+      gain.gain.linearRampToValueAtTime(0.17 * gainScale, when + Math.min(0.075, len * 0.3));
       gain.gain.exponentialRampToValueAtTime(0.0008, when + len);
     } else if (kind === 'dizi_folk') {
       // 欢庆喜笛：带微上滑倚音与清亮泛音
@@ -811,7 +867,7 @@ export class GuofengBgmEngine {
       lfo.frequency.value = 6.2;
       lfoGain.gain.value = freq * 0.009;
       gain.gain.setValueAtTime(0.0008, when);
-      gain.gain.linearRampToValueAtTime(0.165, when + 0.018);
+      gain.gain.linearRampToValueAtTime(0.165 * gainScale, when + 0.018);
       gain.gain.exponentialRampToValueAtTime(0.0008, when + len * 0.92);
     } else {
       // flute
@@ -822,7 +878,7 @@ export class GuofengBgmEngine {
       lfo.frequency.value = 5.2;
       lfoGain.gain.value = freq * 0.0075;
       gain.gain.setValueAtTime(0.0008, when);
-      gain.gain.linearRampToValueAtTime(0.175, when + 0.038);
+      gain.gain.linearRampToValueAtTime(0.175 * gainScale, when + 0.038);
       gain.gain.exponentialRampToValueAtTime(0.0008, when + len);
     }
 
@@ -1111,7 +1167,15 @@ export class GuofengBgmEngine {
       this.timer = null;
     }
     this.unbindVisibility();
+    this.reverb?.disconnect();
+    this.reverbGain?.disconnect();
+    this.outputBus?.disconnect();
     this.ctx?.close().catch(() => {});
     this.ctx = null;
+    this.bgmGain = null;
+    this.sfxGain = null;
+    this.reverb = null;
+    this.reverbGain = null;
+    this.outputBus = null;
   }
 }
