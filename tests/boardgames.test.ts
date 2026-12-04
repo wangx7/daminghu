@@ -634,10 +634,17 @@ test('boardgames regression: mahjong rules, ddz dual-patterns, gomoku double-jum
   mj3d.performAction('tapTile', 0);
   assert.equal(mj3d.getHudData().mj?.selectedIdx, 0);
   const beforeLen = mj3d.getHudData().mj?.hand.length ?? 0;
+  mj3d.performAction('tapTile', 0);
+  assert.equal(mj3d.getHudData().mj?.hand.length, beforeLen, 'Repeated taps only preview a tile');
   mj3d.cancelDragSelect?.();
   assert.equal(mj3d.getHudData().mj?.hand.length, beforeLen, 'cancelDragSelect must never discard');
   const mjTiles = mj3d.getInteractiveObjects().filter((o) => o.userData.handIdx !== undefined);
   assert.ok(mjTiles.length >= 13 && mjTiles.every((o) => o instanceof THREE.Mesh), 'Mahjong hand tiles must be single THREE.Mesh instances');
+  const drawnTile = (mj3d.exportState!() as ReturnType<typeof createMahjongState>).lastDrawnTile;
+  const rightmost = mjTiles.reduce((a, b) => a.position.x > b.position.x ? a : b);
+  assert.equal(mj3d.getHudData().mj?.hand[rightmost.userData.handIdx], drawnTile);
+  mj3d.performAction('discardSelected');
+  assert.equal(mj3d.getHudData().mj?.hand.length, beforeLen - 1);
   mj3d.setMultiplayerContext?.(null);
   mj3d.dispose();
 
@@ -730,4 +737,185 @@ test('billiards table 3D mounts, aims, shoots and settles in headless mode', () 
   const hud1 = game.getHudData();
   assert.equal(hud1.billiards?.rolling, false);
   game.dispose();
+});
+
+test('tabletop orbit adjusts both axes continuously and resets to the initial view', async () => {
+  const arena = new HuxinMagicArena(new THREE.Scene(), null);
+  const aspect = 16 / 9;
+  const camera = new THREE.PerspectiveCamera(56, aspect, 0.1, 1000);
+  const settleCamera = () => {
+    for (let i = 0; i < 65; i++) arena.updateTabletopCamera(camera, 0.05, aspect);
+    return camera.position.clone();
+  };
+  arena.enterTableSession();
+  await new Promise<void>((resolve) => {
+    arena.onHudUpdated = ({ stage }) => { if (stage === 'playing') resolve(); };
+    arena.syncRemoteTableGame('xiangqi', null, { enabled: true, isHost: true, mySeat: 0, humanSeats: [0] });
+  });
+  arena.onHudUpdated = undefined;
+  assert.equal(arena.stage, 'playing');
+
+  const initial = settleCamera();
+  assert.equal(arena.beginPointerInteraction(0.95, 0.95, camera), 'orbit');
+  arena.orbitCamera(120, 0);
+  const rotated = settleCamera();
+  assert.ok(Math.hypot(rotated.x - initial.x, rotated.z - initial.z) > 1);
+  assert.ok(Math.abs(rotated.y - initial.y) < 1e-6);
+
+  arena.orbitCamera(0, 100);
+  const raised = settleCamera();
+  assert.ok(raised.y > rotated.y + 0.5);
+  arena.orbitCamera(0, -200);
+  const lowered = settleCamera();
+  assert.ok(lowered.y < initial.y - 0.5);
+
+  arena.useTabletopCameraControl();
+  assert.ok(settleCamera().distanceTo(initial) < 1e-6);
+  arena.orbitCamera(2 * Math.PI / 0.0055, 0);
+  assert.ok(settleCamera().distanceTo(initial) < 1e-6);
+
+  arena.enterSpectatorSession();
+  const spectatorInitial = settleCamera();
+  arena.orbitCamera(120, 100);
+  assert.ok(settleCamera().distanceTo(spectatorInitial) > 1);
+  arena.useTabletopCameraControl();
+  assert.ok(settleCamera().distanceTo(spectatorInitial) < 1e-6);
+  arena.dispose();
+});
+
+test('boardgames visual & playability upgrades: billiards opening aim + ball-in-hand, jungle raised combat markers & HUD bridges', async () => {
+  const { createBilliardsState, setCueBallPosition, simulateShot } = await import(
+    '../packages/engine-core/src/boardgames/engines/billiardsEngine.ts'
+  );
+
+  // 1) 台球开局瞄准默认朝向球堆 (+X)，且犯规后支持自由球摆球与重叠防呆
+  const bl3d = createTabletop3DGame('billiards', { onHudChange() {}, onBanter() {} });
+  bl3d.update(0.016, 0);
+  const rig = bl3d.getCameraRig?.('scenic', false, false);
+  assert.ok(rig && rig.look.x > rig.pos.x, 'Opening billiards break shot must aim toward +X rack instead of backwards');
+  bl3d.dispose();
+
+  const bState = createBilliardsState(11);
+  const fouled = simulateShot(bState, Math.PI, 0.3);
+  assert.equal(fouled.ballInHand, true, 'Foul shot should grant ball-in-hand to opponent');
+  assert.equal(setCueBallPosition(fouled, -0.5, 0.25), true, 'Valid empty felt spot accepts free cue ball');
+  const ball8 = fouled.balls.find((b) => b.id === 8)!;
+  assert.equal(setCueBallPosition(fouled, ball8.x, ball8.z), false, 'Overlapping another ball must reject cue placement');
+
+  // 2) 狮虎兽：HUD 暴露食物链与剩余统计，且可吃/同归于尽标记抬升至敌牌上方防遮挡
+  const jg3d = createTabletop3DGame('jungle', { onHudChange() {}, onBanter() {} });
+  const jgState = createJungleState(() => 0.5);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) jgState.board[r][c] = null;
+  jgState.turnSeat = 0;
+  jgState.seatSides = ['red', 'blue'];
+  jgState.board[1][1] = { id: 1, side: 'red', rank: 1, revealed: true };
+  jgState.board[1][2] = { id: 2, side: 'blue', rank: 8, revealed: true };
+  jg3d.importState!(jgState);
+  const hudJg = jg3d.getHudData();
+  assert.equal(hudJg.jungle?.redAlive, 1);
+  assert.equal(hudJg.jungle?.blueAlive, 1);
+  assert.equal(hudJg.jungle?.darkCount, 0);
+  const redRatMesh = jg3d
+    .getInteractiveObjects()
+    .find((o) => Array.isArray(o.userData.cell) && o.userData.cell[0] === 1 && o.userData.cell[1] === 1 && o.position.y > 0.12)!;
+  jg3d.handleRaycastHit(redRatMesh);
+  const captureMarker = jg3d
+    .getInteractiveObjects()
+    .find((o) => Array.isArray(o.userData.cell) && o.userData.cell[0] === 1 && o.userData.cell[1] === 2 && o.position.y > 0.198);
+  assert.ok(captureMarker, 'Jungle capture target frame must sit above enemy block top (y > 0.198)');
+  jg3d.dispose();
+
+  // 3) 象棋/跳棋/斗地主新增 HUD 数据与加速开关
+  const xq3d = createTabletop3DGame('xiangqi', { onHudChange() {}, onBanter() {} });
+  assert.equal(xq3d.getHudData().xiangqi?.redCount, 16);
+  assert.equal(xq3d.getHudData().xiangqi?.blackCount, 16);
+  xq3d.dispose();
+
+  const ck3d = createTabletop3DGame('checkers', { onHudChange() {}, onBanter() {} });
+  assert.equal(ck3d.getHudData().checkers?.progress.length, 2);
+  assert.equal(ck3d.getHudData().checkers?.aiFast, false);
+  ck3d.performAction('toggleAiFast');
+  assert.equal(ck3d.getHudData().checkers?.aiFast, true);
+  ck3d.dispose();
+
+  const ddz3d = createTabletop3DGame('doudizhu', { onHudChange() {}, onBanter() {} });
+  assert.equal(typeof ddz3d.getHudData().ddz?.canBeatAny, 'boolean');
+  assert.ok((ddz3d.getHudData().ddz?.remainingKeyCards?.length ?? 0) >= 5);
+  ddz3d.dispose();
+
+  // 4) 结算战报可随时收起复盘，不强制踢回选局水晶
+  const arena = new HuxinMagicArena(new THREE.Scene(), null);
+  arena.enterTableSession();
+  let autoReturned = false;
+  arena.onRequestAutoReturn = () => {
+    autoReturned = true;
+  };
+  await new Promise<void>((resolve) => {
+    arena.onHudUpdated = ({ stage }) => {
+      if (stage === 'playing') resolve();
+    };
+    const gmWin = createGomokuState();
+    const board = gmWin.board.map((row) => row.slice());
+    const winLine: Array<[number, number]> = [];
+    for (let c = 3; c < 8; c++) {
+      board[7][c] = 'black';
+      winLine.push([7, c]);
+    }
+    arena.syncRemoteTableGame(
+      'gomoku',
+      { board, turn: 'white', winner: 'black', winLine, lastMove: [7, 7] },
+      { enabled: true, isHost: true, mySeat: 0, humanSeats: [0] },
+    );
+  });
+  arena.onHudUpdated = undefined;
+  for (let i = 0; i < 200; i++) arena.update(0.05, i * 0.05);
+  assert.equal(autoReturned, false, 'Settlement should stay open for review/rematch instead of force-kicking');
+  assert.equal(arena.getHudSnapshot().settlementHidden, false);
+  arena.toggleSettlementPlaque();
+  assert.equal(arena.getHudSnapshot().settlementHidden, true);
+  arena.dispose();
+});
+
+test('billiards camera switching toggles scenic/topdown cleanly and allows free orbit outside table or on right-drag', async () => {
+  const arena = new HuxinMagicArena(new THREE.Scene(), null);
+  const aspect = 16 / 9;
+  const camera = new THREE.PerspectiveCamera(56, aspect, 0.1, 1000);
+  const settle = () => {
+    for (let i = 0; i < 65; i++) arena.updateTabletopCamera(camera, 0.05, aspect);
+    return camera.position.clone();
+  };
+
+  arena.enterTableSession();
+  await new Promise<void>((resolve) => {
+    arena.onHudUpdated = ({ stage, activeGame }) => {
+      if (stage === 'playing' && activeGame === 'billiards') resolve();
+    };
+    arena.syncRemoteTableGame('billiards', null, { enabled: true, isHost: true, mySeat: 0, humanSeats: [0] });
+  });
+  arena.onHudUpdated = undefined;
+
+  assert.equal(arena.cameraMode, 'scenic');
+  const scenicPos = settle();
+
+  // 一键切换俯瞰全景：镜头明显拉高至台面上方无遮挡俯视，且在球桌外拖动可自由环视
+  arena.useTabletopCameraControl();
+  assert.equal(arena.cameraMode, 'topdown');
+  assert.equal(arena.getHudSnapshot().cameraMode, 'topdown');
+  const topdownPos = settle();
+  assert.ok(topdownPos.y > scenicPos.y + 1.6, 'Billiards topdown camera should move high above the table');
+  assert.equal(arena.beginPointerInteraction(0.95, 0.95, camera), 'orbit');
+
+  // 再次切换回到随杆视角
+  arena.useTabletopCameraControl();
+  assert.equal(arena.cameraMode, 'scenic');
+  const backScenicPos = settle();
+  assert.ok(backScenicPos.distanceTo(scenicPos) < 0.05, 'Toggling back should restore behind-cue scenic camera');
+
+  // 随杆模式下主动环视（如右键拖拽）自动平滑转入全景环视而不被锁死
+  arena.orbitCamera(140, 60);
+  assert.equal(arena.cameraMode, 'topdown');
+  const orbitedPos = settle();
+  assert.ok(orbitedPos.distanceTo(scenicPos) > 1.0, 'Orbiting from scenic mode should freely move the billiards camera');
+
+  arena.dispose();
 });

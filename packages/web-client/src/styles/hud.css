@@ -1685,6 +1685,24 @@ body,
   }
 }
 
+@media (min-width: 900px) and (min-height: 541px) {
+  .guofeng-modal.map-guide-modal {
+    width: min(1160px, 94vw);
+  }
+
+  .map-guide-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+    align-items: center;
+  }
+
+  .map-guide-modal .landmark-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: min(60dvh, 420px);
+    overflow-y: auto;
+  }
+}
+
 /* 手机横屏矮屏专属双栏导览弹窗：左侧 1:1 高清舆图 + 右侧独立滚动景点名录，互不挤压且零点选偏移 */
 @media (max-height: 540px) and (min-width: 560px) {
   .hud-tr .minimap-canvas {
@@ -2926,45 +2944,6 @@ body,
 .m-fw-fire-ico {
   font-size: 18px;
   line-height: 1;
-}
-
-/* ===== 景点导览弹窗：精选楼顶一键登顶条 ===== */
-.rooftop-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(30, 41, 70, 0.72), rgba(55, 35, 65, 0.65));
-  border: 1px solid rgba(229, 193, 123, 0.45);
-}
-
-.rooftop-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: #fde68a;
-  margin-right: 4px;
-}
-
-.rooftop-chip {
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(253, 224, 71, 0.55);
-  background: rgba(217, 119, 6, 0.25);
-  color: #fffbeb;
-  font-size: 12px;
-  cursor: pointer;
-  transition: transform 0.12s ease, background 0.12s ease;
-}
-
-.rooftop-chip:hover {
-  background: rgba(217, 119, 6, 0.55);
-}
-
-.rooftop-chip:active {
-  transform: scale(0.95);
 }
 
 @media (max-width: 640px) and (orientation: portrait) {

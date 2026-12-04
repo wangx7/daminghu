@@ -118,6 +118,7 @@ export class SettlementStage3D {
     this.plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 0.9), this.plaqueMat);
     this.plaque.position.z = 0.0;
     this.group.add(this.plaque);
+    this.bar.visible = seconds > 0;
     this.group.visible = true;
     this.group.scale.setScalar(0.01);
     for (const c of this.confetti) {
@@ -148,10 +149,12 @@ export class SettlementStage3D {
     this.ringA.rotation.z += dt * 1.2;
     this.trophy.position.y = 0.86 + Math.sin(elapsed * 2.4) * 0.025;
 
-    const left = Math.max(0, this.total - this.age);
-    const k = left / this.total;
-    this.bar.scale.x = Math.max(0.001, k);
-    this.bar.position.x = -0.65 * (1 - k);
+    const left = this.total > 0 ? Math.max(0, this.total - this.age) : 1;
+    if (this.total > 0) {
+      const k = left / this.total;
+      this.bar.scale.x = Math.max(0.001, k);
+      this.bar.position.x = -0.65 * (1 - k);
+    }
 
     if (this.win && this.confettiGroup.visible) {
       for (const c of this.confetti) {

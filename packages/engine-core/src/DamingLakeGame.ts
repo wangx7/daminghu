@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  BOARD_GAME_CATALOG,
   BOARD_GAME_MAP,
   FIREWORK_TOOLS,
   FIREWORK_TOOL_MAP,
@@ -177,6 +178,7 @@ export class DamingLakeGame {
     dragged: boolean;
     mode: 'orbit' | 'card-drag';
   } | null = null;
+  private lastHoverProbeAt = 0;
   private tableTouchPoints = new Map<number, { x: number; y: number }>();
   private tablePinchDist: number | null = null;
 
@@ -739,12 +741,12 @@ export class DamingLakeGame {
     canvas.style.touchAction = 'none';
     this.lastPointerType = this.platform.isMobileViewport() ? 'touch' : 'mouse';
     this.boundContextMenu = (e: MouseEvent) => {
-      if (this.combat.weaponId !== null) e.preventDefault();
+      if (this.combat.weaponId !== null || this.huxinArena.stage !== 'idle') e.preventDefault();
     };
     this.boundPointerDown = (e: PointerEvent) => {
-      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，立牌架横划多选，双指捏合缩放，空白拖拽 360° 环视湖景与桌面！
+      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，立牌架横划多选，双指捏合缩放，空白或右键拖拽 360° 环视湖景与桌面！
       if (this.huxinArena.stage !== 'idle') {
-        if (e.pointerType !== 'touch' && e.button !== 0) return;
+        if (e.pointerType !== 'touch' && e.button !== 0 && e.button !== 2) return;
         if (e.pointerType === 'touch') {
           e.preventDefault();
           this.tableTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -760,11 +762,13 @@ export class DamingLakeGame {
         }
         this.boundUnlockAudio();
         let mode: 'orbit' | 'card-drag' = 'orbit';
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-          const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-          mode = this.huxinArena.beginPointerInteraction(ndcX, ndcY, this.camera);
+        if (e.pointerType === 'touch' || e.button === 0) {
+          const rect = canvas.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+            mode = this.huxinArena.beginPointerInteraction(ndcX, ndcY, this.camera);
+          }
         }
         this.tablePointer = {
           id: e.pointerId,
@@ -830,6 +834,21 @@ export class DamingLakeGame {
         }
         return;
       }
+      // 桌面模式鼠标悬停检测：悬停可交互 3D 棋子/手牌/晶石时自动切换手型光标
+      if (e.pointerType !== 'touch' && this.huxinArena.stage !== 'idle') {
+        const now = performance.now();
+        if (now - this.lastHoverProbeAt >= 55) {
+          this.lastHoverProbeAt = now;
+          const rect = canvas.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+            const hit = this.huxinArena.checkPointerHover(ndcX, ndcY, this.camera);
+            canvas.style.cursor = hit ? 'pointer' : 'grab';
+          }
+        }
+        return;
+      }
       if (this.inputBlocked) return;
       if (
         e.pointerType !== 'touch' &&
@@ -877,7 +896,12 @@ export class DamingLakeGame {
           }
           return;
         }
-        if (e.type !== 'pointercancel' && !tp.dragged && this.huxinArena.stage !== 'idle') {
+        if (
+          e.type !== 'pointercancel' &&
+          !tp.dragged &&
+          (e.pointerType === 'touch' || e.button === 0) &&
+          this.huxinArena.stage !== 'idle'
+        ) {
           const rect = canvas.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
             const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1430,6 +1454,7 @@ export class DamingLakeGame {
     if (this.player.root) this.player.root.visible = true;
     if (this.player.tuanMesh) this.player.tuanMesh.visible = true;
     this.huxinArena.cancelPointerCardDrag();
+    this.renderer.domElement.style.cursor = '';
     this.tablePointer = null;
     this.tableTouchPoints.clear();
     this.tablePinchDist = null;
@@ -1478,10 +1503,16 @@ export class DamingLakeGame {
     }
   }
 
-  toggleTabletopCameraMode() {
+  useTabletopCameraControl() {
     this.boundUnlockAudio();
     this.bgm.playUiClick();
-    this.huxinArena.toggleCameraMode();
+    this.huxinArena.useTabletopCameraControl();
+  }
+
+  toggleTabletopSettlement() {
+    this.boundUnlockAudio();
+    this.bgm.playUiClick();
+    this.huxinArena.toggleSettlementPlaque();
   }
 
   performTabletopAction(action: string, payload?: unknown) {
@@ -2500,10 +2531,42 @@ export class DamingLakeGame {
     const target = e.target as HTMLElement | null;
     const tag = target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
-    // 在湖心亭 3D 棋桌模式中仍允许按 V 快速切换俯瞰/赏景镜头
+    // 对局内快捷键：V 视角、Space/Enter 确认或出牌/击球、Z 悔棋、H 支招、方向键切晶石/台球微调、Esc 取消选中
     if (this.inputBlocked) {
-      if (!e.repeat && e.code === 'KeyV' && this.huxinArena.stage !== 'idle') {
-        this.toggleTabletopCameraMode();
+      if (this.huxinArena.stage !== 'idle') {
+        const snap = this.huxinArena.getHudSnapshot();
+        if (!e.repeat && e.code === 'KeyV') {
+          this.useTabletopCameraControl();
+        } else if (!e.repeat && e.code === 'KeyZ' && snap.canUndo) {
+          this.performTabletopAction('undo');
+        } else if (!e.repeat && e.code === 'KeyH' && snap.canHint) {
+          this.performTabletopAction('hint');
+        } else if (!e.repeat && (e.code === 'Space' || e.code === 'Enter')) {
+          e.preventDefault();
+          if (snap.stage === 'cube') {
+            this.launchMagicArenaGame(snap.selectedCubeGame);
+          } else if (snap.confirmLabel) {
+            this.performTabletopAction('confirm');
+          } else if (snap.ddz?.isMyPlay && snap.ddz.canPlaySelected) {
+            this.performTabletopAction('play');
+          } else if (snap.mj?.isMyTurn && snap.mj.selectedIdx !== null) {
+            this.performTabletopAction('discardSelected');
+          }
+        } else if (!e.repeat && e.code === 'Escape') {
+          if (snap.ddz && snap.ddz.selectedCount > 0) this.performTabletopAction('clearSelection');
+        } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+          const dir = e.code === 'ArrowLeft' ? -1 : 1;
+          if (!e.repeat && snap.stage === 'cube') {
+            const idx = BOARD_GAME_CATALOG.findIndex((g) => g.id === snap.selectedCubeGame);
+            const next = BOARD_GAME_CATALOG[(idx + dir + BOARD_GAME_CATALOG.length) % BOARD_GAME_CATALOG.length];
+            this.selectMagicCubeGame(next.id);
+          } else if (snap.activeGame === 'billiards' && snap.billiards?.isMyShot) {
+            this.performTabletopAction('aimNudge', dir);
+          }
+        } else if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && snap.activeGame === 'billiards' && snap.billiards?.isMyShot) {
+          const delta = e.code === 'ArrowUp' ? 0.04 : -0.04;
+          this.performTabletopAction('setPower', Math.min(1, Math.max(0.1, snap.billiards.power + delta)));
+        }
       }
       return;
     }
@@ -2574,7 +2637,7 @@ export class DamingLakeGame {
       } else if (this.huxinArena.stage === 'idle' && this.canInteractWithHuxinArena() && this.huxinArena.hasActiveTableGame) {
         this.enterHuxinSpectator();
       } else if (this.huxinArena.stage !== 'idle') {
-        this.toggleTabletopCameraMode();
+        if (!e.repeat) this.useTabletopCameraControl();
       } else {
         this.toggleDirector();
       }

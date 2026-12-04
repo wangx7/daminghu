@@ -24,7 +24,12 @@ import {
   type PieceHopTween,
   type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getMahjongTileTexture } from './tileTextures';
+import {
+  getMahjongCompassBaseTexture,
+  getMahjongTileTexture,
+  getMahjongWoodTableTexture,
+  getTableBadgeTexture,
+} from './tileTextures';
 import {
   VOX_DICE_GEO,
   VOX_DICE_MAT,
@@ -48,7 +53,7 @@ import type {
   TabletopSettlementSummary,
 } from './types';
 
-// 3D 立体翡翠玉背 + 竹金榫线 + 象牙凹槽体素麻将牌（平放河牌、他家暗立牌 & 近景大号可交互立牌）
+// 3D 写实翠玉背 + 鎏金接缝 + 温润象牙白瓷麻将牌（高清矢量字面 + 柔和自发光保底清晰可读）
 const faceMatCache = new Map<number, THREE.MeshStandardMaterial>();
 function getTileFaceMat(tile: number): THREE.MeshStandardMaterial {
   const cached = faceMatCache.get(tile);
@@ -56,11 +61,51 @@ function getTileFaceMat(tile: number): THREE.MeshStandardMaterial {
   const tex = getMahjongTileTexture(tile);
   const mat = keepAliveMat(
     new THREE.MeshStandardMaterial({
-      ...(tex ? { map: tex } : { color: 0xfffdf7 }),
+      ...(tex ? { map: tex, emissiveMap: tex } : { color: 0xfffdf7 }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.42,
       roughness: 0.22,
+      metalness: 0.04,
     }),
   );
   faceMatCache.set(tile, mat);
+  return mat;
+}
+
+const MATCH_RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.068, 0.095, 4).rotateX(-Math.PI / 2).rotateY(Math.PI / 4));
+const MATCH_RING_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  }),
+);
+const TURN_BAR_GEO = keepAliveGeo(new THREE.BoxGeometry(0.32, 0.014, 0.036));
+const TURN_BAR_OFF_MAT = keepAliveMat(new THREE.MeshBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.45 }));
+const TURN_BAR_ON_MAT = keepAliveMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+
+const mjStampMatCache = new Map<string, THREE.SpriteMaterial>();
+function getMjStampMat(text: string): THREE.SpriteMaterial {
+  const cached = mjStampMatCache.get(text);
+  if (cached) return cached;
+  const isHu = text.includes('胡');
+  const tex = getTableBadgeTexture(
+    text,
+    isHu ? 'rgba(185, 28, 28, 0.94)' : 'rgba(180, 83, 9, 0.92)',
+    '#fde047',
+    '#fffbeb',
+  );
+  const mat = keepAliveMat(
+    new THREE.SpriteMaterial({
+      ...(tex ? { map: tex } : { color: 0xfde047 }),
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  mjStampMatCache.set(text, mat);
   return mat;
 }
 
@@ -86,19 +131,23 @@ export class MahjongTable3D implements ITabletop3DGame {
   private startedAt = Date.now();
   private endedAt: number | null = null;
 
-  // 3D 立牌尺手指横划滑牌预览状态（滑牌看听牌，再点打出，绝不误转镜头！）
+  // 3D 立牌尺手指横划滑牌预览状态（滑牌看听牌，按钮确认出牌，绝不误转镜头！）
   private dragInitialSelectedIdx: number | null = null;
   private dragCurrentIdx: number | null = null;
-  private dragMovedTile = false;
   private _raycaster = new THREE.Raycaster();
   private _ndc = new THREE.Vector2();
 
   private wallsGroup = new THREE.Group();
   private riversGroup = new THREE.Group();
+  private matchRingsGroup = new THREE.Group();
   private otherHandsGroup = new THREE.Group();
   private myRackAnchor = new THREE.Group();
   private myHandGroup = new THREE.Group();
   private myDecorGroup = new THREE.Group();
+  private compassBars: THREE.Mesh[] = [];
+  private visibleTileAnchors: Array<{ tile: number; pos: THREE.Vector3 }> = [];
+  private claimStampSprite: THREE.Sprite;
+  private claimStampTimer = 0;
   private latestBeacon: THREE.Mesh;
   private dicePair: [THREE.Mesh, THREE.Mesh];
   private diceSpinTimer = 0.72;
@@ -109,23 +158,78 @@ export class MahjongTable3D implements ITabletop3DGame {
     this.callbacks = callbacks;
     this.root.name = 'table3d_mahjong';
 
-    // 1. 3D 全自动红木翡翠绒布国标麻将机台
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x3b2012, roughness: 0.42, metalness: 0.16 });
-    const velvetMat = new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.84, metalness: 0.04 });
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.3, metalness: 0.62 });
+    // 1. 3D 写实胡桃木/红木镶铜国标麻将桌（温润木纹桌心，白瓷牌面高对比清晰耐看！）
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x361c10, roughness: 0.38, metalness: 0.12 });
+    const woodTex = getMahjongWoodTableTexture();
+    const woodTopMat = new THREE.MeshStandardMaterial({
+      ...(woodTex ? { map: woodTex, emissiveMap: woodTex } : { color: 0x6e4124 }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.16,
+      roughness: 0.46,
+      metalness: 0.05,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4a44a, roughness: 0.28, metalness: 0.65 });
 
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.32, 0.08, 3.32), frameMat);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.36, 0.08, 3.36), frameMat);
     frame.position.y = 0.02;
-    const well = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.05, 3.04), velvetMat);
+    const well = new THREE.Mesh(new THREE.BoxGeometry(3.06, 0.05, 3.06), [
+      frameMat,
+      frameMat,
+      woodTopMat,
+      frameMat,
+      frameMat,
+      frameMat,
+    ]);
     well.position.y = 0.05;
+    // 红木桌框内嵌细黄铜线框
+    const innerBrassGeoH = new THREE.BoxGeometry(3.1, 0.012, 0.02);
+    const innerBrassGeoV = new THREE.BoxGeometry(0.02, 0.012, 3.1);
+    const bN = new THREE.Mesh(innerBrassGeoH, goldMat);
+    bN.position.set(0, 0.072, -1.54);
+    const bS = new THREE.Mesh(innerBrassGeoH, goldMat);
+    bS.position.set(0, 0.072, 1.54);
+    const bW = new THREE.Mesh(innerBrassGeoV, goldMat);
+    bW.position.set(-1.54, 0.072, 0);
+    const bE = new THREE.Mesh(innerBrassGeoV, goldMat);
+    bE.position.set(1.54, 0.072, 0);
+
+    const compassTex = getMahjongCompassBaseTexture();
+    const compassTopMat = new THREE.MeshStandardMaterial({
+      ...(compassTex ? { map: compassTex, emissiveMap: compassTex } : { color: 0x26170e }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.26,
+      roughness: 0.34,
+      metalness: 0.22,
+    });
+    const compassSideMat = new THREE.MeshStandardMaterial({ color: 0x2a180e, roughness: 0.36, metalness: 0.35 });
     const centerPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.016, 0.46),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.3 }),
+      new THREE.BoxGeometry(0.48, 0.018, 0.48),
+      [compassSideMat, compassSideMat, compassTopMat, compassSideMat, compassSideMat, compassSideMat],
     );
-    centerPlate.position.y = 0.076;
-    const centerRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.21, 24).rotateX(-Math.PI / 2), goldMat);
-    centerRing.position.y = 0.086;
-    this.root.add(frame, well, centerPlate, centerRing);
+    centerPlate.position.y = 0.077;
+    const centerRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.205, 32).rotateX(-Math.PI / 2), goldMat);
+    centerRing.position.y = 0.088;
+    this.root.add(frame, well, bN, bS, bW, bE, centerPlate, centerRing);
+
+    // 四向轮次金灯条（南/東/北/西自动点亮当前摸打方位！）
+    const barSpecs: Array<[number, number, number]> = [
+      [0, 0.22, 0],
+      [0.22, 0, Math.PI / 2],
+      [0, -0.22, 0],
+      [-0.22, 0, Math.PI / 2],
+    ];
+    for (const [bx, bz, rot] of barSpecs) {
+      const bar = new THREE.Mesh(TURN_BAR_GEO, TURN_BAR_OFF_MAT);
+      bar.position.set(bx, 0.09, bz);
+      bar.rotation.y = rot;
+      this.root.add(bar);
+      this.compassBars.push(bar);
+    }
+
+    this.claimStampSprite = new THREE.Sprite(getMjStampMat('碰！'));
+    this.claimStampSprite.scale.set(0.75, 0.34, 1);
+    this.claimStampSprite.position.set(0, 0.56, 0);
+    this.claimStampSprite.visible = false;
 
     // 2. 桌心罗盘上的两枚真点数 3D 体素骰子（开局骨碌旋转，落地稳稳贴平！）
     const d1 = new THREE.Mesh(VOX_DICE_GEO, VOX_DICE_MAT);
@@ -138,8 +242,8 @@ export class MahjongTable3D implements ITabletop3DGame {
     this.root.add(d1, d2);
 
     // 3. 近景体素紫檀鎏金立牌尺（正对本地玩家视角，摆放 14 张大号体素微雕麻将牌！）
-    const voxelRack = buildVoxelRackMesh(1.94);
-    voxelRack.position.set(0, 0.095, 1.48);
+    const voxelRack = buildVoxelRackMesh(3.10);
+    voxelRack.position.set(0, 0.095, 1.55);
     this.myRackAnchor.add(voxelRack, this.myHandGroup, this.myDecorGroup);
 
     this.latestBeacon = new THREE.Mesh(VOX_RIVER_BEACON_GEO, VOX_RIVER_BEACON_MAT);
@@ -147,9 +251,11 @@ export class MahjongTable3D implements ITabletop3DGame {
     this.root.add(
       this.wallsGroup,
       this.riversGroup,
+      this.matchRingsGroup,
       this.otherHandsGroup,
       this.myRackAnchor,
       this.latestBeacon,
+      this.claimStampSprite,
     );
 
     // 4. 东南西北四张红木圆凳上的四季国风茶友（绝不穿桌，精准坐于 r = 3.95m 圆凳上！）
@@ -186,9 +292,21 @@ export class MahjongTable3D implements ITabletop3DGame {
     return seat === this.mySeat ? '你' : DEFAULT_SEAT_NAMES[seat] ?? `牌友${seat + 1}`;
   }
 
+  private triggerClaimStamp(text: string) {
+    this.claimStampSprite.material = getMjStampMat(text);
+    this.claimStampSprite.position.set(0, 0.56, 0);
+    this.claimStampSprite.scale.set(0.78, 0.36, 1);
+    this.claimStampSprite.visible = true;
+    this.claimStampTimer = 1.25;
+  }
+
   private createFlatTile(tile: number): THREE.Mesh {
     const face = getTileFaceMat(tile);
     return new THREE.Mesh(VOX_MJ_FLAT_GEO, [VOX_MJ_SHELL_MAT, face]);
+  }
+
+  private createFaceDownMeldTile(): THREE.Mesh {
+    return new THREE.Mesh(VOX_MJ_WALL_GEO, VOX_MJ_SHELL_MAT);
   }
 
   private createAiStandingTile(): THREE.Mesh {
@@ -209,21 +327,24 @@ export class MahjongTable3D implements ITabletop3DGame {
   }
 
   private rebuildTable3D(animateLatestDiscard: boolean) {
+    this.dragCurrentIdx = null;
     this.tweens.length = 0;
+    this.visibleTileAnchors.length = 0;
     this.clearGroup(this.wallsGroup);
     this.clearGroup(this.riversGroup);
+    this.clearGroup(this.matchRingsGroup);
     this.clearGroup(this.otherHandsGroup);
     this.clearGroup(this.myHandGroup);
     this.clearGroup(this.myDecorGroup);
 
-    // 1. 四面缩减式 3D 双层体素牌墙
+    // 1. 四面缩减式 3D 双层体素牌墙（略外移至 1.08m，留出充裕牌河净空避免穿模）
     const remainingStacks = Math.ceil(this.state.wall.length / 2);
     const perSide = Math.ceil(remainingStacks / 4);
     const sideConfigs = [
-      { cx: 0, cz: -1.0, rotY: 0 },
-      { cx: 1.0, cz: 0, rotY: Math.PI / 2 },
-      { cx: 0, cz: 1.0, rotY: Math.PI },
-      { cx: -1.0, cz: 0, rotY: -Math.PI / 2 },
+      { cx: 0, cz: -1.08, rotY: 0 },
+      { cx: 1.08, cz: 0, rotY: Math.PI / 2 },
+      { cx: 0, cz: 1.08, rotY: Math.PI },
+      { cx: -1.08, cz: 0, rotY: -Math.PI / 2 },
     ];
     let leftStacks = remainingStacks;
     for (const sc of sideConfigs) {
@@ -244,12 +365,12 @@ export class MahjongTable3D implements ITabletop3DGame {
       this.wallsGroup.add(wg);
     }
 
-    // 2. 四家中央 3D 牌河（整齐排列的象牙翡翠牌 + 最新打牌头顶金色光锥！）
+    // 2. 四家中央 3D 牌河（每行 7 张紧凑排列，后期 24+ 张零撞墙 + 同步记录锚点供熟张高亮！）
     const riverConfigs = [
-      { seat: 0, cx: 0, cz: 0.34, rotY: 0, fromPos: new THREE.Vector3(0, 0.34, 1.42) },
-      { seat: 1, cx: 0.36, cz: 0, rotY: Math.PI / 2, fromPos: new THREE.Vector3(1.42, 0.34, 0) },
-      { seat: 2, cx: 0, cz: -0.34, rotY: Math.PI, fromPos: new THREE.Vector3(0, 0.34, -1.42) },
-      { seat: 3, cx: -0.36, cz: 0, rotY: -Math.PI / 2, fromPos: new THREE.Vector3(-1.42, 0.34, 0) },
+      { seat: 0, cx: 0, cz: 0.31, rotY: 0, fromPos: new THREE.Vector3(0, 0.34, 1.42) },
+      { seat: 1, cx: 0.33, cz: 0, rotY: Math.PI / 2, fromPos: new THREE.Vector3(1.42, 0.34, 0) },
+      { seat: 2, cx: 0, cz: -0.31, rotY: Math.PI, fromPos: new THREE.Vector3(0, 0.34, -1.42) },
+      { seat: 3, cx: -0.33, cz: 0, rotY: -Math.PI / 2, fromPos: new THREE.Vector3(-1.42, 0.34, 0) },
     ];
     this.latestBeacon.visible = false;
     for (const rc of riverConfigs) {
@@ -257,22 +378,27 @@ export class MahjongTable3D implements ITabletop3DGame {
       const rg = new THREE.Group();
       rg.position.set(rc.cx, 0.108, rc.cz);
       rg.rotation.y = rc.rotY;
-      const cols = 6;
+      const cols = 7;
       discards.forEach((tile, idx) => {
         const row = Math.floor(idx / cols);
         const col = idx % cols;
         const mesh = this.createFlatTile(tile);
-        const lx = (col - (cols - 1) / 2) * 0.118;
-        const lz = row * 0.155;
+        const lx = (col - (cols - 1) / 2) * 0.114;
+        const lz = row * 0.146;
         mesh.position.set(lx, 0, lz);
         rg.add(mesh);
+
+        const wp = new THREE.Vector3(lx, 0, lz).applyAxisAngle(new THREE.Vector3(0, 1, 0), rc.rotY);
+        this.visibleTileAnchors.push({
+          tile,
+          pos: new THREE.Vector3(rc.cx + wp.x, 0.146, rc.cz + wp.z),
+        });
 
         const isLatest =
           this.state.lastDiscard &&
           this.state.lastDiscard.seat === rc.seat &&
           idx === discards.length - 1;
         if (isLatest) {
-          const wp = new THREE.Vector3(lx, 0, lz).applyAxisAngle(new THREE.Vector3(0, 1, 0), rc.rotY);
           this.latestBeacon.position.set(rc.cx + wp.x, 0.34, rc.cz + wp.z);
           this.latestBeacon.visible = true;
           if (animateLatestDiscard) {
@@ -294,7 +420,7 @@ export class MahjongTable3D implements ITabletop3DGame {
       this.riversGroup.add(rg);
     }
 
-    // 3. 其余三家（或观战视角下四家）3D 立式暗牌墙 + 吃/碰/杠副露（结算时全部推倒亮明！）
+    // 3. 其余三家（或观战视角下四家）3D 立式暗牌墙 + 吃/碰/明暗杠副露（暗杠两端扣翠玉背！）
     for (let s = 0; s < 4; s++) {
       if (s === this.mySeat && this.state.phase !== 'ended') continue;
       const [, , seatYaw] = CARDINAL_SEAT_POS[s];
@@ -321,19 +447,24 @@ export class MahjongTable3D implements ITabletop3DGame {
 
       let mx = (count * 0.5 + 0.9) * 0.125;
       for (const meld of this.state.melds[s]) {
-        for (const mt of meld.tiles) {
-          const ft = this.createFlatTile(mt);
+        meld.tiles.forEach((mt, ti) => {
+          const isHiddenAnKong = meld.type === 'kong_an' && !showFace && (ti === 0 || ti === 3);
+          const ft = isHiddenAnKong ? this.createFaceDownMeldTile() : this.createFlatTile(mt);
           ft.position.set(mx, -0.052, -0.06);
           hg.add(ft);
+          if (!isHiddenAnKong) {
+            const worldLocal = new THREE.Vector3(mx, 0.148, 1.3).applyAxisAngle(new THREE.Vector3(0, 1, 0), seatYaw);
+            this.visibleTileAnchors.push({ tile: mt, pos: worldLocal });
+          }
           mx += 0.116;
-        }
+        });
         mx += 0.036;
       }
       seatAnchor.add(hg);
       this.otherHandsGroup.add(seatAnchor);
     }
 
-    // 4. 本地玩家专属近景红木立牌尺 + 14 张大号立体象牙麻将牌（轻点抬起预览听牌，再点抛入牌河！）
+    // 4. 本地玩家专属近景红木立牌尺 + 14 张大号立体象牙麻将牌
     const showHeroRack = this.mySeat >= 0 && this.state.phase !== 'ended';
     this.myRackAnchor.visible = showHeroRack;
     if (showHeroRack) {
@@ -341,6 +472,7 @@ export class MahjongTable3D implements ITabletop3DGame {
       this.myRackAnchor.rotation.y = myYaw;
       this.rebuildHeroHandAndMelds();
     }
+    this.refreshMatchingRiverHighlights();
   }
 
   private rebuildHeroHandAndMelds() {
@@ -353,46 +485,66 @@ export class MahjongTable3D implements ITabletop3DGame {
     const isMyTurn = this.state.phase === 'playing' && this.state.turn === seat;
     const tingMap = isMyTurn ? getDiscardTingHints(this.state, seat) : new Map<number, unknown>();
 
-    // 严控总宽 <= 1.80m，桌面端与手机 390px 竖屏均 100% 清晰落入前缘且两侧留足呼吸边距！
-    const stepX = 0.125;
+    // 引擎按牌值排序。只改变摸入牌的显示位置，操作仍使用原手牌索引。
+    const drawn = isMyTurn && this.state.lastDrawnTile !== null ? myHand.lastIndexOf(this.state.lastDrawnTile) : -1;
+    const stepX = 0.209;
     myHand.forEach((tile, idx) => {
       const isSel = this.selectedIdx === idx;
       const mesh = this.createHeroTile(tile, isSel);
-      const hasDrawnSlot = myHand.length % 3 === 2 && idx === myHand.length - 1;
-      const drawGap = hasDrawnSlot ? 0.046 : 0;
-      const x = (idx - (myHand.length - 1) / 2) * stepX + drawGap;
-      const baseY = 0.21;
-      const baseZ = 1.44;
+      const slot = idx === drawn ? myHand.length - 1 : drawn >= 0 && idx > drawn ? idx - 1 : idx;
+      const x = (slot - (myHand.length - 1) / 2) * stepX + (idx === drawn ? 0.075 : 0);
+      const baseY = 0.275;
+      const baseZ = 1.46;
       mesh.position.set(x, isSel ? baseY + 0.088 : baseY, isSel ? baseZ - 0.025 : baseZ);
-      mesh.rotation.x = -0.42; // 牌面向近景相机微微后仰，字体与数字角标超清正对视线！
+      mesh.rotation.x = -0.68; // 牌面向近景相机微微后仰，字体与数字角标超清正对视线！
       mesh.userData.handIdx = idx;
       this.myHandGroup.add(mesh);
 
       // 若打出该张牌即可进入「听牌」，在 3D 麻将牌顶端悬浮一枚精致体素鎏金听牌小宫灯！
       if (tingMap.has(tile)) {
         const pip = new THREE.Mesh(VOX_TING_LANTERN_GEO, VOX_TING_LANTERN_MAT);
-        pip.position.set(x, (isSel ? baseY + 0.088 : baseY) + 0.145, baseZ - 0.02);
+        pip.position.set(x, (isSel ? baseY + 0.088 : baseY) + 0.205, baseZ - 0.02);
         pip.userData.forHandIdx = idx;
         this.myDecorGroup.add(pip);
       }
     });
 
-    // 本地已吃/碰/杠的副露整齐码放在红木立牌尺左前方
+    // 本地已吃/碰/杠的副露整齐码放在红木立牌尺左前方（暗杠两端扣翠玉背）
+    const [, , myYaw] = CARDINAL_SEAT_POS[seat];
     let myMeldX = -1.24;
     for (const meld of this.state.melds[seat]) {
-      for (const mt of meld.tiles) {
-        const ft = this.createFlatTile(mt);
-        ft.position.set(myMeldX, 0.11, 1.18);
+      meld.tiles.forEach((mt, ti) => {
+        const isHiddenAnKong = meld.type === 'kong_an' && (ti === 0 || ti === 3);
+        const ft = isHiddenAnKong ? this.createFaceDownMeldTile() : this.createFlatTile(mt);
+        ft.position.set(myMeldX, 0.11, 1.24);
         this.myDecorGroup.add(ft);
+        if (!isHiddenAnKong) {
+          const worldLocal = new THREE.Vector3(myMeldX, 0.148, 1.24).applyAxisAngle(new THREE.Vector3(0, 1, 0), myYaw);
+          this.visibleTileAnchors.push({ tile: mt, pos: worldLocal });
+        }
         myMeldX += 0.116;
-      }
+      });
       myMeldX += 0.045;
     }
   }
 
+  /** 选中手牌某张时，自动高亮牌河与各家副露中所有同款熟张，防点炮一目了然！ */
+  private refreshMatchingRiverHighlights() {
+    this.clearGroup(this.matchRingsGroup);
+    if (this.mySeat < 0 || this.selectedIdx === null || this.state.phase === 'ended') return;
+    const selTile = this.state.hands[this.mySeat]?.[this.selectedIdx];
+    if (selTile === undefined) return;
+    for (const anchor of this.visibleTileAnchors) {
+      if (anchor.tile !== selTile) continue;
+      const ring = new THREE.Mesh(MATCH_RING_GEO, MATCH_RING_MAT);
+      ring.position.copy(anchor.pos);
+      this.matchRingsGroup.add(ring);
+    }
+  }
+
   private syncSelectedTileVisual() {
-    const baseY = 0.21;
-    const baseZ = 1.44;
+    const baseY = 0.275;
+    const baseZ = 1.46;
     for (const ch of this.myHandGroup.children) {
       const mesh = ch as THREE.Mesh;
       const idx = mesh.userData.handIdx as number | undefined;
@@ -406,12 +558,13 @@ export class MahjongTable3D implements ITabletop3DGame {
     for (const ch of this.myDecorGroup.children) {
       const forIdx = ch.userData.forHandIdx as number | undefined;
       if (forIdx !== undefined) {
-        ch.position.y = (this.selectedIdx === forIdx ? baseY + 0.088 : baseY) + 0.145;
+        ch.position.y = (this.selectedIdx === forIdx ? baseY + 0.088 : baseY) + 0.205;
       }
     }
+    this.refreshMatchingRiverHighlights();
   }
 
-  /** 前景 3D 红木立牌尺单指按住横划滑牌预览（滑过实时抬牌看听牌，再点同一张即抛入牌河，绝不误转镜头！） */
+  /** 前景 3D 红木立牌尺单指按住横划滑牌预览（滑过实时抬牌看听牌，按钮确认出牌，绝不误转镜头！） */
   public beginDragSelect(ndcX: number, ndcY: number, camera: THREE.Camera): boolean {
     if (
       this.mySeat < 0 ||
@@ -431,7 +584,6 @@ export class MahjongTable3D implements ITabletop3DGame {
 
     this.dragInitialSelectedIdx = this.selectedIdx;
     this.dragCurrentIdx = idx;
-    this.dragMovedTile = false;
     if (this.selectedIdx !== idx) {
       this.selectedIdx = idx;
       this.callbacks.onPlaySfx?.('tile_select');
@@ -466,7 +618,6 @@ export class MahjongTable3D implements ITabletop3DGame {
     }
     if (idx !== undefined && idx !== this.dragCurrentIdx) {
       this.dragCurrentIdx = idx;
-      this.dragMovedTile = true;
       this.selectedIdx = idx;
       this.callbacks.onPlaySfx?.('tile_select');
       this.syncSelectedTileVisual();
@@ -475,21 +626,15 @@ export class MahjongTable3D implements ITabletop3DGame {
   }
 
   public endDragSelect(): void {
-    if (this.dragCurrentIdx === null) return;
-    const idx = this.dragCurrentIdx;
-    const shouldDiscard = !this.dragMovedTile && this.dragInitialSelectedIdx === idx;
-    this.dragInitialSelectedIdx = null;
     this.dragCurrentIdx = null;
-    this.dragMovedTile = false;
-    if (shouldDiscard) {
-      this.commitDiscard(idx);
-    }
   }
 
   public cancelDragSelect(): void {
-    this.dragInitialSelectedIdx = null;
+    if (this.dragCurrentIdx === null) return;
     this.dragCurrentIdx = null;
-    this.dragMovedTile = false;
+    this.selectedIdx = this.dragInitialSelectedIdx;
+    this.syncSelectedTileVisual();
+    this.callbacks.onHudChange();
   }
 
   private playEndSfx(next: MjState) {
@@ -553,6 +698,7 @@ export class MahjongTable3D implements ITabletop3DGame {
           this.endedAt = Date.now();
           comp?.cheer();
           comp?.say('自摸胡啦！');
+          this.triggerClaimStamp('自摸胡！');
           this.playEndSfx(won);
           this.rebuildTable3D(false);
           this.callbacks.onBanter(`🀄 ${this.getSeatName(seat)} 自摸胡牌！`);
@@ -566,6 +712,7 @@ export class MahjongTable3D implements ITabletop3DGame {
         if (k) {
           this.state = k;
           comp?.say('暗杠！');
+          this.triggerClaimStamp('暗杠！');
           this.callbacks.onPlaySfx?.('meld');
           this.rebuildTable3D(false);
           this.pushMultiplayerIfHost();
@@ -647,6 +794,18 @@ export class MahjongTable3D implements ITabletop3DGame {
       this.latestBeacon.position.y = 0.32 + Math.sin(elapsed * 5.2) * 0.04;
       this.latestBeacon.rotation.y = elapsed * 2.4;
     }
+    if (this.claimStampTimer > 0) {
+      this.claimStampTimer = Math.max(0, this.claimStampTimer - dt);
+      const p = 1 - this.claimStampTimer / 1.25;
+      const pop = p < 0.18 ? 0.6 + (p / 0.18) * 0.5 : 1.1 - ((p - 0.18) / 0.82) * 0.15;
+      this.claimStampSprite.scale.set(0.78 * pop, 0.36 * pop, 1);
+      this.claimStampSprite.position.y = 0.52 + p * 0.22;
+      if (this.claimStampTimer === 0) this.claimStampSprite.visible = false;
+    }
+    for (let i = 0; i < this.compassBars.length; i++) {
+      this.compassBars[i].material =
+        this.state.phase !== 'ended' && this.state.turn === i ? TURN_BAR_ON_MAT : TURN_BAR_OFF_MAT;
+    }
     for (const ch of this.myDecorGroup.children) {
       if (ch.userData.forHandIdx !== undefined) {
         ch.rotation.y = elapsed * 2.6;
@@ -724,8 +883,8 @@ export class MahjongTable3D implements ITabletop3DGame {
     } else if (isMyTurn) {
       turnText =
         this.selectedIdx !== null && myHand[this.selectedIdx] !== undefined
-          ? `🀄 已抬起「${MJ_TILE_META[myHand[this.selectedIdx]].fullName}」· 再点该 3D 牌或点打出即入河`
-          : '🀄 轮到你出牌 · 点选或横划红木尺上的 3D 麻将牌！';
+          ? `🀄 已抬起「${MJ_TILE_META[myHand[this.selectedIdx]].fullName}」· 点击下方按钮确认`
+          : '🀄 轮到你出牌 · 点选或横划预览';
     } else {
       turnText = `⏳ ${this.getSeatName(this.state.turn)} 摸打中…`;
     }
@@ -735,7 +894,7 @@ export class MahjongTable3D implements ITabletop3DGame {
     return {
       turnText,
       turnTone: this.state.phase === 'ended' ? 'win' : isMyClaim ? 'danger' : !isMyTurn ? 'thinking' : 'normal',
-      ruleHint: '单指横划或轻点红木牌尺 3D 象牙麻将牌抬起看听牌（金钻可听），再点同一张即抛入牌河！',
+      ruleHint: '点选或横划预览 · 点击打出确认',
       canUndo: false,
       canHint: isMyTurn,
       settlement: this.buildSettlement(),
@@ -753,7 +912,7 @@ export class MahjongTable3D implements ITabletop3DGame {
         discardTingTileSet: [...discardTingMap.keys()],
         currentTingList,
         claimOptions: isMyClaim ? this.state.pendingClaims : [],
-        claimTile: this.state.phase === 'claiming' && this.state.lastDiscard ? this.state.lastDiscard.tile : null,
+        claimTile: this.state.lastDiscard?.tile ?? null,
         claimFromName: this.state.lastDiscard ? this.getSeatName(this.state.lastDiscard.seat) : '',
         rivals: rivalSeats.map((s) => ({
           seat: s,
@@ -777,14 +936,11 @@ export class MahjongTable3D implements ITabletop3DGame {
     const seat = this.mySeat;
     if (action === 'tapTile' && typeof payload === 'number') {
       if (seat < 0 || this.state.phase !== 'playing' || this.state.turn !== seat) return;
-      if (this.selectedIdx === payload) {
-        this.commitDiscard(payload);
-      } else {
-        this.selectedIdx = payload;
-        this.callbacks.onPlaySfx?.('tile_select');
-        this.syncSelectedTileVisual();
-        this.callbacks.onHudChange();
-      }
+      if (!Number.isInteger(payload) || this.state.hands[seat][payload] === undefined) return;
+      this.selectedIdx = payload;
+      this.callbacks.onPlaySfx?.('tile_select');
+      this.syncSelectedTileVisual();
+      this.callbacks.onHudChange();
       return;
     }
     if (action === 'hint') {
@@ -821,6 +977,7 @@ export class MahjongTable3D implements ITabletop3DGame {
       this.selectedIdx = null;
       this.playEndSfx(next);
       this.rebuildTable3D(false);
+      this.triggerClaimStamp('自摸胡！');
       this.pushMultiplayerIfHost();
       this.callbacks.onBanter(`🀄 自摸胡啦！共 ${next.fanResult?.totalFan ?? 1} 番！`);
       this.callbacks.onHudChange();
@@ -831,6 +988,7 @@ export class MahjongTable3D implements ITabletop3DGame {
       this.selectedIdx = null;
       this.callbacks.onPlaySfx?.('meld');
       this.rebuildTable3D(false);
+      this.triggerClaimStamp('开杠！');
       this.pushMultiplayerIfHost();
       this.callbacks.onBanter('✨ 开杠摸岭上牌！');
       this.callbacks.onHudChange();
@@ -850,10 +1008,19 @@ export class MahjongTable3D implements ITabletop3DGame {
       }
       this.rebuildTable3D(false);
       this.pushMultiplayerIfHost();
-      if (opt?.kind === 'hu') this.callbacks.onBanter(`🎉 荣和胡牌！共 ${next.fanResult?.totalFan ?? 1} 番！`);
-      else if (opt?.kind === 'pong') this.callbacks.onBanter('✨ 碰！');
-      else if (opt?.kind === 'kong') this.callbacks.onBanter('🔥 明杠！');
-      else if (opt?.kind === 'chow') this.callbacks.onBanter('🀄 吃！');
+      if (opt?.kind === 'hu') {
+        this.triggerClaimStamp('荣和胡！');
+        this.callbacks.onBanter(`🎉 荣和胡牌！共 ${next.fanResult?.totalFan ?? 1} 番！`);
+      } else if (opt?.kind === 'pong') {
+        this.triggerClaimStamp('碰！');
+        this.callbacks.onBanter('✨ 碰！');
+      } else if (opt?.kind === 'kong') {
+        this.triggerClaimStamp('明杠！');
+        this.callbacks.onBanter('🔥 明杠！');
+      } else if (opt?.kind === 'chow') {
+        this.triggerClaimStamp('吃！');
+        this.callbacks.onBanter('🀄 吃！');
+      }
       this.callbacks.onHudChange();
       this.stepAiTurns();
     } else if (action === 'restart') {

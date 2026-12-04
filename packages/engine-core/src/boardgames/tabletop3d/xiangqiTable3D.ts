@@ -43,44 +43,38 @@ const PAD_Z = BOARD_H / 11;
 const CELL_X = (BOARD_W - PAD_X * 2) / 8;
 const CELL_Z = (BOARD_H - PAD_Z * 2) / 9;
 
-const PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.118, 0.126, 0.072, 24));
-const MINI_PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.075, 0.08, 0.042, 18));
-const RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.098, 0.145, 24).rotateX(-Math.PI / 2));
-const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.095, 0.105, 0.018, 18));
+const PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.118, 0.128, 0.074, 28));
+const MINI_PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.075, 0.082, 0.042, 20));
+const PIECE_SHADOW_GEO = keepAliveGeo(new THREE.CircleGeometry(0.136, 20).rotateX(-Math.PI / 2));
+const RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.102, 0.148, 28).rotateX(-Math.PI / 2));
+const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.058, 0.064, 0.02, 20));
+const TRAIL_DOT_GEO = keepAliveGeo(new THREE.SphereGeometry(0.017, 10, 8));
 
-const WOOD_EDGE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xb68649, roughness: 0.36, metalness: 0.12 }));
+const WOOD_EDGE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xa6743b, roughness: 0.34, metalness: 0.14 }));
+const PIECE_SHADOW_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }),
+);
 const GOLD_RING_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.94, side: THREE.DoubleSide }),
 );
 const LEGAL_PAD_MAT = keepAliveMat(
-  new THREE.MeshBasicMaterial({
-    color: 0x4ade80,
-    transparent: true,
-    opacity: 0.8,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }),
+  new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.88, depthWrite: false }),
 );
 const CAPTURE_PAD_MAT = keepAliveMat(
-  new THREE.MeshBasicMaterial({
-    color: 0xf87171,
-    transparent: true,
-    opacity: 0.85,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }),
+  new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.94, side: THREE.DoubleSide, depthWrite: false }),
 );
 const HINT_PAD_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.94, side: THREE.DoubleSide, depthWrite: false }),
+);
+const TRAIL_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
+    color: 0xfbbf24,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.78,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   }),
 );
-
-// 象棋红黑 14 种棋面共享材质缓存，避免每次走子重复创建/释放 32 个材质对象
 const xiangqiFaceMatCache = new Map<string, THREE.MeshStandardMaterial>();
 function getSharedXiangqiFaceMat(piece: XiangqiPiece): THREE.MeshStandardMaterial {
   const key = `${piece.side}:${piece.type}`;
@@ -90,9 +84,11 @@ function getSharedXiangqiFaceMat(piece: XiangqiPiece): THREE.MeshStandardMateria
   const tex = getXiangqiPieceTexture(piece.side, label);
   const mat = keepAliveMat(
     new THREE.MeshStandardMaterial({
-      ...(tex ? { map: tex } : { color: piece.side === 'red' ? 0xdc2626 : 0x111827 }),
-      roughness: 0.34,
-      metalness: 0.08,
+      ...(tex ? { map: tex, emissiveMap: tex } : { color: piece.side === 'red' ? 0xdc2626 : 0x111827 }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.3,
+      roughness: 0.3,
+      metalness: 0.06,
     }),
   );
   xiangqiFaceMatCache.set(key, mat);
@@ -131,6 +127,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   private boardSlab: THREE.Mesh;
   private pieceGroup = new THREE.Group();
+  private shadowGroup = new THREE.Group();
+  private trailGroup = new THREE.Group();
   private capturedGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
   private selectRing: THREE.Mesh;
@@ -152,8 +150,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
     const boardTex = getXiangqiBoardTexture();
     const topMat = new THREE.MeshStandardMaterial({
       ...(boardTex ? { map: boardTex } : { color: 0xe2bc7b }),
-      roughness: 0.44,
-      metalness: 0.06,
+      roughness: 0.96,
+      metalness: 0,
     });
     const slabGeo = new THREE.BoxGeometry(BOARD_W, 0.06, BOARD_H);
     this.boardSlab = new THREE.Mesh(slabGeo, [frameMat, frameMat, topMat, frameMat, frameMat, frameMat]);
@@ -161,14 +159,16 @@ export class XiangqiTable3D implements ITabletop3DGame {
     this.boardSlab.userData.isBoardSurface = true;
     this.root.add(this.boardSlab);
 
-    // 桌侧左右雕花收子圆木盒（收纳被吃的 3D 木棋子）
-    const bowlFeltMat = new THREE.MeshStandardMaterial({ color: 0x450a0a, roughness: 0.7 });
-    for (const [bx, bz] of [[-1.84, -0.68], [1.84, 0.68]]) {
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.25, 0.09, 20), frameMat);
-      bowl.position.set(bx, 0.045, bz);
-      const felt = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.24, 0.02, 20), bowlFeltMat);
-      felt.position.set(bx, 0.085, bz);
-      this.root.add(bowl, felt);
+    // 桌侧左右雕花收子木槽（红/黑分槽整齐收纳被吃棋子，不再杂乱堆高！）
+    for (const [bx, col] of [[-1.78, 0x450a0a], [1.78, 0x111827]] as const) {
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.065, 2.2), frameMat);
+      tray.position.set(bx, 0.032, 0);
+      const felt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.34, 0.016, 2.08),
+        new THREE.MeshStandardMaterial({ color: col, roughness: 0.72 }),
+      );
+      felt.position.set(bx, 0.068, 0);
+      this.root.add(tray, felt);
     }
 
     this.selectRing = new THREE.Mesh(RING_GEO, GOLD_RING_MAT);
@@ -200,6 +200,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.lastFromRing,
       this.lastToRing,
       this.checkSealSprite,
+      this.shadowGroup,
+      this.trailGroup,
       this.markerGroup,
       this.capturedGroup,
       this.pieceGroup,
@@ -245,6 +247,12 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.pieceGroup.remove(ch);
       disposeObject3D(ch);
     }
+    while (this.shadowGroup.children.length > 0) {
+      this.shadowGroup.remove(this.shadowGroup.children[0]);
+    }
+    while (this.trailGroup.children.length > 0) {
+      this.trailGroup.remove(this.trailGroup.children[0]);
+    }
     while (this.capturedGroup.children.length > 0) {
       const ch = this.capturedGroup.children[0];
       this.capturedGroup.remove(ch);
@@ -262,6 +270,11 @@ export class XiangqiTable3D implements ITabletop3DGame {
           mesh.rotation.y = -Math.PI / 2;
         }
         this.pieceGroup.add(mesh);
+
+        const [sx, sz] = gridToLocal(r, c);
+        const sh = new THREE.Mesh(PIECE_SHADOW_GEO, PIECE_SHADOW_MAT);
+        sh.position.set(sx, 0.088, sz);
+        this.shadowGroup.add(sh);
 
         if (this.state.inCheck && p.type === 'K' && p.side === this.state.turn) {
           checkedKingPos = gridToLocal(r, c);
@@ -282,18 +295,19 @@ export class XiangqiTable3D implements ITabletop3DGame {
       }
     }
 
-    // 渲染两侧木盒中的被吃棋子堆叠
+    // 渲染两侧木槽中的被吃棋子（双列整齐码放，左红右黑一目了然）
     let redCapIdx = 0;
     let blkCapIdx = 0;
     for (const cp of this.capturedPieces) {
       const m = this.createPieceMesh(cp, 0, 0, true);
       const isRed = cp.side === 'red';
       const idx = isRed ? redCapIdx++ : blkCapIdx++;
-      const bx = isRed ? -1.84 : 1.84;
-      const bz = isRed ? -0.68 : 0.68;
-      const ringR = (idx % 5) * 0.032;
-      const ang = idx * 2.1;
-      m.position.set(bx + Math.cos(ang) * ringR, 0.115 + Math.floor(idx / 4) * 0.038, bz + Math.sin(ang) * ringR);
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const bx = (isRed ? -1.78 : 1.78) + (col === 0 ? -0.085 : 0.085);
+      const bz = -0.88 + Math.min(row, 7) * 0.24;
+      const by = 0.098 + Math.floor(row / 8) * 0.044;
+      m.position.set(bx, by, bz);
       this.capturedGroup.add(m);
     }
 
@@ -311,6 +325,14 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.lastToRing.position.set(tx, 0.089, tz);
       this.lastFromRing.visible = true;
       this.lastToRing.visible = true;
+      // 淡金轨迹弧点：一眼看清马跳、炮飞、车冲的长距离落子来源
+      const steps = 6;
+      for (let i = 1; i < steps; i++) {
+        const t = i / steps;
+        const dot = new THREE.Mesh(TRAIL_DOT_GEO, TRAIL_MAT);
+        dot.position.set(fx + (tx - fx) * t, 0.11 + Math.sin(t * Math.PI) * 0.14, fz + (tz - fz) * t);
+        this.trailGroup.add(dot);
+      }
     } else {
       this.lastFromRing.visible = false;
       this.lastToRing.visible = false;
@@ -332,8 +354,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
       for (const mv of this.legalMoves) {
         const [tx, tz] = gridToLocal(mv.toR, mv.toC);
         const isHint = !!(this.hintTarget && this.hintTarget[0] === mv.toR && this.hintTarget[1] === mv.toC);
-        const pad = new THREE.Mesh(PAD_GEO, isHint ? HINT_PAD_MAT : mv.captured ? CAPTURE_PAD_MAT : LEGAL_PAD_MAT);
-        pad.position.set(tx, 0.094, tz);
+        const pad = new THREE.Mesh(mv.captured ? RING_GEO : PAD_GEO, isHint ? HINT_PAD_MAT : mv.captured ? CAPTURE_PAD_MAT : LEGAL_PAD_MAT);
+        pad.position.set(tx, mv.captured ? 0.163 : 0.094, tz);
         pad.userData.cell = [mv.toR, mv.toC];
         this.markerGroup.add(pad);
       }
@@ -579,6 +601,16 @@ export class XiangqiTable3D implements ITabletop3DGame {
       turnText = this.state.turn === 'red' ? '🔴 等待红方行棋…' : '⚫ 等待黑方行棋…';
     }
 
+    let redCount = 0;
+    let blackCount = 0;
+    for (let r = 0; r < XIANGQI_ROWS; r++) {
+      for (let c = 0; c < XIANGQI_COLS; c++) {
+        const p = this.state.board[r][c];
+        if (p?.side === 'red') redCount++;
+        else if (p?.side === 'black') blackCount++;
+      }
+    }
+
     return {
       turnText,
       turnTone: this.state.winner ? 'win' : this.state.inCheck ? 'danger' : this.aiThinking ? 'thinking' : 'normal',
@@ -587,6 +619,12 @@ export class XiangqiTable3D implements ITabletop3DGame {
       canHint: isMyTurn,
       vsAi: this.vsAi,
       settlement: this.buildSettlement(),
+      xiangqi: {
+        redCount,
+        blackCount,
+        quietMoves: this.state.quietMoves,
+        inCheck: this.state.inCheck,
+      },
     };
   }
 

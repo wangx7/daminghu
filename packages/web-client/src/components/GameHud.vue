@@ -5,7 +5,6 @@ import {
   FIREWORK_TOOL_MAP,
   PLAYER_ACTIONS,
   QUICK_CHAT_PHRASES,
-  ROOFTOP_VIEWPOINTS,
   SEASON_SKINS,
   SKIN_MAP,
   WEAPON_CATALOG,
@@ -1377,20 +1376,8 @@ function downloadPostcard() {
             <div class="full-map-legend">
               <span><i class="lg-swatch island" />湖心洲岛</span>
               <span><i class="lg-swatch bridge" />跨水古桥</span>
-              <span><i class="lg-swatch visited" />点击地图或下方景点直达</span>
+              <span><i class="lg-swatch visited" />点击地图或列表直达</span>
             </div>
-          </div>
-          <div class="rooftop-strip">
-            <span class="rooftop-label">🌌 一键登顶赏景放烟花：</span>
-            <button
-              v-for="vp in ROOFTOP_VIEWPOINTS"
-              :key="vp.id"
-              class="rooftop-chip"
-              :title="vp.subtitle"
-              @click="game?.teleportToRooftop(vp.id); store.landmarksOpen = false"
-            >
-              {{ vp.name }}
-            </button>
           </div>
           <div class="landmark-grid">
             <button

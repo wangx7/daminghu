@@ -34,19 +34,65 @@ const STEP = (BOARD_SIZE - PAD * 2) / (GOMOKU_SIZE - 1);
 const BLACK_BOWL_POS = new THREE.Vector3(1.82, 0.16, 0.88);
 const WHITE_BOWL_POS = new THREE.Vector3(-1.82, 0.16, -0.88);
 
-// 立体双凸围棋/五子棋云子几何体
-const STONE_GEO = keepAliveGeo(new THREE.SphereGeometry(0.082, 20, 14).scale(1, 0.44, 1));
-const RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.072, 0.102, 24).rotateX(-Math.PI / 2));
+// 立体双凸围棋/五子棋云子几何体 + 接触阴影 + 十字准星线 + 五子连珠金光柱
+const STONE_GEO = keepAliveGeo(new THREE.SphereGeometry(0.082, 24, 16).scale(1, 0.44, 1));
+const STONE_SHADOW_GEO = keepAliveGeo(new THREE.CircleGeometry(0.09, 18).rotateX(-Math.PI / 2));
+const RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.074, 0.106, 24).rotateX(-Math.PI / 2));
 const DOT_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 12));
+const GUIDE_LINE_GEO = keepAliveGeo(new THREE.PlaneGeometry(BOARD_SIZE - PAD * 2, 0.012).rotateX(-Math.PI / 2));
+const WIN_BEAM_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.022, 0.022, 1, 14).rotateZ(Math.PI / 2));
 
-const BLACK_STONE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.18, metalness: 0.18 }));
-const WHITE_STONE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.16, metalness: 0.06 }));
-const GHOST_STONE_MAT = keepAliveMat(
-  new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.55 }),
+const BLACK_STONE_MAT = keepAliveMat(
+  new THREE.MeshPhysicalMaterial({
+    color: 0x0f1722,
+    emissive: new THREE.Color(0x061b17),
+    emissiveIntensity: 0.25,
+    roughness: 0.14,
+    metalness: 0.08,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.08,
+  }),
+);
+const WHITE_STONE_MAT = keepAliveMat(
+  new THREE.MeshPhysicalMaterial({
+    color: 0xfbf8f0,
+    roughness: 0.14,
+    metalness: 0.02,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.1,
+  }),
+);
+const STONE_SHADOW_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }),
+);
+const GHOST_BLACK_MAT = keepAliveMat(
+  new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: new THREE.Color(0x22c55e), emissiveIntensity: 0.25, transparent: true, opacity: 0.65 }),
+);
+const GHOST_WHITE_MAT = keepAliveMat(
+  new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: new THREE.Color(0x4ade80), emissiveIntensity: 0.2, transparent: true, opacity: 0.72 }),
+);
+const GUIDE_LINE_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({
+    color: 0x4ade80,
+    transparent: true,
+    opacity: 0.45,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  }),
 );
 const LAST_DOT_MAT = keepAliveMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
 const WIN_RING_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
+);
+const WIN_BEAM_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  }),
 );
 const AIM_RING_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
@@ -104,9 +150,13 @@ export class GomokuTable3D implements ITabletop3DGame {
 
   private boardSlab: THREE.Mesh;
   private stonesGroup = new THREE.Group();
+  private shadowGroup = new THREE.Group();
   private winRingsGroup = new THREE.Group();
+  private winBeam: THREE.Mesh;
   private ghostStone: THREE.Mesh;
   private aimRing: THREE.Mesh;
+  private aimRowLine: THREE.Mesh;
+  private aimColLine: THREE.Mesh;
   private lastDot: THREE.Mesh;
   private tweens: PieceHopTween[] = [];
   private companion: SeatedCompanionHandle;
@@ -147,14 +197,31 @@ export class GomokuTable3D implements ITabletop3DGame {
       buildStoneBowl(WHITE_BOWL_POS, 0xb88646, WHITE_STONE_MAT),
     );
 
-    this.ghostStone = new THREE.Mesh(STONE_GEO, GHOST_STONE_MAT);
+    this.ghostStone = new THREE.Mesh(STONE_GEO, GHOST_BLACK_MAT);
     this.ghostStone.visible = false;
     this.aimRing = new THREE.Mesh(RING_GEO, AIM_RING_MAT);
     this.aimRing.visible = false;
+    this.aimRowLine = new THREE.Mesh(GUIDE_LINE_GEO, GUIDE_LINE_MAT);
+    this.aimRowLine.visible = false;
+    this.aimColLine = new THREE.Mesh(GUIDE_LINE_GEO, GUIDE_LINE_MAT);
+    this.aimColLine.rotation.y = Math.PI / 2;
+    this.aimColLine.visible = false;
+    this.winBeam = new THREE.Mesh(WIN_BEAM_GEO, WIN_BEAM_MAT);
+    this.winBeam.visible = false;
     this.lastDot = new THREE.Mesh(DOT_GEO, LAST_DOT_MAT);
     this.lastDot.visible = false;
 
-    this.root.add(this.stonesGroup, this.winRingsGroup, this.ghostStone, this.aimRing, this.lastDot);
+    this.root.add(
+      this.shadowGroup,
+      this.stonesGroup,
+      this.winRingsGroup,
+      this.winBeam,
+      this.aimRowLine,
+      this.aimColLine,
+      this.ghostStone,
+      this.aimRing,
+      this.lastDot,
+    );
 
     const [cx, cz] = getStoolLocalXZ(3);
     this.companion = createSeatedGuofengCompanion(3, cx, cz, 'spring_willow');
@@ -180,6 +247,9 @@ export class GomokuTable3D implements ITabletop3DGame {
     while (this.stonesGroup.children.length > 0) {
       this.stonesGroup.remove(this.stonesGroup.children[0]);
     }
+    while (this.shadowGroup.children.length > 0) {
+      this.shadowGroup.remove(this.shadowGroup.children[0]);
+    }
     while (this.winRingsGroup.children.length > 0) {
       this.winRingsGroup.remove(this.winRingsGroup.children[0]);
     }
@@ -192,6 +262,10 @@ export class GomokuTable3D implements ITabletop3DGame {
         const mesh = new THREE.Mesh(STONE_GEO, stone === 'black' ? BLACK_STONE_MAT : WHITE_STONE_MAT);
         mesh.position.set(x, 0.132, z);
         this.stonesGroup.add(mesh);
+
+        const sh = new THREE.Mesh(STONE_SHADOW_GEO, STONE_SHADOW_MAT);
+        sh.position.set(x, 0.102, z);
+        this.shadowGroup.add(sh);
 
         if (dropPos && dropPos[0] === r && dropPos[1] === c) {
           const origin = stone === 'black' ? BLACK_BOWL_POS : WHITE_BOWL_POS;
@@ -222,19 +296,41 @@ export class GomokuTable3D implements ITabletop3DGame {
       this.winRingsGroup.add(ring);
     }
 
+    // 五子连珠金线绝杀光柱！
+    if (this.state.winLine.length >= 2) {
+      const first = this.state.winLine[0];
+      const last = this.state.winLine[this.state.winLine.length - 1];
+      const [x0, z0] = gridToLocal(first[0], first[1]);
+      const [x1, z1] = gridToLocal(last[0], last[1]);
+      const len = Math.hypot(x1 - x0, z1 - z0) + 0.12;
+      this.winBeam.position.set((x0 + x1) * 0.5, 0.175, (z0 + z1) * 0.5);
+      this.winBeam.scale.set(len, 1, 1);
+      this.winBeam.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+      this.winBeam.visible = true;
+    } else {
+      this.winBeam.visible = false;
+    }
+
     this.refreshPendingVisual();
   }
 
   private refreshPendingVisual() {
     if (this.pendingPos) {
       const [px, pz] = gridToLocal(this.pendingPos[0], this.pendingPos[1]);
+      this.ghostStone.material = this.state.turn === 'black' ? GHOST_BLACK_MAT : GHOST_WHITE_MAT;
       this.ghostStone.position.set(px, 0.165, pz);
       this.aimRing.position.set(px, 0.106, pz);
+      this.aimRowLine.position.set(0, 0.105, pz);
+      this.aimColLine.position.set(px, 0.105, 0);
       this.ghostStone.visible = true;
       this.aimRing.visible = true;
+      this.aimRowLine.visible = true;
+      this.aimColLine.visible = true;
     } else {
       this.ghostStone.visible = false;
       this.aimRing.visible = false;
+      this.aimRowLine.visible = false;
+      this.aimColLine.visible = false;
     }
   }
 
@@ -368,6 +464,11 @@ export class GomokuTable3D implements ITabletop3DGame {
       this.ghostStone.position.y = 0.165 + Math.sin(elapsed * 5.0) * 0.025;
       const s = 1 + Math.sin(elapsed * 5.0) * 0.1;
       this.aimRing.scale.set(s, s, 1);
+    }
+    if (this.winBeam.visible) {
+      const pulse = 1 + Math.sin(elapsed * 6.0) * 0.25;
+      this.winBeam.scale.y = pulse;
+      this.winBeam.scale.z = pulse;
     }
     const showAi = !this.isWhiteHuman();
     this.companion.update(dt, elapsed, showAi && (this.aiThinking || this.state.turn === 'white'), showAi);

@@ -413,19 +413,24 @@ export class HuxinMagicCube {
       this.snapToNearest(onAutoFocusChanged);
     }
 
-    // 晶石：选中放大并加亮，其余缩小；标签始终朝向镜头（Sprite 天然 billboard）
+    // 晶石：选中放大并加亮，背面平滑淡隐避免标签重叠遮挡
     for (const g of this.gems) {
       const front = Math.cos(g.baseAngle + this.ringYaw);
       const isSel = g.kind === currentSelected;
-      const targetScale = isSel ? 1.4 : 0.8 + Math.max(0, front) * 0.25;
+      const targetScale = isSel ? 1.42 : 0.76 + Math.max(0, front) * 0.28;
       const s = g.holder.scale.x + (targetScale - g.holder.scale.x) * Math.min(1, safeDt * 10);
       g.holder.scale.setScalar(s);
       g.body.rotation.y += safeDt * (isSel ? 2.6 : 1.2);
       g.body.position.y = Math.sin(elapsed * 2.2 + g.baseAngle * 3) * 0.025;
       const mat = g.body.material as THREE.MeshStandardMaterial;
-      mat.emissiveIntensity = isSel ? 1.05 + Math.sin(elapsed * 5) * 0.2 : 0.4;
-      (g.halo.material as THREE.MeshBasicMaterial).opacity = isSel ? 0.9 : 0.35;
-      if (g.label) g.label.material.opacity = isSel ? 1 : 0.62;
+      mat.emissiveIntensity = isSel ? 1.08 + Math.sin(elapsed * 5) * 0.2 : 0.32 + Math.max(0, front) * 0.25;
+      mat.opacity = isSel ? 0.96 : THREE.MathUtils.clamp(0.42 + (front + 1) * 0.26, 0.35, 0.9);
+      (g.halo.material as THREE.MeshBasicMaterial).opacity = isSel ? 0.92 : Math.max(0.12, (front + 0.4) * 0.36);
+      if (g.label) {
+        const labelAlpha = isSel ? 1 : THREE.MathUtils.clamp((front + 0.15) * 0.8, 0, 0.68);
+        g.label.material.opacity = labelAlpha;
+        g.label.visible = labelAlpha > 0.06;
+      }
     }
   }
 

@@ -66,6 +66,8 @@ export interface BilliardsState {
   phase: 'aiming' | 'rolling' | 'ended';
   winner: 0 | 1 | null;
   foulFlag: boolean;
+  /** 犯规后当前击球方拥有摆自由球权限 */
+  ballInHand?: boolean;
   message: string;
   shots: number;
   /** 每方累计进球数 */
@@ -139,7 +141,8 @@ export function createBilliardsState(seed = Date.now()): BilliardsState {
     phase: 'aiming',
     winner: null,
     foulFlag: false,
-    message: '开球！拖拽瞄准、拉远蓄力',
+    ballInHand: false,
+    message: '开球！左右拖动瞄准，拖动蓄力条或点「击球」',
     shots: 0,
     scored: [0, 0],
     fouls: [0, 0],
@@ -326,6 +329,25 @@ export function powerToSpeed(power: number): number {
   return BILLIARDS.MIN_SPEED + p * (BILLIARDS.MAX_SPEED - BILLIARDS.MIN_SPEED);
 }
 
+/** 犯规后将母球摆放到台面合法空位（校验边界与不与其他球重叠） */
+export function setCueBallPosition(state: BilliardsState, x: number, z: number): boolean {
+  if (state.phase !== 'aiming' || !state.ballInHand) return false;
+  const { L, W, R } = BILLIARDS;
+  const cx = Math.max(-L + R * 1.15, Math.min(L - R * 1.15, x));
+  const cz = Math.max(-W + R * 1.15, Math.min(W - R * 1.15, z));
+  for (const b of state.balls) {
+    if (b.id === 0 || b.pocketed) continue;
+    if (Math.hypot(b.x - cx, b.z - cz) < R * 2.08) return false;
+  }
+  const cue = state.balls[0];
+  cue.pocketed = false;
+  cue.x = cx;
+  cue.z = cz;
+  cue.vx = 0;
+  cue.vz = 0;
+  return true;
+}
+
 /** 母球出杆；angle 为 xz 平面方向（atan2(dz, dx)） */
 export function strikeCue(state: BilliardsState, angle: number, power: number): ShotRecord | null {
   if (state.phase !== 'aiming') return null;
@@ -335,6 +357,7 @@ export function strikeCue(state: BilliardsState, angle: number, power: number): 
   cue.vx = Math.cos(angle) * v;
   cue.vz = Math.sin(angle) * v;
   const rec = newShotRecord(state);
+  state.ballInHand = false;
   state.phase = 'rolling';
   state.shots++;
   return rec;
@@ -433,14 +456,17 @@ export function finishShot(state: BilliardsState, rec: ShotRecord): BilliardsSta
   if (foul) {
     state.fouls[me]++;
     state.foulFlag = true;
+    state.ballInHand = true;
     state.turn = opp;
-    state.message = `犯规：${reason} · 对方自由球`;
+    state.message = `犯规：${reason} · 对方自由球（可点「摆自由球」重摆母球）`;
   } else if (mine > 0) {
     state.foulFlag = false;
+    state.ballInHand = false;
     state.turn = me;
     state.message = `进球 ${mine} 颗 · 继续击球`;
   } else {
     state.foulFlag = false;
+    state.ballInHand = false;
     state.turn = opp;
     state.message = pocketedSet.length > 0 ? '落入对方球 · 换手' : '未进球 · 换手';
   }
@@ -545,6 +571,7 @@ export function serializeBilliardsState(s: BilliardsState): unknown {
     phase: s.phase === 'rolling' ? 'aiming' : s.phase,
     winner: s.winner,
     foulFlag: s.foulFlag,
+    ballInHand: Boolean(s.ballInHand),
     message: s.message,
     shots: s.shots,
     scored: s.scored,
@@ -568,6 +595,7 @@ export function deserializeBilliardsState(raw: unknown): BilliardsState | null {
     phase: r.phase === 'ended' ? 'ended' : 'aiming',
     winner: r.winner === 0 || r.winner === 1 ? r.winner : null,
     foulFlag: Boolean(r.foulFlag),
+    ballInHand: Boolean(r.ballInHand),
     message: typeof r.message === 'string' ? r.message : '',
     shots: Number(r.shots) || 0,
     scored: (Array.isArray(r.scored) ? r.scored : [0, 0]) as [number, number],

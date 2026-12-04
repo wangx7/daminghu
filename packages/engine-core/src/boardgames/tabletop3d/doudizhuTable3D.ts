@@ -22,7 +22,12 @@ import {
   type PieceHopTween,
   type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getPokerBackTexture, getPokerCardTexture } from './tileTextures';
+import {
+  getCardTableFeltTexture,
+  getPokerBackTexture,
+  getPokerCardTexture,
+  getTableBadgeTexture,
+} from './tileTextures';
 import {
   VOX_CARD_AI_GEO,
   VOX_CARD_FLAT_GEO,
@@ -66,13 +71,47 @@ function getPokerFaceMat(card: DdzCard): THREE.MeshStandardMaterial {
   const tex = getPokerCardTexture(card);
   const mat = keepAliveMat(
     new THREE.MeshStandardMaterial({
-      ...(tex ? { map: tex } : { color: 0xffffff }),
-      roughness: 0.25,
+      ...(tex ? { map: tex, emissiveMap: tex } : { color: 0xffffff }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.42,
+      roughness: 0.26,
+      metalness: 0.02,
     }),
   );
   pokerFaceCache.set(key, mat);
   return mat;
 }
+
+const ddzBadgeMatCache = new Map<string, THREE.SpriteMaterial>();
+function getDdzStatusBadgeMat(text: string): THREE.SpriteMaterial {
+  const cached = ddzBadgeMatCache.get(text);
+  if (cached) return cached;
+  const isPass = text === '不要' || text === '不叫';
+  const isLandlord = text.includes('地主') || text.includes('3分');
+  const tex = getTableBadgeTexture(
+    text,
+    isLandlord ? 'rgba(180, 83, 9, 0.9)' : isPass ? 'rgba(30, 41, 59, 0.88)' : 'rgba(15, 76, 58, 0.9)',
+    isLandlord ? '#fde047' : isPass ? '#94a3b8' : '#34d399',
+    isLandlord ? '#fef9c3' : isPass ? '#cbd5e1' : '#ecfdf5',
+  );
+  const mat = keepAliveMat(
+    new THREE.SpriteMaterial({
+      ...(tex ? { map: tex } : { color: 0xfde047 }),
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  ddzBadgeMatCache.set(text, mat);
+  return mat;
+}
+
+const KEY_CARD_RANKS: ReadonlyArray<{ rank: number; label: string; total: number }> = [
+  { rank: 17, label: '大王', total: 1 },
+  { rank: 16, label: '小王', total: 1 },
+  { rank: 15, label: '2', total: 4 },
+  { rank: 14, label: 'A', total: 4 },
+  { rank: 13, label: 'K', total: 4 },
+];
 
 export class DoudizhuTable3D implements ITabletop3DGame {
   public readonly kind = 'doudizhu' as const;
@@ -81,6 +120,8 @@ export class DoudizhuTable3D implements ITabletop3DGame {
   private state: DdzState = createDdzState();
   private mp: TabletopMultiplayerContext | null = null;
   private selectedIds = new Set<number>();
+  private playedCardIds = new Set<number>();
+  private playedRankCounts = new Map<number, number>();
   private hintCursor = 0;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacks: TabletopCallbacks;
@@ -99,6 +140,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
   private backMat: THREE.MeshStandardMaterial;
   private kittyGroup = new THREE.Group();
   private playedGroup = new THREE.Group();
+  private statusBadgesGroup = new THREE.Group();
   private otherHandsGroup = new THREE.Group();
   private myRackAnchor = new THREE.Group();
   private myHandGroup = new THREE.Group();
@@ -113,25 +155,39 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     this.root.name = 'table3d_doudizhu';
     this.backMat = getPokerBackMat();
 
-    // 1. 3D 翡翠绒布扑克桌垫 + 鎏金八角镶边
-    const baizeMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85, metalness: 0.04 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.32, metalness: 0.58 });
-    const mat = new THREE.Mesh(new THREE.CylinderGeometry(2.12, 2.15, 0.05, 8), baizeMat);
+    // 1. 3D 典雅八角紫檀镶金丝绒扑克牌桌（高清放射状墨绿绒布 + 温润暗金细镶边）
+    const baizeSideMat = new THREE.MeshStandardMaterial({ color: 0x3a2013, roughness: 0.42, metalness: 0.14 });
+    const feltTex = getCardTableFeltTexture();
+    const baizeTopMat = new THREE.MeshStandardMaterial({
+      ...(feltTex ? { map: feltTex, emissiveMap: feltTex } : { color: 0x115238 }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.14,
+      roughness: 0.88,
+      metalness: 0.02,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xc89d4c, roughness: 0.28, metalness: 0.64 });
+    const mat = new THREE.Mesh(new THREE.CylinderGeometry(2.12, 2.16, 0.05, 8), baizeSideMat);
     mat.position.y = 0.025;
     mat.userData.isBaizeSurface = true;
-    this.baizeSurface = mat;
+    const feltCap = new THREE.Mesh(
+      new THREE.CircleGeometry(2.1, 8).rotateX(-Math.PI / 2).rotateY(Math.PI / 8),
+      baizeTopMat,
+    );
+    feltCap.position.y = 0.0515;
+    feltCap.userData.isBaizeSurface = true;
+    this.baizeSurface = feltCap;
     const trim = new THREE.Mesh(
-      new THREE.TorusGeometry(2.12, 0.045, 8, 8).rotateX(Math.PI / 2).rotateY(Math.PI / 8),
+      new THREE.TorusGeometry(2.13, 0.036, 10, 8).rotateX(Math.PI / 2).rotateY(Math.PI / 8),
       trimMat,
     );
     trim.position.y = 0.052;
-    this.root.add(mat, trim);
+    this.root.add(mat, feltCap, trim);
 
     // 2. 近景紫檀鎏金 3D 体素立牌架（跟随本地玩家座位朝向）
-    const voxelRack = buildVoxelRackMesh(1.96);
-    voxelRack.position.set(0, 0.074, 1.72);
+    const voxelRack = buildVoxelRackMesh(3.26);
+    voxelRack.position.set(0, 0.074, 1.61);
     this.myRackAnchor.add(voxelRack, this.myHandGroup);
-    this.root.add(this.kittyGroup, this.playedGroup, this.otherHandsGroup, this.myRackAnchor);
+    this.root.add(this.kittyGroup, this.playedGroup, this.statusBadgesGroup, this.otherHandsGroup, this.myRackAnchor);
 
     // 3. 炸弹/王炸 3D 金色冲击光环
     this.shockwaveMat = new THREE.MeshBasicMaterial({
@@ -213,10 +269,25 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     this.shockwaveTimer = 0.52;
   }
 
+  private recordPlayedCards(cards: readonly DdzCard[] | undefined) {
+    if (!cards || cards.length === 0) return;
+    for (const c of cards) {
+      if (this.playedCardIds.has(c.id)) continue;
+      this.playedCardIds.add(c.id);
+      this.playedRankCounts.set(c.rank, (this.playedRankCounts.get(c.rank) ?? 0) + 1);
+    }
+  }
+
+  private resetCardCounter() {
+    this.playedCardIds.clear();
+    this.playedRankCounts.clear();
+  }
+
   private rebuildTable3D(animateLatestPlay: boolean) {
     this.tweens.length = 0;
     this.clearGroup(this.kittyGroup);
     this.clearGroup(this.playedGroup);
+    this.clearGroup(this.statusBadgesGroup);
     this.clearGroup(this.otherHandsGroup);
     this.clearGroup(this.myHandGroup);
 
@@ -258,6 +329,19 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       }
       fanAnchor.add(fan);
       this.otherHandsGroup.add(fanAnchor);
+
+      // 席位前方 3D 状态浮标（移至内侧高悬，绝不遮挡对手扇形手牌！）
+      const rawAct = this.state.lastTableActions?.[s] ?? '';
+      const badgeText =
+        rawAct ||
+        (this.state.phase === 'playing' && this.state.landlord === s ? '👑 地主' : '');
+      if (badgeText) {
+        const sYaw = this.seatYaw(s);
+        const sp = new THREE.Sprite(getDdzStatusBadgeMat(badgeText));
+        sp.scale.set(0.5, 0.21, 1);
+        sp.position.set(Math.sin(sYaw) * 0.94, 0.54, Math.cos(sYaw) * 0.94);
+        this.statusBadgesGroup.add(sp);
+      }
     }
 
     // 3. 桌面中央 3D 飞出已打牌区（按出牌座位真实飞入桌心！）
@@ -331,28 +415,21 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     const m = hand.length;
     if (m === 0) return;
 
-    // 最大总宽严格控制在 <= 1.80m，确保手机 390px 竖屏与桌面端 100% 完整落入视野！
-    const spacing = m > 1 ? Math.min(0.112, 1.54 / (m - 1)) : 0;
     hand.forEach((card, idx) => {
-      const isSel = this.isCardPreviewSelected(idx, card.id);
-      const mesh = this.createHeroCardMesh(card, isSel);
-      const offset = idx - (m - 1) / 2;
-      const baseY = 0.225;
-      // 严格从左至右单调递增叠放，保证右半手牌左上角标 100% 露出且零穿模！
-      const baseZ = 1.63 + idx * 0.0055;
-      mesh.position.set(offset * spacing, isSel ? baseY + 0.088 : baseY, isSel ? baseZ + 0.032 : baseZ);
-      mesh.rotation.x = -0.44; // 后仰朝向近景相机，大字花色一目了然！
+      const mesh = this.createHeroCardMesh(card, this.selectedIds.has(card.id));
+      mesh.rotation.x = -0.72;
       mesh.userData.cardId = card.id;
       mesh.userData.handIdx = idx;
       this.myHandGroup.add(mesh);
     });
+    this.syncSelectionVisuals();
   }
 
   private syncSelectionVisuals() {
     if (this.mySeat < 0) return;
     const hand = this.state.hands[this.mySeat] ?? [];
     const m = hand.length;
-    const spacing = m > 1 ? Math.min(0.112, 1.54 / (m - 1)) : 0;
+    const spacing = m > 1 ? Math.min(0.188, 2.94 / (m - 1)) : 0;
     this.myHandGroup.children.forEach((ch) => {
       const mesh = ch as THREE.Mesh;
       const cid = mesh.userData.cardId as number | undefined;
@@ -360,9 +437,13 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       if (cid === undefined || idx === undefined) return;
       const isSel = this.isCardPreviewSelected(idx, cid);
       const offset = idx - (m - 1) / 2;
-      const baseY = 0.225;
-      const baseZ = 1.63 + idx * 0.0055;
-      mesh.position.set(offset * spacing, isSel ? baseY + 0.088 : baseY, isSel ? baseZ + 0.032 : baseZ);
+      // 沿牌面方向抬起选牌，避免遮住相邻牌的角标。
+      const lift = isSel ? 0.14 : 0;
+      mesh.position.set(
+        offset * spacing,
+        0.27 + offset * 0.005 + lift,
+        1.51 + offset * 0.004 - lift * 0.88,
+      );
       const mats = mesh.material as THREE.Material[];
       mats[0] = isSel ? VOX_CARD_SEL_RIM_MAT : VOX_CARD_RIM_MAT;
     });
@@ -476,6 +557,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
           const comp = this.companions.get(seat);
           if ((next.redealCount ?? 0) > prevRedeal) {
             this.selectedIds.clear();
+            this.resetCardCounter();
             this.callbacks.onBanter('🃏 全员不叫，重新洗牌发牌！');
           } else {
             comp?.say(bid === 0 ? '不叫' : `${bid}分！`);
@@ -497,6 +579,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
         const next = applyDdzPlay(this.state, seat, playIds);
         if (next) {
           this.state = next;
+          if (playIds.length > 0) this.recordPlayedCards(next.lastPlay?.pattern.cards);
           const comp = this.companions.get(seat);
           if (playIds.length === 0) {
             comp?.say('不要');
@@ -615,18 +698,28 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     const selectedCards = myHand.filter((c) => this.selectedIds.has(c.id));
     const selectedPattern = classifyDoudizhuHand(selectedCards, prevToBeat);
     const canPlaySelected = isMyPlay && !!selectedPattern && canBeatDoudizhu(selectedPattern, prevToBeat);
+    const canBeatAny = !isMyPlay || !prevToBeat || findDoudizhuHints(myHand, prevToBeat).length > 0;
     const myRoleLabel =
       this.state.landlord === seat ? '👑 地主' : this.state.landlord >= 0 ? '🌾 农民' : '待叫分';
+
+    // 公平记牌器：仅基于总牌数 - 己方手牌 - 已明牌打出记录（绝不偷看对手暗牌）
+    const remainingKeyCards = KEY_CARD_RANKS.map(({ rank, label, total }) => {
+      const inMine = myHand.filter((c) => c.rank === rank).length;
+      const played = this.playedRankCounts.get(rank) ?? 0;
+      return { label, count: Math.max(0, total - inMine - played) };
+    });
 
     let turnText = '🃏 牌局进行中';
     if (this.state.phase === 'ended') {
       turnText = this.state.winnerRole === 'landlord' ? '👑 地主获胜！' : '🌾 农民获胜！';
     } else if (isMyBid) {
-      turnText = `👑 请叫地主（当前最高 ${this.state.bidHighest} 分）`;
+      turnText = `👑 当前最高 ${this.state.bidHighest} 分 · 请选择更高分或不叫`;
     } else if (isMyPlay) {
-      turnText = prevToBeat
-        ? `🃏 你的回合 · 压过${prevToBeat.label}（直点/横划 3D 立牌）`
-        : '🃏 你的回合 · 直点或横划桌上 3D 立牌出牌';
+      turnText = !canBeatAny
+        ? `🃏 要不起（${prevToBeat?.label ?? '上家'}）· 请点「不要」`
+        : prevToBeat
+          ? `🃏 你的回合 · 压过${prevToBeat.label}`
+          : '🃏 你的回合 · 点选或横划选牌';
     } else {
       const who = this.getSeatName(this.state.phase === 'bidding' ? this.state.bidTurn : this.state.turn);
       turnText = `⏳ ${who}${this.state.phase === 'bidding' ? '叫分中…' : '出牌中…'}`;
@@ -636,8 +729,8 @@ export class DoudizhuTable3D implements ITabletop3DGame {
 
     return {
       turnText,
-      turnTone: this.state.phase === 'ended' ? 'win' : !isMyBid && !isMyPlay ? 'thinking' : 'normal',
-      ruleHint: '直接点选或单指横划红木架 3D 扑克牌即可选牌，点空白桌面取消全选！',
+      turnTone: this.state.phase === 'ended' ? 'win' : !isMyBid && !isMyPlay ? 'thinking' : !canBeatAny ? 'danger' : 'normal',
+      ruleHint: '横划选牌 · 轻点桌面取消选择',
       canUndo: false,
       canHint: isMyPlay,
       settlement: this.buildSettlement(),
@@ -646,6 +739,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
         isMyBid,
         isMyPlay,
         canPass: isMyPlay && !!prevToBeat,
+        canBeatAny,
         canPlaySelected,
         selectedCount: selectedCards.length,
         selectedPatternLabel: selectedPattern?.label ?? '',
@@ -660,7 +754,9 @@ export class DoudizhuTable3D implements ITabletop3DGame {
           count: this.state.hands[s].length,
           isLandlord: this.state.landlord === s,
           active: (this.state.phase === 'playing' ? this.state.turn : this.state.bidTurn) === s,
+          lastAction: this.state.lastTableActions?.[s] ?? '',
         })),
+        remainingKeyCards,
         winnerText:
           this.state.phase === 'ended'
             ? `${this.state.winnerRole === 'landlord' ? '👑 地主获胜' : '🌾 农民获胜'}（${this.state.multiplier} 倍）`
@@ -699,6 +795,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const hints = findDoudizhuHints(this.state.hands[seat], prev);
       if (hints.length === 0) {
         this.selectedIds.clear();
+        if (prev) this.callbacks.onBanter('🃏 当前手牌压不过上家，建议点「不要」');
       } else {
         const pick = hints[this.hintCursor % hints.length];
         this.hintCursor++;
@@ -736,6 +833,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       this.callbacks.onPlaySfx?.('card_select');
       if ((next.redealCount ?? 0) > prevRedeal) {
         this.selectedIds.clear();
+        this.resetCardCounter();
         this.callbacks.onBanter('🃏 全员不叫，重新洗牌发牌！');
       } else if (payload === 3) {
         this.callbacks.onBanter('👑 三分抢地主！这把稳了！');
@@ -749,6 +847,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const next = applyDdzPlay(this.state, seat, ids);
       if (!next) return;
       const playedPat = next.lastPlay?.pattern;
+      this.recordPlayedCards(playedPat?.cards);
       this.selectedIds.clear();
       this.hintCursor = 0;
       this.state = next;
@@ -786,6 +885,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     } else if (action === 'restart') {
       this.clearAiTimer();
       this.selectedIds.clear();
+      this.resetCardCounter();
       this.hintCursor = 0;
       this.matchSeq++;
       this.startedAt = Date.now();
@@ -839,6 +939,10 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     }
     if (this.matchSeq !== prevMatchSeq || (s.redealCount ?? 0) > prevRedeal) {
       this.selectedIds.clear();
+      this.resetCardCounter();
+    }
+    if (animate && s.lastPlay) {
+      this.recordPlayedCards(s.lastPlay.pattern.cards);
     }
     if (this.mySeat >= 0) {
       const validIds = new Set(this.state.hands[this.mySeat].map((c) => c.id));
@@ -887,6 +991,7 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const next = applyDdzPlay(this.state, fromSeat, ids);
       if (next) {
         this.state = next;
+        if (ids.length > 0) this.recordPlayedCards(next.lastPlay?.pattern.cards);
         if (ids.length === 0) {
           this.callbacks.onPlaySfx?.('card_select');
         } else if (next.lastPlay?.pattern.type === 'rocket' || next.lastPlay?.pattern.type === 'bomb') {

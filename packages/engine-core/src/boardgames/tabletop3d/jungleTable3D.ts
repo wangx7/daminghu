@@ -27,7 +27,7 @@ import {
   type PieceHopTween,
   type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getJungleMysteryBackTexture, getJunglePieceTexture } from './tileTextures';
+import { getJungleMysteryBackTexture, getJunglePieceTexture, getTableBadgeTexture } from './tileTextures';
 import { VOX_JUNGLE_BLOCK_GEO, VOX_JUNGLE_DEAD_GEO, VOX_JUNGLE_SHELL_MAT } from './voxelCardGeo';
 import type {
   ITabletop3DGame,
@@ -42,11 +42,16 @@ const HALF_SPAN = ((JUNGLE_COLS - 1) * CELL) / 2; // 0.84m
 
 const RECESS_GEO = keepAliveGeo(new THREE.BoxGeometry(0.5, 0.018, 0.5));
 const SELECT_FRAME_GEO = keepAliveGeo(new THREE.RingGeometry(0.25, 0.31, 4).rotateX(-Math.PI / 2).rotateY(Math.PI / 4));
+const TARGET_FRAME_GEO = keepAliveGeo(new THREE.RingGeometry(0.22, 0.285, 4).rotateX(-Math.PI / 2).rotateY(Math.PI / 4));
 const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.14, 0.15, 0.02, 20));
+const SHADOW_GEO = keepAliveGeo(new THREE.PlaneGeometry(0.5, 0.5).rotateX(-Math.PI / 2));
 const BURST_RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.16, 0.26, 28).rotateX(-Math.PI / 2));
 
 const RECESS_MAT = keepAliveMat(
   new THREE.MeshStandardMaterial({ color: 0x132620, roughness: 0.42, metalness: 0.12 }),
+);
+const SHADOW_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.26, depthWrite: false }),
 );
 
 const SELECT_MAT = keepAliveMat(
@@ -65,8 +70,8 @@ const CAPTURE_PAD_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
     color: 0xf87171,
     transparent: true,
-    opacity: 0.88,
-    blending: THREE.AdditiveBlending,
+    opacity: 0.94,
+    side: THREE.DoubleSide,
     depthWrite: false,
   }),
 );
@@ -74,8 +79,8 @@ const MUTUAL_PAD_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
     color: 0xfacc15,
     transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
+    opacity: 0.95,
+    side: THREE.DoubleSide,
     depthWrite: false,
   }),
 );
@@ -83,13 +88,13 @@ const HINT_PAD_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
+    opacity: 0.95,
+    side: THREE.DoubleSide,
     depthWrite: false,
   }),
 );
 
-// 全局共享兽牌材质缓存池（避免每走一步重复创建/销毁 32 个材质对象）
+// 全局共享兽牌材质缓存池（带温润灯影反光与自发光保底，避免暗光发灰或平面贴纸感）
 const jungleFrontMatCache = new Map<string, THREE.MeshStandardMaterial>();
 let jungleBackMatCached: THREE.MeshStandardMaterial | null = null;
 
@@ -98,12 +103,14 @@ function getSharedJungleFrontMat(side: JungleSide, rank: JungleRank): THREE.Mesh
   const cached = jungleFrontMatCache.get(key);
   if (cached) return cached;
   const meta = JUNGLE_NAMES[rank];
-  const frontTex = getJunglePieceTexture(side, meta.icon, meta.name, rank);
+  const frontTex = getJunglePieceTexture(side, meta.name, rank);
   const mat = keepAliveMat(
     new THREE.MeshStandardMaterial({
-      ...(frontTex ? { map: frontTex } : { color: side === 'red' ? 0xdc2626 : 0x2563eb }),
-      roughness: 0.28,
-      metalness: 0.12,
+      ...(frontTex ? { map: frontTex, emissiveMap: frontTex } : { color: side === 'red' ? 0xdc2626 : 0x2563eb }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.34,
+      roughness: 0.32,
+      metalness: 0.08,
     }),
   );
   jungleFrontMatCache.set(key, mat);
@@ -115,12 +122,33 @@ function getSharedJungleBackMat(): THREE.MeshStandardMaterial {
   const backTex = getJungleMysteryBackTexture();
   jungleBackMatCached = keepAliveMat(
     new THREE.MeshStandardMaterial({
-      ...(backTex ? { map: backTex } : { color: 0x0f172a }),
-      roughness: 0.32,
-      metalness: 0.25,
+      ...(backTex ? { map: backTex, emissiveMap: backTex } : { color: 0x1e1b2e }),
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.3,
+      roughness: 0.36,
+      metalness: 0.16,
     }),
   );
   return jungleBackMatCached;
+}
+
+const badgeSpriteMatCache = new Map<string, THREE.SpriteMaterial>();
+function getJungleActionBadgeMat(kind: 'capture' | 'mutual'): THREE.SpriteMaterial {
+  const cached = badgeSpriteMatCache.get(kind);
+  if (cached) return cached;
+  const tex =
+    kind === 'capture'
+      ? getTableBadgeTexture('吃', 'rgba(185, 28, 28, 0.92)', '#fecaca', '#fffbeb')
+      : getTableBadgeTexture('兑', 'rgba(180, 83, 9, 0.92)', '#fde047', '#fffbeb');
+  const mat = keepAliveMat(
+    new THREE.SpriteMaterial({
+      ...(tex ? { map: tex } : { color: kind === 'capture' ? 0xef4444 : 0xfacc15 }),
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  badgeSpriteMatCache.set(kind, mat);
+  return mat;
 }
 
 function gridToLocal(r: number, c: number): [number, number] {
@@ -149,8 +177,10 @@ export class JungleTable3D implements ITabletop3DGame {
 
   private tileMeshes: THREE.Object3D[] = [];
   private pieceGroup = new THREE.Group();
+  private shadowGroup = new THREE.Group();
   private deadGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
+  private badgeGroup = new THREE.Group();
   private selectFrame: THREE.Mesh;
   private lastActionFrame: THREE.Mesh;
   private burstRing: THREE.Mesh;
@@ -224,7 +254,16 @@ export class JungleTable3D implements ITabletop3DGame {
     this.burstRing = new THREE.Mesh(BURST_RING_GEO, this.burstMat);
     this.burstRing.visible = false;
 
-    this.root.add(this.selectFrame, this.lastActionFrame, this.burstRing, this.markerGroup, this.deadGroup, this.pieceGroup);
+    this.root.add(
+      this.selectFrame,
+      this.lastActionFrame,
+      this.burstRing,
+      this.shadowGroup,
+      this.markerGroup,
+      this.badgeGroup,
+      this.deadGroup,
+      this.pieceGroup,
+    );
 
     // 4. 对岸 3 号红木圆凳上的真实四季国风茶友（秋枫雅帽）
     const [cx, cz] = getStoolLocalXZ(3);
@@ -275,6 +314,9 @@ export class JungleTable3D implements ITabletop3DGame {
       this.pieceGroup.remove(ch);
       disposeObject3D(ch);
     }
+    while (this.shadowGroup.children.length > 0) {
+      this.shadowGroup.remove(this.shadowGroup.children[0]);
+    }
     while (this.deadGroup.children.length > 0) {
       const ch = this.deadGroup.children[0];
       this.deadGroup.remove(ch);
@@ -292,6 +334,10 @@ export class JungleTable3D implements ITabletop3DGame {
         mesh.rotation.z = p.revealed ? 0 : Math.PI;
         mesh.userData.cell = [r, c];
         this.pieceGroup.add(mesh);
+
+        const sh = new THREE.Mesh(SHADOW_GEO, SHADOW_MAT);
+        sh.position.set(x, 0.102, z);
+        this.shadowGroup.add(sh);
 
         if (animateAction?.kind === 'flip' && animateAction.r === r && animateAction.c === c) {
           mesh.rotation.z = Math.PI;
@@ -327,9 +373,10 @@ export class JungleTable3D implements ITabletop3DGame {
       this.triggerBurst(mx, mz, 0xfde047);
     }
 
-    // 渲染两侧木匣中的阵亡 3D 兽牌（左侧红方阵亡，右侧蓝方阵亡）
+    // 渲染两侧木匣中的阵亡 3D 兽牌（按阶位从大到小排序，方便记牌推算！）
     const renderTray = (ranks: JungleRank[], side: JungleSide, trayX: number) => {
-      ranks.forEach((rk, idx) => {
+      const sorted = ranks.slice().sort((a, b) => b - a);
+      sorted.forEach((rk, idx) => {
         const m = this.buildBeastBlock({ id: -1, side, rank: rk, revealed: true }, true);
         const z = -0.92 + idx * 0.265;
         m.position.set(trayX, 0.095, z);
@@ -355,6 +402,9 @@ export class JungleTable3D implements ITabletop3DGame {
     while (this.markerGroup.children.length > 0) {
       this.markerGroup.remove(this.markerGroup.children[0]);
     }
+    while (this.badgeGroup.children.length > 0) {
+      this.badgeGroup.remove(this.badgeGroup.children[0]);
+    }
     if (this.selected) {
       const [sr, sc] = this.selected;
       const [sx, sz] = gridToLocal(sr, sc);
@@ -364,6 +414,7 @@ export class JungleTable3D implements ITabletop3DGame {
       for (const mv of this.legalMoves) {
         const [tx, tz] = gridToLocal(mv.toR, mv.toC);
         const isHint = !!(this.hintCell && this.hintCell[0] === mv.toR && this.hintCell[1] === mv.toC);
+        const isCombat = mv.outcome === 'capture' || mv.outcome === 'mutual';
         const mat = isHint
           ? HINT_PAD_MAT
           : mv.outcome === 'mutual'
@@ -371,15 +422,23 @@ export class JungleTable3D implements ITabletop3DGame {
             : mv.outcome === 'capture'
               ? CAPTURE_PAD_MAT
               : STEP_PAD_MAT;
-        const pad = new THREE.Mesh(PAD_GEO, mat);
-        pad.position.set(tx, 0.108, tz);
+        // 吃子/同归于尽标记抬高至敌方厚牌顶面之上，避免被 3D 方牌遮挡埋没！
+        const pad = new THREE.Mesh(isCombat ? TARGET_FRAME_GEO : PAD_GEO, mat);
+        pad.position.set(tx, isCombat ? 0.206 : 0.108, tz);
         pad.userData.cell = [mv.toR, mv.toC];
         this.markerGroup.add(pad);
+
+        if (isCombat) {
+          const sp = new THREE.Sprite(getJungleActionBadgeMat(mv.outcome === 'mutual' ? 'mutual' : 'capture'));
+          sp.scale.set(0.28, 0.13, 1);
+          sp.position.set(tx, 0.34, tz);
+          this.badgeGroup.add(sp);
+        }
       }
     } else if (this.hintCell) {
       const [hr, hc] = this.hintCell;
       const [hx, hz] = gridToLocal(hr, hc);
-      this.selectFrame.position.set(hx, 0.106, hz);
+      this.selectFrame.position.set(hx, 0.208, hz);
       this.selectFrame.visible = true;
       this.legalMoves = [];
     } else {
@@ -580,6 +639,9 @@ export class JungleTable3D implements ITabletop3DGame {
       const s = 1 + Math.sin(elapsed * 5.2) * 0.07;
       this.selectFrame.scale.set(s, s, 1);
     }
+    for (const sp of this.badgeGroup.children) {
+      sp.position.y = 0.34 + Math.sin(elapsed * 5.6) * 0.024;
+    }
     if (this.burstTimer > 0) {
       this.burstTimer = Math.max(0, this.burstTimer - dt);
       const p = 1 - this.burstTimer / 0.42;
@@ -653,10 +715,10 @@ export class JungleTable3D implements ITabletop3DGame {
     } else if (this.state.seatSides[0] === null) {
       turnText =
         this.state.turnSeat === localSeat || (!this.vsAi && !this.mp?.enabled)
-          ? '🎲 请点击桌上任意 3D 盲牌翻面定色！'
+          ? '首翻定色 · 请选择一张暗牌'
           : '🎲 等待对家首翻定色…';
     } else if (this.state.turnSeat === localSeat) {
-      turnText = `${sideBadge(mySide)} 你的回合 · 点盲牌翻面或点明兽走吃`;
+      turnText = `${sideBadge(mySide)} 你的回合 · 翻暗牌或移动明牌`;
     } else if (!this.vsAi && !this.mp?.enabled) {
       turnText = `${sideBadge(turnSide)} 对家回合 · 同屏轮流执棋`;
     } else {
@@ -671,6 +733,14 @@ export class JungleTable3D implements ITabletop3DGame {
       canHint: isMyTurn,
       vsAi: this.vsAi,
       settlement: this.buildSettlement(localSeat),
+      jungle: {
+        mySide,
+        redAlive: counts.redAlive,
+        blueAlive: counts.blueAlive,
+        darkCount: counts.darkCount,
+        deadRed: [...this.state.deadRed],
+        deadBlue: [...this.state.deadBlue],
+      },
     };
   }
 

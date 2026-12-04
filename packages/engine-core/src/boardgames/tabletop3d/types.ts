@@ -41,11 +41,33 @@ export interface TabletopSettlementSummary {
   stats: TabletopSettlementStat[];
 }
 
+export interface JungleHudBridge {
+  mySide: 'red' | 'blue' | null;
+  redAlive: number;
+  blueAlive: number;
+  darkCount: number;
+  deadRed: number[];
+  deadBlue: number[];
+}
+
+export interface XiangqiHudBridge {
+  redCount: number;
+  blackCount: number;
+  quietMoves: number;
+  inCheck: boolean;
+}
+
+export interface CheckersHudBridge {
+  progress: Array<{ corner: number; name: string; color: string; inGoal: number }>;
+  aiFast: boolean;
+}
+
 export interface DdzHudBridge {
   phase: 'bidding' | 'playing' | 'ended';
   isMyBid: boolean;
   isMyPlay: boolean;
   canPass: boolean;
+  canBeatAny: boolean;
   canPlaySelected: boolean;
   selectedCount: number;
   selectedPatternLabel: string;
@@ -54,7 +76,8 @@ export interface DdzHudBridge {
   multiplier: number;
   hand: DdzCard[];
   selectedIds: number[];
-  rivals: Array<{ seat: number; name: string; count: number; isLandlord: boolean; active: boolean }>;
+  rivals: Array<{ seat: number; name: string; count: number; isLandlord: boolean; active: boolean; lastAction?: string }>;
+  remainingKeyCards?: Array<{ label: string; count: number }>;
   winnerText: string;
 }
 
@@ -89,6 +112,8 @@ export interface BilliardsHudBridge {
   myLeft: number;
   oppLeft: number;
   message: string;
+  illegalAim?: boolean;
+  ballInHand?: boolean;
 }
 
 /**
@@ -115,6 +140,10 @@ export interface TabletopHudSnapshot {
   bgmScene?: BgmScene;
   bgmTitle?: string;
   settlement?: TabletopSettlementSummary | null;
+  settlementHidden?: boolean;
+  jungle?: JungleHudBridge | null;
+  xiangqi?: XiangqiHudBridge | null;
+  checkers?: CheckersHudBridge | null;
   ddz?: DdzHudBridge | null;
   mj?: MjHudBridge | null;
   billiards?: BilliardsHudBridge | null;

@@ -22,6 +22,7 @@ import {
   type PieceHopTween,
   type SeatedCompanionHandle,
 } from './boardHelpers';
+import { getCheckersBoardTexture } from './tileTextures';
 import type {
   ITabletop3DGame,
   TabletopCallbacks,
@@ -35,12 +36,17 @@ const MARBLE_SEATED_Y = 0.114; // 半嵌于星孔凹槽内的真实玻璃弹珠�
 
 const HOLE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.068, 0.052, 0.022, 16));
 const HIT_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.08, 12));
-const MARBLE_GEO = keepAliveGeo(new THREE.SphereGeometry(0.068, 20, 14));
+const MARBLE_GEO = keepAliveGeo(new THREE.SphereGeometry(0.068, 24, 16));
+const MARBLE_SHADOW_GEO = keepAliveGeo(new THREE.CircleGeometry(0.078, 16).rotateX(-Math.PI / 2));
 const HALO_GEO = keepAliveGeo(new THREE.RingGeometry(0.068, 0.098, 20).rotateX(-Math.PI / 2));
-const ARC_DOT_GEO = keepAliveGeo(new THREE.SphereGeometry(0.024, 10, 8));
+const HOP_HALO_GEO = keepAliveGeo(new THREE.RingGeometry(0.072, 0.108, 6).rotateX(-Math.PI / 2));
+const ARC_DOT_GEO = keepAliveGeo(new THREE.SphereGeometry(0.022, 10, 8));
 const RIPPLE_GEO = keepAliveGeo(new THREE.RingGeometry(0.055, 0.09, 20).rotateX(-Math.PI / 2));
 
 const INVIS_HIT_MAT = keepAliveMat(new THREE.MeshBasicMaterial({ visible: false }));
+const MARBLE_SHADOW_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }),
+);
 const LEGAL_HALO_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
     color: 0x4ade80,
@@ -51,11 +57,21 @@ const LEGAL_HALO_MAT = keepAliveMat(
     side: THREE.DoubleSide,
   }),
 );
+const MULTI_HOP_HALO_MAT = keepAliveMat(
+  new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  }),
+);
 const PENDING_HALO_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({
-    color: 0xfde047,
+    color: 0x38bdf8,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.98,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -74,14 +90,17 @@ const ARC_MAT = keepAliveMat(
   }),
 );
 
+// 晶莹猫眼玻璃弹珠材质（高透明清漆高光 + 内核柔光）
 const MARBLE_MATS = CHECKERS_CORNER_META.map((m) =>
   keepAliveMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(m.color),
       emissive: new THREE.Color(m.color),
-      emissiveIntensity: 0.16,
-      roughness: 0.09,
-      metalness: 0.25,
+      emissiveIntensity: 0.2,
+      roughness: 0.06,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
     }),
   ),
 );
@@ -106,6 +125,7 @@ export class CheckersTable3D implements ITabletop3DGame {
   public readonly root = new THREE.Group();
 
   private playerCount: 2 | 3 | 6 = 2;
+  private aiFast = false;
   private state: CheckersState = createCheckersState(2);
   private mp: TabletopMultiplayerContext | null = null;
   private selectedId: number | null = null;
@@ -123,6 +143,7 @@ export class CheckersTable3D implements ITabletop3DGame {
   private discMesh: THREE.Mesh;
   private hitMeshes: THREE.Object3D[] = [];
   private marbleGroup = new THREE.Group();
+  private shadowGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
   private arcGroup = new THREE.Group();
   private selectHalo: THREE.Mesh;
@@ -139,13 +160,29 @@ export class CheckersTable3D implements ITabletop3DGame {
 
     const discMat = new THREE.MeshStandardMaterial({ color: 0x192338, roughness: 0.36, metalness: 0.22 });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.28, metalness: 0.65 });
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.66, 1.72, 0.08, 36), discMat);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.66, 1.72, 0.08, 48), discMat);
     disc.position.y = 0.03;
     disc.userData.isCheckersDisc = true;
     this.discMesh = disc;
+
+    // 1:1 对齐 121 孔的六芒星阵营与六向连线网格顶面！
+    const boardTex = getCheckersBoardTexture();
+    const boardFace = new THREE.Mesh(
+      new THREE.CircleGeometry(1.658, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({
+        ...(boardTex ? { map: boardTex, emissiveMap: boardTex } : { color: 0x192338 }),
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.28,
+        roughness: 0.42,
+        metalness: 0.12,
+      }),
+    );
+    boardFace.position.y = 0.0715;
+    boardFace.userData.isCheckersDisc = true;
+
     const rim = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.04, 8, 48).rotateX(Math.PI / 2), goldMat);
     rim.position.y = 0.07;
-    this.root.add(disc, rim);
+    this.root.add(disc, boardFace, rim);
 
     // 121 孔真实漏斗凹槽与隐形触控柱
     for (const h of CHECKERS_HOLES) {
@@ -175,7 +212,7 @@ export class CheckersTable3D implements ITabletop3DGame {
     this.rippleMesh = new THREE.Mesh(RIPPLE_GEO, this.rippleMat);
     this.rippleMesh.visible = false;
 
-    this.root.add(this.selectHalo, this.rippleMesh, this.markerGroup, this.arcGroup, this.marbleGroup);
+    this.root.add(this.selectHalo, this.rippleMesh, this.shadowGroup, this.markerGroup, this.arcGroup, this.marbleGroup);
 
     // 在 1..5 号红木圆凳上全部预置四季国风茶友（2人亮3号、3人亮2&4号、6人五席全满！）
     for (let stool = 1; stool <= 5; stool++) {
@@ -217,6 +254,9 @@ export class CheckersTable3D implements ITabletop3DGame {
     while (this.marbleGroup.children.length > 0) {
       this.marbleGroup.remove(this.marbleGroup.children[0]);
     }
+    while (this.shadowGroup.children.length > 0) {
+      this.shadowGroup.remove(this.shadowGroup.children[0]);
+    }
 
     for (let id = 0; id < CHECKERS_HOLES.length; id++) {
       const owner = this.state.occupants[id];
@@ -226,6 +266,10 @@ export class CheckersTable3D implements ITabletop3DGame {
       mesh.position.set(x, MARBLE_SEATED_Y, z);
       mesh.userData.holeId = id;
       this.marbleGroup.add(mesh);
+
+      const sh = new THREE.Mesh(MARBLE_SHADOW_GEO, MARBLE_SHADOW_MAT);
+      sh.position.set(x, 0.081, z);
+      this.shadowGroup.add(sh);
 
       if (animateMove && animateMove.toId === id && animateMove.path.length >= 2) {
         const pathIds = animateMove.path;
@@ -288,7 +332,11 @@ export class CheckersTable3D implements ITabletop3DGame {
         this.legalMap.set(mv.toId, mv);
         const [tx, tz] = holeToLocal(mv.toId);
         const isPending = this.pendingTargetId === mv.toId;
-        const halo = new THREE.Mesh(HALO_GEO, isPending ? PENDING_HALO_MAT : LEGAL_HALO_MAT);
+        const isMultiHop = mv.path.length >= 3;
+        const halo = new THREE.Mesh(
+          isMultiHop ? HOP_HALO_GEO : HALO_GEO,
+          isPending ? PENDING_HALO_MAT : isMultiHop ? MULTI_HOP_HALO_MAT : LEGAL_HALO_MAT,
+        );
         halo.position.set(tx, 0.088, tz);
         halo.userData.holeId = mv.toId;
         this.markerGroup.add(halo);
@@ -379,7 +427,7 @@ export class CheckersTable3D implements ITabletop3DGame {
         return;
       }
       this.stepAiTurn();
-    }, 420);
+    }, this.aiFast ? 150 : 420);
   }
 
   private commitMove(toId: number) {
@@ -544,6 +592,10 @@ export class CheckersTable3D implements ITabletop3DGame {
     const hasSeat = this.myCorner >= 0;
     const myMeta = hasSeat ? CHECKERS_CORNER_META[this.myCorner] : null;
     const isMyTurn = hasSeat && this.state.winnerCorner === null && !this.aiThinking && activeCorner === this.myCorner;
+    const progress = getCheckersGoalProgress(this.state).map((p) => {
+      const cm = CHECKERS_CORNER_META[p.corner];
+      return { corner: p.corner, name: cm.name, color: cm.color, inGoal: p.inGoal };
+    });
     return {
       turnText:
         this.state.winnerCorner !== null
@@ -554,16 +606,25 @@ export class CheckersTable3D implements ITabletop3DGame {
               ? `👀 观战中 · ${meta.name} 回合`
               : `🤖 ${meta.name} 茶友连跳思考中…`,
       turnTone: this.state.winnerCorner !== null ? 'win' : isMyTurn ? 'normal' : 'thinking',
-      ruleHint: '支持磁吸选孔：点己方玻璃珠看绿光可达孔，点目标孔预览金色抛物线并确认连跳！',
+      ruleHint: '绿环单步 · 金星环多连跳！点目标孔预览金色抛物线并确认连跳',
       canUndo: !this.mp?.enabled && this.state.history.length > 0 && activeCorner === 0,
       canHint: isMyTurn,
       checkersPlayerCount: this.playerCount,
       confirmLabel: this.pendingTargetId !== null ? '⚡ 确认连跳' : null,
       settlement: this.buildSettlement(),
+      checkers: {
+        progress,
+        aiFast: this.aiFast,
+      },
     };
   }
 
   public performAction(action: string, payload?: unknown): void {
+    if (action === 'toggleAiFast') {
+      this.aiFast = !this.aiFast;
+      this.callbacks.onHudChange();
+      return;
+    }
     if (action === 'confirm' && this.pendingTargetId !== null) {
       this.commitMove(this.pendingTargetId);
       return;

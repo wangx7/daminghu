@@ -33,8 +33,9 @@ function preloadTabletopFactory(): Promise<TabletopFactory> {
 export const HUXIN_ARENA_CENTER = { x: -237.4, y: 4.02, z: -70.0 };
 export const HUXIN_ARENA_INTERACT_RADIUS = 8.8;
 export const TABLE_SURFACE_Y = 1.0;
-/** 一局结束后 3D 结算展示时长（秒），之后自动结束并返回选局水晶 */
-const SETTLEMENT_SECONDS = 6;
+/** 结算展示为常驻模式（0 = 不自动踢回选局水晶，由玩家自主点「再来一局」或「换玩法」） */
+const SETTLEMENT_SECONDS = 0;
+const SPECTATOR_INITIAL_YAW = 0.42;
 
 export interface ArenaSeatPose {
   seatIndex: number;
@@ -98,9 +99,10 @@ export class HuxinMagicArena {
   private mountGen = 0;
   private disposed = false;
 
-  // 3D 结算舞台 + 自动结束
+  // 3D 结算舞台（支持收起复盘终局棋盘，不再强制倒计时踢回）
   private settlementStage = new SettlementStage3D();
   private settledKey: string | null = null;
+  private settlementHidden = false;
   private settleTimer = 0;
   private lastCamPos = new THREE.Vector3();
   private lastAspect = 16 / 9;
@@ -111,6 +113,7 @@ export class HuxinMagicArena {
   private magicCube: HuxinMagicCube;
   private roundTableParts: THREE.Object3D[] = [];
   private roundTableVisible = true;
+  private tableAura: THREE.Mesh;
   private tableAuraMat: THREE.MeshBasicMaterial;
   private tableLight: THREE.PointLight;
   private lanterns: THREE.Group[] = [];
@@ -132,7 +135,7 @@ export class HuxinMagicArena {
 
   // 镜头平滑插值与自由环视偏移
   private orbitYaw = 0;
-  private orbitPitch = 0;
+  private orbitElevation: number | null = null;
   private zoomFactor = 1.0;
   private camPosSmooth = new THREE.Vector3();
   private camLookSmooth = new THREE.Vector3();
@@ -199,6 +202,7 @@ export class HuxinMagicArena {
     });
     const tableAura = new THREE.Mesh(new THREE.RingGeometry(2.12, 2.34, 32).rotateX(-Math.PI / 2), this.tableAuraMat);
     tableAura.position.y = 1.005;
+    this.tableAura = tableAura;
     this.group.add(tableAura);
 
     // 桌缘东角青瓷小茶具（茶壶 + 两只茶盏 + 袅袅升起的 3D 茶烟热气，营造湖上雅弈氛围！）
@@ -429,14 +433,13 @@ export class HuxinMagicArena {
   }
 
   /**
-   * 仅当本地主角处于正前方近景赏景第一视角（头饰紧贴相机前侧）时隐藏本地躯干网格；
-   * 一旦玩家旋转环视镜头（|orbitYaw| >= 0.32）、切换俯瞰、流光变身或处于观战模式，立即显形坐在圆凳上的主角，绝无空凳！
+   * 镜头靠近本地座位且角度较低时，隐藏本地角色以免遮挡桌面。
    */
   public shouldHideLocalAvatarBody(): boolean {
     if (this.stage === 'idle' || this.stage === 'spectating' || this.stage === 'transforming') {
       return false;
     }
-    if (this.cameraMode === 'topdown') {
+    if (this.cameraMode === 'topdown' || this.getOrbitElevation() > 1.04) {
       return false;
     }
     // 手机横屏：始终显示自己的座位角色（视角已上移抬高，不会遮挡牌桌）
@@ -504,10 +507,7 @@ export class HuxinMagicArena {
 
   /** 进入 3D 湖心亭对弈桌：打开桌心 3D 魔方或恢复已有棋局，切入黄金赏景桌面视角 */
   public enterTableSession(initialCamPos?: THREE.Vector3) {
-    this.orbitYaw = 0;
-    this.orbitPitch = 0;
-    this.zoomFactor = 1.0;
-    this.cameraMode = 'scenic';
+    this.resetCameraPose();
     if (initialCamPos) {
       this.camPosSmooth.copy(initialCamPos);
       this.camLookSmooth.set(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 1.5, HUXIN_ARENA_CENTER.z);
@@ -528,10 +528,8 @@ export class HuxinMagicArena {
   /** 以自由围观者身份切入近景看棋（不占用任何圆凳座席，全桌在座角色 100% 可见，且可发头顶冒泡弹幕！） */
   public enterSpectatorSession(initialCamPos?: THREE.Vector3) {
     if (!this.activeGame3D) return;
-    this.orbitYaw = 0.42;
-    this.orbitPitch = 0.08;
+    this.resetCameraPose(SPECTATOR_INITIAL_YAW);
     this.seatCameraYawOffset = 0;
-    this.cameraMode = 'scenic';
     if (initialCamPos) {
       this.camPosSmooth.copy(initialCamPos);
       this.camLookSmooth.set(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 1.3, HUXIN_ARENA_CENTER.z);
@@ -549,8 +547,6 @@ export class HuxinMagicArena {
     this.stage = 'idle';
     this.pendingStartGame = null;
     this.camInit = false;
-    this.orbitYaw = 0;
-    this.orbitPitch = 0;
     this.seatCameraYawOffset = 0;
     if (!keepBoardForMultiplayer) {
       this.mountGen++;
@@ -571,9 +567,7 @@ export class HuxinMagicArena {
     this.seatCameraYawOffset = 0;
     this.pendingStartGame = null;
     this.stage = 'cube';
-    this.orbitYaw = 0;
-    this.orbitPitch = 0;
-    this.zoomFactor = 1.0;
+    this.resetCameraPose();
     this.magicCube.root.visible = true;
     this.magicCube.alignToGame(this.selectedCubeGame, false);
     this.emitHudSnapshot();
@@ -596,8 +590,7 @@ export class HuxinMagicArena {
     this.applyStoolLayout(kind === 'mahjong' ? 'quad4' : 'hex6');
     if (!backgroundOnly) {
       this.stage = 'transforming';
-      this.orbitYaw = 0;
-      this.orbitPitch = 0;
+      this.resetCameraPose();
     }
     this.magicCube.root.visible = true;
     // 在 1.45s 流光扫岛动画期间并行按需加载 3D 桌游引擎分包，首屏零体积负担！
@@ -619,6 +612,7 @@ export class HuxinMagicArena {
       this.clearActiveGame3D();
       this.applyStoolLayout('hex6');
       this.seatCameraYawOffset = 0;
+      this.resetCameraPose();
       this.magicCube.root.visible = true;
       if (this.stage === 'playing' || this.stage === 'spectating' || this.stage === 'transforming') {
         this.stage = 'cube';
@@ -631,6 +625,7 @@ export class HuxinMagicArena {
     const applySync = (factory: TabletopFactory) => {
       if (this.disposed || gen !== this.mountGen) return;
       if (!this.activeGame3D || this.activeGame3D.kind !== kind) {
+        this.resetCameraPose();
         this.clearActiveGame3D();
         const inst = factory(kind, {
           onHudChange: () => this.emitHudSnapshot(),
@@ -662,12 +657,33 @@ export class HuxinMagicArena {
     }
   }
 
-  public toggleCameraMode() {
-    this.cameraMode = this.cameraMode === 'scenic' ? 'topdown' : 'scenic';
-    this.orbitYaw = 0;
-    this.orbitPitch = 0;
+  private resetCameraPose(yaw = 0) {
+    this.cameraMode = 'scenic';
+    this.orbitYaw = yaw;
+    this.orbitElevation = null;
     this.zoomFactor = 1.0;
+  }
+
+  public useTabletopCameraControl() {
+    if (this.stage !== 'playing' && this.stage !== 'spectating') return;
+    const switchToBilliardsOverhead = this.activeGame3D?.kind === 'billiards' && this.cameraMode === 'scenic';
+    this.resetCameraPose(this.stage === 'spectating' ? SPECTATOR_INITIAL_YAW : 0);
+    if (switchToBilliardsOverhead) this.cameraMode = 'topdown';
     this.emitHudSnapshot();
+  }
+
+  private getDefaultElevation(): number {
+    const kind = this.activeGame3D?.kind;
+    const isPortrait = this.lastAspect < 0.85;
+    if (kind === 'billiards') {
+      return this.cameraMode === 'topdown' ? 1.44 : isPortrait ? 0.88 : 0.53;
+    }
+    if (kind === 'doudizhu' || kind === 'mahjong') return isPortrait ? 0.89 : 0.71;
+    return isPortrait ? 0.95 : 0.84;
+  }
+
+  private getOrbitElevation(): number {
+    return this.orbitElevation ?? this.getDefaultElevation();
   }
 
   /** 支持桌面模式下的鼠标滚轮与双指捏合平滑缩放 */
@@ -698,8 +714,16 @@ export class HuxinMagicArena {
       return;
     }
     if (this.stage === 'playing' || this.stage === 'spectating') {
-      this.orbitYaw -= deltaX * 0.0055;
-      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + deltaY * 0.004, -0.32, 0.45);
+      // 台球在随杆模式下主动环视拖拽（例如右键拖动）时，自动切入全景自由环视模式，避免被随杆机位锁死！
+      if (this.activeGame3D?.kind === 'billiards' && this.cameraMode === 'scenic' && (Math.abs(deltaX) > 0 || Math.abs(deltaY) > 0)) {
+        this.cameraMode = 'topdown';
+        if (this.orbitElevation === null) this.orbitElevation = 0.78;
+        this.emitHudSnapshot();
+      }
+      this.orbitYaw = THREE.MathUtils.euclideanModulo(this.orbitYaw - deltaX * 0.0055 + Math.PI, Math.PI * 2) - Math.PI;
+      if (deltaY !== 0) {
+        this.orbitElevation = THREE.MathUtils.clamp(this.getOrbitElevation() + deltaY * 0.004, 0.32, 1.48);
+      }
     }
   }
 
@@ -727,6 +751,28 @@ export class HuxinMagicArena {
 
   public cancelPointerCardDrag() {
     this.activeGame3D?.cancelDragSelect?.();
+  }
+
+  /** 检测桌面鼠标是否悬停在可交互 3D 棋子/手牌/晶石上（用于切换 pointer 光标提升手感） */
+  public checkPointerHover(ndcX: number, ndcY: number, camera: THREE.Camera): boolean {
+    if (this.stage !== 'cube' && this.stage !== 'playing') return false;
+    this._ndc.set(ndcX, ndcY);
+    this._raycaster.setFromCamera(this._ndc, camera);
+    if (this.stage === 'cube') {
+      return this._raycaster.intersectObjects(this.magicCube.interactiveMeshes, false).length > 0;
+    }
+    if (this.stage === 'playing' && this.activeGame3D) {
+      return this._raycaster.intersectObjects(this.activeGame3D.getInteractiveObjects(), false).length > 0;
+    }
+    return false;
+  }
+
+  /** 切换 3D 结算战报牌显隐，方便玩家自由复盘终局棋盘或麻将牌型 */
+  public toggleSettlementPlaque() {
+    if (!this.settledKey) return;
+    this.settlementHidden = !this.settlementHidden;
+    this.settlementStage.group.visible = !this.settlementHidden;
+    this.emitHudSnapshot();
   }
 
   /** 处理桌面 3D 射线点击/触控（直点 3D 魔方晶面 或 直点 3D 棋子/棋盘/牌面！） */
@@ -837,10 +883,11 @@ export class HuxinMagicArena {
       selectedCubeGame: this.selectedCubeGame,
       activeGame: activeKind,
       cameraMode: this.cameraMode,
-      turnText: '✨ 旋转星核魔方 · 选定后全岛流光变身',
+      turnText: '✨ 拨动万象晶核 · 选定后全岛流光变身',
       turnTone: 'normal',
-      ruleHint: '直接点击桌上 3D 魔方晶面或下方快捷图标开局',
+      ruleHint: '拖动光环或点下方快捷图标，点击正前方晶石直接开局',
       canUndo: false,
+      settlementHidden: this.settlementHidden,
       isSpectating: this.stage === 'spectating',
       isMultiplayer: Boolean(this.mpContext?.enabled),
       mySeat: this.mpContext ? this.mpContext.mySeat : 0,
@@ -874,23 +921,28 @@ export class HuxinMagicArena {
     this.onHudUpdated?.(snap);
   }
 
-  /** 一局结束 → 弹出 3D 结算舞台并开始自动结束倒计时；新局/离桌 → 收起 */
+  /** 一局结束 → 弹出 3D 结算舞台（常驻展示，支持随时收起复盘终局）；新局/离桌 → 收起 */
   private trackSettlement(snap: TabletopHudSnapshot) {
     const s = snap.settlement ?? null;
     const live = (snap.stage === 'playing' || snap.stage === 'spectating') && this.activeGame3D !== null;
     if (!s || !live) {
       if (this.settlementStage.active) this.hideSettlement();
-      if (!s) this.settledKey = null;
+      if (!s) {
+        this.settledKey = null;
+        this.settlementHidden = false;
+      }
       return;
     }
     if (this.settledKey === s.matchKey) return;
     this.settledKey = s.matchKey;
+    this.settlementHidden = false;
     this.settleTimer = SETTLEMENT_SECONDS;
     this.settlementStage.show(s, SETTLEMENT_SECONDS);
   }
 
   private hideSettlement() {
     this.settlementStage.hide();
+    this.settlementHidden = false;
     this.settleTimer = 0;
   }
 
@@ -971,12 +1023,7 @@ export class HuxinMagicArena {
     }
   }
 
-  /**
-   * 驱动「湖心亭黄金赏景对弈镜头」：
-   * - 赏景模式：坐西朝东，下半画面清晰铺开暖光 3D 棋盘，上半画面将大明湖落日星河、湖心荷柳与超然楼尽收眼底！
-   * - 俯瞰模式：72° 清晰俯视策略落子，零遮挡！
-   * - 精确视锥包络解算：按当前屏幕宽高比（桌面横屏 / 手机竖屏 390×844 / 折叠屏）反推安全最小视距，确保整盘棋桌与 3D 立牌架 100% 完整落入视野！
-   */
+  /** 适配屏幕比例的对局机位，围绕桌面平滑旋转并保留玩家拖动后选定的俯角。 */
   public updateTabletopCamera(
     camera: THREE.PerspectiveCamera,
     dt: number,
@@ -1040,64 +1087,59 @@ export class HuxinMagicArena {
           xiangqi: { halfW: 1.54, halfD: 1.64, nearHalfW: 1.46, nearZ: 1.56 },
           gomoku: { halfW: 1.54, halfD: 1.54, nearHalfW: 1.48, nearZ: 1.48 },
           checkers: { halfW: 1.72, halfD: 1.72, nearHalfW: 1.52, nearZ: 1.65 },
-          doudizhu: { halfW: 1.65, halfD: 1.75, nearHalfW: 1.02, nearZ: 1.72 },
-          mahjong: { halfW: 1.68, halfD: 1.68, nearHalfW: 1.04, nearZ: 1.48 },
+          doudizhu: { halfW: 1.65, halfD: 1.75, nearHalfW: 1.67, nearZ: 1.72 },
+          mahjong: { halfW: 1.68, halfD: 1.68, nearHalfW: 1.59, nearZ: 1.64 },
           billiards: { halfW: 1.62, halfD: 0.98, nearHalfW: 1.5, nearZ: 1.02 },
         };
         const b = boundsByKind[kind];
 
         let baseDist: number;
-        let baseElev: number;
         let lookDistForward: number;
         let lookY: number;
+        const fitElevation = this.getDefaultElevation();
+        const cosE = Math.cos(fitElevation);
 
         if (this.cameraMode === 'topdown') {
-          baseElev = 1.22 + this.orbitPitch * 0.55; // ~70°
-          lookDistForward = isCardGame ? -0.18 : -0.04;
-          lookY = 0.06;
-          const minDistW = b.halfW / (0.86 * tanHalfH);
-          const minDistD = b.halfD / (0.78 * tanHalfV);
-          baseDist = Math.max(isCardGame ? 4.4 : 4.0, minDistW, minDistD);
+          lookDistForward = kind === 'billiards' ? 0 : -0.04;
+          lookY = kind === 'billiards' ? -0.14 : 0.06;
+          const minDistW = b.halfW / ((kind === 'billiards' ? 0.88 : 0.86) * tanHalfH);
+          const minDistD = b.halfD / ((kind === 'billiards' ? 0.82 : 0.78) * tanHalfV);
+          baseDist = Math.max(kind === 'billiards' ? 3.15 : 4.0, minDistW, minDistD);
         } else if (isCardGame) {
-          // 竖屏适当抬高俯角（~49°），借助垂直高度满足近景牌架 3D 视距，避免水平后退撞上湖心亭西侧木梯与柱檐！
-          baseElev = (isPortrait ? 0.85 : 0.45) + this.orbitPitch;
-          lookDistForward = isPortrait ? 0.08 : 0.36;
+          lookDistForward = 0;
           lookY = isPortrait ? 0.16 : 0.22;
-          const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
-          const cosE = Math.max(0.32, Math.cos(clampedForFit));
           if (isPortrait) {
             const minDistCenter = b.halfW / (0.9 * tanHalfH);
-            const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.55;
+            const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE;
             baseDist = Math.max(4.6, minDistCenter, minDistNear);
           } else {
-            const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+            const minHorizNear = b.nearZ * cosE + b.nearHalfW / (0.9 * tanHalfH);
             const minHorizCenter = b.halfW / (0.9 * tanHalfH);
-            baseDist = Math.max(4.18, Math.max(minHorizNear, minHorizCenter) / cosE);
+            baseDist = Math.max(4.18, minHorizNear, minHorizCenter);
           }
         } else {
-          baseElev = (isPortrait ? 0.88 : 0.53) + this.orbitPitch;
-          lookDistForward = isPortrait ? 0.16 : 0.68;
-          lookY = isPortrait ? 0.22 : 0.46;
-          const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
-          const cosE = Math.max(0.32, Math.cos(clampedForFit));
+          lookDistForward = kind === 'billiards' ? (isPortrait ? 0.16 : 0.68) : 0;
+          lookY = kind === 'billiards' ? (isPortrait ? 0.22 : 0.46) : 0.14;
           if (isPortrait) {
             const minDistCenter = b.halfW / (0.88 * tanHalfH);
             const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.45;
             baseDist = Math.max(4.45, minDistCenter, minDistNear);
           } else {
-            const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+            const minHorizNear = b.nearZ * cosE + b.nearHalfW / (0.9 * tanHalfH);
             const minHorizCenter = b.halfW / (0.88 * tanHalfH);
             baseDist = Math.max(4.1, Math.max(minHorizNear, minHorizCenter) / cosE);
           }
         }
 
-        const clampedElev = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
+        const elevation = this.getOrbitElevation();
         // 约束最大水平半径 <= 4.35m（亭内开间净空半径），彻底杜绝竖屏后退穿入西侧阶梯或角柱造成黑块遮挡！
-        const maxPavilionDist = 4.35 / Math.max(0.35, Math.cos(clampedElev));
+        const maxPavilionDist = 4.35 / Math.max(0.35, Math.cos(elevation));
+        // 斜看方形棋盘时仅在水平方向略微拉远给靠近操作栏的角留出空间，保持纯水平环视高度不变
+        const diagonalMargin = kind === 'xiangqi' ? 0.06 * Math.abs(Math.sin(2 * this.orbitYaw)) : 0;
         const finalDist = Math.min(isPortrait ? maxPavilionDist : 8.6, baseDist * this.zoomFactor);
         const totalYaw = this.seatCameraYawOffset + this.orbitYaw;
-        const horiz = Math.cos(clampedElev) * finalDist;
-        const vert = Math.sin(clampedElev) * finalDist;
+        const horiz = Math.cos(elevation) * finalDist * (1 + diagonalMargin);
+        const vert = Math.sin(elevation) * finalDist;
         const lx = Math.sin(totalYaw) * horiz;
         const lz = Math.cos(totalYaw) * horiz;
 
@@ -1141,7 +1183,7 @@ export class HuxinMagicArena {
   public update(dt: number, elapsed: number, focusX = HUXIN_ARENA_CENTER.x, focusZ = HUXIN_ARENA_CENTER.z) {
     const safeDt = Math.min(0.05, Math.max(0, dt));
 
-    // 台球局隐藏圆玉台与茶具，换上落地实木台球桌；其余时刻恢复
+    // 台球局隐藏圆玉台与茶具，换上落地实木台球桌；其余时刻恢复（木质麻将桌与斗地主牌桌隐藏外圈霓虹光环以免违和）
     const wantRound = this.activeGame3D?.kind !== 'billiards';
     if (wantRound !== this.roundTableVisible) {
       this.roundTableVisible = wantRound;
@@ -1149,6 +1191,7 @@ export class HuxinMagicArena {
         part.visible = wantRound;
       }
     }
+    this.tableAura.visible = wantRound && this.activeGame3D?.kind !== 'mahjong' && this.activeGame3D?.kind !== 'doudizhu';
 
     // 靠近湖心亭 38m 内开启暖金桌面主灯，离开归零省 GPU
     const dist = Math.hypot(focusX - HUXIN_ARENA_CENTER.x, focusZ - HUXIN_ARENA_CENTER.z);
@@ -1251,11 +1294,11 @@ export class HuxinMagicArena {
       this.activeGame3D.update(safeDt, elapsed);
     }
 
-    // 3.5 3D 结算舞台与自动结束
+    // 3.5 3D 结算舞台更新（仅在 SETTLEMENT_SECONDS > 0 时才自动退回）
     if (this.settlementStage.active) {
       const left = this.settlementStage.update(safeDt, elapsed, this.lastCamPos);
       this.settleTimer = left;
-      if (left <= 0) {
+      if (SETTLEMENT_SECONDS > 0 && left <= 0) {
         this.hideSettlement();
         const mp = this.mpContext;
         if (this.stage === 'playing' && (!mp?.enabled || mp.isHost)) {

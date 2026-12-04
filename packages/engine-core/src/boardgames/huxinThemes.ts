@@ -170,7 +170,7 @@ export function buildHuxinThemeGroup(kind: BoardGameKind): BuiltHuxinTheme {
       const ang = (idx / ranks.length) * Math.PI * 2;
       const side = idx % 2 === 0 ? 'red' : 'blue';
       const meta = JUNGLE_NAMES[rk];
-      const frontMat = makeOrbitFaceMat(getJunglePieceTexture(side, meta.icon, meta.name, rk), side === 'red' ? 0xdc2626 : 0x2563eb);
+      const frontMat = makeOrbitFaceMat(getJunglePieceTexture(side, meta.name, rk), side === 'red' ? 0xdc2626 : 0x2563eb);
       const block = new THREE.Mesh(VOX_JUNGLE_BLOCK_GEO, [VOX_JUNGLE_SHELL_MAT, frontMat, backMat]);
       block.scale.setScalar(5.4);
       block.position.set(Math.cos(ang) * 12.5, Math.sin(idx * 1.4) * 1.1, Math.sin(ang) * 12.5);
