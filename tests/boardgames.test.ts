@@ -60,7 +60,7 @@ import {
 import { getAllJungleActions } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
 import { createTabletop3DGame } from '../packages/engine-core/src/boardgames/tabletop3d/index.ts';
 import { SettlementStage3D } from '../packages/engine-core/src/boardgames/tabletop3d/settlementStage3D.ts';
-import { GuofengBgmEngine } from '../packages/engine-core/src/bgmEngine.ts';
+import { GuofengBgmEngine, getBgmSceneDuration } from '../packages/engine-core/src/bgmEngine.ts';
 import * as THREE from 'three';
 import { createFakePlatform } from './helpers/fakePlatform.ts';
 
@@ -249,6 +249,8 @@ test('boardgames polish: 6 dedicated BGM scenes, frustum-fit portrait camera, Ch
   // 1) 6 款棋牌专属国风音乐场景与音频引擎排程安全
   const { platform } = createFakePlatform();
   const bgm = new GuofengBgmEngine(platform);
+  assert.ok(getBgmSceneDuration('day') >= 180, 'Daming Lake main theme needs a long-form structure');
+  assert.ok(getBgmSceneDuration('day') < 200, 'Daming Lake main theme should stay in its intended three-minute arc');
   bgm.setScene('board_cube');
   assert.equal(bgm.scene, 'board_cube');
   for (const g of BOARD_GAME_CATALOG) {

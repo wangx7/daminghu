@@ -188,6 +188,7 @@ export class DamingLakeGame {
   private skinId: SkinId = 'summer_lotus';
   private quality: GraphicsQuality = 'high';
   private effectiveQuality: GraphicsQuality = 'high';
+  private flightRenderingActive = false;
   private renderPaused = false;
   private inputBlocked = false;
   private visitedIds = new Set<string>();
@@ -718,7 +719,7 @@ export class DamingLakeGame {
   }
 
   private initStageFinalize() {
-    this.applyQualitySettings(this.getTargetQuality());
+    this.applyQualitySettings(this.quality);
     // 远景由 MacroTerrainLOD 无缝兜底，首屏仅同步构建脚下 3×3 核心区块，外圈由主循环平滑流式补齐，显著降低开屏阻塞！
     this.world.primeAround(this.player.pos.x, this.player.pos.z, 1);
     refreshSignboardsOnFontsReady();
@@ -1166,31 +1167,40 @@ export class DamingLakeGame {
 
   setQuality(level: GraphicsQuality) {
     this.quality = level;
-    this.applyQualitySettings(this.getTargetQuality());
+    this.applyQualitySettings(level);
     this.bgm.playUiClick();
     const label = level === 'low' ? '流畅省电' : level === 'medium' ? '均衡推荐' : '极致光影';
     this.callbacks.onNotice?.('画质切换', `已切换至「${label}」画质`);
     this.emitHud();
   }
 
-  private getTargetQuality(): GraphicsQuality {
-    const isFlying =
+  private isFlightRenderingActive() {
+    return !!(
       !!this.player?.flying ||
-      (this.room?.currentPassengerVehicle === 'heli');
-    if (!isFlying) return this.quality;
-    if (this.quality === 'high') return 'medium';
-    if (this.quality === 'medium') return 'low';
-    return 'low';
+      this.room?.currentPassengerVehicle === 'heli'
+    );
+  }
+
+  private getPixelRatioCap(level: GraphicsQuality, isFlying: boolean) {
+    if (!isFlying) return level === 'low' ? 1.0 : level === 'medium' ? 1.35 : 1.75;
+    return level === 'low' ? 1.0 : level === 'medium' ? 1.15 : 1.5;
   }
 
   private syncFlightQuality() {
-    const target = this.getTargetQuality();
-    if (target !== this.effectiveQuality) this.applyQualitySettings(target);
+    const isFlying = this.isFlightRenderingActive();
+    if (isFlying === this.flightRenderingActive) return;
+    this.flightRenderingActive = isFlying;
+    this.renderer.setPixelRatio(Math.min(
+      this.platform.getDevicePixelRatio(),
+      this.getPixelRatioCap(this.quality, isFlying),
+    ));
+    this.resize();
   }
 
   private applyQualitySettings(level: GraphicsQuality) {
     this.effectiveQuality = level;
-    const maxDpr = level === 'low' ? 1.0 : level === 'medium' ? 1.35 : 1.75;
+    this.flightRenderingActive = this.isFlightRenderingActive();
+    const maxDpr = this.getPixelRatioCap(level, this.flightRenderingActive);
     this.renderer.setPixelRatio(Math.min(this.platform.getDevicePixelRatio(), maxDpr));
     this.world.viewRadius = level === 'low' ? 3 : level === 'medium' ? 4 : 5;
     this.vegetation.setQuality(level);
@@ -2561,8 +2571,6 @@ export class DamingLakeGame {
     }
     if (this.room.isCombatMatch || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team') {
       this.bgm.setScene('battle');
-    } else if (this.sky.mode === 'night' || this.minghuShow.active) {
-      this.bgm.setScene('night');
     } else {
       this.bgm.setScene('day');
     }

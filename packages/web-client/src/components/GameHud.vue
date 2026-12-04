@@ -1099,8 +1099,7 @@ function downloadPostcard() {
               <span>{{ bgmVol }}%</span>
             </label>
             <div class="btn-wrap">
-              <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'day' }" @click="selectBgmScene('day')">白昼古筝竹笛</button>
-              <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'night' }" @click="selectBgmScene('night')">夜色古琴箫声</button>
+              <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'day' }" @click="selectBgmScene('day')">《大明湖》主曲</button>
               <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'battle' }" @click="selectBgmScene('battle')">对战堂鼓琵琶</button>
               <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'ceremony' }" @click="selectBgmScene('ceremony')">婚礼结义喜乐</button>
             </div>

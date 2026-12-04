@@ -151,7 +151,6 @@ export const ROOFTOP_VIEWPOINTS: readonly RooftopViewpoint[] = [
 ] as const;
 export type BgmScene =
   | 'day'
-  | 'night'
   | 'battle'
   | 'ceremony'
   | 'board_cube'
@@ -164,8 +163,7 @@ export type BgmScene =
   | 'board_billiards';
 
 export const BGM_SCENE_LABELS: Record<BgmScene, string> = {
-  day: '《明湖春晓》古筝竹笛',
-  night: '《超然夜月》古琴洞箫',
+  day: '《大明湖》古筝竹笛',
   battle: '《历下剑影》堂鼓琵琶',
   ceremony: '《鹊桥明湖》盛典礼乐',
   board_cube: '《湖心星枢》编钟星韵',

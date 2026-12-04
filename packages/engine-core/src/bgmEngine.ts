@@ -32,6 +32,8 @@ interface NoteStep {
   bass?: number;
   drum?: DrumKind;
   dur?: number; // 倍数（相对单步时长）
+  velocity?: number;
+  delay?: number;
 }
 
 interface PatternSpec {
@@ -53,6 +55,175 @@ const N = {
   C6: 1046.5, D6: 1174.66, E6: 1318.51, G6: 1567.98,
 };
 
+const DAMINGHU_INTRO: NoteStep[] = [
+  { pluck: N.D3, dur: 3.2 },
+  {},
+  {},
+  { melody: N.A4, dur: 3.2, velocity: 0.72 },
+  {},
+  { pluck: N.A3 },
+  {},
+  { melody: N.Fs4, dur: 3.0, velocity: 0.68 },
+  {},
+  {},
+  { pluck: N.D4, dur: 2.4 },
+  {},
+  { melody: N.E4, dur: 2.8, velocity: 0.66 },
+  {},
+  { melody: N.D4, dur: 4.0, velocity: 0.64 },
+  {},
+];
+
+const DAMINGHU_A: NoteStep[] = [
+  { melody: N.A4, pluck: N.D4, bass: N.D3, dur: 2.4, velocity: 0.86 },
+  { pluck: N.A4, velocity: 0.68 },
+  { melody: N.B4, dur: 1.7, velocity: 0.82 },
+  { melody: N.D5, pluck: N.Fs4, dur: 2.2, velocity: 0.9 },
+  {},
+  { melody: N.E5, pluck: N.D5, dur: 2.5, velocity: 0.94, drum: 'bell' },
+  {},
+  { pluck: N.A4, velocity: 0.62 },
+  { melody: N.D5, pluck: N.A3, dur: 2.2, velocity: 0.86 },
+  {},
+  { melody: N.B4, pluck: N.Fs4, dur: 1.8, velocity: 0.8 },
+  { melody: N.A4, dur: 2.4, velocity: 0.82 },
+  {},
+  { melody: N.Fs4, pluck: N.E4, dur: 2.5, velocity: 0.78 },
+  { melody: N.E4, dur: 3.0, velocity: 0.7 },
+  {},
+];
+
+const DAMINGHU_A_ANSWER: NoteStep[] = [
+  { melody: N.A4, pluck: N.D3, bass: N.D3, dur: 2.6, velocity: 0.82 },
+  {},
+  { melody: N.B4, pluck: N.A3, dur: 1.8, velocity: 0.78 },
+  { melody: N.D5, dur: 2.0, velocity: 0.84 },
+  { pluck: N.Fs4, velocity: 0.62 },
+  { melody: N.E5, pluck: N.A4, dur: 2.5, velocity: 0.9 },
+  {},
+  { pluck: N.D5, velocity: 0.6 },
+  { melody: N.D5, pluck: N.A3, dur: 2.0, velocity: 0.84 },
+  { pluck: N.E4, velocity: 0.6 },
+  { melody: N.B4, dur: 1.8, velocity: 0.76 },
+  { melody: N.A4, pluck: N.Fs4, dur: 2.2, velocity: 0.78, drum: 'wood' },
+  {},
+  { melody: N.Fs4, dur: 2.4, velocity: 0.74 },
+  { melody: N.E4, pluck: N.D4, dur: 3.4, velocity: 0.68 },
+  {},
+];
+
+const DAMINGHU_B: NoteStep[] = [
+  { melody: N.Fs5, pluck: N.B3, bass: N.B2, dur: 2.8, velocity: 0.86 },
+  {},
+  { melody: N.E5, pluck: N.Fs4, dur: 2.1, velocity: 0.84 },
+  { melody: N.D5, dur: 1.9, velocity: 0.82 },
+  { pluck: N.B4, velocity: 0.62 },
+  { melody: N.B4, pluck: N.E4, dur: 2.6, velocity: 0.84 },
+  {},
+  { melody: N.D5, dur: 2.0, velocity: 0.86 },
+  { melody: N.E5, pluck: N.A3, bass: N.A2, dur: 2.5, velocity: 0.9 },
+  {},
+  { melody: N.D5, pluck: N.E4, dur: 2.0, velocity: 0.86 },
+  { melody: N.B4, dur: 2.0, velocity: 0.8 },
+  { pluck: N.A4, velocity: 0.58 },
+  { melody: N.A4, dur: 2.2, velocity: 0.76 },
+  { melody: N.Fs4, pluck: N.D4, dur: 3.0, velocity: 0.7, drum: 'bell' },
+  {},
+];
+
+const DAMINGHU_BRIDGE: NoteStep[] = [
+  { melody: N.E5, pluck: N.A3, dur: 3.0, velocity: 0.84 },
+  {},
+  {},
+  { pluck: N.E4, velocity: 0.58 },
+  { melody: N.D5, dur: 2.8, velocity: 0.8 },
+  {},
+  { pluck: N.A4, velocity: 0.56 },
+  {},
+  { melody: N.B4, pluck: N.Fs3, dur: 3.2, velocity: 0.76 },
+  {},
+  {},
+  { melody: N.A4, dur: 2.8, velocity: 0.72 },
+  {},
+  { pluck: N.E4, velocity: 0.54 },
+  { melody: N.Fs4, dur: 3.6, velocity: 0.66 },
+  {},
+];
+
+const DAMINGHU_REST: NoteStep[] = [
+  { pluck: N.D3, dur: 4.0, velocity: 0.56 },
+  {},
+  {},
+  {},
+  { melody: N.A4, dur: 4.2, velocity: 0.62 },
+  {},
+  {},
+  {},
+  { pluck: N.A3, dur: 3.4, velocity: 0.52 },
+  {},
+  {},
+  { melody: N.Fs4, dur: 4.0, velocity: 0.58 },
+  {},
+  {},
+  {},
+  { melody: N.D4, dur: 4.8, velocity: 0.54 },
+];
+
+const DAMINGHU_RETURN: NoteStep[] = [
+  { melody: N.A4, pluck: N.D4, bass: N.D3, dur: 2.5, velocity: 0.82 },
+  { pluck: N.A4, velocity: 0.62 },
+  { melody: N.B4, dur: 1.8, velocity: 0.78 },
+  { melody: N.D5, pluck: N.Fs4, dur: 2.1, velocity: 0.86 },
+  { melody: N.E5, dur: 1.9, velocity: 0.9, drum: 'bell' },
+  { pluck: N.D5, velocity: 0.66 },
+  { melody: N.Fs5, dur: 2.4, velocity: 0.94 },
+  { melody: N.E5, pluck: N.A4, dur: 2.0, velocity: 0.88 },
+  { melody: N.D5, pluck: N.A3, bass: N.A2, dur: 2.5, velocity: 0.88 },
+  {},
+  { melody: N.B4, pluck: N.E4, dur: 1.8, velocity: 0.82 },
+  { melody: N.A4, dur: 2.2, velocity: 0.84 },
+  { pluck: N.Fs4, velocity: 0.62 },
+  { melody: N.Fs4, dur: 2.2, velocity: 0.78 },
+  { melody: N.E4, pluck: N.D4, dur: 3.4, velocity: 0.7 },
+  {},
+];
+
+const withVelocity = (phrase: NoteStep[], scale: number) =>
+  phrase.map((step) => ({ ...step, velocity: step.velocity === undefined ? undefined : step.velocity * scale }));
+
+const DAMINGHU_SCORE: NoteStep[] = [
+  ...DAMINGHU_INTRO,
+  ...DAMINGHU_INTRO,
+  ...withVelocity(DAMINGHU_INTRO, 1.04),
+  ...DAMINGHU_A,
+  ...DAMINGHU_A_ANSWER,
+  ...withVelocity(DAMINGHU_A, 0.94),
+  ...DAMINGHU_A_ANSWER,
+  ...DAMINGHU_B,
+  ...withVelocity(DAMINGHU_B, 1.06),
+  ...DAMINGHU_B,
+  ...DAMINGHU_BRIDGE,
+  ...withVelocity(DAMINGHU_BRIDGE, 0.9),
+  ...DAMINGHU_REST,
+  ...withVelocity(DAMINGHU_REST, 0.94),
+  ...DAMINGHU_A,
+  ...DAMINGHU_A_ANSWER,
+  ...DAMINGHU_RETURN,
+  ...withVelocity(DAMINGHU_RETURN, 1.04),
+  ...DAMINGHU_RETURN,
+  ...DAMINGHU_A_ANSWER,
+  ...DAMINGHU_BRIDGE,
+  ...withVelocity(DAMINGHU_A, 0.88),
+  ...withVelocity(DAMINGHU_A, 0.82),
+  ...withVelocity(DAMINGHU_REST, 0.88),
+  ...DAMINGHU_INTRO,
+  ...withVelocity(DAMINGHU_INTRO, 0.88),
+  ...withVelocity(DAMINGHU_REST, 0.82),
+  ...withVelocity(DAMINGHU_INTRO, 0.78),
+  ...withVelocity(DAMINGHU_INTRO, 0.68),
+  ...withVelocity(DAMINGHU_REST, 0.7),
+];
+
 const PATTERNS: Record<BgmScene, PatternSpec> = {
   // 白昼漫游：取高山流水的疏密与回环意象，写成原创 D 宫古筝 + 竹笛旋律。
   day: {
@@ -62,68 +233,7 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
     reverb: 0.12,
     leadGain: 0.92,
     pluckGain: 0.94,
-    steps: [
-      { melody: N.A4, pluck: N.D4, bass: N.D3, dur: 1.8 },
-      { pluck: N.A4 },
-      { melody: N.B4, pluck: N.D5, dur: 1.5 },
-      { melody: N.D5, pluck: N.A4, dur: 1.8 },
-      { melody: N.E5, pluck: N.Fs4, drum: 'bell', dur: 2.0 },
-      { pluck: N.D5 },
-      { melody: N.D5, pluck: N.A4, dur: 1.6 },
-      { melody: N.B4, pluck: N.Fs4, dur: 1.6 },
-      { melody: N.A4, pluck: N.E4, bass: N.A3, dur: 1.8 },
-      { pluck: N.B4 },
-      { melody: N.Fs4, pluck: N.A4, dur: 1.6 },
-      { melody: N.E4, pluck: N.E4, dur: 1.5 },
-      { melody: N.Fs4, pluck: N.D4, drum: 'wood', dur: 2.2 },
-      { pluck: N.A4 },
-      { pluck: N.D5 },
-      {},
-      { melody: N.Fs5, pluck: N.D4, bass: N.D3, dur: 1.9 },
-      { pluck: N.A4 },
-      { melody: N.E5, pluck: N.Fs5, dur: 1.6 },
-      { melody: N.D5, pluck: N.D5, dur: 1.6 },
-      { melody: N.B4, pluck: N.B3, drum: 'bell', dur: 1.8 },
-      { pluck: N.Fs4 },
-      { melody: N.D5, pluck: N.A4, dur: 1.6 },
-      { melody: N.E5, pluck: N.B4, dur: 1.7 },
-      { melody: N.D5, pluck: N.A3, bass: N.A2, dur: 1.8 },
-      { pluck: N.E4 },
-      { melody: N.B4, pluck: N.A4, dur: 1.6 },
-      { melody: N.A4, pluck: N.E4, dur: 1.6 },
-      { melody: N.Fs4, pluck: N.D4, dur: 1.7 },
-      { melody: N.E4, pluck: N.A4, dur: 1.6 },
-      { melody: N.D4, pluck: N.D5, drum: 'bell', dur: 2.4 },
-      {},
-    ],
-  },
-
-  // 超然夜色 / 明湖秀：以古琴泛音与洞箫留白营造湖面月色。
-  night: {
-    bpm: 66,
-    lead: 'xiao',
-    pluck: 'guqin',
-    reverb: 0.2,
-    leadGain: 0.92,
-    pluckGain: 0.9,
-    steps: [
-      { melody: N.A4, pluck: N.D3, dur: 2.1 },
-      { pluck: N.A3 },
-      { melody: N.Fs4, pluck: N.D4, dur: 1.8 },
-      { pluck: N.Fs4 },
-      { melody: N.E4, pluck: N.B3, dur: 1.9 },
-      { pluck: N.Fs4 },
-      { melody: N.D4, pluck: N.A3, dur: 2.2, drum: 'bell' },
-      {},
-      { melody: N.B4, pluck: N.E4, dur: 1.9 },
-      { pluck: N.B4 },
-      { melody: N.A4, pluck: N.D4, dur: 1.8 },
-      { melody: N.Fs4, dur: 1.5 },
-      { melody: N.E4, pluck: N.A3, dur: 1.9 },
-      { pluck: N.E4 },
-      { melody: N.D4, pluck: N.D3, dur: 2.4 },
-      {},
-    ],
+    steps: DAMINGHU_SCORE,
   },
 
   // 局域网 / 练习对战：沉稳明朗琵琶 + 竹笛，以强弱拍推进而不刺耳。
@@ -480,6 +590,11 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 };
 
+export function getBgmSceneDuration(scene: BgmScene): number {
+  const pattern = PATTERNS[scene];
+  return pattern.steps.length * (30 / pattern.bpm);
+}
+
 const MARBLE_SCALE = [N.D5, N.E5, N.Fs5, N.A5, N.B5, N.D6, N.E6, N.G6];
 
 /**
@@ -668,26 +783,61 @@ export class GuofengBgmEngine {
     const localStep = this.stepIdx - 1;
     const phraseLength = spec.steps.length;
     const cycle = Math.floor(localStep / phraseLength);
-    const phraseBeat = localStep % Math.max(1, Math.floor(phraseLength / 2));
-    const accent = phraseBeat === 0 ? 1.0 : phraseBeat % 4 === 0 ? 0.9 : 0.78;
+    const phraseBeat = localStep % 16;
+    const accent = phraseBeat === 0 ? 1.0 : phraseBeat % 4 === 0 ? 0.9 : 0.82;
+    const isDaminghuMain = this.scene === 'day';
+    const expression = step.velocity ?? 0.84;
+    const leadDrift = isDaminghuMain ? (this.performanceVariation(localStep, 17) - 0.5) * 0.022 : 0;
+    const pluckDrift = isDaminghuMain ? (this.performanceVariation(localStep, 41) - 0.5) * 0.014 : 0;
+    const leadWhen = Math.max(this.ctx?.currentTime ?? 0, when + (step.delay ?? 0) + leadDrift);
+    const pluckWhen = Math.max(this.ctx?.currentTime ?? 0, when + (step.delay ?? 0) + pluckDrift);
 
     if (step.bass) {
-      this.playPluck('guqin', step.bass, when, 0.12 * (spec.pluckGain ?? 1));
+      this.playPluck(
+        'guqin',
+        step.bass,
+        pluckWhen,
+        0.12 * expression * (spec.pluckGain ?? 1),
+      );
     }
     if (step.pluck) {
-      this.playPluck(spec.pluck, step.pluck, when, accent * (spec.pluckGain ?? 1));
+      const phrasePulse = isDaminghuMain
+        ? 0.94 + this.performanceVariation(localStep, 73) * 0.1
+        : 1;
+      this.playPluck(
+        spec.pluck,
+        step.pluck,
+        pluckWhen,
+        accent * expression * phrasePulse * (spec.pluckGain ?? 1),
+      );
     }
     if (step.melody) {
       const noteDur = stepSec * (step.dur ?? 1.35);
-      const variation = cycle % 4 === 3 && phraseBeat % 2 === 1 ? 0.94 : 1;
-      this.playLead(spec.lead, step.melody, when, noteDur, (spec.leadGain ?? 1) * variation);
-      if (cycle % 2 === 1 && localStep % 8 === 6) {
-        this.playPluck('guqin', step.melody / 2, when + noteDur * 0.42, 0.045);
+      const variation = isDaminghuMain
+        ? 0.96 + this.performanceVariation(localStep, 103) * 0.08
+        : cycle % 4 === 3 && phraseBeat % 2 === 1 ? 0.94 : 1;
+      this.playLead(
+        spec.lead,
+        step.melody,
+        leadWhen,
+        noteDur,
+        expression * (spec.leadGain ?? 1) * variation,
+      );
+      if (isDaminghuMain && Math.floor(localStep / 16) % 4 === 1 && localStep % 16 === 14) {
+        this.playPluck('guqin', step.melody / 2, leadWhen + noteDur * 0.42, 0.04);
       }
     }
     if (step.drum) {
       this.playDrum(step.drum, when);
     }
+  }
+
+  private performanceVariation(index: number, salt: number): number {
+    let value = Math.imul(index + 1, 0x9e3779b1) ^ Math.imul(salt, 0x85ebca6b);
+    value ^= value >>> 15;
+    value = Math.imul(value, 0xc2b2ae35);
+    value ^= value >>> 13;
+    return (value >>> 0) / 0xffffffff;
   }
 
   private autoDisconnect(osc: OscillatorNode, nodes: AudioNode[]) {

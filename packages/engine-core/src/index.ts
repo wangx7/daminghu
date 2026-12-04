@@ -5,7 +5,7 @@ export {
   type GameInitProgress,
 } from './DamingLakeGame';
 export { type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
-export { GuofengBgmEngine, type BoardSfxKind } from './bgmEngine';
+export { GuofengBgmEngine, getBgmSceneDuration, type BoardSfxKind } from './bgmEngine';
 export { CombatSystem, buildWeaponMesh } from './combatSystem';
 export {
   computeSplashFalloff,
