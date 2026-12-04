@@ -1,4 +1,5 @@
 import type { BoardGameKind } from '@daminghu/shared';
+import { BilliardsTable3D } from './billiardsTable3D';
 import { CheckersTable3D } from './checkersTable3D';
 import { DoudizhuTable3D } from './doudizhuTable3D';
 import { GomokuTable3D } from './gomokuTable3D';
@@ -23,5 +24,7 @@ export function createTabletop3DGame(kind: BoardGameKind, callbacks: TabletopCal
       return new DoudizhuTable3D(callbacks);
     case 'mahjong':
       return new MahjongTable3D(callbacks);
+    case 'billiards':
+      return new BilliardsTable3D(callbacks);
   }
 }

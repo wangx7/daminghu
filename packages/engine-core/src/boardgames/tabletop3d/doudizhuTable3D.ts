@@ -23,6 +23,15 @@ import {
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import { getPokerBackTexture, getPokerCardTexture } from './tileTextures';
+import {
+  VOX_CARD_AI_GEO,
+  VOX_CARD_FLAT_GEO,
+  VOX_CARD_HERO_GEO,
+  VOX_CARD_RIM_MAT,
+  VOX_CARD_SEL_RIM_MAT,
+  buildVoxelKittyTrayMesh,
+  buildVoxelRackMesh,
+} from './voxelCardGeo';
 import type {
   ITabletop3DGame,
   TabletopCallbacks,
@@ -31,23 +40,7 @@ import type {
   TabletopSettlementSummary,
 } from './types';
 
-const FLAT_CARD_GEO = keepAliveGeo(new THREE.BoxGeometry(0.24, 0.012, 0.34));
-const AI_STAND_CARD_GEO = keepAliveGeo(new THREE.BoxGeometry(0.19, 0.27, 0.012));
-// 近景玩家专属大号高清 3D 立牌几何体（横划/点选丝滑零遮挡！）
-const HERO_CARD_GEO = keepAliveGeo(new THREE.BoxGeometry(0.245, 0.35, 0.014));
 const SHOCKWAVE_GEO = keepAliveGeo(new THREE.RingGeometry(0.22, 0.38, 32).rotateX(-Math.PI / 2));
-
-const CARD_EDGE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.38 }));
-const CARD_SEL_EDGE_MAT = keepAliveMat(
-  new THREE.MeshStandardMaterial({
-    color: 0xfde047,
-    emissive: new THREE.Color(0xd97706),
-    emissiveIntensity: 0.45,
-    roughness: 0.25,
-  }),
-);
-const RACK_WOOD_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.38, metalness: 0.16 }));
-const RACK_GOLD_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.26, metalness: 0.68 }));
 
 const SEAT_STOOL_MAP = [0, 4, 2] as const; // Seat 0=正西主位, Seat 1=右斜4号凳, Seat 2=左斜2号凳
 const DEFAULT_SEAT_NAMES = ['你', '右席茶友', '左席茶友'];
@@ -134,12 +127,10 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     trim.position.y = 0.052;
     this.root.add(mat, trim);
 
-    // 2. 近景红木鎏金 3D 立牌托架（跟随本地玩家座位朝向）
-    const rackBase = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.048, 0.16), RACK_WOOD_MAT);
-    rackBase.position.set(0, 0.072, 1.72);
-    const rackLip = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.024, 0.025), RACK_GOLD_MAT);
-    rackLip.position.set(0, 0.1, 1.79);
-    this.myRackAnchor.add(rackBase, rackLip, this.myHandGroup);
+    // 2. 近景紫檀鎏金 3D 体素立牌架（跟随本地玩家座位朝向）
+    const voxelRack = buildVoxelRackMesh(1.96);
+    voxelRack.position.set(0, 0.074, 1.72);
+    this.myRackAnchor.add(voxelRack, this.myHandGroup);
     this.root.add(this.kittyGroup, this.playedGroup, this.otherHandsGroup, this.myRackAnchor);
 
     // 3. 炸弹/王炸 3D 金色冲击光环
@@ -193,32 +184,18 @@ export class DoudizhuTable3D implements ITabletop3DGame {
 
   private createFlatCardMesh(card: DdzCard, faceUp: boolean): THREE.Mesh {
     const topMat = faceUp ? getPokerFaceMat(card) : this.backMat;
-    return new THREE.Mesh(FLAT_CARD_GEO, [
-      CARD_EDGE_MAT,
-      CARD_EDGE_MAT,
-      topMat,
-      this.backMat,
-      CARD_EDGE_MAT,
-      CARD_EDGE_MAT,
-    ]);
+    return new THREE.Mesh(VOX_CARD_FLAT_GEO, [VOX_CARD_RIM_MAT, topMat, this.backMat]);
   }
 
   private createHeroCardMesh(card: DdzCard, highlighted: boolean): THREE.Mesh {
     const frontMat = getPokerFaceMat(card);
-    const edge = highlighted ? CARD_SEL_EDGE_MAT : CARD_EDGE_MAT;
-    return new THREE.Mesh(HERO_CARD_GEO, [edge, edge, edge, edge, frontMat, this.backMat]);
+    const rim = highlighted ? VOX_CARD_SEL_RIM_MAT : VOX_CARD_RIM_MAT;
+    return new THREE.Mesh(VOX_CARD_HERO_GEO, [rim, frontMat, this.backMat]);
   }
 
   private createAiStandCard(card: DdzCard | null): THREE.Mesh {
     const frontMat = card ? getPokerFaceMat(card) : this.backMat;
-    return new THREE.Mesh(AI_STAND_CARD_GEO, [
-      CARD_EDGE_MAT,
-      CARD_EDGE_MAT,
-      CARD_EDGE_MAT,
-      CARD_EDGE_MAT,
-      frontMat,
-      this.backMat,
-    ]);
+    return new THREE.Mesh(VOX_CARD_AI_GEO, [VOX_CARD_RIM_MAT, frontMat, this.backMat]);
   }
 
   private clearGroup(g: THREE.Group) {
@@ -246,13 +223,16 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     const viewSeat = this.mySeat >= 0 ? this.mySeat : 0;
     const viewYaw = this.seatYaw(viewSeat);
 
-    // 1. 桌面正前方 3 张 3D 地主底牌（叫牌期扣置，定地主后翻面亮出！）
+    // 1. 桌面正前方 3 张 3D 地主底牌 + 青玉鎏金体素托匣（叫牌期扣置，定地主后翻面亮出！）
     const kittyRevealed = this.state.phase !== 'bidding';
     const kittyHolder = new THREE.Group();
     kittyHolder.rotation.y = viewYaw;
+    const kittyTray = buildVoxelKittyTrayMesh();
+    kittyTray.position.set(0, 0.058, -1.28);
+    kittyHolder.add(kittyTray);
     this.state.kitty.forEach((card, idx) => {
       const mesh = this.createFlatCardMesh(card, kittyRevealed);
-      mesh.position.set((idx - 1) * 0.3, 0.066, -1.28);
+      mesh.position.set((idx - 1) * 0.3, 0.082, -1.28);
       kittyHolder.add(mesh);
     });
     this.kittyGroup.add(kittyHolder);
@@ -358,7 +338,8 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const mesh = this.createHeroCardMesh(card, isSel);
       const offset = idx - (m - 1) / 2;
       const baseY = 0.225;
-      const baseZ = 1.66 + idx * 0.0028 - Math.abs(offset) * 0.004;
+      // 严格从左至右单调递增叠放，保证右半手牌左上角标 100% 露出且零穿模！
+      const baseZ = 1.63 + idx * 0.0055;
       mesh.position.set(offset * spacing, isSel ? baseY + 0.088 : baseY, isSel ? baseZ + 0.032 : baseZ);
       mesh.rotation.x = -0.44; // 后仰朝向近景相机，大字花色一目了然！
       mesh.userData.cardId = card.id;
@@ -380,14 +361,10 @@ export class DoudizhuTable3D implements ITabletop3DGame {
       const isSel = this.isCardPreviewSelected(idx, cid);
       const offset = idx - (m - 1) / 2;
       const baseY = 0.225;
-      const baseZ = 1.66 + idx * 0.0028 - Math.abs(offset) * 0.004;
+      const baseZ = 1.63 + idx * 0.0055;
       mesh.position.set(offset * spacing, isSel ? baseY + 0.088 : baseY, isSel ? baseZ + 0.032 : baseZ);
       const mats = mesh.material as THREE.Material[];
-      const edge = isSel ? CARD_SEL_EDGE_MAT : CARD_EDGE_MAT;
-      mats[0] = edge;
-      mats[1] = edge;
-      mats[2] = edge;
-      mats[3] = edge;
+      mats[0] = isSel ? VOX_CARD_SEL_RIM_MAT : VOX_CARD_RIM_MAT;
     });
   }
 

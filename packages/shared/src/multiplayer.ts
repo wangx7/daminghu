@@ -1,5 +1,6 @@
 import type {
   BoatStyle,
+  EmoteId,
   EquippedFireworkId,
   EquippedWeaponId,
   FireworkToolId,
@@ -81,6 +82,7 @@ export interface NetEntitySnapshot {
   weaponId: EquippedWeaponId;
   fireworkId?: EquippedFireworkId;
   sitting?: boolean;
+  emote?: EmoteId | null;
   hp: number;
   maxHp: number;
   alive: boolean;
@@ -193,6 +195,7 @@ export type ClientToHostMsg =
       weaponId: EquippedWeaponId;
       fireworkId?: EquippedFireworkId;
       sitting?: boolean;
+      emote?: EmoteId | null;
     }
   | {
       type: 'fire';

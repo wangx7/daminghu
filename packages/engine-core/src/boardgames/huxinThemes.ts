@@ -1,5 +1,25 @@
 import * as THREE from 'three';
 import type { BoardGameKind } from '@daminghu/shared';
+import { JUNGLE_NAMES, type JungleRank } from './engines/jungleEngine';
+import {
+  getJungleMysteryBackTexture,
+  getJunglePieceTexture,
+  getMahjongTileTexture,
+  getPokerBackTexture,
+  getPokerCardTexture,
+} from './tabletop3d/tileTextures';
+import {
+  VOX_CARD_HERO_GEO,
+  VOX_CARD_RIM_MAT,
+  VOX_JUNGLE_BLOCK_GEO,
+  VOX_JUNGLE_SHELL_MAT,
+  VOX_MJ_HERO_GEO,
+  VOX_MJ_SHELL_MAT,
+} from './tabletop3d/voxelCardGeo';
+
+function makeOrbitFaceMat(tex: THREE.CanvasTexture | null, fallbackHex: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial(tex ? { map: tex } : { color: fallbackHex });
+}
 
 export interface BuiltHuxinTheme {
   group: THREE.Group;
@@ -144,13 +164,20 @@ export function buildHuxinThemeGroup(kind: BoardGameKind): BuiltHuxinTheme {
     addCornerBeacons(tg, 0x22c55e, 0xfacc15, 10.5);
     const orb = new THREE.Group();
     orb.position.y = 10.8;
-    const beasts = ['🐘象', '🦁狮', '🐯虎', '🐆豹', '🐺狼', '🐕狗', '🐱猫', '🐭鼠'];
-    beasts.forEach((b, idx) => {
-      const ang = (idx / beasts.length) * Math.PI * 2;
-      const p = makeHoloTextPlane(b, 3.0, 2.0, 'rgba(6, 78, 59, 0.72)', '#4ade80', '#fef08a');
-      p.position.set(Math.cos(ang) * 12.5, Math.sin(idx * 1.4) * 1.1, Math.sin(ang) * 12.5);
-      p.lookAt(0, p.position.y, 0);
-      orb.add(p);
+    const ranks: JungleRank[] = [8, 7, 6, 5, 4, 3, 2, 1];
+    const backMat = makeOrbitFaceMat(getJungleMysteryBackTexture(), 0x0f172a);
+    ranks.forEach((rk, idx) => {
+      const ang = (idx / ranks.length) * Math.PI * 2;
+      const side = idx % 2 === 0 ? 'red' : 'blue';
+      const meta = JUNGLE_NAMES[rk];
+      const frontMat = makeOrbitFaceMat(getJunglePieceTexture(side, meta.icon, meta.name, rk), side === 'red' ? 0xdc2626 : 0x2563eb);
+      const block = new THREE.Mesh(VOX_JUNGLE_BLOCK_GEO, [VOX_JUNGLE_SHELL_MAT, frontMat, backMat]);
+      block.scale.setScalar(5.4);
+      block.position.set(Math.cos(ang) * 12.5, Math.sin(idx * 1.4) * 1.1, Math.sin(ang) * 12.5);
+      block.lookAt(0, block.position.y, 0);
+      block.rotateX(Math.PI * 0.42);
+      block.userData.noStaticBatch = true;
+      orb.add(block);
     });
     tg.add(tagProp(orb, 12.5));
     return { group: tg, orbiter: orb };
@@ -244,48 +271,65 @@ export function buildHuxinThemeGroup(kind: BoardGameKind): BuiltHuxinTheme {
     addCornerBeacons(tg, 0xf59e0b, 0xf43f5e, 11.0);
     const orb = new THREE.Group();
     orb.position.y = 10.6;
-    const suits: Array<[string, string]> = [
-      ['♠', '#e2e8f0'],
-      ['♥', '#fb7185'],
-      ['♣', '#fde047'],
-      ['♦', '#fb7185'],
-      ['👑', '#fde047'],
-      ['♠', '#e2e8f0'],
-      ['♥', '#fb7185'],
-      ['♦', '#fb7185'],
+    const showcaseCards = [
+      { id: 53, rank: 17, suit: 'joker' as const, label: '大王', isRed: true },
+      { id: 0, rank: 14, suit: '♠' as const, label: 'A', isRed: false },
+      { id: 1, rank: 12, suit: '♥' as const, label: 'Q', isRed: true },
+      { id: 52, rank: 16, suit: 'joker' as const, label: '小王', isRed: false },
+      { id: 2, rank: 13, suit: '♦' as const, label: 'K', isRed: true },
+      { id: 3, rank: 11, suit: '♣' as const, label: 'J', isRed: false },
     ];
-    suits.forEach(([s, col], idx) => {
-      const ang = (idx / suits.length) * Math.PI * 2;
-      const p = makeHoloTextPlane(s, 2.5, 3.2, 'rgba(69, 26, 3, 0.72)', '#fbbf24', col);
-      p.position.set(Math.cos(ang) * 12.6, Math.sin(idx * 1.5) * 1.1, Math.sin(ang) * 12.6);
-      p.lookAt(0, p.position.y, 0);
-      orb.add(p);
+    const backMat = makeOrbitFaceMat(getPokerBackTexture(), 0x1d4ed8);
+    showcaseCards.forEach((card, idx) => {
+      const ang = (idx / showcaseCards.length) * Math.PI * 2;
+      const frontMat = makeOrbitFaceMat(getPokerCardTexture(card), 0xffffff);
+      const mesh = new THREE.Mesh(VOX_CARD_HERO_GEO, [VOX_CARD_RIM_MAT, frontMat, backMat]);
+      mesh.scale.setScalar(9.6);
+      mesh.position.set(Math.cos(ang) * 12.6, Math.sin(idx * 1.5) * 1.1, Math.sin(ang) * 12.6);
+      mesh.lookAt(0, mesh.position.y, 0);
+      mesh.rotateY(0.24);
+      mesh.userData.noStaticBatch = true;
+      orb.add(mesh);
     });
     tg.add(tagProp(orb, 12.6));
     return { group: tg, orbiter: orb };
   }
 
-  // mahjong
+  if (kind === 'billiards') {
+    addFloorRing(tg, 12.0, 13.2, 0x22d3ee);
+    addFloorRing(tg, 16.0, 16.9, 0xa3e635);
+    addCornerBeacons(tg, 0x22d3ee, 0xa3e635, 11.0);
+    const orb = new THREE.Group();
+    orb.position.y = 10.6;
+    const ballCols = [0xfacc15, 0x2563eb, 0xef4444, 0x7c3aed, 0xf97316, 0x16a34a, 0x9f1239, 0x111827];
+    const ballGeo = new THREE.SphereGeometry(0.95, 20, 14);
+    ballCols.forEach((col, idx) => {
+      const ang = (idx / ballCols.length) * Math.PI * 2;
+      const b = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.92 }));
+      b.position.set(Math.cos(ang) * 12.6, Math.sin(idx * 1.3) * 1.2, Math.sin(ang) * 12.6);
+      orb.add(b);
+    });
+    tg.add(tagProp(orb, 12.6));
+    return { group: tg, orbiter: orb };
+  }
+
+  // mahjong：悬浮自转的巨型 3D 体素国标麻将（红中 / 发财 / 白板 / 一条 / 一筒 / 八万 / 東）
   addFloorRing(tg, 12.0, 13.4, 0x10b981);
   addFloorRing(tg, 16.0, 17.0, 0xfde047);
   addCornerBeacons(tg, 0x10b981, 0xfde047, 11.0);
   const orb = new THREE.Group();
   orb.position.y = 10.8;
-  const tiles: Array<[string, string]> = [
-    ['東', '#e2e8f0'],
-    ['南', '#e2e8f0'],
-    ['西', '#e2e8f0'],
-    ['北', '#e2e8f0'],
-    ['中', '#fb7185'],
-    ['發', '#4ade80'],
-    ['白', '#7dd3fc'],
-  ];
-  tiles.forEach(([ch, col], idx) => {
-    const ang = (idx / tiles.length) * Math.PI * 2;
-    const p = makeHoloTextPlane(ch, 2.5, 3.3, 'rgba(6, 78, 59, 0.76)', '#34d399', col);
-    p.position.set(Math.cos(ang) * 12.4, Math.sin(idx * 1.2) * 0.9, Math.sin(ang) * 12.4);
-    p.lookAt(0, p.position.y, 0);
-    orb.add(p);
+  const mjShowcaseTiles = [31, 32, 33, 9, 18, 7, 27];
+  mjShowcaseTiles.forEach((tileId, idx) => {
+    const ang = (idx / mjShowcaseTiles.length) * Math.PI * 2;
+    const faceMat = makeOrbitFaceMat(getMahjongTileTexture(tileId), 0xfffdf7);
+    const mesh = new THREE.Mesh(VOX_MJ_HERO_GEO, [VOX_MJ_SHELL_MAT, faceMat]);
+    mesh.scale.setScalar(15.5);
+    mesh.position.set(Math.cos(ang) * 12.4, Math.sin(idx * 1.2) * 0.9, Math.sin(ang) * 12.4);
+    mesh.lookAt(0, mesh.position.y, 0);
+    mesh.rotateY(0.32);
+    mesh.userData.noStaticBatch = true;
+    orb.add(mesh);
   });
   tg.add(tagProp(orb, 12.4));
   return { group: tg, orbiter: orb };

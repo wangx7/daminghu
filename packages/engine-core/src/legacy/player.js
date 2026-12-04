@@ -292,6 +292,9 @@ export class TuanPlayer {
     this.root.add(this.fireworkHolder);
     this.fireworkId = null;
     this.fireworkFiring = false;
+    this.activeEmote = null;
+    this.emoteTimer = 0;
+    this.emoteElapsed = 0;
     this.chatBubble = null;
 
     this.fxBits = new Bits(110);
@@ -568,6 +571,8 @@ export class TuanPlayer {
     this.velY = 0;
     this.velZ = 0;
     this.speed = 0;
+    this.activeEmote = null;
+    this.emoteTimer = 0;
     this.sittingSeat = {
       id: 'sit_anywhere',
       type: 'rooftop',
@@ -584,8 +589,43 @@ export class TuanPlayer {
     return true;
   }
 
+  // 触发趣味姿态动作（挥手 / 欢呼 / 鼓掌 / 静心打坐），移动或跳跃自动自然结束
+  triggerEmote(emoteId) {
+    if (!emoteId) {
+      this.activeEmote = null;
+      this.emoteTimer = 0;
+      return null;
+    }
+    if (
+      this.inHeli ||
+      this.parachuting ||
+      this.inCar ||
+      this.swimming ||
+      this.ridingBus ||
+      this.ridingCruise ||
+      this.ridingFerrisCabin >= 0 ||
+      this.activeRideId
+    ) {
+      return null;
+    }
+    if (emoteId === 'meditate' && this.activeEmote === 'meditate') {
+      this.activeEmote = null;
+      this.emoteTimer = 0;
+      return null;
+    }
+    if (emoteId === 'meditate') {
+      this.sittingSeat = null;
+    }
+    this.activeEmote = emoteId;
+    this.emoteElapsed = 0;
+    this.emoteTimer = emoteId === 'meditate' ? 0 : 3.6;
+    return emoteId;
+  }
+
   // 统一跳跃入口（PC Space 与手机跳跃键共用：支持水中秒跃出岸 + 陆地/空中三段跳！）
   triggerJump() {
+    this.activeEmote = null;
+    this.emoteTimer = 0;
     if (this.sittingSeat) {
       this.sittingSeat = null;
       this.velY = 8.8;
@@ -1583,6 +1623,50 @@ export class TuanPlayer {
       this.tuanMesh.rotation.z = Math.sin(this.walkPhase) * Math.min(1, this.speed / 6) * 0.08;
     }
 
+    // 趣味姿态动作动画（挥手 / 欢呼 / 鼓掌 / 静心打坐）
+    if (this.activeEmote) {
+      if (this.speed > 0.6 || !this.onGround) {
+        this.activeEmote = null;
+        this.emoteTimer = 0;
+      } else {
+        this.emoteElapsed += dt;
+        if (this.emoteTimer > 0) {
+          this.emoteTimer -= dt;
+          if (this.emoteTimer <= 0) {
+            this.activeEmote = null;
+            this.emoteTimer = 0;
+          }
+        }
+        const et = this.emoteElapsed;
+        if (this.activeEmote === 'wave') {
+          this.tuanMesh.position.y += Math.abs(Math.sin(et * 6.2)) * 0.12;
+          this.tuanMesh.rotation.z = Math.sin(et * 10.5) * 0.24;
+          this.tuanMesh.rotation.y = Math.sin(et * 5.2) * 0.32;
+        } else if (this.activeEmote === 'cheer') {
+          const jump = Math.abs(Math.sin(et * 8.2));
+          this.tuanMesh.position.y += jump * 0.48;
+          this.tuanMesh.scale.set(0.115 * (1 - jump * 0.08), 0.115 * (1 + jump * 0.14), 0.115 * (1 - jump * 0.08));
+          this.tuanMesh.rotation.y = et * 5.4;
+          this.tuanMesh.rotation.z = Math.sin(et * 12) * 0.14;
+        } else if (this.activeEmote === 'clap') {
+          const beat = Math.abs(Math.sin(et * 11));
+          this.tuanMesh.position.y += beat * 0.08;
+          this.tuanMesh.scale.set(0.115 * (1 + beat * 0.08), 0.115 * (1 - beat * 0.06), 0.115 * (1 + beat * 0.08));
+          this.tuanMesh.rotation.x = -0.1 - beat * 0.14;
+          this.tuanMesh.rotation.z = Math.sin(et * 5.5) * 0.1;
+        } else if (this.activeEmote === 'meditate') {
+          const hover = Math.sin(et * 2.4) * 0.09;
+          this.tuanMesh.position.y = 0.24 + hover;
+          this.tuanMesh.scale.set(0.124, 0.102, 0.124);
+          this.tuanMesh.rotation.x = -0.06;
+          this.tuanMesh.rotation.y = Math.sin(et * 0.9) * 0.16;
+          if (Math.random() < 0.08) {
+            this._spawnFx(this.pos.x + (Math.random() - 0.5) * 0.9, this.pos.y + 0.35, this.pos.z + (Math.random() - 0.5) * 0.9, 0x9ef0d2, 0.75, 0.14);
+          }
+        }
+      }
+    }
+
     // 同步随身烟花模型姿态、炮管旋转与仰角瞄准（在第一人称过山车时隐藏）
     if (this.fireworkHolder) {
       const showFw = !!this.fireworkId && !hideAvatarForFP && !this.inHeli && !this.inCar;
@@ -1691,16 +1775,30 @@ export class TuanPlayer {
     this.aimBlend = THREE.MathUtils.lerp(this.aimBlend ?? 0, blendTarget, Math.min(1, dt * 9));
     const ab = this.aimBlend;
 
+    // 随身烟花专属赏景镜头：略微拉远并右偏构图，让主角位于下方前景，完整腾出高空烟花绽放画幅
+    const inFireworkCam =
+      !!this.fireworkId &&
+      !this.inCar &&
+      !this.inHeli &&
+      !this.activeRideId &&
+      this.ridingFerrisCabin < 0;
+    this.fireworkCamBlend = THREE.MathUtils.lerp(
+      this.fireworkCamBlend ?? 0,
+      inFireworkCam ? 1 : 0,
+      Math.min(1, dt * 6),
+    );
+    const fb = this.fireworkCamBlend;
+
     const extraDist = this.inHeli ? 6 : (this.inCar ? 2.5 : 0);
-    const roamDist = this.camDist + extraDist;
+    const roamDist = this.camDist + extraDist + 3.2 * fb;
     const combatDist = THREE.MathUtils.clamp(this.camDist * 0.62, 6.2, 11.5);
     const desiredDist = THREE.MathUtils.lerp(roamDist, combatDist, ab);
 
-    // 越肩右偏 + 抬高枢轴：让主角稳稳位于屏幕左下方，完全让出正中央准星与远处视野！
+    // 越肩右偏 + 抬高枢轴：持枪或手持烟花时让主角偏左下前景，完全让出正中央准星与高空视野！
     const rxCam = Math.cos(this.camYaw);
     const rzCam = -Math.sin(this.camYaw);
-    let shoulderRight = 1.55 * ab;
-    const pivotY = this.pos.y + 1.8 + 0.68 * ab;
+    let shoulderRight = 1.55 * ab + 0.95 * fb * (1 - ab);
+    const pivotY = this.pos.y + 1.8 + 0.68 * ab + 0.45 * fb * (1 - ab);
     if (this.collider && !this.inHeli && shoulderRight > 0.05) {
       const safeRight = this.collider.castCameraDistance(
         this.pos.x,
@@ -1717,9 +1815,11 @@ export class TuanPlayer {
     const pivotX = this.pos.x + rxCam * shoulderRight;
     const pivotZ = this.pos.z + rzCam * shoulderRight;
 
-    // 持枪时去掉漫游模式的 +0.6 俯视偏置，自然平视即可瞄准远处敌人，无需把镜头压得很平
+    // 持枪或手持烟花/仰望天空时去掉漫游模式的 +0.6 俯视偏置，自然仰望高空烟花与明湖夜色
+    const skyTiltUp = THREE.MathUtils.clamp((-this.camPitch - 0.04) / 0.36, 0, 1);
+    const flatBiasSuppress = Math.max(ab, fb, skyTiltUp);
     const dirX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
-    const dirY = (0.6 * (1 - ab) + Math.sin(this.camPitch) * desiredDist) / desiredDist;
+    const dirY = (0.6 * (1 - flatBiasSuppress) + Math.sin(this.camPitch) * desiredDist) / desiredDist;
     const dirZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
     const dirLen = Math.hypot(dirX, dirY, dirZ) || 1;
     const nx = dirX / dirLen, ny = dirY / dirLen, nz = dirZ / dirLen;
@@ -1738,11 +1838,15 @@ export class TuanPlayer {
     const cz = pivotZ + nz * this.smoothCamDist;
     camera.position.set(cx, cy, cz);
 
-    // 持枪时沿视线方向望向远方 80m 处，彻底避免仰视打鸟/高处敌人时镜头被地面高度卡平！
-    const lookForward = 80 * ab;
+    // 持枪、放烟花或单人/多人仰望天空时，沿真实镜头仰角前伸视线目标，彻底避免被地面高度压平看不到空中烟花！
+    const skyLookBlend = Math.max(ab, fb, skyTiltUp);
+    const lookForward = 86 * skyLookBlend;
+    const floorLift = cy - (pivotY + ny * this.smoothCamDist);
+    // 放烟花时再给一点柔和的仰望抬高，让玩家与升空绽放的满天礼花同时入画
+    const fireworkSkyBias = fb * (1 - ab) * 4.8;
     camera.lookAt(
       pivotX - nx * lookForward,
-      pivotY - ny * lookForward + ab * (cy - (pivotY + ny * this.smoothCamDist)),
+      pivotY - ny * lookForward + skyLookBlend * floorLift + fireworkSkyBias,
       pivotZ - nz * lookForward,
     );
   }

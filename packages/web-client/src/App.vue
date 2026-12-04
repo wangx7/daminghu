@@ -10,17 +10,50 @@ const stageRef = ref<HTMLElement | null>(null);
 const game = shallowRef<DamingLakeGame | null>(null);
 const initState = ref<'loading' | 'ready' | 'error'>('loading');
 const initError = ref('');
+const loadPercent = ref(12);
+const loadLabel = ref('正在铺展泉城画卷…');
+const hasBootSplash = ref(typeof document !== 'undefined' && !!document.getElementById('boot-splash'));
 const store = useGameStore();
+let mountSeq = 0;
 
-function mountGame() {
+function updateBootSplash(percent: number, label: string) {
+  loadPercent.value = percent;
+  loadLabel.value = label;
+  const fill = document.getElementById('boot-progress-fill');
+  const pct = document.getElementById('boot-progress-pct');
+  const text = document.getElementById('boot-progress-text');
+  if (fill) fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  if (pct) pct.textContent = `${Math.round(percent)}%`;
+  if (text) text.textContent = label;
+}
+
+function dismissBootSplash() {
+  if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('holdSplash')) return;
+  const splash = document.getElementById('boot-splash');
+  if (!splash) {
+    (window as unknown as { __stopBootSplashAnim?: () => void }).__stopBootSplashAnim?.();
+    hasBootSplash.value = false;
+    return;
+  }
+  splash.classList.add('boot-fade-out');
+  window.setTimeout(() => {
+    (window as unknown as { __stopBootSplashAnim?: () => void }).__stopBootSplashAnim?.();
+    splash.remove();
+    hasBootSplash.value = false;
+  }, 540);
+}
+
+async function mountGame() {
   if (!stageRef.value) return;
+  const seq = ++mountSeq;
   game.value?.dispose();
   game.value = null;
   initState.value = 'loading';
   initError.value = '';
+  updateBootSplash(12, '正在铺展泉城画卷…');
 
   try {
-    const instance = new DamingLakeGame(
+    const instance = await DamingLakeGame.createAsync(
       stageRef.value,
       {
         onHudUpdate: (snapshot) => store.updateHud(snapshot),
@@ -64,10 +97,19 @@ function mountGame() {
         initialVisitedIds: store.visitedLandmarks,
         network: getP2PNetworkOptions(),
       },
+      (progress) => {
+        if (seq !== mountSeq) return;
+        updateBootSplash(progress.percent, progress.label);
+      },
     );
+    if (seq !== mountSeq) {
+      instance.dispose();
+      return;
+    }
     store.landmarks = instance.getLandmarks();
     game.value = instance;
     initState.value = 'ready';
+    dismissBootSplash();
 
     // 识别分享链接或扫码 URL 中的 ?room=XXXXXX 参数，自动弹出快捷进房入口
     const params = new URLSearchParams(window.location.search);
@@ -76,6 +118,8 @@ function mountGame() {
       store.pendingInviteCode = inviteCode;
     }
   } catch (err) {
+    if (seq !== mountSeq) return;
+    dismissBootSplash();
     initState.value = 'error';
     initError.value =
       err instanceof Error && err.message
@@ -127,6 +171,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  mountSeq += 1;
   game.value?.dispose();
   game.value = null;
 });
@@ -136,6 +181,15 @@ onBeforeUnmount(() => {
   <div class="game-stage" :class="`quality-${store.hud.quality}`">
     <div ref="stageRef" class="webgl-host" />
     <GameHud v-if="initState === 'ready'" :game="game" />
+    <div v-else-if="initState === 'loading' && !hasBootSplash" class="modal-backdrop" role="status" aria-live="polite">
+      <div class="quiz-card" style="max-width: 360px; text-align: center;">
+        <h3>🪷 大明湖画卷载入中</h3>
+        <p style="margin: 10px 0 14px; font-size: 13px; opacity: 0.85;">{{ loadLabel }}（{{ Math.round(loadPercent) }}%）</p>
+        <div style="height: 6px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden;">
+          <div :style="{ width: `${loadPercent}%`, height: '100%', background: 'linear-gradient(90deg, #52b788, #f4c44e)', transition: 'width 0.25s ease' }" />
+        </div>
+      </div>
+    </div>
     <div v-else-if="initState === 'error'" class="modal-backdrop" role="alertdialog" aria-modal="true">
       <div class="quiz-card" style="max-width: 440px; text-align: center;">
         <h3>3D 场景初始化失败</h3>

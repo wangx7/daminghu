@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore } from '../stores/gameStore';
 
@@ -26,11 +26,66 @@ function playAgain() {
 function closeModal() {
   store.setMatchResult(null);
 }
+
+// 一局打完自动结束：倒计时后自动返回大明湖
+const AUTO_CLOSE_SECONDS = 12;
+const countdown = ref(AUTO_CLOSE_SECONDS);
+let timer: ReturnType<typeof setInterval> | null = null;
+
+function stopTimer() {
+  if (timer !== null) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+watch(
+  () => store.matchResult,
+  (res) => {
+    stopTimer();
+    if (!res) return;
+    countdown.value = AUTO_CLOSE_SECONDS;
+    timer = setInterval(() => {
+      countdown.value -= 1;
+      if (countdown.value <= 0) {
+        stopTimer();
+        closeModal();
+      }
+    }, 1000);
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(stopTimer);
+
+const tilt = ref({ x: 8, y: 0 });
+function onMove(e: PointerEvent) {
+  const el = e.currentTarget as HTMLElement;
+  const r = el.getBoundingClientRect();
+  const px = (e.clientX - r.left) / Math.max(1, r.width) - 0.5;
+  const py = (e.clientY - r.top) / Math.max(1, r.height) - 0.5;
+  tilt.value = { x: 8 - py * 14, y: px * 18 };
+}
+function onLeave() {
+  tilt.value = { x: 8, y: 0 };
+}
 </script>
 
 <template>
-  <div v-if="store.matchResult" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="closeModal">
-    <div class="guofeng-modal match-result-modal">
+  <div v-if="store.matchResult" class="modal-backdrop mr3d-stage" role="dialog" aria-modal="true" @click.self="closeModal">
+    <div class="mr3d-scene" @pointermove="onMove" @pointerleave="onLeave">
+      <div class="mr3d-trophy" aria-hidden="true">
+        <div class="mr3d-cube">
+          <span class="f f1">🏆</span><span class="f f2">🏆</span><span class="f f3">🏆</span>
+          <span class="f f4">🏆</span><span class="f f5">✨</span><span class="f f6">✨</span>
+        </div>
+        <div class="mr3d-ring" />
+        <div class="mr3d-ring r2" />
+      </div>
+    <div
+      class="guofeng-modal match-result-modal mr3d-card"
+      :style="{ transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)` }"
+    >
       <div class="modal-header">
         <h3>{{ titleText }}</h3>
         <button class="close-btn" @click="closeModal">✕</button>
@@ -67,9 +122,112 @@ function closeModal() {
       </div>
 
       <div class="btn-wrap" style="justify-content: flex-end; margin-top: 14px">
-        <button class="guofeng-btn" @click="closeModal">返回大明湖</button>
+        <button class="guofeng-btn" @click="closeModal">返回大明湖 · {{ countdown }}s</button>
         <button v-if="store.room.isHost" class="primary-btn" @click="playAgain">再来一局</button>
       </div>
     </div>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.mr3d-stage {
+  background: radial-gradient(ellipse at 50% 38%, rgba(14, 40, 80, 0.78), rgba(2, 6, 18, 0.92) 70%);
+}
+
+.mr3d-scene {
+  position: relative;
+  perspective: 1100px;
+  padding-top: 92px;
+  max-width: min(560px, 94vw);
+  width: 100%;
+  transform-style: preserve-3d;
+}
+
+.mr3d-card {
+  transform-style: preserve-3d;
+  transition: transform 0.18s ease-out;
+  background: linear-gradient(160deg, rgba(8, 16, 36, 0.94), rgba(14, 30, 58, 0.94));
+  border: 1.5px solid rgba(34, 211, 238, 0.7);
+  box-shadow:
+    0 0 0 1px rgba(250, 204, 21, 0.25),
+    0 28px 60px rgba(0, 0, 0, 0.6),
+    0 0 36px rgba(34, 211, 238, 0.35);
+  color: #e2e8f0;
+  max-height: calc(100dvh - 130px);
+  overflow-y: auto;
+}
+
+.mr3d-trophy {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 84px;
+  height: 84px;
+  margin-left: -42px;
+  transform-style: preserve-3d;
+  perspective: 600px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.mr3d-cube {
+  position: absolute;
+  inset: 14px;
+  transform-style: preserve-3d;
+  animation: mr3d-spin 6s linear infinite;
+}
+
+.mr3d-cube .f {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 34px;
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.4), rgba(34, 211, 238, 0.28));
+  border: 1.5px solid rgba(253, 230, 138, 0.85);
+  box-shadow: inset 0 0 16px rgba(250, 204, 21, 0.4);
+}
+
+.mr3d-cube .f1 { transform: translateZ(28px); }
+.mr3d-cube .f2 { transform: rotateY(180deg) translateZ(28px); }
+.mr3d-cube .f3 { transform: rotateY(90deg) translateZ(28px); }
+.mr3d-cube .f4 { transform: rotateY(-90deg) translateZ(28px); }
+.mr3d-cube .f5 { transform: rotateX(90deg) translateZ(28px); }
+.mr3d-cube .f6 { transform: rotateX(-90deg) translateZ(28px); }
+
+.mr3d-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(34, 211, 238, 0.75);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.6);
+  transform: rotateX(72deg);
+  animation: mr3d-ring 4s linear infinite;
+}
+
+.mr3d-ring.r2 {
+  border-color: rgba(250, 204, 21, 0.75);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.5);
+  transform: rotateX(72deg) rotateZ(60deg) scale(1.18);
+  animation-duration: 6s;
+  animation-direction: reverse;
+}
+
+@keyframes mr3d-spin {
+  from { transform: rotateX(-18deg) rotateY(0deg); }
+  to { transform: rotateX(-18deg) rotateY(360deg); }
+}
+
+@keyframes mr3d-ring {
+  from { transform: rotateX(72deg) rotateZ(0deg); }
+  to { transform: rotateX(72deg) rotateZ(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mr3d-cube,
+  .mr3d-ring {
+    animation: none;
+  }
+}
+</style>

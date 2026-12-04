@@ -80,6 +80,17 @@ export interface MjHudBridge {
   totalFan: number;
 }
 
+export interface BilliardsHudBridge {
+  power: number;
+  isMyShot: boolean;
+  rolling: boolean;
+  myGroupLabel: string;
+  oppGroupLabel: string;
+  myLeft: number;
+  oppLeft: number;
+  message: string;
+}
+
 /**
  * 极简悬浮 HUD 状态快照（由 3D 桌面游戏直接驱动，Vue 层仅渲染顶部状态胶囊与必要操作/可折叠结算卡，绝无全屏死板遮挡！）
  */
@@ -106,6 +117,7 @@ export interface TabletopHudSnapshot {
   settlement?: TabletopSettlementSummary | null;
   ddz?: DdzHudBridge | null;
   mj?: MjHudBridge | null;
+  billiards?: BilliardsHudBridge | null;
 }
 
 export interface TabletopCallbacks {
@@ -138,6 +150,8 @@ export interface ITabletop3DGame {
   endDragSelect?(): void;
   /** 可选：取消当前 3D 横划选牌（用于双指捏合缩放、失焦或触控中断，避免误出牌/误选牌） */
   cancelDragSelect?(): void;
+  /** 可选：游戏自定义镜头（boardMount 局部坐标下的机位 pos 与注视点 look）；返回 null 则沿用通用桌面镜头。每帧由竞技场调用，可借此记录当前镜头模式。 */
+  getCameraRig?(mode: TabletopCameraMode, isPortrait: boolean, spectating: boolean): { pos: THREE.Vector3; look: THREE.Vector3 } | null;
   /** 可选：联机同桌上下文与状态同步钩子（传 null 恢复单机模式） */
   setMultiplayerContext?(ctx: TabletopMultiplayerContext | null): void;
   exportState?(): unknown;

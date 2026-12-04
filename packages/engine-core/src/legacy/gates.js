@@ -77,7 +77,7 @@ export const GATES = [
     style: 'east_painted_gate',
     sign: '大明湖',
     backSign: '鹊华烟雨',
-    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间四柱小青瓦彩绘单檐大门，门前双石狮与绿球灌木迎客，悬红底金字「大明湖」匾。',
+    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间四柱小青瓦彩绘单檐大门，绿球灌木迎客，悬红底金字「大明湖」匾。',
     status: 'verified',
   },
   {
@@ -111,7 +111,7 @@ export const GATES = [
     style: 'citygate',
     sign: '老东门',
     backSign: '大明湖',
-    poem: '济南老东门（齐川门历史意象）青砖城台重檐城门楼，朝东临护城河与老东门码头，门前双石狮迎客，西通小东湖景区。',
+    poem: '济南老东门（齐川门历史意象）青砖城台重檐城门楼，朝东临护城河与老东门码头，西通小东湖景区。',
     status: 'built',
   },
   {
@@ -128,7 +128,7 @@ export const GATES = [
     style: 'swgate_complex',
     sign: '大明湖',
     backSign: '藕香荷韵',
-    poem: '大明湖西南角主入口，翠绿琉璃瓦重檐歇山二层门楼配六柱前抱厦门廊、大红宫灯、云片造型松与镇门双石狮，入园正对毛泽东《采桑子·重阳》黑金词碑。',
+    poem: '大明湖西南角主入口，翠绿琉璃瓦重檐歇山二层门楼配六柱前抱厦门廊、大红宫灯与云片造型松，入园正对毛泽东《采桑子·重阳》黑金词碑。',
     status: 'built',
   },
   {
@@ -145,7 +145,7 @@ export const GATES = [
     style: 'garden_gate',
     sign: '大明湖',
     backSign: '明湖西韵',
-    poem: '大明湖西岸园林入口，朝西紧邻明湖西路，粉墙黛瓦红柱门楼配镇门双石狮，入园即达龙泉池与湖西码头。',
+    poem: '大明湖西岸园林入口，朝西紧邻明湖西路，粉墙黛瓦红柱门楼古朴雅致，入园即达龙泉池与湖西码头。',
     status: 'built',
   },
 ];
@@ -315,7 +315,6 @@ function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   const steleSign = createSignboard({ title: '大眀湖', width: 0.95, height: 3.1, vertical: true, bgColor: '#dcd7ca', borderColor: '#8f8a7d', textColor: '#145230', seal: '' });
   steleSign.position.set(-12.5, 4.0, 4.18);
   g.add(signSouth, signNorth, steleSign);
-  addGuardianLions(g, gate, solidMat, collider, 7.6, 4.6, 0, 0.95);
 
   const snow = buildSnowCap(v, 3);
   g.add(snow);
@@ -356,7 +355,6 @@ function buildPaifang3(gate, solidMat, glowMat, collider, snowMeshes) {
   signB.position.set(0.5, 9.65, -0.18);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
-  addGuardianLions(g, gate, solidMat, collider, 6.2, 3.8, 0, 0.92);
 
   const snow = buildSnowCap(v, 5);
   g.add(snow);
@@ -398,7 +396,6 @@ function buildSePlazaGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const signR = createSignboard({ title: gate.backSign || '超然致远', subtitle: '按察司街北口', width: 4.4, height: 1.45, bgColor: '#1f2b38', textColor: '#f5d77f', seal: '' });
   signR.position.set(11.0, 2.7, 1.18);
   g.add(signL, signR);
-  addGuardianLions(g, gate, solidMat, collider, 6.2, 4.4, 0, 0.94);
 
   const snow = buildSnowCap(v, 4);
   g.add(snow);
@@ -538,8 +535,6 @@ function buildEastPaintedGate(gate, solidMat, glowMat, collider, snowMeshes) {
   signBack.position.set(0.5, 6.7, -1.22);
   signBack.rotation.y = Math.PI;
   g.add(signFront, signBack);
-  // 东门前左右一对镇门汉白玉石狮（面向正东迎客）
-  addGuardianLions(g, gate, solidMat, collider, 5.4, 4.6, 0, 0.96);
 
   const snow = buildSnowCap(v, 5);
   g.add(snow);
@@ -592,7 +587,6 @@ function buildGateHouse(gate, solidMat, glowMat, collider, snowMeshes, wide = fa
   signB.position.set(0.5, signY, signBackZ);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
-  addGuardianLions(g, gate, solidMat, collider, 6.2, 3.8, 0, 0.92);
 
   const snow = buildSnowCap(v, 5);
   g.add(snow);
@@ -633,7 +627,6 @@ function buildCityGate(gate, solidMat, glowMat, collider, snowMeshes) {
   signB.position.set(0.5, 9.6, -3.18);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
-  addGuardianLions(g, gate, solidMat, collider, 6.4, 6.2, 0, 1.05);
 
   const snow = buildSnowCap(v, 7);
   g.add(snow);
@@ -671,7 +664,6 @@ function buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes) {
   signB.position.set(0.5, 6.75, -2.18);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
-  addGuardianLions(g, gate, solidMat, collider, 5.6, 4.2, 0, 0.92);
 
   const snow = buildSnowCap(v, 5);
   g.add(snow);
@@ -761,8 +753,6 @@ function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes) {
   const coupletL = createSignboard({ title: '一城山色半城湖', width: 0.56, height: 3.1, vertical: true, bgColor: '#161b18', borderColor: '#267355', textColor: '#86e2b3', seal: '' });
   coupletL.position.set(-1.5, 4.1, 8.22);
   g.add(signF, signB, coupletR, coupletL);
-  // 西南门前抱厦石阶两侧一对镇门汉白玉石狮（位于 z=11.0 广场开阔处，与左右云片松相映）
-  addGuardianLions(g, gate, solidMat, collider, 6.6, 11.0, 0, 1.02);
 
   const snow = buildSnowCap(v, 6);
   g.add(snow);

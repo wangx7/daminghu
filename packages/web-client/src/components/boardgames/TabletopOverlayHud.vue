@@ -23,7 +23,6 @@ const emit = defineEmits<{
 const store = useGameStore();
 const banterDraft = ref('');
 const banterOpen = ref(false);
-const settlementCollapsed = ref(false);
 
 const yayiScore = ref<number>(Math.round(readNumber(STORAGE_KEYS.boardScore, 0) ?? 1000));
 
@@ -33,9 +32,9 @@ const snap = computed<TabletopHudSnapshot>(() =>
     selectedCubeGame: 'jungle',
     activeGame: null,
     cameraMode: 'scenic',
-    turnText: '✨ 旋转星核魔方 · 选定后全岛流光变身',
+    turnText: '✨ 拨动晶石光环 · 选定后全岛流光变身',
     turnTone: 'normal',
-    ruleHint: '直接点击桌上 3D 魔方晶面或下方快捷图标开局',
+    ruleHint: '拖动光环选择玩法，点击晶石直接开局',
     canUndo: false,
   },
 );
@@ -44,11 +43,7 @@ watch(
   () => snap.value.settlement?.matchKey,
   (key) => {
     const s = snap.value.settlement;
-    if (!key || !s) {
-      settlementCollapsed.value = false;
-      return;
-    }
-    settlementCollapsed.value = false;
+    if (!key || !s) return;
     if (!snap.value.isSpectating && !recordedMatchKeys.has(key)) {
       recordedMatchKeys.add(key);
       yayiScore.value = Math.max(0, yayiScore.value + s.scoreDelta);
@@ -71,12 +66,21 @@ const GAME_BANTER: Record<BoardGameKind, string[]> = {
   checkers: ['⭐ 连跳起飞！', '🌈 六席星阵绝美', '🔥 别挡我路呀'],
   doudizhu: ['🚀 王炸预警！', '💣 炸弹翻倍', '😂 这把牌太顺了'],
   mahjong: ['🀄 听牌啦！', '✨ 碰！', '🎉 准备胡大番'],
+  billiards: ['🎱 漂亮的一杆！', '😮 差一点进袋', '🔥 准备清台'],
 };
 
 const activeBanterChips = computed(() => GAME_BANTER[snap.value.activeGame ?? snap.value.selectedCubeGame]);
 
-function pickCubeGame(kind: BoardGameKind) {
-  props.game?.selectMagicCubeGame(kind);
+function stepCrystal(dir: 1 | -1) {
+  const list = BOARD_GAME_CATALOG;
+  const idx = list.findIndex((g) => g.id === snap.value.selectedCubeGame);
+  const next = list[(idx + dir + list.length) % list.length];
+  props.game?.selectMagicCubeGame(next.id);
+}
+
+function onPowerInput(e: Event) {
+  const val = Number((e.target as HTMLInputElement).value);
+  if (Number.isFinite(val)) act('setPower', val / 100);
 }
 
 function launchGame(kind?: BoardGameKind) {
@@ -141,7 +145,7 @@ function claimLabel(kind: string): string {
             <strong>
               {{
                 snap.stage === 'cube'
-                  ? '湖心亭 · 3D 星核魔方'
+                  ? '湖心亭 · 万象晶核'
                   : snap.stage === 'spectating'
                     ? `👀 围观 · ${selectedMeta.name}`
                     : selectedMeta.name
@@ -149,6 +153,9 @@ function claimLabel(kind: string): string {
             </strong>
             <small :class="snap.turnTone">{{ snap.turnText }}</small>
           </div>
+        </div>
+        <div v-if="snap.stage === 'playing' || snap.stage === 'spectating'" class="tt-self-badge" :title="playerName">
+          <span>🧑</span><b>{{ snap.stage === 'spectating' ? '围观' : playerName || '你' }}</b>
         </div>
         <div class="tt-top-actions">
           <button
@@ -170,7 +177,7 @@ function claimLabel(kind: string): string {
           <button v-if="snap.stage === 'spectating'" type="button" class="tt-chip primary" @click="claimSeatFromSpectating">
             🪑 入座
           </button>
-          <button v-if="snap.stage === 'playing'" type="button" class="tt-chip" @click="openCube">🧊 魔方</button>
+          <button v-if="snap.stage === 'playing'" type="button" class="tt-chip" @click="openCube">💎 选局</button>
           <button type="button" class="tt-chip" title="快捷头顶喊话" @click="banterOpen = !banterOpen">💬</button>
           <button type="button" class="tt-chip exit" @click="leave">
             {{ snap.stage === 'spectating' ? '退观' : '离座' }}
@@ -192,6 +199,11 @@ function claimLabel(kind: string): string {
         <span class="tt-stat-pill emerald">牌墙 <b>{{ snap.mj.wallCount }}</b></span>
       </div>
 
+      <div v-else-if="(snap.stage === 'playing' || snap.stage === 'spectating') && snap.billiards" class="tt-sub-stats">
+        <span class="tt-stat-pill gold">你 · {{ snap.billiards.myGroupLabel }} <b>余{{ snap.billiards.myLeft }}</b></span>
+        <span class="tt-stat-pill">对手 · {{ snap.billiards.oppGroupLabel }} <b>余{{ snap.billiards.oppLeft }}</b></span>
+      </div>
+
       <!-- 折叠式快捷冒泡喊话条（在座与围观玩家发送均从各自 3D 角色头顶冒出气泡！） -->
       <div v-if="banterOpen" class="tt-banter-pop">
         <div class="tt-banter-chips">
@@ -206,76 +218,21 @@ function claimLabel(kind: string): string {
       </div>
     </div>
 
-    <!-- ===== 国风可折叠悬浮战报卡（不铺黑底，收起即可 100% 复盘 3D 终局棋盘！） ===== -->
-    <div
-      v-if="snap.stage === 'playing' && snap.settlement && !settlementCollapsed"
-      class="tt-settlement-wrap"
-    >
-      <div class="tt-settlement-card" :class="snap.settlement.outcome">
-        <div class="tt-settlement-head">
-          <div class="tt-seal" :class="snap.settlement.outcome">{{ snap.settlement.stamp }}</div>
-          <div class="tt-settlement-titles">
-            <h4>{{ snap.settlement.title }}</h4>
-            <p>{{ snap.settlement.subtitle }}</p>
-          </div>
-          <div class="tt-score-box" :class="{ up: snap.settlement.scoreDelta >= 0, down: snap.settlement.scoreDelta < 0 }">
-            <small>雅弈分</small>
-            <strong>{{ yayiScore }}</strong>
-            <span>{{ snap.settlement.scoreDelta >= 0 ? `+${snap.settlement.scoreDelta}` : snap.settlement.scoreDelta }}</span>
-          </div>
-        </div>
-
-        <div v-if="snap.settlement.badges.length > 0" class="tt-settlement-badges">
-          <span v-for="b in snap.settlement.badges" :key="b" class="tt-badge-chip">{{ b }}</span>
-        </div>
-
-        <div class="tt-settlement-stats">
-          <div
-            v-for="st in snap.settlement.stats"
-            :key="st.label"
-            class="tt-stat-cell"
-            :class="{ highlight: st.highlight }"
-          >
-            <small>{{ st.label }}</small>
-            <b>{{ st.value }}</b>
-          </div>
-        </div>
-
-        <div class="tt-settlement-actions">
-          <button type="button" class="tt-chip" @click="settlementCollapsed = true">👀 收起看盘</button>
-          <button type="button" class="tt-chip" @click="openCube">🧊 换游戏</button>
-          <button type="button" class="tt-launch-btn compact" @click="act('restart')">🔄 再来一局</button>
-        </div>
-      </div>
-    </div>
-
     <!-- ===== 底部按阶段极简操作圆章（零 2D 手牌条！100% 直接点击/横划近景 3D 红木立牌架！） ===== -->
-    <!-- 1. 选魔方阶段 -->
-    <div v-if="snap.stage === 'cube'" class="tt-bottom-dock cube">
-      <div class="tt-drag-hint">👆 按住滑动可 360° 自由转动 3D 星核魔方，点击晶面或下方图标直接开局</div>
-      <div class="tt-cube-chips">
-        <button
-          v-for="g in BOARD_GAME_CATALOG"
-          :key="g.id"
-          type="button"
-          class="tt-game-chip"
-          :class="{ active: snap.selectedCubeGame === g.id }"
-          :style="{ '--chip-glow': g.cssGlow }"
-          @click="pickCubeGame(g.id)"
-        >
-          <span>{{ g.icon }}</span>
-          <b>{{ g.shortName }}</b>
-        </button>
-      </div>
+    <!-- 1. 选局水晶阶段：玩法晶石全部在 3D 光环里，这里只留翻页与开局 -->
+    <div v-if="snap.stage === 'cube'" class="tt-bottom-dock cube crystal">
+      <div class="tt-drag-hint">👆 拖动 3D 晶石光环选择玩法，点击正前方晶石直接开局</div>
       <div class="tt-cube-launch-row">
+        <button type="button" class="tt-crystal-arrow" aria-label="上一个玩法" @click="stepCrystal(-1)">‹</button>
         <div class="tt-cube-desc">
-          <strong>{{ selectedMeta.themeTitle }}</strong>
+          <strong>{{ selectedMeta.icon }} {{ selectedMeta.name }}</strong>
           <span>{{ selectedMeta.themeSubtitle }}</span>
         </div>
-        <div class="tt-cube-btns">
-          <button type="button" class="tt-chip" @click="restoreOrigin">原貌</button>
-          <button type="button" class="tt-launch-btn" @click="launchGame()">✨ 流光变身 · 落桌开局</button>
-        </div>
+        <button type="button" class="tt-crystal-arrow" aria-label="下一个玩法" @click="stepCrystal(1)">›</button>
+      </div>
+      <div class="tt-cube-btns">
+        <button type="button" class="tt-chip" @click="restoreOrigin">原貌</button>
+        <button type="button" class="tt-launch-btn" @click="launchGame()">✨ 启动水晶 · 开局</button>
       </div>
     </div>
 
@@ -291,10 +248,6 @@ function claimLabel(kind: string): string {
     <div v-else-if="snap.stage === 'playing' && snap.ddz" class="tt-bottom-dock passthrough">
       <div v-if="snap.ddz.phase === 'ended'" class="tt-action-strip">
         <span class="tt-win-pill">{{ snap.ddz.winnerText }}</span>
-        <button v-if="snap.settlement && settlementCollapsed" type="button" class="tt-chip" @click="settlementCollapsed = false">
-          📜 战报
-        </button>
-        <button type="button" class="tt-launch-btn compact" @click="act('restart')">再来一局</button>
       </div>
       <div v-else-if="snap.ddz.isMyBid" class="tt-action-strip">
         <button type="button" class="tt-chip" @click="act('bid', 0)">不叫</button>
@@ -327,10 +280,6 @@ function claimLabel(kind: string): string {
       <div v-if="snap.mj.phase === 'ended'" class="tt-action-strip">
         <span class="tt-win-pill">{{ snap.mj.winnerText }}</span>
         <span v-for="f in snap.mj.fanBreakdown" :key="f.name" class="tt-chip mini">{{ f.name }} +{{ f.score }}番</span>
-        <button v-if="snap.settlement && settlementCollapsed" type="button" class="tt-chip" @click="settlementCollapsed = false">
-          📜 战报
-        </button>
-        <button type="button" class="tt-launch-btn compact" @click="act('restart')">再来一局</button>
       </div>
       <div v-else-if="snap.mj.phase === 'claiming' && snap.mj.isMyClaim && snap.mj.claimTile !== null" class="tt-action-strip claim">
         <span class="tt-claim-label">{{ snap.mj.claimFromName }} 打出 {{ MJ_TILE_META[snap.mj.claimTile].fullName }}</span>
@@ -406,11 +355,22 @@ function claimLabel(kind: string): string {
         <button v-if="snap.vsAi !== undefined && !snap.isMultiplayer" type="button" class="tt-chip" @click="act('toggleAi')">
           {{ snap.vsAi ? '🤖 人机' : '👥 同屏' }}
         </button>
+        <template v-if="snap.activeGame === 'billiards' && snap.billiards && snap.billiards.isMyShot">
+          <button type="button" class="tt-chip" title="左微调瞄准" @click="act('aimNudge', -1)">◀</button>
+          <input
+            type="range"
+            min="10"
+            max="100"
+            step="1"
+            class="tt-power-range"
+            :value="Math.round(snap.billiards.power * 100)"
+            @input="onPowerInput"
+          />
+          <span class="tt-inline-tip" style="display:inline">{{ Math.round(snap.billiards.power * 100) }}%</span>
+          <button type="button" class="tt-chip" title="右微调瞄准" @click="act('aimNudge', 1)">▶</button>
+        </template>
         <button v-if="snap.canHint" type="button" class="tt-chip" @click="act('hint')">💡 支招</button>
         <button v-if="snap.canUndo" type="button" class="tt-chip" @click="act('undo')">悔棋</button>
-        <button v-if="snap.settlement && settlementCollapsed" type="button" class="tt-chip" @click="settlementCollapsed = false">
-          📜 战报
-        </button>
         <button type="button" class="tt-chip primary" @click="act('restart')">重开</button>
         <span class="tt-inline-tip">{{ snap.ruleHint }}</span>
       </div>

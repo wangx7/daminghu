@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 
 const rootDir = resolve(import.meta.dirname, '..');
@@ -38,6 +38,7 @@ try {
       external: ['node:*'],
       alias: {
         '@daminghu/shared': resolve(rootDir, 'packages/shared/src/index.ts'),
+        'three/examples/jsm': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
         three: engineRequire.resolve('three'),
       },
     });

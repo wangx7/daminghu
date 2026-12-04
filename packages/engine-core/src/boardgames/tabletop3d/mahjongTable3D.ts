@@ -25,6 +25,21 @@ import {
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import { getMahjongTileTexture } from './tileTextures';
+import {
+  VOX_DICE_GEO,
+  VOX_DICE_MAT,
+  VOX_MJ_AI_STAND_GEO,
+  VOX_MJ_FLAT_GEO,
+  VOX_MJ_HERO_GEO,
+  VOX_MJ_HERO_SEL_MAT,
+  VOX_MJ_SHELL_MAT,
+  VOX_MJ_WALL_GEO,
+  VOX_RIVER_BEACON_GEO,
+  VOX_RIVER_BEACON_MAT,
+  VOX_TING_LANTERN_GEO,
+  VOX_TING_LANTERN_MAT,
+  buildVoxelRackMesh,
+} from './voxelCardGeo';
 import type {
   ITabletop3DGame,
   TabletopCallbacks,
@@ -33,39 +48,7 @@ import type {
   TabletopSettlementSummary,
 } from './types';
 
-// 3D 立体翡翠玉背 + 象牙牌体麻将牌（平放河牌、他家暗立牌 & 近景大号可交互立牌）
-const FLAT_TILE_GEO = keepAliveGeo(new THREE.BoxGeometry(0.112, 0.064, 0.148));
-const AI_STAND_TILE_GEO = keepAliveGeo(new THREE.BoxGeometry(0.126, 0.17, 0.072));
-const HERO_TILE_GEO = keepAliveGeo(new THREE.BoxGeometry(0.124, 0.184, 0.08));
-const WALL_TILE_GEO = keepAliveGeo(new THREE.BoxGeometry(0.105, 0.06, 0.138));
-const BEACON_GEO = keepAliveGeo(new THREE.ConeGeometry(0.048, 0.14, 6).rotateX(Math.PI));
-const TING_PIP_GEO = keepAliveGeo(new THREE.OctahedronGeometry(0.024));
-const DICE_GEO = keepAliveGeo(new THREE.BoxGeometry(0.054, 0.054, 0.054));
-
-const IVORY_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xf7f2e7, roughness: 0.28 }));
-const HERO_SEL_IVORY_MAT = keepAliveMat(
-  new THREE.MeshStandardMaterial({
-    color: 0xfef9c3,
-    emissive: new THREE.Color(0xd97706),
-    emissiveIntensity: 0.32,
-    roughness: 0.24,
-  }),
-);
-const JADE_BACK_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.22, metalness: 0.14 }));
-const BEACON_MAT = keepAliveMat(
-  new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92 }),
-);
-const TING_PIP_MAT = keepAliveMat(
-  new THREE.MeshStandardMaterial({
-    color: 0xfde047,
-    emissive: new THREE.Color(0xf59e0b),
-    emissiveIntensity: 0.75,
-    roughness: 0.2,
-  }),
-);
-const RACK_WOOD_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.36, metalness: 0.16 }));
-const RACK_GOLD_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.26, metalness: 0.68 }));
-
+// 3D 立体翡翠玉背 + 竹金榫线 + 象牙凹槽体素麻将牌（平放河牌、他家暗立牌 & 近景大号可交互立牌）
 const faceMatCache = new Map<number, THREE.MeshStandardMaterial>();
 function getTileFaceMat(tile: number): THREE.MeshStandardMaterial {
   const cached = faceMatCache.get(tile);
@@ -144,23 +127,22 @@ export class MahjongTable3D implements ITabletop3DGame {
     centerRing.position.y = 0.086;
     this.root.add(frame, well, centerPlate, centerRing);
 
-    // 2. 桌心罗盘上的两枚 3D 象牙红点骰子（开局真实骨碌旋转！）
-    const diceMat = new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.22 });
-    const d1 = new THREE.Mesh(DICE_GEO, diceMat);
-    const d2 = new THREE.Mesh(DICE_GEO, diceMat);
-    d1.position.set(-0.048, 0.112, -0.02);
-    d2.position.set(0.052, 0.112, 0.028);
+    // 2. 桌心罗盘上的两枚真点数 3D 体素骰子（开局骨碌旋转，落地稳稳贴平！）
+    const d1 = new THREE.Mesh(VOX_DICE_GEO, VOX_DICE_MAT);
+    const d2 = new THREE.Mesh(VOX_DICE_GEO, VOX_DICE_MAT);
+    d1.position.set(-0.052, 0.115, -0.02);
+    d2.position.set(0.056, 0.115, 0.028);
+    d1.rotation.set(0, 0.35, 0);
+    d2.rotation.set(Math.PI * 0.5, -0.45, 0);
     this.dicePair = [d1, d2];
     this.root.add(d1, d2);
 
-    // 3. 近景温润红木实木立牌尺（正对本地玩家视角，摆放 14 张大号立体象牙翡翠麻将牌！）
-    const rackWood = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.044, 0.13), RACK_WOOD_MAT);
-    rackWood.position.set(0, 0.094, 1.48);
-    const rackGold = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.02, 0.022), RACK_GOLD_MAT);
-    rackGold.position.set(0, 0.118, 1.54);
-    this.myRackAnchor.add(rackWood, rackGold, this.myHandGroup, this.myDecorGroup);
+    // 3. 近景体素紫檀鎏金立牌尺（正对本地玩家视角，摆放 14 张大号体素微雕麻将牌！）
+    const voxelRack = buildVoxelRackMesh(1.94);
+    voxelRack.position.set(0, 0.095, 1.48);
+    this.myRackAnchor.add(voxelRack, this.myHandGroup, this.myDecorGroup);
 
-    this.latestBeacon = new THREE.Mesh(BEACON_GEO, BEACON_MAT);
+    this.latestBeacon = new THREE.Mesh(VOX_RIVER_BEACON_GEO, VOX_RIVER_BEACON_MAT);
     this.latestBeacon.visible = false;
     this.root.add(
       this.wallsGroup,
@@ -206,25 +188,18 @@ export class MahjongTable3D implements ITabletop3DGame {
 
   private createFlatTile(tile: number): THREE.Mesh {
     const face = getTileFaceMat(tile);
-    return new THREE.Mesh(FLAT_TILE_GEO, [IVORY_MAT, IVORY_MAT, face, JADE_BACK_MAT, IVORY_MAT, IVORY_MAT]);
+    return new THREE.Mesh(VOX_MJ_FLAT_GEO, [VOX_MJ_SHELL_MAT, face]);
   }
 
   private createAiStandingTile(): THREE.Mesh {
-    // 暗立牌：背面朝向桌心（翡翠绿背），正面象牙朝向持牌者自己
-    return new THREE.Mesh(AI_STAND_TILE_GEO, [
-      IVORY_MAT,
-      IVORY_MAT,
-      IVORY_MAT,
-      IVORY_MAT,
-      IVORY_MAT,
-      JADE_BACK_MAT,
-    ]);
+    // 暗立牌：背面朝向桌心（翠玉体素背），正面象牙朝向持牌者自己
+    return new THREE.Mesh(VOX_MJ_AI_STAND_GEO, VOX_MJ_SHELL_MAT);
   }
 
   private createHeroTile(tile: number, selected: boolean): THREE.Mesh {
     const face = getTileFaceMat(tile);
-    const body = selected ? HERO_SEL_IVORY_MAT : IVORY_MAT;
-    return new THREE.Mesh(HERO_TILE_GEO, [body, body, body, body, face, JADE_BACK_MAT]);
+    const shell = selected ? VOX_MJ_HERO_SEL_MAT : VOX_MJ_SHELL_MAT;
+    return new THREE.Mesh(VOX_MJ_HERO_GEO, [shell, face]);
   }
 
   private clearGroup(g: THREE.Group) {
@@ -241,10 +216,9 @@ export class MahjongTable3D implements ITabletop3DGame {
     this.clearGroup(this.myHandGroup);
     this.clearGroup(this.myDecorGroup);
 
-    // 1. 四面缩减式 3D 双层牌墙
+    // 1. 四面缩减式 3D 双层体素牌墙
     const remainingStacks = Math.ceil(this.state.wall.length / 2);
     const perSide = Math.ceil(remainingStacks / 4);
-    const wallMatArr = [IVORY_MAT, IVORY_MAT, JADE_BACK_MAT, IVORY_MAT, IVORY_MAT, IVORY_MAT];
     const sideConfigs = [
       { cx: 0, cz: -1.0, rotY: 0 },
       { cx: 1.0, cz: 0, rotY: Math.PI / 2 },
@@ -261,9 +235,9 @@ export class MahjongTable3D implements ITabletop3DGame {
       wg.rotation.y = sc.rotY;
       for (let i = 0; i < cnt; i++) {
         const x = (i - (cnt - 1) / 2) * 0.11;
-        const bot = new THREE.Mesh(WALL_TILE_GEO, wallMatArr);
+        const bot = new THREE.Mesh(VOX_MJ_WALL_GEO, VOX_MJ_SHELL_MAT);
         bot.position.set(x, 0, 0);
-        const top = new THREE.Mesh(WALL_TILE_GEO, wallMatArr);
+        const top = new THREE.Mesh(VOX_MJ_WALL_GEO, VOX_MJ_SHELL_MAT);
         top.position.set(x, 0.062, 0);
         wg.add(bot, top);
       }
@@ -394,9 +368,9 @@ export class MahjongTable3D implements ITabletop3DGame {
       mesh.userData.handIdx = idx;
       this.myHandGroup.add(mesh);
 
-      // 若打出该张牌即可进入「听牌」，在 3D 麻将牌顶端悬浮一枚金色菱形听牌灵珠！
+      // 若打出该张牌即可进入「听牌」，在 3D 麻将牌顶端悬浮一枚精致体素鎏金听牌小宫灯！
       if (tingMap.has(tile)) {
-        const pip = new THREE.Mesh(TING_PIP_GEO, TING_PIP_MAT);
+        const pip = new THREE.Mesh(VOX_TING_LANTERN_GEO, VOX_TING_LANTERN_MAT);
         pip.position.set(x, (isSel ? baseY + 0.088 : baseY) + 0.145, baseZ - 0.02);
         pip.userData.forHandIdx = idx;
         this.myDecorGroup.add(pip);
@@ -427,11 +401,7 @@ export class MahjongTable3D implements ITabletop3DGame {
       mesh.position.y = isSel ? baseY + 0.088 : baseY;
       mesh.position.z = isSel ? baseZ - 0.025 : baseZ;
       const mats = mesh.material as THREE.Material[];
-      const body = isSel ? HERO_SEL_IVORY_MAT : IVORY_MAT;
-      mats[0] = body;
-      mats[1] = body;
-      mats[2] = body;
-      mats[3] = body;
+      mats[0] = isSel ? VOX_MJ_HERO_SEL_MAT : VOX_MJ_SHELL_MAT;
     }
     for (const ch of this.myDecorGroup.children) {
       const forIdx = ch.userData.forHandIdx as number | undefined;
@@ -663,9 +633,15 @@ export class MahjongTable3D implements ITabletop3DGame {
     stepPieceTweens(this.tweens, dt);
     if (this.diceSpinTimer > 0) {
       this.diceSpinTimer = Math.max(0, this.diceSpinTimer - dt);
-      const spin = this.diceSpinTimer * 18;
-      this.dicePair[0].rotation.set(spin, spin * 1.3, 0);
-      this.dicePair[1].rotation.set(-spin * 1.1, spin, spin * 0.7);
+      if (this.diceSpinTimer === 0) {
+        const snap = (a: number) => Math.round(a / (Math.PI / 2)) * (Math.PI / 2);
+        this.dicePair[0].rotation.set(snap(this.dicePair[0].rotation.x), this.dicePair[0].rotation.y, snap(this.dicePair[0].rotation.z));
+        this.dicePair[1].rotation.set(snap(this.dicePair[1].rotation.x), this.dicePair[1].rotation.y, snap(this.dicePair[1].rotation.z));
+      } else {
+        const spin = this.diceSpinTimer * 18;
+        this.dicePair[0].rotation.set(spin, spin * 1.3, 0);
+        this.dicePair[1].rotation.set(-spin * 1.1, spin, spin * 0.7);
+      }
     }
     if (this.latestBeacon.visible) {
       this.latestBeacon.position.y = 0.32 + Math.sin(elapsed * 5.2) * 0.04;

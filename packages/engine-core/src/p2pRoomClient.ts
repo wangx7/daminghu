@@ -7,6 +7,7 @@ import {
   type BoardGameKind,
   type ChatBubbleEvent,
   type ClientToHostMsg,
+  type EmoteId,
   type EquippedFireworkId,
   type EquippedWeaponId,
   type FireworkToolId,
@@ -50,6 +51,7 @@ export interface LocalPlayerNetState {
   weaponId: EquippedWeaponId;
   fireworkId?: EquippedFireworkId;
   sitting?: boolean;
+  emote?: EmoteId | null;
 }
 
 export interface PassengerSyncInfo {
@@ -1846,6 +1848,7 @@ export class P2PRoomClient {
       entity.weaponId = msg.weaponId;
       entity.fireworkId = msg.fireworkId ?? null;
       entity.sitting = !!msg.sitting;
+      entity.emote = msg.emote ?? null;
     } else if (msg.type === 'fire') {
       if (entity.alive && Number.isFinite(msg.yaw)) {
         const safePitch = typeof msg.pitch === 'number' && Number.isFinite(msg.pitch) ? msg.pitch : 0;
@@ -2581,6 +2584,7 @@ export class P2PRoomClient {
         hostEntity.weaponId = localState.weaponId;
         hostEntity.fireworkId = localState.fireworkId ?? null;
         hostEntity.sitting = !!localState.sitting;
+        hostEntity.emote = localState.emote ?? null;
       }
 
       // 房主权威对齐所有同乘乘客与公共设施乘客坐标，确保高速行车/过山车时命中判定与第三视角不滞后
@@ -2728,6 +2732,7 @@ export class P2PRoomClient {
             weaponId: localState.weaponId,
             fireworkId: localState.fireworkId ?? null,
             sitting: !!localState.sitting,
+            emote: localState.emote ?? null,
           });
         }
       }
@@ -2764,6 +2769,7 @@ export class P2PRoomClient {
       weaponId: e.weaponId,
       fireworkId: e.fireworkId ?? null,
       sitting: !!e.sitting,
+      emote: e.emote ?? null,
       hp: Math.round(e.hp),
       maxHp: e.maxHp,
       alive: e.alive,

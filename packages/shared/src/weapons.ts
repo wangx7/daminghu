@@ -2,7 +2,7 @@ import type { WeaponId } from './skins';
 
 export interface WeaponConfig {
   id: WeaponId;
-  slot: 1 | 2 | 3 | 4;
+  slot: 1 | 2 | 3;
   name: string;
   role: string;
   description: string;
@@ -79,24 +79,6 @@ export const WEAPON_CATALOG: readonly WeaponConfig[] = [
     color: 0xf59e0b,
     accentColor: 0xfef3c7,
     projectileRadius: 0.26,
-  },
-  {
-    id: 'gatling_firework',
-    slot: 4,
-    name: '炫彩加特林烟花筒',
-    role: '庆典烟花',
-    description: '红金六管加特林烟花，按住连发彩焰星雨（可切换加特林/仙女棒/高空礼花/地面喷泉 4 种烟花弹药，零伤害纯观赏）。',
-    freeUnlockHint: '默认永久免费解锁（快捷键 4 随时拿出）',
-    damage: 0,
-    cooldownSec: 0.12,
-    projectileSpeed: 48,
-    gravity: 9.8,
-    splashRadius: 0,
-    knockback: 0,
-    maxRange: 120,
-    color: 0xd62828,
-    accentColor: 0xf4c44e,
-    projectileRadius: 0.24,
   },
 ] as const;
 

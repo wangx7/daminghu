@@ -63,7 +63,7 @@ import * as THREE from 'three';
 import { createFakePlatform } from './helpers/fakePlatform.ts';
 
 test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle, Xiangqi, Gomoku, Checkers, Doudizhu, and 136-tile Mahjong', async () => {
-  assert.equal(BOARD_GAME_CATALOG.length, 6);
+  assert.equal(BOARD_GAME_CATALOG.length, 7);
 
   // 1) 湖心岛星核魔方与全岛流光变身系统
   const scene = new THREE.Scene();
@@ -636,6 +636,98 @@ test('boardgames regression: mahjong rules, ddz dual-patterns, gomoku double-jum
   const beforeLen = mj3d.getHudData().mj?.hand.length ?? 0;
   mj3d.cancelDragSelect?.();
   assert.equal(mj3d.getHudData().mj?.hand.length, beforeLen, 'cancelDragSelect must never discard');
+  const mjTiles = mj3d.getInteractiveObjects().filter((o) => o.userData.handIdx !== undefined);
+  assert.ok(mjTiles.length >= 13 && mjTiles.every((o) => o instanceof THREE.Mesh), 'Mahjong hand tiles must be single THREE.Mesh instances');
   mj3d.setMultiplayerContext?.(null);
   mj3d.dispose();
+
+  // 6) 体素棋牌：斗地主 20 张地主牌从左至右单调递增叠放防遮挡 & 狮虎兽暗棋方牌可交互
+  const ddz20 = createTabletop3DGame('doudizhu', { onHudChange: () => {}, onBanter: () => {} });
+  let ds20 = createDdzState(42);
+  ds20 = applyDdzBid(ds20, 0, 3)!;
+  ddz20.importState!(ds20);
+  const ddzCards = ddz20
+    .getInteractiveObjects()
+    .filter((o) => typeof o.userData.handIdx === 'number')
+    .sort((a, b) => (a.userData.handIdx as number) - (b.userData.handIdx as number));
+  assert.equal(ddzCards.length, 20);
+  for (let i = 1; i < ddzCards.length; i++) {
+    assert.ok(ddzCards[i] instanceof THREE.Mesh);
+    assert.ok(
+      ddzCards[i].position.z > ddzCards[i - 1].position.z,
+      `Doudizhu card ${i} z (${ddzCards[i].position.z}) must be strictly in front of card ${i - 1} (${ddzCards[i - 1].position.z})`,
+    );
+  }
+  ddz20.dispose();
+
+  const jg3d = createTabletop3DGame('jungle', { onHudChange: () => {}, onBanter: () => {} });
+  const jgObjs = jg3d.getInteractiveObjects().filter((o) => Array.isArray(o.userData.cell));
+  assert.ok(jgObjs.length >= 16 && jgObjs.every((o) => o instanceof THREE.Mesh));
+  jg3d.dispose();
+});
+
+
+test('billiards: deterministic physics, pocket + rules resolution and AI shot', async () => {
+  const {
+    BILLIARDS,
+    createBilliardsState,
+    simulateShot,
+    pickBilliardsAiShot,
+    serializeBilliardsState,
+    deserializeBilliardsState,
+  } = await import('../packages/engine-core/src/boardgames/engines/billiardsEngine.ts');
+  const st = createBilliardsState(7);
+  assert.equal(st.balls.length, 16);
+  assert.equal(st.balls.filter((b) => !b.pocketed).length, 16);
+  // 球不重叠
+  for (let i = 0; i < 16; i++) {
+    for (let j = i + 1; j < 16; j++) {
+      assert.ok(Math.hypot(st.balls[i].x - st.balls[j].x, st.balls[i].z - st.balls[j].z) >= BILLIARDS.R * 2 - 1e-6);
+    }
+  }
+  // 开球：球静止收敛，且所有球保持在台内
+  const after = simulateShot(st, 0, 1);
+  assert.ok(after.shots === 1);
+  for (const b of after.balls) {
+    assert.equal(b.vx, 0);
+    if (!b.pocketed) {
+      assert.ok(Math.abs(b.x) <= BILLIARDS.L && Math.abs(b.z) <= BILLIARDS.W);
+    }
+  }
+  // 空杆：母球打向无球方向（反向）→ 犯规换手
+  const miss = simulateShot(st, Math.PI, 0.3);
+  assert.equal(miss.turn, 1);
+  assert.equal(miss.foulFlag, true);
+  // AI 能给出有限的击球
+  const ai = pickBilliardsAiShot(st, () => 0.5);
+  assert.ok(Number.isFinite(ai.angle) && ai.power > 0 && ai.power <= 1);
+  // 同步序列化往返
+  const back = deserializeBilliardsState(serializeBilliardsState(after));
+  assert.ok(back && back.balls.length === 16);
+});
+
+test('billiards table 3D mounts, aims, shoots and settles in headless mode', () => {
+  const game = createTabletop3DGame('billiards', { onHudChange() {}, onBanter() {} });
+  assert.equal(game.kind, 'billiards');
+  game.update(0.016, 0);
+  const rig0 = game.getCameraRig?.('scenic', false, false) ?? null;
+  assert.ok(rig0 !== null, 'scenic cue camera rig should be active on player turn');
+  if (!rig0) throw new Error('rig0 should not be null');
+  assert.equal(game.getCameraRig?.('topdown', false, false) ?? null, null);
+  assert.equal(game.getCameraRig?.('scenic', false, true) ?? null, null);
+  const lookBeforeX = rig0.look.x;
+  const lookBeforeZ = rig0.look.z;
+  game.performAction('aimNudge', 1);
+  const rig1 = game.getCameraRig?.('scenic', false, false) ?? null;
+  assert.ok(rig1 !== null);
+  if (!rig1) throw new Error('rig1 should not be null');
+  assert.ok(Math.hypot(rig1.look.x - lookBeforeX, rig1.look.z - lookBeforeZ) > 1e-4, 'aimNudge should shift cue aim look target');
+  const hud0 = game.getHudData();
+  assert.equal(hud0.billiards?.isMyShot, true);
+  game.performAction('setPower', 0.9);
+  game.performAction('confirm');
+  for (let i = 0; i < 600; i++) game.update(0.02, i * 0.02);
+  const hud1 = game.getHudData();
+  assert.equal(hud1.billiards?.rolling, false);
+  game.dispose();
 });

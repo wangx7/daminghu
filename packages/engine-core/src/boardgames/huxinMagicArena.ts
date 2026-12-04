@@ -3,6 +3,7 @@ import { BOARD_GAME_MAP, type BgmScene, type BoardGameKind } from '@daminghu/sha
 import type { BoardSfxKind } from '../bgmEngine';
 import { disposeObject3D } from '../threeDispose';
 import { HuxinMagicCube } from './huxinMagicCube';
+import { SettlementStage3D } from './tabletop3d/settlementStage3D';
 import { buildHuxinThemeGroup } from './huxinThemes';
 import type {
   ArenaViewStage,
@@ -32,6 +33,8 @@ function preloadTabletopFactory(): Promise<TabletopFactory> {
 export const HUXIN_ARENA_CENTER = { x: -237.4, y: 4.02, z: -70.0 };
 export const HUXIN_ARENA_INTERACT_RADIUS = 8.8;
 export const TABLE_SURFACE_Y = 1.0;
+/** 一局结束后 3D 结算展示时长（秒），之后自动结束并返回选局水晶 */
+const SETTLEMENT_SECONDS = 6;
 
 export interface ArenaSeatPose {
   seatIndex: number;
@@ -95,8 +98,19 @@ export class HuxinMagicArena {
   private mountGen = 0;
   private disposed = false;
 
+  // 3D 结算舞台 + 自动结束
+  private settlementStage = new SettlementStage3D();
+  private settledKey: string | null = null;
+  private settleTimer = 0;
+  private lastCamPos = new THREE.Vector3();
+  private lastAspect = 16 / 9;
+  private lastViewportHeight = 900;
+  private viewOffsetApplied = false;
+
   // 精雕立体 3D 星核魔方（支持 360° 拖拽自由旋转 + 甩转惯性）
   private magicCube: HuxinMagicCube;
+  private roundTableParts: THREE.Object3D[] = [];
+  private roundTableVisible = true;
   private tableAuraMat: THREE.MeshBasicMaterial;
   private tableLight: THREE.PointLight;
   private lanterns: THREE.Group[] = [];
@@ -139,6 +153,8 @@ export class HuxinMagicArena {
   public onBanter?: (text: string) => void;
   public onPlaySfx?: (kind: BoardSfxKind, stepIndex?: number) => void;
   public onRequestLaunchGame?: (kind: BoardGameKind) => void;
+  /** 一局结束并展示完 3D 结算后，请求自动返回选局水晶 */
+  public onRequestAutoReturn?: () => void;
 
   constructor(scene: THREE.Scene, sound: any = null) {
     this.sound = sound;
@@ -194,6 +210,7 @@ export class HuxinMagicArena {
     const cup2 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 10), porcelainMat);
     cup2.position.set(2.12, 1.05, -0.82);
     this.group.add(pot, cup1, cup2);
+    this.roundTableParts.push(pedestal, apron, tableSurface, goldRim, tableAura, pot, cup1, cup2);
 
     const steamGeo = new THREE.SphereGeometry(0.052, 8, 6);
     for (let i = 0; i < 4; i++) {
@@ -261,6 +278,8 @@ export class HuxinMagicArena {
     this.magicCube = new HuxinMagicCube();
     this.magicCube.root.position.set(0, 1.18, 0);
     this.boardMount.add(this.magicCube.root);
+    this.settlementStage.group.position.set(0, 1.28, 0);
+    this.boardMount.add(this.settlementStage.group);
 
     // 5. 全岛 3D 流光扫过冲击波（r: 1.4m -> 28m 横扫整座湖心岛！）
     this.sweepGroup = new THREE.Group();
@@ -374,6 +393,7 @@ export class HuxinMagicArena {
       jungle: [0, 3],
       xiangqi: [0, 3],
       gomoku: [0, 3],
+      billiards: [0, 3],
       doudizhu: [0, 4, 2],
       checkers: checkersCount === 2 ? [0, 3] : checkersCount === 3 ? [0, 2, 4] : [0, 1, 2, 3, 4, 5],
     };
@@ -398,6 +418,7 @@ export class HuxinMagicArena {
       jungle: [0, 3],
       xiangqi: [0, 3],
       gomoku: [0, 3],
+      billiards: [0, 3],
       doudizhu: [0, 4, 2],
       checkers: checkersCount === 2 ? [0, 3] : checkersCount === 3 ? [0, 2, 4] : [0, 1, 2, 3, 4, 5],
     };
@@ -418,7 +439,24 @@ export class HuxinMagicArena {
     if (this.cameraMode === 'topdown') {
       return false;
     }
+    // 手机横屏：始终显示自己的座位角色（视角已上移抬高，不会遮挡牌桌）
+    if (this.isCompactLandscape()) {
+      return false;
+    }
     return Math.abs(this.orbitYaw) < 0.32;
+  }
+
+  /** 手机横屏（视口高度 ≤ 560px 且宽屏）：需要给底部操作栏与自己的手牌让位 */
+  private isCompactLandscape(): boolean {
+    return this.lastViewportHeight > 0 && this.lastViewportHeight <= 560 && this.lastAspect > 1.25;
+  }
+
+  /** 离开桌面视角后恢复镜头的视口偏移（由主循环在 idle 时调用） */
+  public releaseCamera(camera: THREE.PerspectiveCamera) {
+    if (this.viewOffsetApplied) {
+      camera.clearViewOffset();
+      this.viewOffsetApplied = false;
+    }
   }
 
   public get hasActiveTableGame(): boolean {
@@ -736,6 +774,8 @@ export class HuxinMagicArena {
   }
 
   private clearActiveGame3D() {
+    this.settledKey = null;
+    this.hideSettlement();
     if (this.activeGame3D) {
       this.boardMount.remove(this.activeGame3D.root);
       this.activeGame3D.dispose();
@@ -829,7 +869,29 @@ export class HuxinMagicArena {
   }
 
   private emitHudSnapshot() {
-    this.onHudUpdated?.(this.getHudSnapshot());
+    const snap = this.getHudSnapshot();
+    this.trackSettlement(snap);
+    this.onHudUpdated?.(snap);
+  }
+
+  /** 一局结束 → 弹出 3D 结算舞台并开始自动结束倒计时；新局/离桌 → 收起 */
+  private trackSettlement(snap: TabletopHudSnapshot) {
+    const s = snap.settlement ?? null;
+    const live = (snap.stage === 'playing' || snap.stage === 'spectating') && this.activeGame3D !== null;
+    if (!s || !live) {
+      if (this.settlementStage.active) this.hideSettlement();
+      if (!s) this.settledKey = null;
+      return;
+    }
+    if (this.settledKey === s.matchKey) return;
+    this.settledKey = s.matchKey;
+    this.settleTimer = SETTLEMENT_SECONDS;
+    this.settlementStage.show(s, SETTLEMENT_SECONDS);
+  }
+
+  private hideSettlement() {
+    this.settlementStage.hide();
+    this.settleTimer = 0;
   }
 
   /**
@@ -915,12 +977,22 @@ export class HuxinMagicArena {
    * - 俯瞰模式：72° 清晰俯视策略落子，零遮挡！
    * - 精确视锥包络解算：按当前屏幕宽高比（桌面横屏 / 手机竖屏 390×844 / 折叠屏）反推安全最小视距，确保整盘棋桌与 3D 立牌架 100% 完整落入视野！
    */
-  public updateTabletopCamera(camera: THREE.PerspectiveCamera, dt: number, aspect: number): boolean {
+  public updateTabletopCamera(
+    camera: THREE.PerspectiveCamera,
+    dt: number,
+    aspect: number,
+    viewportHeight = 900,
+  ): boolean {
     if (this.stage === 'idle') return false;
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
     const isPortrait = safeAspect < 0.85;
-    const targetFov = isPortrait ? 70 : 56;
+    this.lastAspect = safeAspect;
+    if (Number.isFinite(viewportHeight) && viewportHeight > 0) {
+      this.lastViewportHeight = viewportHeight;
+    }
+    const compactLandscape = this.isCompactLandscape();
+    const targetFov = isPortrait ? 70 : compactLandscape ? 62 : 56;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
@@ -942,91 +1014,101 @@ export class HuxinMagicArena {
       this._tmpTargetLook.set(HUXIN_ARENA_CENTER.x + 2.0, HUXIN_ARENA_CENTER.y + 3.0, HUXIN_ARENA_CENTER.z);
     } else if (this.stage === 'cube') {
       // 魔方选局：按视锥宽度精确自适应拉距，同时限制最大距 <= 4.75m 避免退入湖心亭西侧木梯产生遮挡
-      const minCubeDist = 1.25 / (0.72 * tanHalfH);
+      const minCubeDist = 1.5 / (0.72 * tanHalfH);
       const dist = Math.max(3.95, Math.min(4.75, minCubeDist)) * this.zoomFactor;
-      this._tmpTargetPos.set(0, 1.66, dist);
+      this._tmpTargetPos.set(0, 1.95, dist);
       this.boardMount.localToWorld(this._tmpTargetPos);
 
-      this._tmpTargetLook.set(0, 1.12, -0.95);
+      this._tmpTargetLook.set(0, 1.28, -0.2);
       this.boardMount.localToWorld(this._tmpTargetLook);
     } else {
-      // 对局与观战阶段：精确视锥包络计算（覆盖全部 6 款棋盘/立牌架的真实物理边界！）
-      const kind = this.activeGame3D?.kind ?? 'jungle';
-      const isCardGame = kind === 'doudizhu' || kind === 'mahjong';
-
-      // 每款棋牌的物理包围半径（中心半宽、中心半深、近景牌架/前缘半宽与前缘 Z）
-      const boundsByKind: Record<BoardGameKind, { halfW: number; halfD: number; nearHalfW: number; nearZ: number }> = {
-        jungle: { halfW: 1.45, halfD: 1.45, nearHalfW: 1.38, nearZ: 1.35 },
-        xiangqi: { halfW: 1.54, halfD: 1.64, nearHalfW: 1.46, nearZ: 1.56 },
-        gomoku: { halfW: 1.54, halfD: 1.54, nearHalfW: 1.48, nearZ: 1.48 },
-        checkers: { halfW: 1.72, halfD: 1.72, nearHalfW: 1.52, nearZ: 1.65 },
-        doudizhu: { halfW: 1.65, halfD: 1.75, nearHalfW: 1.02, nearZ: 1.72 },
-        mahjong: { halfW: 1.68, halfD: 1.68, nearHalfW: 1.04, nearZ: 1.48 },
-      };
-      const b = boundsByKind[kind];
-
-      let baseDist: number;
-      let baseElev: number;
-      let lookDistForward: number;
-      let lookY: number;
-
-      if (this.cameraMode === 'topdown') {
-        baseElev = 1.22 + this.orbitPitch * 0.55; // ~70°
-        lookDistForward = isCardGame ? -0.18 : -0.04;
-        lookY = 0.06;
-        const minDistW = b.halfW / (0.86 * tanHalfH);
-        const minDistD = b.halfD / (0.78 * tanHalfV);
-        baseDist = Math.max(isCardGame ? 4.4 : 4.0, minDistW, minDistD);
-      } else if (isCardGame) {
-        // 竖屏适当抬高俯角（~49°），借助垂直高度满足近景牌架 3D 视距，避免水平后退撞上湖心亭西侧木梯与柱檐！
-        baseElev = (isPortrait ? 0.85 : 0.45) + this.orbitPitch;
-        lookDistForward = isPortrait ? 0.08 : 0.36;
-        lookY = isPortrait ? 0.16 : 0.22;
-        const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
-        const cosE = Math.max(0.32, Math.cos(clampedForFit));
-        if (isPortrait) {
-          const minDistCenter = b.halfW / (0.9 * tanHalfH);
-          const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.55;
-          baseDist = Math.max(4.6, minDistCenter, minDistNear);
-        } else {
-          const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
-          const minHorizCenter = b.halfW / (0.9 * tanHalfH);
-          baseDist = Math.max(4.18, Math.max(minHorizNear, minHorizCenter) / cosE);
-        }
+      // 对局与观战阶段：优先询问游戏是否提供专属第三人称镜头（如台球随杆视角），否则沿用通用桌面视锥包络计算
+      const rig = this.activeGame3D?.getCameraRig?.(this.cameraMode, isPortrait, this.stage === 'spectating') ?? null;
+      if (rig) {
+        // zoomFactor 沿 look→pos 方向缩放
+        this._tmpTargetPos.copy(rig.pos).sub(rig.look).multiplyScalar(this.zoomFactor).add(rig.look);
+        this._tmpTargetLook.copy(rig.look);
+        this.boardMount.localToWorld(this._tmpTargetPos);
+        this.boardMount.localToWorld(this._tmpTargetLook);
       } else {
-        baseElev = (isPortrait ? 0.88 : 0.53) + this.orbitPitch;
-        lookDistForward = isPortrait ? 0.16 : 0.68;
-        lookY = isPortrait ? 0.22 : 0.46;
-        const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
-        const cosE = Math.max(0.32, Math.cos(clampedForFit));
-        if (isPortrait) {
-          const minDistCenter = b.halfW / (0.88 * tanHalfH);
-          const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.45;
-          baseDist = Math.max(4.45, minDistCenter, minDistNear);
+        const kind = this.activeGame3D?.kind ?? 'jungle';
+        const isCardGame = kind === 'doudizhu' || kind === 'mahjong';
+
+        // 每款棋牌的物理包围半径（中心半宽、中心半深、近景牌架/前缘半宽与前缘 Z）
+        const boundsByKind: Record<BoardGameKind, { halfW: number; halfD: number; nearHalfW: number; nearZ: number }> = {
+          jungle: { halfW: 1.45, halfD: 1.45, nearHalfW: 1.38, nearZ: 1.35 },
+          xiangqi: { halfW: 1.54, halfD: 1.64, nearHalfW: 1.46, nearZ: 1.56 },
+          gomoku: { halfW: 1.54, halfD: 1.54, nearHalfW: 1.48, nearZ: 1.48 },
+          checkers: { halfW: 1.72, halfD: 1.72, nearHalfW: 1.52, nearZ: 1.65 },
+          doudizhu: { halfW: 1.65, halfD: 1.75, nearHalfW: 1.02, nearZ: 1.72 },
+          mahjong: { halfW: 1.68, halfD: 1.68, nearHalfW: 1.04, nearZ: 1.48 },
+          billiards: { halfW: 1.62, halfD: 0.98, nearHalfW: 1.5, nearZ: 1.02 },
+        };
+        const b = boundsByKind[kind];
+
+        let baseDist: number;
+        let baseElev: number;
+        let lookDistForward: number;
+        let lookY: number;
+
+        if (this.cameraMode === 'topdown') {
+          baseElev = 1.22 + this.orbitPitch * 0.55; // ~70°
+          lookDistForward = isCardGame ? -0.18 : -0.04;
+          lookY = 0.06;
+          const minDistW = b.halfW / (0.86 * tanHalfH);
+          const minDistD = b.halfD / (0.78 * tanHalfV);
+          baseDist = Math.max(isCardGame ? 4.4 : 4.0, minDistW, minDistD);
+        } else if (isCardGame) {
+          // 竖屏适当抬高俯角（~49°），借助垂直高度满足近景牌架 3D 视距，避免水平后退撞上湖心亭西侧木梯与柱檐！
+          baseElev = (isPortrait ? 0.85 : 0.45) + this.orbitPitch;
+          lookDistForward = isPortrait ? 0.08 : 0.36;
+          lookY = isPortrait ? 0.16 : 0.22;
+          const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
+          const cosE = Math.max(0.32, Math.cos(clampedForFit));
+          if (isPortrait) {
+            const minDistCenter = b.halfW / (0.9 * tanHalfH);
+            const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.55;
+            baseDist = Math.max(4.6, minDistCenter, minDistNear);
+          } else {
+            const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+            const minHorizCenter = b.halfW / (0.9 * tanHalfH);
+            baseDist = Math.max(4.18, Math.max(minHorizNear, minHorizCenter) / cosE);
+          }
         } else {
-          const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
-          const minHorizCenter = b.halfW / (0.88 * tanHalfH);
-          baseDist = Math.max(4.1, Math.max(minHorizNear, minHorizCenter) / cosE);
+          baseElev = (isPortrait ? 0.88 : 0.53) + this.orbitPitch;
+          lookDistForward = isPortrait ? 0.16 : 0.68;
+          lookY = isPortrait ? 0.22 : 0.46;
+          const clampedForFit = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
+          const cosE = Math.max(0.32, Math.cos(clampedForFit));
+          if (isPortrait) {
+            const minDistCenter = b.halfW / (0.88 * tanHalfH);
+            const minDistNear = b.nearHalfW / (0.86 * tanHalfH) + b.nearZ * cosE * 0.45;
+            baseDist = Math.max(4.45, minDistCenter, minDistNear);
+          } else {
+            const minHorizNear = b.nearZ + b.nearHalfW / (0.88 * tanHalfH);
+            const minHorizCenter = b.halfW / (0.88 * tanHalfH);
+            baseDist = Math.max(4.1, Math.max(minHorizNear, minHorizCenter) / cosE);
+          }
         }
+
+        const clampedElev = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
+        // 约束最大水平半径 <= 4.35m（亭内开间净空半径），彻底杜绝竖屏后退穿入西侧阶梯或角柱造成黑块遮挡！
+        const maxPavilionDist = 4.35 / Math.max(0.35, Math.cos(clampedElev));
+        const finalDist = Math.min(isPortrait ? maxPavilionDist : 8.6, baseDist * this.zoomFactor);
+        const totalYaw = this.seatCameraYawOffset + this.orbitYaw;
+        const horiz = Math.cos(clampedElev) * finalDist;
+        const vert = Math.sin(clampedElev) * finalDist;
+        const lx = Math.sin(totalYaw) * horiz;
+        const lz = Math.cos(totalYaw) * horiz;
+
+        this._tmpTargetPos.set(lx, vert + 0.15, lz);
+        this.boardMount.localToWorld(this._tmpTargetPos);
+
+        const lookX = -Math.sin(this.seatCameraYawOffset) * lookDistForward;
+        const lookZ = -Math.cos(this.seatCameraYawOffset) * lookDistForward;
+        this._tmpTargetLook.set(lookX, lookY, lookZ);
+        this.boardMount.localToWorld(this._tmpTargetLook);
       }
-
-      const clampedElev = THREE.MathUtils.clamp(baseElev, 0.32, 1.42);
-      // 约束最大水平半径 <= 4.35m（亭内开间净空半径），彻底杜绝竖屏后退穿入西侧阶梯或角柱造成黑块遮挡！
-      const maxPavilionDist = 4.35 / Math.max(0.35, Math.cos(clampedElev));
-      const finalDist = Math.min(isPortrait ? maxPavilionDist : 8.6, baseDist * this.zoomFactor);
-      const totalYaw = this.seatCameraYawOffset + this.orbitYaw;
-      const horiz = Math.cos(clampedElev) * finalDist;
-      const vert = Math.sin(clampedElev) * finalDist;
-      const lx = Math.sin(totalYaw) * horiz;
-      const lz = Math.cos(totalYaw) * horiz;
-
-      this._tmpTargetPos.set(lx, vert + 0.15, lz);
-      this.boardMount.localToWorld(this._tmpTargetPos);
-
-      const lookX = -Math.sin(this.seatCameraYawOffset) * lookDistForward;
-      const lookZ = -Math.cos(this.seatCameraYawOffset) * lookDistForward;
-      this._tmpTargetLook.set(lookX, lookY, lookZ);
-      this.boardMount.localToWorld(this._tmpTargetLook);
     }
 
     if (!this.camInit) {
@@ -1042,11 +1124,31 @@ export class HuxinMagicArena {
     camera.position.copy(this.camPosSmooth);
     camera.up.set(0, 1, 0);
     camera.lookAt(this.camLookSmooth);
+    this.lastCamPos.copy(this.camPosSmooth);
+
+    // 手机横屏：画面整体上移，把近景手牌/自己的座位让出底部操作栏，避免被遮挡
+    if (compactLandscape && (this.stage === 'playing' || this.stage === 'spectating')) {
+      const H = 1000;
+      camera.setViewOffset(H * safeAspect, H, 0, H * 0.13, H * safeAspect, H);
+      this.viewOffsetApplied = true;
+    } else if (this.viewOffsetApplied) {
+      camera.clearViewOffset();
+      this.viewOffsetApplied = false;
+    }
     return true;
   }
 
   public update(dt: number, elapsed: number, focusX = HUXIN_ARENA_CENTER.x, focusZ = HUXIN_ARENA_CENTER.z) {
     const safeDt = Math.min(0.05, Math.max(0, dt));
+
+    // 台球局隐藏圆玉台与茶具，换上落地实木台球桌；其余时刻恢复
+    const wantRound = this.activeGame3D?.kind !== 'billiards';
+    if (wantRound !== this.roundTableVisible) {
+      this.roundTableVisible = wantRound;
+      for (const part of this.roundTableParts) {
+        part.visible = wantRound;
+      }
+    }
 
     // 靠近湖心亭 38m 内开启暖金桌面主灯，离开归零省 GPU
     const dist = Math.hypot(focusX - HUXIN_ARENA_CENTER.x, focusZ - HUXIN_ARENA_CENTER.z);
@@ -1058,7 +1160,7 @@ export class HuxinMagicArena {
       this.lanterns[i].rotation.z = Math.sin(elapsed * 1.4 + i * 1.5) * 0.055;
       this.lanterns[i].rotation.x = Math.cos(elapsed * 1.1 + i * 1.2) * 0.04;
     }
-    const showSteam = dist < 38;
+    const showSteam = dist < 38 && this.roundTableVisible;
     for (let i = 0; i < this.teaSteamPuffs.length; i++) {
       const sp = this.teaSteamPuffs[i];
       sp.mesh.visible = showSteam;
@@ -1147,6 +1249,19 @@ export class HuxinMagicArena {
         if (this.boardPopTimer === 0) this.activeGame3D.root.scale.setScalar(1);
       }
       this.activeGame3D.update(safeDt, elapsed);
+    }
+
+    // 3.5 3D 结算舞台与自动结束
+    if (this.settlementStage.active) {
+      const left = this.settlementStage.update(safeDt, elapsed, this.lastCamPos);
+      this.settleTimer = left;
+      if (left <= 0) {
+        this.hideSettlement();
+        const mp = this.mpContext;
+        if (this.stage === 'playing' && (!mp?.enabled || mp.isHost)) {
+          this.onRequestAutoReturn?.();
+        }
+      }
     }
 
     // 4. 当前激活主题的浮空全息环绕动画

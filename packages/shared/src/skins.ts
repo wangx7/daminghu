@@ -1,9 +1,77 @@
 export type SeasonKey = 'spring' | 'summer' | 'autumn' | 'winter';
 export type SkinId = 'spring_willow' | 'summer_lotus' | 'autumn_maple' | 'winter_snow';
-export type WeaponId = 'spring_blaster' | 'lotus_mortar' | 'quehua_bow' | 'gatling_firework';
+export type WeaponId = 'spring_blaster' | 'lotus_mortar' | 'quehua_bow';
 export type EquippedWeaponId = WeaponId | null;
 export type FireworkToolId = 'gatling' | 'sparkler' | 'mortar' | 'fountain';
 export type EquippedFireworkId = FireworkToolId | null;
+export type EmoteId = 'wave' | 'cheer' | 'clap' | 'meditate';
+export type PlayerActionId = 'sit' | EmoteId;
+
+export interface PlayerActionConfig {
+  id: PlayerActionId;
+  name: string;
+  shortName: string;
+  icon: string;
+  toggleable: boolean;
+  durationSec: number;
+  description: string;
+}
+
+export const PLAYER_ACTIONS: readonly PlayerActionConfig[] = [
+  {
+    id: 'sit',
+    name: '随处坐下',
+    shortName: '坐下',
+    icon: '🪑',
+    toggleable: true,
+    durationSec: 0,
+    description: '在楼顶、亭台、桥面或草地席地而坐，支持边坐边聊天、挥仙女棒与放烟花。',
+  },
+  {
+    id: 'wave',
+    name: '挥手致意',
+    shortName: '挥手',
+    icon: '👋',
+    toggleable: false,
+    durationSec: 3.4,
+    description: '向远道而来的湖畔好友热情挥手打招呼（联机全员可见）。',
+  },
+  {
+    id: 'cheer',
+    name: '欢呼雀跃',
+    shortName: '欢呼',
+    icon: '🎉',
+    toggleable: false,
+    durationSec: 3.6,
+    description: '原地欢呼跳跃转圈，庆祝棋牌获胜或烟花绽放！',
+  },
+  {
+    id: 'clap',
+    name: '鼓掌喝彩',
+    shortName: '鼓掌',
+    icon: '👏',
+    toggleable: false,
+    durationSec: 3.6,
+    description: '为明湖秀演出、超然楼烟花或好友精彩操作热烈鼓掌。',
+  },
+  {
+    id: 'meditate',
+    name: '静心打坐',
+    shortName: '打坐',
+    icon: '🧘',
+    toggleable: true,
+    durationSec: 0,
+    description: '临湖盘腿静坐赏景听丝竹，移动或跳跃即可自然起身。',
+  },
+] as const;
+
+export const PLAYER_ACTION_MAP: Record<PlayerActionId, PlayerActionConfig> = PLAYER_ACTIONS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<PlayerActionId, PlayerActionConfig>,
+);
 
 export interface FireworkToolConfig {
   id: FireworkToolId;
@@ -92,7 +160,8 @@ export type BgmScene =
   | 'board_gomoku'
   | 'board_checkers'
   | 'board_doudizhu'
-  | 'board_mahjong';
+  | 'board_mahjong'
+  | 'board_billiards';
 
 export const BGM_SCENE_LABELS: Record<BgmScene, string> = {
   day: '《明湖春晓》古筝竹笛',
@@ -106,6 +175,7 @@ export const BGM_SCENE_LABELS: Record<BgmScene, string> = {
   board_checkers: '《六芒星跃》云锣扬琴',
   board_doudizhu: '《金殿欢歌》喜笛檀板',
   board_mahjong: '《雀阁茗香》江南丝竹',
+  board_billiards: '《星河开杆》电子古韵',
 };
 export type GameMode = 'roam' | 'hunt' | 'practice_solo' | 'practice_team';
 export type TeamId = 'none' | 'red' | 'blue';

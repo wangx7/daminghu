@@ -29,18 +29,8 @@ const isPassiveRide = computed(
     store.hud.vehicle === 'swing',
 );
 const hasWeapon = computed(() => store.hud.weaponId !== null);
-const isFireworkWeapon = computed(() => store.hud.weaponId === 'gatling_firework');
+const isFireworkEquipped = computed(() => store.hud.fireworkId !== null);
 const currentFirework = computed(() => (store.hud.fireworkId ? FIREWORK_TOOL_MAP[store.hud.fireworkId] : null));
-const canSitAnywhere = computed(
-  () =>
-    !store.hud.isPassenger &&
-    !isCar.value &&
-    !isHeli.value &&
-    !isParachute.value &&
-    !isBoat.value &&
-    !isSwim.value &&
-    !isPassiveRide.value,
-);
 
 const primaryLabel = computed(() => {
   if (isHeli.value) return '爬升';
@@ -283,23 +273,12 @@ onBeforeUnmount(() => {
             </svg>
             <span>叮铛车</span>
           </button>
-
-          <button
-            v-if="canSitAnywhere"
-            class="m-chip-btn"
-            :class="{ active: store.hud.sittingAnywhere }"
-            aria-label="随处坐下"
-            @pointerdown="(e) => onTap(() => game?.toggleSitAnywhere(), e)"
-          >
-            <span class="m-emoji">🪑</span>
-            <span>{{ store.hud.sittingAnywhere ? '起身' : '坐下' }}</span>
-          </button>
         </div>
 
-        <!-- 仅当从武器库装备 4 号烟花武器时显示弹药切换/收起条（平时绝不常驻遮挡！） -->
-        <div v-if="isFireworkWeapon" class="m-fw-substrip">
+        <!-- 仅当从「玩法 → 动作道具」拿出随身烟花时显示弹药切换/切夜/收起条（平时绝不常驻遮挡！） -->
+        <div v-if="isFireworkEquipped" class="m-fw-substrip">
           <button class="m-mini-pill" @pointerdown="(e) => onTap(() => game?.cycleFireworkTool(false), e)">
-            {{ currentFirework?.icon ?? '🎆' }}换弹
+            {{ currentFirework?.icon ?? '🎆' }}换款
           </button>
           <button
             v-if="!store.hud.isNightView"
@@ -308,7 +287,7 @@ onBeforeUnmount(() => {
           >
             🌙切夜
           </button>
-          <button class="m-mini-pill stow" @pointerdown="(e) => onTap(() => game?.setWeapon(null), e)">
+          <button class="m-mini-pill stow" @pointerdown="(e) => onTap(() => game?.setFireworkTool(null), e)">
             收起
           </button>
         </div>
@@ -354,7 +333,7 @@ onBeforeUnmount(() => {
           </button>
 
           <button
-            v-if="isFireworkWeapon"
+            v-if="isFireworkEquipped"
             class="m-circle-btn m-fire-btn m-fw-fire-btn"
             :class="{ active: held.Fire }"
             @pointerdown="onFireDown"

@@ -28,6 +28,7 @@ import {
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import { getJungleMysteryBackTexture, getJunglePieceTexture } from './tileTextures';
+import { VOX_JUNGLE_BLOCK_GEO, VOX_JUNGLE_DEAD_GEO, VOX_JUNGLE_SHELL_MAT } from './voxelCardGeo';
 import type {
   ITabletop3DGame,
   TabletopCallbacks,
@@ -39,17 +40,10 @@ import type {
 const CELL = 0.56;
 const HALF_SPAN = ((JUNGLE_COLS - 1) * CELL) / 2; // 0.84m
 
-const BLOCK_GEO = keepAliveGeo(new THREE.BoxGeometry(0.45, 0.095, 0.45));
-const DEAD_BLOCK_GEO = keepAliveGeo(new THREE.BoxGeometry(0.24, 0.055, 0.24));
 const RECESS_GEO = keepAliveGeo(new THREE.BoxGeometry(0.5, 0.018, 0.5));
 const SELECT_FRAME_GEO = keepAliveGeo(new THREE.RingGeometry(0.25, 0.31, 4).rotateX(-Math.PI / 2).rotateY(Math.PI / 4));
 const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.14, 0.15, 0.02, 20));
 const BURST_RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.16, 0.26, 28).rotateX(-Math.PI / 2));
-
-// 暗牌侧面统一使用鎏金乌檀木色，严防从侧面偷窥未翻开棋子的红蓝归属！
-const BLOCK_SIDE_MAT = keepAliveMat(
-  new THREE.MeshStandardMaterial({ color: 0x2c1d12, roughness: 0.34, metalness: 0.28 }),
-);
 
 const RECESS_MAT = keepAliveMat(
   new THREE.MeshStandardMaterial({ color: 0x132620, roughness: 0.42, metalness: 0.12 }),
@@ -257,9 +251,12 @@ export class JungleTable3D implements ITabletop3DGame {
   private buildBeastBlock(piece: JunglePiece, isMiniDead = false): THREE.Mesh {
     const frontMat = getSharedJungleFrontMat(piece.side, piece.rank);
     const backMat = getSharedJungleBackMat();
-    // BoxGeometry 6 面顺序: +X, -X, +Y(正面兽牌), -Y(背面祥云盲牌), +Z, -Z
-    const mats = [BLOCK_SIDE_MAT, BLOCK_SIDE_MAT, frontMat, backMat, BLOCK_SIDE_MAT, BLOCK_SIDE_MAT];
-    return new THREE.Mesh(isMiniDead ? DEAD_BLOCK_GEO : BLOCK_GEO, mats);
+    // 体素方牌 3 材质槽: 0=乌檀鎏金防窥壳, 1=+Y正面像素神兽, 2=-Y乌木八卦盲背
+    return new THREE.Mesh(isMiniDead ? VOX_JUNGLE_DEAD_GEO : VOX_JUNGLE_BLOCK_GEO, [
+      VOX_JUNGLE_SHELL_MAT,
+      frontMat,
+      backMat,
+    ]);
   }
 
   private triggerBurst(x: number, z: number, colorHex: number) {

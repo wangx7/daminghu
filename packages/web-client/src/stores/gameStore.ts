@@ -19,7 +19,7 @@ import {
   type WeaponId,
 } from '@daminghu/shared';
 
-export type GarageTab = 'skins' | 'weapons' | 'modes' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
+export type GarageTab = 'skins' | 'weapons' | 'actions' | 'modes' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
 
 export interface ActiveQuizRequest {
   title: string;
@@ -95,7 +95,6 @@ function loadUnlocks(): { skins: SkinId[]; weapons: WeaponId[]; solved: number; 
       const weapons: WeaponId[] = Array.isArray(parsed.weapons)
         ? Array.from(new Set(parsed.weapons.filter((v: unknown): v is WeaponId => typeof v === 'string' && VALID_WEAPON_IDS.has(v))))
         : [];
-      if (!weapons.includes('gatling_firework')) weapons.push('gatling_firework');
       return {
         skins,
         weapons,
@@ -108,7 +107,7 @@ function loadUnlocks(): { skins: SkinId[]; weapons: WeaponId[]; solved: number; 
   } catch {
     // ignore storage errors
   }
-  return { skins: ['summer_lotus'], weapons: ['gatling_firework'], solved: 0, visitedIds: [] };
+  return { skins: ['summer_lotus'], weapons: [], solved: 0, visitedIds: [] };
 }
 
 export const useGameStore = defineStore('game', () => {
@@ -150,6 +149,7 @@ export const useGameStore = defineStore('game', () => {
     weaponId: null, // 默认空手、无武器、无对战
     fireworkId: null,
     sittingAnywhere: false,
+    activeEmote: null,
     isNightView: false,
     weaponCooldownRatio: 0,
     aimTarget: null,
@@ -304,9 +304,9 @@ export const useGameStore = defineStore('game', () => {
 
   function unlockAllForDemo() {
     unlockedSkins.value = ['spring_willow', 'summer_lotus', 'autumn_maple', 'winter_snow'];
-    unlockedWeapons.value = ['spring_blaster', 'lotus_mortar', 'quehua_bow', 'gatling_firework'];
+    unlockedWeapons.value = ['spring_blaster', 'lotus_mortar', 'quehua_bow'];
     persistUnlocks();
-    showNotice('体验解锁', '已解锁全部 4 套四季皮肤与 4 把免费武器！');
+    showNotice('体验解锁', '已解锁全部 4 套四季皮肤与 3 把免费武器！');
   }
 
   function requestQuiz(req: ActiveQuizRequest) {

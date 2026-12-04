@@ -7,15 +7,774 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="大明湖" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#0d1720" />
+    <meta name="theme-color" content="#1e6f7f" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
     <title>大明湖 · 泉城国风体素世界</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #1b6578;
+        overflow: hidden;
+      }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        overflow: hidden;
+        background: linear-gradient(180deg, #2f5d8c 0%, #7fb6d6 36%, #f6d7a6 54%, #225c6e 56%, #103242 100%);
+        color: #fff9ec;
+        font-family: 'WK', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', serif;
+        transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.52s ease;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #boot-splash.boot-fade-out {
+        opacity: 0;
+        transform: scale(1.03);
+        visibility: hidden;
+        pointer-events: none;
+      }
+      #boot-voxel-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      @keyframes bootHeroIn {
+        0% {
+          opacity: 0;
+          transform: translate(-50%, 12px);
+        }
+        100% {
+          opacity: 1;
+          transform: translate(-50%, 0);
+        }
+      }
+      @keyframes bootHeroFloat {
+        0%, 100% {
+          transform: translateY(-3px);
+        }
+        50% {
+          transform: translateY(3px);
+        }
+      }
+      @keyframes bootShimmer {
+        0% {
+          background-position: 200% 0;
+        }
+        100% {
+          background-position: -200% 0;
+        }
+      }
+      @keyframes bootRunnerBounce {
+        0% {
+          transform: translateY(0) scale(1.06, 0.94);
+        }
+        100% {
+          transform: translateY(-5px) scale(0.96, 1.04);
+        }
+      }
+      .boot-hero {
+        position: absolute;
+        top: max(12vh, env(safe-area-inset-top, 18px));
+        left: 50%;
+        transform: translate(-50%, 0);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        z-index: 2;
+        pointer-events: none;
+        animation: bootHeroIn 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .boot-hero-float {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        animation: bootHeroFloat 4s ease-in-out 0.8s infinite;
+      }
+      .boot-title-row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: clamp(10px, 2vw, 22px);
+      }
+      .boot-cloud {
+        width: clamp(36px, 6.2vw, 68px);
+        height: auto;
+        opacity: 0.78;
+        filter: drop-shadow(0 2px 6px rgba(18, 10, 4, 0.55));
+        flex-shrink: 0;
+      }
+      .boot-cloud-right {
+        transform: scaleX(-1);
+      }
+      .boot-title-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: flex-start;
+      }
+      .boot-title {
+        margin: 0;
+        font-size: clamp(36px, 8.2vh, 76px);
+        font-weight: 800;
+        line-height: 1.08;
+        letter-spacing: 0.25em;
+        padding-left: 0.25em;
+        background: linear-gradient(180deg, #fff6d0 0%, #f3c75a 55%, #b9792a 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 3px 6px rgba(18, 10, 4, 0.78)) drop-shadow(0 0 18px rgba(243, 199, 90, 0.25));
+        white-space: nowrap;
+      }
+      .boot-seal {
+        position: absolute;
+        top: -2px;
+        right: clamp(-24px, -2.2vw, -16px);
+        writing-mode: vertical-rl;
+        padding: 4px 3px;
+        border-radius: 4px;
+        background: #b82924;
+        border: 1.5px solid #f7d58b;
+        color: #fff7e6;
+        font-size: clamp(10px, 1.5vh, 12px);
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        box-shadow: 0 4px 12px rgba(48, 10, 8, 0.45);
+        transform: rotate(-6deg);
+      }
+      .boot-subtitle-row {
+        margin-top: clamp(6px, 1.2vh, 12px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: clamp(10px, 2vw, 18px);
+        max-width: 90vw;
+      }
+      .boot-line {
+        width: clamp(28px, 6vw, 72px);
+        height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(243, 199, 90, 0.85));
+        flex-shrink: 0;
+      }
+      .boot-line-right {
+        background: linear-gradient(270deg, transparent, rgba(243, 199, 90, 0.85));
+      }
+      .boot-poem {
+        margin: 0;
+        font-size: clamp(12px, 2vh, 16px);
+        letter-spacing: 0.2em;
+        padding-left: 0.2em;
+        color: rgba(255, 248, 232, 0.94);
+        text-shadow: 0 2px 8px rgba(10, 18, 28, 0.75);
+        white-space: nowrap;
+      }
+      .boot-loader {
+        position: absolute;
+        left: 50%;
+        bottom: max(4.5vh, env(safe-area-inset-bottom, 16px));
+        transform: translateX(-50%);
+        width: min(720px, 82vw);
+        z-index: 2;
+        pointer-events: none;
+      }
+      .boot-meta {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        font-size: clamp(12px, 1.8vh, 14px);
+        color: #fff6e0;
+        letter-spacing: 0.06em;
+        text-shadow: 0 1px 6px rgba(6, 12, 20, 0.85);
+      }
+      .boot-pct {
+        font-variant-numeric: tabular-nums;
+        color: #f7cf68;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+      .boot-bar-wrap {
+        position: relative;
+        margin-top: clamp(8px, 1.4vh, 14px);
+      }
+      .boot-bar-cap {
+        position: absolute;
+        top: 50%;
+        width: 26px;
+        height: 26px;
+        transform: translateY(-50%);
+        z-index: 3;
+        filter: drop-shadow(0 2px 4px rgba(10, 8, 4, 0.7));
+      }
+      .boot-bar-cap-left {
+        left: -14px;
+      }
+      .boot-bar-cap-right {
+        right: -14px;
+        transform: translateY(-50%) scaleX(-1);
+      }
+      .boot-bar-track {
+        position: relative;
+        height: 12px;
+        border-radius: 6px;
+        background: rgba(20, 12, 6, 0.72);
+        border: 2px solid #d9a94a;
+        box-shadow: 0 0 0 1px rgba(18, 10, 4, 0.9), inset 0 2px 5px rgba(0, 0, 0, 0.75), 0 4px 16px rgba(0, 0, 0, 0.45);
+      }
+      .boot-bar-fill {
+        position: relative;
+        width: 10%;
+        min-width: 12px;
+        height: 100%;
+        border-radius: 4px;
+        background: linear-gradient(90deg, #c8772b 0%, #eab04a 45%, #fbe7a1 100%);
+        box-shadow: 0 0 12px rgba(243, 199, 90, 0.55);
+        transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .boot-bar-fill::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 4px;
+        background: linear-gradient(110deg, transparent 28%, rgba(255, 252, 232, 0.55) 50%, transparent 72%);
+        background-size: 200% 100%;
+        animation: bootShimmer 1.6s linear infinite;
+      }
+      #boot-runner {
+        position: absolute;
+        right: -14px;
+        bottom: 100%;
+        margin-bottom: 2px;
+        width: 28px;
+        height: 28px;
+        pointer-events: none;
+        transform-origin: bottom center;
+        filter: drop-shadow(0 2px 3px rgba(8, 14, 22, 0.65));
+        animation: bootRunnerBounce 0.45s ease-in-out infinite alternate;
+      }
+      .boot-tip {
+        margin-top: clamp(8px, 1.3vh, 13px);
+        font-size: 12px;
+        line-height: 1.4;
+        color: rgba(255, 240, 210, 0.85);
+        letter-spacing: 0.04em;
+        text-align: center;
+        text-shadow: 0 1px 5px rgba(6, 12, 20, 0.85);
+        transition: opacity 0.32s ease;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .boot-tip-prefix {
+        color: #f4c44e;
+        font-weight: 700;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-hero,
+        .boot-hero-float,
+        .boot-bar-fill::after,
+        #boot-runner {
+          animation: none !important;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-live="polite">
+      <canvas id="boot-voxel-canvas" aria-hidden="true"></canvas>
+      <div class="boot-hero">
+        <div class="boot-hero-float">
+          <div class="boot-title-row">
+            <svg class="boot-cloud" viewBox="0 0 80 34" fill="none" aria-hidden="true">
+              <path d="M74 23H26c-6 0-10-4-10-9 0-4.5 3.4-8.2 7.8-8.8C25.5 2.1 29.2 0 33.5 0c5.5 0 10.1 3.7 11.4 8.7 1.4-.6 3-.9 4.6-.9 5.8 0 10.6 4.4 11.2 10h4.8c4.4 0 8.5 2.1 8.5 5.2Z" fill="rgba(255,244,210,0.08)" stroke="#f3c75a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M16 27H6c-2.5 0-4.5-1.7-4.5-3.8S3.5 19.5 6 19.5h5M42 29h26" stroke="#f3c75a" stroke-width="1.4" stroke-linecap="round" opacity="0.72"/>
+            </svg>
+            <div class="boot-title-wrap">
+              <h1 class="boot-title">大明湖</h1>
+              <span class="boot-seal">泉城</span>
+            </div>
+            <svg class="boot-cloud boot-cloud-right" viewBox="0 0 80 34" fill="none" aria-hidden="true">
+              <path d="M74 23H26c-6 0-10-4-10-9 0-4.5 3.4-8.2 7.8-8.8C25.5 2.1 29.2 0 33.5 0c5.5 0 10.1 3.7 11.4 8.7 1.4-.6 3-.9 4.6-.9 5.8 0 10.6 4.4 11.2 10h4.8c4.4 0 8.5 2.1 8.5 5.2Z" fill="rgba(255,244,210,0.08)" stroke="#f3c75a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M16 27H6c-2.5 0-4.5-1.7-4.5-3.8S3.5 19.5 6 19.5h5M42 29h26" stroke="#f3c75a" stroke-width="1.4" stroke-linecap="round" opacity="0.72"/>
+            </svg>
+          </div>
+          <div class="boot-subtitle-row">
+            <span class="boot-line"></span>
+            <p class="boot-poem">四面荷花三面柳 · 一城山色半城湖</p>
+            <span class="boot-line boot-line-right"></span>
+          </div>
+        </div>
+      </div>
+      <div class="boot-loader">
+        <div class="boot-meta">
+          <span id="boot-progress-text">正在铺展泉城体素画卷…</span>
+          <span id="boot-progress-pct" class="boot-pct">10%</span>
+        </div>
+        <div class="boot-bar-wrap">
+          <svg class="boot-bar-cap boot-bar-cap-left" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M23 14c-3-4-7.5-6-12-4.5C7 10.8 4.5 14 4.5 14s2.5 3.2 6.5 4.5C15.5 20 20 18 23 14Z" fill="#2b1a0c" stroke="#f3c75a" stroke-width="1.8"/>
+            <circle cx="9.5" cy="14" r="2.6" fill="#fbe7a1" stroke="#b9792a" stroke-width="1.2"/>
+            <path d="M16 8.5c2.2-2.2 5-2 6.5-.2M16 19.5c2.2 2.2 5 2 6.5.2" stroke="#f3c75a" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <div class="boot-bar-track">
+            <div id="boot-progress-fill" class="boot-bar-fill">
+              <div id="boot-runner" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="28" height="28" shape-rendering="crispEdges">
+                  <!-- 草帽与粉色丝带 -->
+                  <rect x="5" y="1" width="6" height="2" fill="#f4d35e"/>
+                  <rect x="5" y="1" width="6" height="1" fill="#fff0a6"/>
+                  <rect x="5" y="3" width="6" height="1" fill="#ff5d8f"/>
+                  <rect x="3" y="4" width="10" height="1" fill="#f4d35e"/>
+                  <rect x="3" y="4" width="10" height="1" fill="#ffe680" opacity="0.6"/>
+                  <!-- 团团身体 -->
+                  <rect x="4" y="5" width="8" height="6" fill="#fff8f2"/>
+                  <rect x="11" y="5" width="1" height="6" fill="#f0dcd0"/>
+                  <!-- 眼睛与腮红 -->
+                  <rect x="7" y="7" width="1" height="1" fill="#2b2428"/>
+                  <rect x="10" y="7" width="1" height="1" fill="#2b2428"/>
+                  <rect x="6" y="8" width="1" height="1" fill="#ff9eb5"/>
+                  <rect x="11" y="8" width="1" height="1" fill="#ff9eb5"/>
+                  <!-- 粉色围巾与飘带 -->
+                  <rect x="4" y="10" width="8" height="2" fill="#ff5d8f"/>
+                  <rect x="1" y="9" width="3" height="2" fill="#ff7aa4"/>
+                  <rect x="0" y="8" width="2" height="1" fill="#ff9eb5"/>
+                  <!-- 小短腿 -->
+                  <rect x="5" y="12" width="2" height="2" fill="#f0dcd0"/>
+                  <rect x="9" y="12" width="2" height="2" fill="#fff8f2"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+          <svg class="boot-bar-cap boot-bar-cap-right" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M23 14c-3-4-7.5-6-12-4.5C7 10.8 4.5 14 4.5 14s2.5 3.2 6.5 4.5C15.5 20 20 18 23 14Z" fill="#2b1a0c" stroke="#f3c75a" stroke-width="1.8"/>
+            <circle cx="9.5" cy="14" r="2.6" fill="#fbe7a1" stroke="#b9792a" stroke-width="1.2"/>
+            <path d="M16 8.5c2.2-2.2 5-2 6.5-.2M16 19.5c2.2 2.2 5 2 6.5.2" stroke="#f3c75a" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div id="boot-tip-text" class="boot-tip"><span class="boot-tip-prefix">【小贴士】</span><span id="boot-tip-msg"></span></div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var tips = [
+          '打开右上角「玩法 → 动作道具」，可随时坐下、挥手欢呼或燃放 4 款随身烟花！',
+          '前往湖心亭点亮万象晶核，可体验斗地主、麻将、象棋、五子棋、跳棋、台球等 7 大 3D 桌游！',
+          '点击右上角小地图，一键传送超然楼、历下亭、西北游乐园等 25 处济南实景名胜！',
+          '按 R 召敞篷跑车、按 G 乘直升机跳伞、按 F 坐泉水叮铛车，还可与好友同乘游湖！',
+        ];
+        var tipIdx = Math.floor(Math.random() * tips.length);
+        var tipEl = document.getElementById('boot-tip-text');
+        var tipMsgEl = document.getElementById('boot-tip-msg');
+        var tipTimer = 0;
+        var tipFadeTimer = 0;
+        if (tipMsgEl) tipMsgEl.textContent = tips[tipIdx];
+
+        var reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        if (!reducedMotion && tipEl && tipMsgEl) {
+          tipTimer = window.setInterval(function () {
+            tipEl.style.opacity = '0';
+            tipFadeTimer = window.setTimeout(function () {
+              tipIdx = (tipIdx + 1) % tips.length;
+              tipMsgEl.textContent = tips[tipIdx];
+              tipEl.style.opacity = '1';
+            }, 320);
+          }, 4500);
+        }
+
+        var canvas = document.getElementById('boot-voxel-canvas');
+        if (!canvas || !canvas.getContext) return;
+        var ctx = canvas.getContext('2d');
+        var staticCanvas = document.createElement('canvas');
+        var staticCtx = staticCanvas.getContext('2d');
+        var rafId = 0;
+        var stopped = false;
+        var viewW = 0;
+        var viewH = 0;
+
+        // 确定性种子数组：暖色萤火光点与飘落花瓣
+        var fireflies = [];
+        for (var fi = 0; fi < 16; fi++) {
+          fireflies.push({
+            x: ((fi * 73 + 19) % 100) / 100,
+            y: 0.44 + ((fi * 41 + 7) % 48) / 100,
+            speed: 0.018 + (fi % 5) * 0.006,
+            sway: (fi % 4) + 1.2,
+            phase: fi * 1.1,
+            size: 0.42 + (fi % 3) * 0.16,
+          });
+        }
+        var petals = [];
+        for (var pi = 0; pi < 7; pi++) {
+          petals.push({
+            x: ((pi * 89 + 13) % 100) / 100,
+            y: ((pi * 37 + 11) % 100) / 100,
+            vx: 0.015 + (pi % 3) * 0.005,
+            vy: 0.022 + (pi % 4) * 0.006,
+            phase: pi * 1.7,
+          });
+        }
+
+        function computeMetrics(W, H) {
+          var u = Math.max(5, Math.min(13, Math.min(W / 95, H / 56)));
+          var horizonY = Math.round(H * 0.56);
+          return { u: u, horizonY: horizonY };
+        }
+
+        // 带高光顶面与阴影侧面的体素方块绘制
+        function vox(c, x, y, w, h, main, top, shade) {
+          var ix = Math.round(x);
+          var iy = Math.round(y);
+          var iw = Math.max(1, Math.round(w));
+          var ih = Math.max(1, Math.round(h));
+          c.fillStyle = main;
+          c.fillRect(ix, iy, iw, ih);
+          if (top) {
+            c.fillStyle = top;
+            c.fillRect(ix, iy, iw, Math.max(1, Math.round(ih * 0.24)));
+          }
+          if (shade) {
+            c.fillStyle = shade;
+            c.fillRect(ix + Math.round(iw * 0.78), iy, Math.max(1, Math.round(iw * 0.22)), ih);
+          }
+        }
+
+        function drawChaoran(c, cx, horizonY, u, glowAlpha, withHalo) {
+          if (withHalo) {
+            var halo = c.createRadialGradient(cx, horizonY - u * 8.5, u * 1.5, cx, horizonY - u * 8.5, u * 17);
+            halo.addColorStop(0, 'rgba(255, 224, 130, 0.34)');
+            halo.addColorStop(0.55, 'rgba(244, 180, 82, 0.12)');
+            halo.addColorStop(1, 'rgba(244, 180, 82, 0)');
+            c.fillStyle = halo;
+            c.beginPath();
+            c.arc(cx, horizonY - u * 8.5, u * 17, 0, Math.PI * 2);
+            c.fill();
+          }
+
+          // 汉白玉台基
+          vox(c, cx - u * 7, horizonY - u * 2.2, u * 14, u * 2.2, '#e6e0d2', '#f7f3e8', '#c4bcac');
+          var widths = [11.5, 9.6, 7.8, 6.2, 4.6];
+          var curY = horizonY - u * 2.2;
+          for (var i = 0; i < widths.length; i++) {
+            var bw = widths[i] * u;
+            var bh = u * (i === 0 ? 2.5 : 1.9);
+            var bx = cx - bw / 2;
+            vox(c, bx, curY - bh, bw, bh, '#8c2d25', null, '#631d17');
+            c.fillStyle = 'rgba(255, 214, 112, ' + glowAlpha + ')';
+            var winCount = Math.max(2, 5 - i);
+            for (var w = 0; w < winCount; w++) {
+              var wx = bx + (bw / (winCount + 1)) * (w + 1) - u * 0.42;
+              c.fillRect(Math.round(wx), Math.round(curY - bh * 0.68), Math.max(2, Math.round(u * 0.84)), Math.max(2, Math.round(bh * 0.44)));
+            }
+            var rw = bw + u * 2.4;
+            vox(c, cx - rw / 2, curY - bh - u * 0.9, rw, u * 0.95, '#3b4a56', '#566b7a', '#26323b');
+            vox(c, cx - rw / 2 - u * 0.55, curY - bh - u * 1.3, u * 0.85, u * 0.65, '#e8b931', '#ffe082', null);
+            vox(c, cx + rw / 2 - u * 0.3, curY - bh - u * 1.3, u * 0.85, u * 0.65, '#e8b931', '#ffe082', null);
+            curY -= bh + u * 0.85;
+          }
+          vox(c, cx - u * 0.45, curY - u * 2.2, u * 0.9, u * 2.2, '#f0c24b', '#fff0a6', '#c79524');
+        }
+
+        function drawLixia(c, cx, horizonY, u) {
+          vox(c, cx - u * 7.5, horizonY - u * 1.4, u * 15, u * 1.6, '#4c9a57', '#71bf74', '#34733e');
+          vox(c, cx - u * 4.2, horizonY - u * 3.8, u * 8.4, u * 2.4, '#a8332a', null, '#7a221c');
+          vox(c, cx - u * 5.6, horizonY - u * 4.8, u * 11.2, u * 1.1, '#394652', '#526575', '#25303a');
+          vox(c, cx - u * 3.0, horizonY - u * 6.4, u * 6.0, u * 1.6, '#a8332a', null, '#7a221c');
+          vox(c, cx - u * 4.2, horizonY - u * 7.4, u * 8.4, u * 1.1, '#394652', '#526575', '#25303a');
+          vox(c, cx - u * 0.4, horizonY - u * 8.6, u * 0.8, u * 1.3, '#f0c24b', '#fff0a6', null);
+          vox(c, cx - u * 6.2, horizonY - u * 4.4, u * 0.9, u * 3.0, '#6e472b', null, '#4f321e');
+          vox(c, cx - u * 7.6, horizonY - u * 6.2, u * 3.6, u * 2.4, '#52b788', '#74d3a4', '#388e66');
+        }
+
+        function drawMountainLayer(c, W, horizonY, u, baseH, amp, freq1, freq2, phase, color, topColor) {
+          var step = Math.max(8, Math.round(u * 2));
+          var cols = Math.ceil(W / step) + 1;
+          for (var i = 0; i < cols; i++) {
+            var x = i * step;
+            var nx = x / Math.max(1, W);
+            var hFactor = 0.5 + 0.32 * Math.sin(nx * freq1 + phase) + 0.18 * Math.sin(nx * freq2 - phase * 0.7);
+            var mh = Math.round((baseH + amp * hFactor) * u);
+            c.fillStyle = color;
+            c.fillRect(x, horizonY - mh, step + 1, mh);
+            if (topColor) {
+              c.fillStyle = topColor;
+              c.fillRect(x, horizonY - mh, step + 1, Math.max(2, Math.round(u * 0.32)));
+            }
+          }
+        }
+
+        function renderStaticLayer(W, H) {
+          if (!staticCtx) return;
+          var m = computeMetrics(W, H);
+          var u = m.u;
+          var horizonY = m.horizonY;
+
+          // 1. 暖色黄昏 / 金色时分天空渐变
+          var skyGrad = staticCtx.createLinearGradient(0, 0, 0, horizonY);
+          skyGrad.addColorStop(0, '#2f5d8c');
+          skyGrad.addColorStop(0.42, '#7fb6d6');
+          skyGrad.addColorStop(0.84, '#f6d7a6');
+          skyGrad.addColorStop(1, '#f2b880');
+          staticCtx.fillStyle = skyGrad;
+          staticCtx.fillRect(0, 0, W, horizonY);
+
+          // 2. 柔和太阳光晕（位于超然楼后方偏上）
+          var sunX = W * 0.71;
+          var sunY = horizonY - u * 16;
+          var sunR = Math.max(W, H) * 0.34;
+          var sunGrad = staticCtx.createRadialGradient(sunX, sunY, u * 1.4, sunX, sunY, sunR);
+          sunGrad.addColorStop(0, 'rgba(255, 248, 220, 0.92)');
+          sunGrad.addColorStop(0.14, 'rgba(255, 224, 152, 0.58)');
+          sunGrad.addColorStop(0.45, 'rgba(246, 184, 114, 0.22)');
+          sunGrad.addColorStop(1, 'rgba(242, 184, 128, 0)');
+          staticCtx.fillStyle = sunGrad;
+          staticCtx.fillRect(0, 0, W, horizonY);
+
+          // 3. 千佛山 3 层阶梯状体素剪影（空气透视）
+          drawMountainLayer(staticCtx, W, horizonY, u, 4.5, 8.2, 5.2, 11.4, 0.4, '#8db0c4', '#a8c6d6');
+          drawMountainLayer(staticCtx, W, horizonY, u, 2.8, 6.2, 6.8, 13.5, 2.1, '#5e889e', '#76a0b5');
+          drawMountainLayer(staticCtx, W, horizonY, u, 1.4, 4.2, 8.4, 16.0, 4.0, '#3d687d', '#507d94');
+
+          // 4. 远景地标：历下亭（左）+ 超然楼（右）
+          var lixiaX = W * 0.22;
+          var chaoranX = W * 0.72;
+          drawLixia(staticCtx, lixiaX, horizonY, u * 0.88);
+          drawChaoran(staticCtx, chaoranX, horizonY, u * 1.08, '0.88', true);
+
+          // 5. 水面渐变底色与地标倒影
+          var waterGrad = staticCtx.createLinearGradient(0, horizonY, 0, H);
+          waterGrad.addColorStop(0, '#44828f');
+          waterGrad.addColorStop(0.28, '#286678');
+          waterGrad.addColorStop(1, '#103242');
+          staticCtx.fillStyle = waterGrad;
+          staticCtx.fillRect(0, horizonY, W, H - horizonY);
+
+          // 地平线暖金反光带
+          var sheenGrad = staticCtx.createRadialGradient(sunX, horizonY, u, sunX, horizonY + u * 4, W * 0.42);
+          sheenGrad.addColorStop(0, 'rgba(248, 206, 132, 0.32)');
+          sheenGrad.addColorStop(1, 'rgba(248, 206, 132, 0)');
+          staticCtx.fillStyle = sheenGrad;
+          staticCtx.fillRect(0, horizonY, W, H - horizonY);
+
+          staticCtx.save();
+          staticCtx.beginPath();
+          staticCtx.rect(0, horizonY, W, H - horizonY);
+          staticCtx.clip();
+          staticCtx.translate(0, horizonY);
+          staticCtx.scale(1, -0.58);
+          staticCtx.globalAlpha = 0.22;
+          drawLixia(staticCtx, lixiaX, 0, u * 0.88);
+          drawChaoran(staticCtx, chaoranX, 0, u * 1.08, '0.75', false);
+          staticCtx.restore();
+        }
+
+        function resize() {
+          var dpr = Math.min(window.devicePixelRatio || 1, 2);
+          viewW = Math.max(1, window.innerWidth);
+          viewH = Math.max(1, window.innerHeight);
+          canvas.width = Math.max(1, Math.floor(viewW * dpr));
+          canvas.height = Math.max(1, Math.floor(viewH * dpr));
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          staticCanvas.width = canvas.width;
+          staticCanvas.height = canvas.height;
+          if (staticCtx) {
+            staticCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            renderStaticLayer(viewW, viewH);
+          }
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        function drawTuanBoat(bx, by, u, t) {
+          var bob = Math.sin(t * 2.6) * u * 0.42;
+          var tilt = Math.sin(t * 2.0) * 0.04;
+          ctx.save();
+          ctx.translate(bx, by + bob);
+          ctx.rotate(tilt);
+
+          ctx.fillStyle = 'rgba(10, 34, 46, 0.3)';
+          ctx.fillRect(-u * 6.2, u * 2.3, u * 12.4, u * 1.1);
+
+          var hop = Math.abs(Math.sin(t * 4.8)) * u * 0.22;
+          var ty = -u * 5.4 - hop;
+          vox(ctx, -u * 2.2, ty + u * 1.2, u * 4.4, u * 3.8, '#fff8f2', '#ffffff', '#f0dcd0');
+          vox(ctx, -u * 2.35, ty + u * 4.1, u * 4.7, u * 0.9, '#ff5d8f', '#ff85ab', '#d6336c');
+          var scarfWave = Math.sin(t * 6.2) * u * 0.38;
+          vox(ctx, -u * 4.6, ty + u * 3.9 + scarfWave * 0.5, u * 2.4, u * 0.72, '#ff5d8f', '#ff85ab', null);
+          vox(ctx, -u * 5.8, ty + u * 3.6 + scarfWave, u * 1.4, u * 0.62, '#ff7aa4', null, null);
+          ctx.fillStyle = '#2b2428';
+          ctx.fillRect(Math.round(u * 0.15), Math.round(ty + u * 2.3), Math.max(2, Math.round(u * 0.52)), Math.max(2, Math.round(u * 0.62)));
+          ctx.fillRect(Math.round(u * 1.35), Math.round(ty + u * 2.3), Math.max(2, Math.round(u * 0.52)), Math.max(2, Math.round(u * 0.62)));
+          ctx.fillStyle = '#ff9eb5';
+          ctx.fillRect(Math.round(-u * 0.25), Math.round(ty + u * 2.95), Math.max(2, Math.round(u * 0.5)), Math.max(2, Math.round(u * 0.35)));
+          ctx.fillRect(Math.round(u * 1.75), Math.round(ty + u * 2.95), Math.max(2, Math.round(u * 0.5)), Math.max(2, Math.round(u * 0.35)));
+          vox(ctx, -u * 3.3, ty + u * 0.7, u * 6.6, u * 0.72, '#f4d35e', '#fff0a6', '#d9b236');
+          vox(ctx, -u * 1.9, ty - u * 0.45, u * 3.8, u * 1.25, '#f4d35e', '#fff0a6', '#d9b236');
+          vox(ctx, -u * 1.95, ty + u * 0.35, u * 3.9, u * 0.42, '#ff5d8f', '#ff85ab', null);
+
+          vox(ctx, -u * 6.0, -u * 0.6, u * 12.0, u * 2.2, '#8b5a34', '#ad7446', '#613c21');
+          vox(ctx, -u * 7.2, -u * 1.35, u * 2.0, u * 1.6, '#8b5a34', '#ad7446', null);
+          vox(ctx, u * 5.2, -u * 1.35, u * 2.0, u * 1.6, '#8b5a34', '#ad7446', '#613c21');
+          vox(ctx, -u * 4.8, u * 1.4, u * 9.6, u * 0.9, '#613c21', null, '#472a15');
+
+          var oarAng = Math.sin(t * 3.8) * 0.4;
+          ctx.save();
+          ctx.translate(u * 0.8, u * 0.2);
+          ctx.rotate(oarAng);
+          vox(ctx, -u * 0.28, 0, u * 0.56, u * 3.6, '#c78c52', '#e0a96e', '#8c5a2b');
+          vox(ctx, -u * 0.65, u * 2.9, u * 1.3, u * 1.1, '#d99e62', null, '#9c6836');
+          ctx.restore();
+
+          for (var s = 0; s < 3; s++) {
+            var sp = (t * 2.1 + s * 0.33) % 1;
+            ctx.fillStyle = 'rgba(240, 252, 255, ' + ((1 - sp) * 0.72).toFixed(2) + ')';
+            var sz = u * (0.6 - sp * 0.28);
+            ctx.fillRect(-u * 7.0 - sp * u * 5.8, u * 1.3 + Math.sin(s * 2 + t * 4.5) * u * 0.26, sz, sz);
+          }
+          ctx.restore();
+        }
+
+        function drawLotus(x, y, u, t, phase) {
+          var dy = Math.sin(t * 2.0 + phase) * u * 0.2;
+          vox(ctx, x - u * 1.9, y + dy, u * 3.8, u * 0.72, '#348c5a', '#5bc285', '#236640');
+          vox(ctx, x - u * 0.78, y - u * 0.88 + dy, u * 1.56, u * 0.92, '#ff7aa8', '#ffb3ce', '#d94d7e');
+          vox(ctx, x - u * 0.34, y - u * 1.24 + dy, u * 0.68, u * 0.52, '#ffe082', '#fff7cc', null);
+        }
+
+        function drawWillowBranches(W, H, u, t) {
+          var branches = [
+            { x: W * 0.03, segs: 11, curve: 1, phase: 0.2 },
+            { x: W * 0.075, segs: 14, curve: 1, phase: 1.1 },
+            { x: W * 0.12, segs: 9, curve: 1, phase: 2.0 },
+            { x: W * 0.97, segs: 11, curve: -1, phase: 0.7 },
+            { x: W * 0.925, segs: 14, curve: -1, phase: 1.7 },
+            { x: W * 0.88, segs: 9, curve: -1, phase: 2.6 },
+          ];
+          var stepY = Math.min(u * 1.25, H * 0.036);
+          for (var i = 0; i < branches.length; i++) {
+            var b = branches[i];
+            for (var s = 0; s < b.segs; s++) {
+              var frac = s / b.segs;
+              var arch = Math.sin(frac * Math.PI * 0.65) * u * 1.4 * b.curve;
+              var sway = Math.sin(t * 1.45 + b.phase + s * 0.32) * u * (0.14 * s);
+              var lx = b.x + arch + sway;
+              var ly = s * stepY - u * 0.3;
+              var leafW = u * (0.85 - frac * 0.28);
+              var leafH = u * (0.95 - frac * 0.22);
+              var col = s % 2 === 0 ? '#4cb87a' : '#72d49b';
+              vox(ctx, lx, ly, leafW, leafH, col, null, '#2e7d50');
+            }
+          }
+        }
+
+        var startMs = performance.now();
+        function drawScene(t) {
+          var W = viewW;
+          var H = viewH;
+          var m = computeMetrics(W, H);
+          var u = m.u;
+          var horizonY = m.horizonY;
+
+          // 1. 静态层：天空、太阳光晕、三层千佛山、超然楼、历下亭、水面底色及倒影
+          if (staticCanvas.width > 0 && staticCanvas.height > 0) {
+            ctx.drawImage(staticCanvas, 0, 0, W, H);
+          }
+
+          // 2. 水面少量柔和波光条（<= 9 条）
+          for (var wv = 0; wv < 9; wv++) {
+            var wy = horizonY + u * (1.8 + wv * ((H - horizonY) / u - 3.2) / 9);
+            var drift = Math.sin(t * (0.8 + (wv % 3) * 0.25) + wv * 1.9) * u * 4.5;
+            var wx = W * (0.12 + ((wv * 0.19) % 0.72)) + drift;
+            var isGold = wv < 4 && Math.abs(wx - W * 0.72) < W * 0.22;
+            ctx.fillStyle = isGold ? 'rgba(255, 224, 148, 0.2)' : 'rgba(210, 242, 248, 0.16)';
+            ctx.fillRect(Math.round(wx), Math.round(wy), Math.round(u * (3.2 + (wv % 3) * 1.4)), Math.max(2, Math.round(u * 0.35)));
+          }
+
+          // 3. 主角团团划船（中下部）
+          var boatX = W * 0.5 + Math.sin(t * 0.42) * u * 3.6;
+          var boatY = horizonY + (H - horizonY) * 0.38;
+          drawTuanBoat(boatX, boatY, u * 1.1, t);
+
+          // 4. 前景大荷叶荷花丛（景深构图）
+          drawLotus(W * 0.12, H * 0.84, u * 1.85, t, 0.3);
+          drawLotus(W * 0.21, H * 0.90, u * 1.6, t, 1.6);
+          drawLotus(W * 0.88, H * 0.83, u * 1.95, t, 2.4);
+          drawLotus(W * 0.78, H * 0.91, u * 1.65, t, 3.5);
+
+          // 5. 左右角垂柳枝条（最多 6 根弧线垂落）
+          drawWillowBranches(W, H, u, t);
+
+          // 6. 氛围粒子：上升暖色萤火光点 + 飘落粉色花瓣
+          for (var fi = 0; fi < fireflies.length; fi++) {
+            var f = fireflies[fi];
+            var fy = ((f.y - t * f.speed) % 0.75 + 0.75) % 0.75 + 0.18;
+            var fx = f.x + Math.sin(t * f.sway + f.phase) * 0.015;
+            var px = fx * W;
+            var py = fy * H;
+            var pulse = 0.45 + 0.45 * Math.sin(t * 2.8 + f.phase);
+            var r = u * f.size * 2.8;
+            var fg = ctx.createRadialGradient(px, py, 0, px, py, r);
+            fg.addColorStop(0, 'rgba(255, 232, 150, ' + (pulse * 0.55).toFixed(2) + ')');
+            fg.addColorStop(1, 'rgba(255, 210, 110, 0)');
+            ctx.fillStyle = fg;
+            ctx.fillRect(px - r, py - r, r * 2, r * 2);
+            ctx.fillStyle = 'rgba(255, 248, 200, ' + pulse.toFixed(2) + ')';
+            var sz = Math.max(2, Math.round(u * f.size));
+            ctx.fillRect(Math.round(px - sz / 2), Math.round(py - sz / 2), sz, sz);
+          }
+          for (var pi = 0; pi < petals.length; pi++) {
+            var p = petals[pi];
+            var ptx = ((p.x + t * p.vx + Math.sin(t * 1.8 + p.phase) * 0.02) % 1) * W;
+            var pty = ((p.y + t * p.vy) % 1) * H;
+            ctx.fillStyle = 'rgba(255, 174, 202, 0.78)';
+            ctx.fillRect(Math.round(ptx), Math.round(pty), Math.max(3, Math.round(u * 0.65)), Math.max(2, Math.round(u * 0.42)));
+          }
+
+          // 7. 四周暗角 + 底部深色渐变保证文字清晰可读
+          var vig = ctx.createRadialGradient(W * 0.5, H * 0.45, Math.min(W, H) * 0.25, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+          vig.addColorStop(0, 'rgba(10, 18, 28, 0)');
+          vig.addColorStop(1, 'rgba(10, 18, 28, 0.42)');
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, W, H);
+
+          var botY = Math.round(H * 0.68);
+          var botGrad = ctx.createLinearGradient(0, botY, 0, H);
+          botGrad.addColorStop(0, 'rgba(10, 18, 28, 0)');
+          botGrad.addColorStop(1, 'rgba(10, 18, 28, 0.76)');
+          ctx.fillStyle = botGrad;
+          ctx.fillRect(0, botY, W, H - botY);
+        }
+
+        function frame(now) {
+          if (stopped) return;
+          rafId = requestAnimationFrame(frame);
+          drawScene((now - startMs) * 0.001);
+        }
+
+        if (reducedMotion) {
+          drawScene(0.8);
+        } else {
+          rafId = requestAnimationFrame(frame);
+        }
+
+        window.__stopBootSplashAnim = function () {
+          stopped = true;
+          if (rafId) cancelAnimationFrame(rafId);
+          if (tipTimer) clearInterval(tipTimer);
+          if (tipFadeTimer) clearTimeout(tipFadeTimer);
+          window.removeEventListener('resize', resize);
+        };
+      })();
+    </script>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -368,7 +368,7 @@ export const LANDMARKS = [
   {
     id: 'eastgate', name: '大明湖东门', tag: '东北主入口',
     x: 513, z: -380, spawnX: 528, spawnZ: -380, spawnYaw: -Math.PI / 2,
-    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间小青瓦彩绘大门与镇门双石狮迎客。',
+    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间小青瓦彩绘大门与绿球灌木迎客。',
     built: true,
   },
   {

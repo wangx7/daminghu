@@ -1,4 +1,9 @@
-export { DamingLakeGame, type DamingLakeGameOptions, type GameCallbacks } from './DamingLakeGame';
+export {
+  DamingLakeGame,
+  type DamingLakeGameOptions,
+  type GameCallbacks,
+  type GameInitProgress,
+} from './DamingLakeGame';
 export { type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
 export { GuofengBgmEngine, type BoardSfxKind } from './bgmEngine';
 export { CombatSystem, buildWeaponMesh } from './combatSystem';
@@ -56,3 +61,4 @@ export * from './boardgames/engines/checkersEngine';
 export * from './boardgames/engines/doudizhuEngine';
 export * from './boardgames/engines/mahjongEngine';
 export { disposeObject3D } from './threeDispose';
+export * from './boardgames/engines/billiardsEngine';

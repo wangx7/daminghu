@@ -3,6 +3,7 @@ import {
   BOARD_GAME_MAP,
   FIREWORK_TOOLS,
   FIREWORK_TOOL_MAP,
+  PLAYER_ACTION_MAP,
   ROOFTOP_VIEWPOINTS,
   SKIN_MAP,
   WEAPON_MAP,
@@ -11,6 +12,7 @@ import {
   type BoardGameKind,
   type BoatStyle,
   type ChatBubbleEvent,
+  type EmoteId,
   type EquippedFireworkId,
   type EquippedWeaponId,
   type FireworkToolId,
@@ -23,6 +25,7 @@ import {
   type MatchResultSummary,
   type P2PNetworkOptions,
   type PerfStats,
+  type PlayerActionId,
   type RoomConfig,
   type RoomSnapshot,
   type SeasonKey,
@@ -76,7 +79,7 @@ export interface GameCallbacks {
   onKillFeed?: (item: KillFeedItem) => void;
   onHitFeedback?: (event: HitFeedbackEvent) => void;
   onPlayerDamaged?: (damage: number, remainingHp: number) => void;
-  onWeaponSlotHotkey?: (slot: 1 | 2 | 3 | 4) => void;
+  onWeaponSlotHotkey?: (slot: 1 | 2 | 3) => void;
   onRoomUpdate?: (snapshot: RoomSnapshot) => void;
   onChatBubble?: (event: ChatBubbleEvent) => void;
   onMatchEnd?: (result: MatchResultSummary) => void;
@@ -86,58 +89,75 @@ export interface GameCallbacks {
   onIslandThemeChanged?: (theme: BoardGameKind | null) => void;
 }
 
+export interface GameInitProgress {
+  percent: number;
+  label: string;
+}
+
 export interface DamingLakeGameOptions {
   platform?: PlatformAdapter;
   network?: P2PNetworkOptions;
   initialQuality?: GraphicsQuality;
   playerName?: string;
   initialVisitedIds?: string[];
+  /** 内部选项：配合 createAsync 分阶段异步初始化使用 */
+  deferInit?: boolean;
 }
 
 const SEASONS: SeasonKey[] = ['spring', 'summer', 'autumn', 'winter'];
+
+function yieldToPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
 
 export class DamingLakeGame {
   private container: HTMLElement;
   private callbacks: GameCallbacks;
   private platform: PlatformAdapter;
 
-  private renderer: THREE.WebGLRenderer;
-  private scene: THREE.Scene;
-  private camera: THREE.PerspectiveCamera;
-  private collider: WorldCollider;
-  private voxelMat: THREE.MeshStandardMaterial;
+  private renderer!: THREE.WebGLRenderer;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private collider!: WorldCollider;
+  private voxelMat!: THREE.MeshStandardMaterial;
   private snowMeshes: THREE.Object3D[] = [];
   private snowCapsBatched = false;
-  private world: ChunkWorld;
-  private vegetation: VegetationSystem;
-  private water: ReturnType<typeof createLakeWater>;
+  private world!: ChunkWorld;
+  private vegetation!: VegetationSystem;
+  private water!: ReturnType<typeof createLakeWater>;
   private districts: any;
   private coreRefs: any;
   private living: any;
-  private fortuneNpc: FortuneTellerNpc;
-  private daoistVoice: DaoistVoiceEngine;
-  private dingdangAudio: DingdangAudioEngine;
-  private rideRegistry: PublicRideRegistry;
+  private fortuneNpc!: FortuneTellerNpc;
+  private daoistVoice!: DaoistVoiceEngine;
+  private dingdangAudio!: DingdangAudioEngine;
+  private rideRegistry!: PublicRideRegistry;
   private localRideId: string | null = null;
   private localRideSeatIndex = -1;
   private tmpRidePose = createEmptySeatPose();
   private simTime = 0;
   private remoteTargetSimTime: number | null = null;
   private player: any;
-  private sky: SkyAndLighting;
+  private sky!: SkyAndLighting;
   private weather: any;
-  private sound: SoundEngine;
-  private bgm: GuofengBgmEngine;
-  private minghuShow: MinghuShow;
-  private chaoranFireworks: ChaoranFireworksShow;
-  private handheldFireworks: HandheldFireworksSystem;
-  private huxinArena: HuxinMagicArena;
-  private localChatBubble: OverheadChatBubble;
+  private sound!: SoundEngine;
+  private bgm!: GuofengBgmEngine;
+  private minghuShow!: MinghuShow;
+  private chaoranFireworks!: ChaoranFireworksShow;
+  private handheldFireworks!: HandheldFireworksSystem;
+  private huxinArena!: HuxinMagicArena;
+  private localChatBubble!: OverheadChatBubble;
   private arenaSweepCamTimer = 0;
-  private director: DirectorMode;
-  private combat: CombatSystem;
-  private remotePlayers: RemotePlayerManager;
-  private room: P2PRoomClient;
+  private director!: DirectorMode;
+  private combat!: CombatSystem;
+  private remotePlayers!: RemotePlayerManager;
+  private room!: P2PRoomClient;
 
   private fireworkId: EquippedFireworkId = null;
   private selectedFireworkAmmo: FireworkToolId = 'gatling';
@@ -225,16 +245,64 @@ export class DamingLakeGame {
   private lastBatchCullZ = 1e9;
   private lastBatchCullQuality: GraphicsQuality | '' = '';
 
-  private boundKeyDown: (e: KeyboardEvent) => void;
-  private boundKeyUp: (e: KeyboardEvent) => void;
-  private boundResize: () => void;
-  private boundWheel: (e: WheelEvent) => void;
-  private boundPointerDown: (e: PointerEvent) => void;
-  private boundPointerMove: (e: PointerEvent) => void;
-  private boundPointerUp: (e: PointerEvent) => void;
-  private boundContextMenu: (e: MouseEvent) => void;
-  private boundBlur: () => void;
-  private boundUnlockAudio: () => void;
+  private boundKeyDown!: (e: KeyboardEvent) => void;
+  private boundKeyUp!: (e: KeyboardEvent) => void;
+  private boundResize!: () => void;
+  private boundWheel!: (e: WheelEvent) => void;
+  private boundPointerDown!: (e: PointerEvent) => void;
+  private boundPointerMove!: (e: PointerEvent) => void;
+  private boundPointerUp!: (e: PointerEvent) => void;
+  private boundContextMenu!: (e: MouseEvent) => void;
+  private boundBlur!: () => void;
+  private boundUnlockAudio!: () => void;
+
+  /**
+   * 分阶段异步初始化入口：在各重型场景构建步骤之间让出主线程，避免启动黑屏卡死并实时驱动进度动画
+   */
+  static async createAsync(
+    container: HTMLElement,
+    callbacks: GameCallbacks = {},
+    options: DamingLakeGameOptions = {},
+    onProgress?: (progress: GameInitProgress) => void,
+  ): Promise<DamingLakeGame> {
+    const game = new DamingLakeGame(container, callbacks, { ...options, deferInit: true });
+    try {
+      onProgress?.({ percent: 16, label: '点燃光影画卷，铺展明湖碧波…' });
+      await yieldToPaint();
+      game.initStageRendererAndTerrain();
+
+      onProgress?.({ percent: 34, label: '筑起超然楼、历下亭与古城地标…' });
+      await yieldToPaint();
+      game.initStageDistricts();
+
+      onProgress?.({ percent: 54, label: '合批建筑网格，优化全湖光影…' });
+      await yieldToPaint();
+      game.initStageStaticBatches();
+
+      onProgress?.({ percent: 70, label: '唤醒游乐场、叮铛车与满湖垂柳…' });
+      await yieldToPaint();
+      game.initStageWorldEntities();
+
+      onProgress?.({ percent: 86, label: '请出团团与烟花天光、湖心棋牌…' });
+      await yieldToPaint();
+      game.initStagePlayerAndSystems(options);
+
+      onProgress?.({ percent: 96, label: '铺就脚下荷塘，渲染首帧画卷…' });
+      await yieldToPaint();
+      game.initStageFinalize();
+
+      onProgress?.({ percent: 100, label: '大明湖画卷已启，欢迎游览！' });
+      await yieldToPaint();
+      return game;
+    } catch (err) {
+      try {
+        game.dispose();
+      } catch {
+        // ignore partial dispose errors
+      }
+      throw err;
+    }
+  }
 
   constructor(container: HTMLElement, callbacks: GameCallbacks = {}, options: DamingLakeGameOptions = {}) {
     this.container = container;
@@ -247,6 +315,18 @@ export class DamingLakeGame {
       }
       this.visitedIdsCache = Array.from(this.visitedIds);
     }
+
+    if (!options.deferInit) {
+      this.initStageRendererAndTerrain();
+      this.initStageDistricts();
+      this.initStageStaticBatches();
+      this.initStageWorldEntities();
+      this.initStagePlayerAndSystems(options);
+      this.initStageFinalize();
+    }
+  }
+
+  private initStageRendererAndTerrain() {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: this.quality !== 'low',
@@ -274,6 +354,10 @@ export class DamingLakeGame {
     this.collider = new WorldCollider();
     this.world = new ChunkWorld(this.scene, voxelMat, this.collider);
     this.water = createLakeWater(this.scene);
+  }
+
+  private initStageDistricts() {
+    const voxelMat = this.voxelMat;
     this.districts = new DistrictManager({
       scene: this.scene,
       voxelMat,
@@ -281,6 +365,9 @@ export class DamingLakeGame {
       snowMeshes: this.snowMeshes,
     });
     this.coreRefs = this.districts.mountCore();
+  }
+
+  private initStageStaticBatches() {
     if (this.coreRefs?.districtGroup) {
       // 128m 空间合批格子与 ±120m 太阳阴影视锥对齐，大幅提升视锥与阴影双裁剪效率
       bakeStaticBatches(this.coreRefs.districtGroup, 128);
@@ -288,6 +375,10 @@ export class DamingLakeGame {
         (this.coreRefs.districtGroup.getObjectByName('StaticBatchedMeshes') as THREE.Group | null) ?? null;
     }
     this.water.setWaterPosts(this.coreRefs.waterPosts);
+  }
+
+  private initStageWorldEntities() {
+    const voxelMat = this.voxelMat;
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
     this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider);
     this.daoistVoice = new DaoistVoiceEngine();
@@ -310,7 +401,10 @@ export class DamingLakeGame {
     this.bgm = new GuofengBgmEngine(this.platform);
     this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider);
     this.vegetation = new VegetationSystem(this.scene, this.collider);
+  }
 
+  private initStagePlayerAndSystems(options: DamingLakeGameOptions) {
+    const voxelMat = this.voxelMat;
     this.player = new TuanPlayer(this.scene, voxelMat, this.collider);
     this.localChatBubble = new OverheadChatBubble();
     this.player.chatBubble = this.localChatBubble;
@@ -353,6 +447,12 @@ export class DamingLakeGame {
     };
     this.huxinArena.onRequestLaunchGame = (kind) => {
       this.launchMagicArenaGame(kind);
+    };
+    // 一局打完 3D 结算展示结束后自动结束，回到选局水晶
+    this.huxinArena.onRequestAutoReturn = () => {
+      if (this.huxinArena.stage === 'playing') {
+        this.openMagicCubeSelector();
+      }
     };
     this.sky.registerDynamicLight(this.player.car?.headLight);
     this.sky.registerDynamicLight(this.fortuneNpc.lanternLight);
@@ -608,7 +708,9 @@ export class DamingLakeGame {
       buses: this.living.getSyncedBusStates?.(),
       coaster: this.coreRefs.playground?.coaster?.getSyncedState?.(),
     }));
+  }
 
+  private initStageFinalize() {
     this.applyQualitySettings(this.quality);
     // 远景由 MacroTerrainLOD 无缝兜底，首屏仅同步构建脚下 3×3 核心区块，外圈由主循环平滑流式补齐，显著降低开屏阻塞！
     this.world.primeAround(this.player.pos.x, this.player.pos.z, 1);
@@ -863,8 +965,9 @@ export class DamingLakeGame {
     }
     const armed = this.combat.weaponId !== null;
     const gain = armed ? this.aimSensitivity : 1;
+    const minPitch = armed || this.fireworkId !== null ? -1.25 : -1.08;
     this.player.camYaw = (this.player.camYaw ?? this.player.yaw) - dx * 0.0055 * gain;
-    this.player.camPitch = THREE.MathUtils.clamp((this.player.camPitch ?? 0.14) + dy * 0.004 * gain, armed ? -1.18 : -0.55, 1.08);
+    this.player.camPitch = THREE.MathUtils.clamp((this.player.camPitch ?? 0.14) + dy * 0.004 * gain, minPitch, 1.08);
   }
 
   zoomCamera(delta: number) {
@@ -1044,7 +1147,7 @@ export class DamingLakeGame {
   }
 
   private syncArmedCameraState() {
-    const isArmed = this.combat.weaponId !== null && this.combat.weaponId !== 'gatling_firework';
+    const isArmed = this.combat.weaponId !== null;
     const wasArmed = !!this.player.armed;
     this.player.armed = isArmed;
     // 刚拔枪时若镜头俯角过大，自动回正到舒适平视角度，方便直接瞄准远处敌人
@@ -1055,21 +1158,13 @@ export class DamingLakeGame {
 
   setWeapon(weaponId: EquippedWeaponId) {
     this.combat.setWeapon(weaponId);
-    if (weaponId === 'gatling_firework') {
-      this.releasePointerLock();
+    if (weaponId !== null && this.fireworkId !== null) {
+      this.setFireworkTool(null, true);
+    }
+    if (weaponId === null) {
+      this.mouseAutoFire = false;
       this.lastAimTargetId = null;
-      this.setFireworkTool(this.selectedFireworkAmmo, true);
-      const cfg = FIREWORK_TOOL_MAP[this.selectedFireworkAmmo];
-      this.callbacks.onNotice?.(`🎆 已装备 4 号武器「炫彩加特林烟花筒」`, `当前弹药：${cfg.name}（按 B 键或点栏内按钮切换款式）`);
-    } else {
-      if (this.fireworkId !== null) {
-        this.setFireworkTool(null, true);
-      }
-      if (weaponId === null) {
-        this.mouseAutoFire = false;
-        this.lastAimTargetId = null;
-        this.releasePointerLock();
-      }
+      this.releasePointerLock();
     }
     this.syncArmedCameraState();
     this.bgm.playUiClick();
@@ -1077,18 +1172,23 @@ export class DamingLakeGame {
   }
 
   /**
-   * 内部切换 4 号烟花武器的弹药款式（加特林 / 仙女棒 / 高空礼花筒 / 地面喷泉）
+   * 装备或收起随身烟花道具（加特林 / 仙女棒 / 高空礼花筒 / 地面喷泉），独立于战斗武器
    */
   setFireworkTool(toolId: EquippedFireworkId, silent = false) {
+    const prevTool = this.fireworkId;
     if (toolId !== null) {
       this.selectedFireworkAmmo = toolId;
-      if (this.combat.weaponId !== 'gatling_firework') {
-        this.combat.setWeapon('gatling_firework');
+      if (this.combat.weaponId !== null) {
+        this.combat.setWeapon(null);
         this.syncArmedCameraState();
         this.releasePointerLock();
       }
-    } else if (this.combat.weaponId === 'gatling_firework') {
-      this.combat.setWeapon(null);
+      // 初次拿出烟花时自动温和抬高仰角，方便直接欣赏升空与绽放夜空
+      if (prevTool === null && (this.player.camPitch ?? 0.14) > -0.24) {
+        this.player.camPitch = toolId === 'fountain' ? -0.14 : -0.36;
+      }
+    } else if (prevTool !== null && (this.player.camPitch ?? 0) < -0.25) {
+      this.player.camPitch = 0.08;
     }
     this.fireworkId = toolId;
     this.player.fireworkId = toolId;
@@ -1158,9 +1258,9 @@ export class DamingLakeGame {
     let dx = this._tmpCamDir.x;
     let dy = this._tmpCamDir.y;
     let dz = this._tmpCamDir.z;
-    // 默认略微朝向天空抬高 14°，防止平视直接打进地面
+    // 略微朝向天空抬高，确保无论平视还是仰望都能落入视野正上方最佳绽放区
     if (this.fireworkId === 'gatling' || this.fireworkId === 'mortar') {
-      dy = Math.max(0.18, dy + 0.24);
+      dy = Math.max(0.2, dy + 0.12);
     }
 
     // 步行或坐着放烟花时面向瞄准方向
@@ -1221,6 +1321,22 @@ export class DamingLakeGame {
     this.bgm.playUiClick();
     if (sat) {
       this.callbacks.onNotice?.('随处赏景', '已席地而坐，可继续发头顶聊天或放随身烟花！');
+    }
+    this.emitHud(true);
+  }
+
+  /** 触发动作道具面板中的姿态与互动动作（坐下 / 挥手 / 欢呼 / 鼓掌 / 静心打坐） */
+  triggerPlayerAction(actionId: PlayerActionId) {
+    this.boundUnlockAudio();
+    if (actionId === 'sit') {
+      this.toggleSitAnywhere();
+      return;
+    }
+    const active: EmoteId | null = this.player.triggerEmote?.(actionId) ?? null;
+    this.bgm.playUiClick();
+    const meta = PLAYER_ACTION_MAP[actionId];
+    if (active && meta) {
+      this.callbacks.onNotice?.(`${meta.icon} ${meta.name}`, meta.description);
     }
     this.emitHud(true);
   }
@@ -1536,6 +1652,7 @@ export class DamingLakeGame {
       weaponId: this.combat.weaponId,
       fireworkId: this.fireworkId,
       sitting: !!this.player.sittingSeat,
+      emote: (this.player.activeEmote as EmoteId | null) ?? null,
     };
   }
 
@@ -2421,13 +2538,6 @@ export class DamingLakeGame {
     if (e.code === 'Digit1') this.callbacks.onWeaponSlotHotkey?.(1);
     if (e.code === 'Digit2') this.callbacks.onWeaponSlotHotkey?.(2);
     if (e.code === 'Digit3') this.callbacks.onWeaponSlotHotkey?.(3);
-    if (e.code === 'Digit4') {
-      if (this.combat.weaponId === 'gatling_firework') {
-        this.setWeapon(null);
-      } else {
-        this.callbacks.onWeaponSlotHotkey?.(4);
-      }
-    }
     if (e.code === 'KeyE') this.triggerEAction();
     if (e.code === 'KeyG') this.toggleHeli();
     if (e.code === 'KeyR') this.toggleCar();
@@ -2438,7 +2548,7 @@ export class DamingLakeGame {
         this.callbacks.onNotice?.('泉水叮铛车车速', `已切换为「${modeText}」`);
       } else if (this.player.inBoat) {
         this.toggleBoatStyle();
-      } else if (this.combat.weaponId === 'gatling_firework') {
+      } else if (this.fireworkId !== null) {
         this.cycleFireworkTool(false);
       }
     }
@@ -2734,7 +2844,7 @@ export class DamingLakeGame {
     const hasMovingTargets = mergedTargets.length > 0 || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team' || this.room.inPlayingMatch || !!activeRide;
 
     // 静止且无移动目标/对局计时时跳过冗余 Vue 推送与小地图重绘（15Hz -> 0Hz，零体验变化！）
-    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${this.localRideId ?? ''},${this.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${this.player.rideFirstPerson ? 1 : 0},${this.dingdangAudio.isVoiceEnabled() ? 1 : 0},${this.bgm.bgmEnabled ? 1 : 0},${this.bgm.sfxEnabled ? 1 : 0},${this.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.fireworkId ?? ''},${this.player.sittingSeat ? 1 : 0},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
+    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${this.localRideId ?? ''},${this.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${this.player.rideFirstPerson ? 1 : 0},${this.dingdangAudio.isVoiceEnabled() ? 1 : 0},${this.bgm.bgmEnabled ? 1 : 0},${this.bgm.sfxEnabled ? 1 : 0},${this.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.fireworkId ?? ''},${this.player.sittingSeat ? 1 : 0},${this.player.activeEmote ?? ''},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
     if (!force && !hasMovingTargets && hudKey === this.lastHudKey) {
       return;
     }
@@ -2775,6 +2885,7 @@ export class DamingLakeGame {
       weaponId: this.combat.weaponId,
       fireworkId: this.fireworkId,
       sittingAnywhere: !!this.player.sittingSeat,
+      activeEmote: (this.player.activeEmote as EmoteId | null) ?? null,
       isNightView: this.sky.mode === 'night' || (this.sky.nightFactor ?? 0) > 0.45,
       weaponCooldownRatio: this.combat.getCooldownRatio(),
       aimTarget,
@@ -2928,11 +3039,13 @@ export class DamingLakeGame {
         }
 
         if (this.huxinArena.stage !== 'idle') {
-          this.huxinArena.updateTabletopCamera(this.camera, dt, this.camera.aspect);
+          const vh = this.container.clientHeight || window.innerHeight || 900;
+          this.huxinArena.updateTabletopCamera(this.camera, dt, this.camera.aspect, vh);
           if (this.player.tuanMesh) {
             this.player.tuanMesh.visible = !this.huxinArena.shouldHideLocalAvatarBody();
           }
         } else {
+          this.huxinArena.releaseCamera(this.camera);
           if (this.camera.fov !== 56) {
             this.camera.fov = 56;
             this.camera.updateProjectionMatrix();

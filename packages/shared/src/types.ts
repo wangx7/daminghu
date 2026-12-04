@@ -1,6 +1,7 @@
 import type {
   BgmScene,
   BoatStyle,
+  EmoteId,
   EquippedFireworkId,
   EquippedWeaponId,
   GameMode,
@@ -98,6 +99,7 @@ export interface HudSnapshot {
   weaponId: EquippedWeaponId;
   fireworkId: EquippedFireworkId;
   sittingAnywhere: boolean;
+  activeEmote: EmoteId | null;
   isNightView: boolean;
   weaponCooldownRatio: number;
   aimTarget: AimTargetInfo | null;

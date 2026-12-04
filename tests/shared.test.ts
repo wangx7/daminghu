@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  FIREWORK_TOOLS,
   HEXAGRAMS_64,
+  PLAYER_ACTIONS,
+  PLAYER_ACTION_MAP,
   SEASON_SKINS,
   SKIN_MAP,
   WEAPON_CATALOG,
@@ -24,17 +27,17 @@ test('shared catalog: skins and weapons integrity', () => {
   for (const s of SEASON_SKINS) {
     assert.equal(SKIN_MAP[s.id]?.name, s.name);
   }
-  assert.equal(WEAPON_CATALOG.length, 4);
+  assert.equal(WEAPON_CATALOG.length, 3);
   for (const w of WEAPON_CATALOG) {
     assert.equal(WEAPON_MAP[w.id]?.name, w.name);
-    if (w.id === 'gatling_firework') {
-      assert.equal(w.slot, 4);
-      assert.equal(w.damage, 0);
-    } else {
-      assert.ok(w.damage > 0);
-    }
+    assert.ok(w.damage > 0);
     assert.ok(w.cooldownSec > 0 && w.maxRange > 0);
   }
+  assert.equal(PLAYER_ACTIONS.length, 5);
+  for (const act of PLAYER_ACTIONS) {
+    assert.equal(PLAYER_ACTION_MAP[act.id]?.name, act.name);
+  }
+  assert.equal(FIREWORK_TOOLS.length, 4);
 });
 
 test('shared quiz: pickQuizQuestion returns valid questions for all categories', () => {

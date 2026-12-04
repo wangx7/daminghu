@@ -3,6 +3,7 @@ import {
   SKIN_MAP,
   WEAPON_MAP,
   type BoatStyle,
+  type EmoteId,
   type EquippedFireworkId,
   type EquippedWeaponId,
   type MinimapTargetDot,
@@ -205,6 +206,7 @@ interface RemoteAvatar {
   weaponId: EquippedWeaponId;
   fireworkId: EquippedFireworkId;
   sitting: boolean;
+  emote: EmoteId | null;
   team: TeamId;
   name: string;
   hp: number;
@@ -432,6 +434,7 @@ export class RemotePlayerManager {
       weaponId: snap.weaponId,
       fireworkId: snap.fireworkId ?? null,
       sitting: !!snap.sitting,
+      emote: snap.emote ?? null,
       team: snap.team,
       name: snap.name,
       hp: snap.hp,
@@ -705,6 +708,7 @@ export class RemotePlayerManager {
         }
       }
       a.sitting = !!snap.sitting;
+      a.emote = snap.emote ?? null;
       a.fireworkHolder.visible = !!a.fireworkId && snap.vehicle !== 'heli' && snap.vehicle !== 'car';
       a.fireworkHolder.position.y = a.sitting ? 0.72 : snap.vehicle === 'boat' ? 1.15 : 0.94;
 
@@ -970,8 +974,28 @@ export class RemotePlayerManager {
         a.root.rotation.z = 0;
         if (a.sitting) {
           a.avatarHolder.scale.set(1.06, 0.88, 1.06);
+          a.avatarHolder.rotation.set(0, 0, 0);
+        } else if (a.emote === 'wave') {
+          const et = now * 0.001;
+          a.avatarHolder.scale.set(1, 1, 1);
+          a.avatarHolder.rotation.set(0, Math.sin(et * 5.2) * 0.32, Math.sin(et * 10.5) * 0.24);
+        } else if (a.emote === 'cheer') {
+          const et = now * 0.001;
+          const jump = Math.abs(Math.sin(et * 8.2));
+          a.avatarHolder.scale.set(1 - jump * 0.08, 1 + jump * 0.14, 1 - jump * 0.08);
+          a.avatarHolder.rotation.set(0, et * 5.4, Math.sin(et * 12) * 0.14);
+        } else if (a.emote === 'clap') {
+          const et = now * 0.001;
+          const beat = Math.abs(Math.sin(et * 11));
+          a.avatarHolder.scale.set(1 + beat * 0.08, 1 - beat * 0.06, 1 + beat * 0.08);
+          a.avatarHolder.rotation.set(-0.1 - beat * 0.14, 0, Math.sin(et * 5.5) * 0.1);
+        } else if (a.emote === 'meditate') {
+          const et = now * 0.001;
+          a.avatarHolder.scale.set(1.06, 0.88, 1.06);
+          a.avatarHolder.rotation.set(-0.06, Math.sin(et * 0.9) * 0.16, 0);
         } else {
           a.avatarHolder.scale.set(1, 1, 1);
+          a.avatarHolder.rotation.set(0, 0, 0);
         }
 
         const targetDelay = Math.max(65, Math.min(190, a.avgIntervalMs * 1.15 + a.jitterMs * 1.5));

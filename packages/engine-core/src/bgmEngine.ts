@@ -17,7 +17,10 @@ export type BoardSfxKind =
   | 'meld'
   | 'win'
   | 'lose'
-  | 'draw';
+  | 'draw'
+  | 'ball_hit'
+  | 'ball_cushion'
+  | 'pocket';
 
 type LeadInstrument = 'flute' | 'xiao' | 'chime' | 'dizi_folk';
 type PluckInstrument = 'guzheng' | 'guqin' | 'pipa' | 'ruan' | 'yangqin';
@@ -396,6 +399,32 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
       { melody: N.Fs4, pluck: N.A3, dur: 1.7 },
       { melody: N.D4, pluck: N.D4, drum: 'bell', dur: 2.4 },
       {},
+    ],
+  },
+
+  // 🎱 7. 3D 星河台球专属配乐：《星河开杆》
+  // 轻快 D 宫琵琶 + 竹笛，电子古韵律动
+  board_billiards: {
+    bpm: 92,
+    lead: 'dizi_folk',
+    pluck: 'pipa',
+    steps: [
+      { melody: N.D5, pluck: N.D3, bass: N.D3, drum: 'clack', dur: 1.2 },
+      { pluck: N.A3 },
+      { melody: N.Fs5, pluck: N.D4, dur: 1.1 },
+      { melody: N.E5, pluck: N.A3, drum: 'wood', dur: 1.1 },
+      { melody: N.D5, pluck: N.G3, bass: N.G3, dur: 1.2 },
+      { pluck: N.D4 },
+      { melody: N.B4, pluck: N.G4, dur: 1.1 },
+      { melody: N.A4, pluck: N.D4, drum: 'clack', dur: 1.2 },
+      { melody: N.B4, pluck: N.E3, bass: N.E3, dur: 1.2 },
+      { pluck: N.B3 },
+      { melody: N.D5, pluck: N.E4, dur: 1.1 },
+      { melody: N.E5, pluck: N.B3, drum: 'wood', dur: 1.1 },
+      { melody: N.Fs5, pluck: N.A3, bass: N.A3, dur: 1.4 },
+      { pluck: N.E4 },
+      { melody: N.E5, pluck: N.A4, dur: 1.1 },
+      { melody: N.D5, pluck: N.D3, drum: 'bell', dur: 1.8 },
     ],
   },
 
@@ -940,6 +969,20 @@ export class GuofengBgmEngine {
         // 吃 / 碰 / 杠双音提示
         fireTone('triangle', N.A4, N.A4, 0.12, 0.2);
         fireTone('triangle', N.E5, N.E5, 0.18, 0.22, 0.065);
+        break;
+      case 'ball_hit':
+        // 台球球球相撞：清脆短促的树脂碰响
+        fireTone('sine', 2100, 1500, 0.04, 0.2);
+        fireTone('triangle', 780, 420, 0.05, 0.16);
+        break;
+      case 'ball_cushion':
+        // 台球撞库：闷实的橡胶库边
+        fireTone('triangle', 240, 110, 0.07, 0.2);
+        break;
+      case 'pocket':
+        // 台球落袋：低沉咕咚 + 轻微回响
+        fireTone('sine', 190, 70, 0.16, 0.26);
+        fireTone('triangle', 520, 260, 0.1, 0.1, 0.05);
         break;
       case 'win':
         // 胜利国风编钟五声凯旋琶音

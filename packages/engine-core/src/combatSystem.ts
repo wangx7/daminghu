@@ -20,7 +20,6 @@ import {
 } from './combatBallistics';
 import type { WorldCollider } from './legacy/collider.js';
 import { sampleTerrain, getWaterSignedDist } from './legacy/map_data.js';
-import { createFireworkToolMesh } from './handheldFireworks';
 import { disposeObject3D } from './threeDispose';
 
 interface Projectile {
@@ -91,9 +90,6 @@ interface WildlifeTarget {
 }
 
 export function buildWeaponMesh(weapon: WeaponConfig): THREE.Group {
-  if (weapon.id === 'gatling_firework') {
-    return createFireworkToolMesh('gatling');
-  }
   const g = new THREE.Group();
   const mainMat = new THREE.MeshStandardMaterial({ color: weapon.color, roughness: 0.42, metalness: 0.12 });
   const accMat = new THREE.MeshStandardMaterial({ color: weapon.accentColor, roughness: 0.32, metalness: 0.18 });
@@ -322,7 +318,7 @@ export class CombatSystem {
         this.playerWeaponMesh = null;
         this.muzzleFlashMesh = null;
       }
-      if (id !== null && id !== 'gatling_firework') {
+      if (id !== null) {
         const w = WEAPON_MAP[id];
         this.playerWeaponMesh = buildWeaponMesh(w);
         const flashMat = new THREE.MeshBasicMaterial({
@@ -633,7 +629,6 @@ export class CombatSystem {
       playerPos.y + 1.45,
       playerPos.z + Math.cos(yaw) * 1.4,
     );
-    if (weapon.id === 'gatling_firework') return false;
     this.spawnProjectile(origin, dir, weapon, this.playerTeam, true);
     this.bgm.playWeaponFire(weapon.id);
 

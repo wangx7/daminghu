@@ -412,6 +412,13 @@
   padding: 0 4px;
 }
 
+.tt-power-range {
+  width: 140px;
+  pointer-events: auto;
+  accent-color: #facc15;
+  cursor: pointer;
+}
+
 @media (max-width: 640px) {
   .tt-inline-tip {
     display: none;
@@ -717,6 +724,10 @@
     gap: 5px;
   }
 
+  .tt-power-range {
+    width: 110px;
+  }
+
   .tt-bottom-dock.cube {
     padding: 8px 10px;
     border-radius: 16px;
@@ -776,5 +787,111 @@
     touch-action: pan-y;
     padding: 10px 14px;
     gap: 7px;
+  }
+}
+
+
+/* ===== 选局水晶 / 自动结束提示 / 自己的身份徽章 ===== */
+.tt-bottom-dock.cube.crystal {
+  background: linear-gradient(180deg, rgba(8, 15, 32, 0), rgba(8, 15, 32, 0.82) 38%);
+  border: 0;
+  backdrop-filter: none;
+}
+
+.tt-crystal-arrow {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  line-height: 1;
+  color: #e0f2fe;
+  border: 1.5px solid color-mix(in srgb, var(--glow, #38bdf8) 70%, transparent);
+  border-radius: 14px;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  background: color-mix(in srgb, var(--glow, #38bdf8) 24%, rgba(8, 15, 32, 0.85));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--glow, #38bdf8) 55%, transparent);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.tt-bottom-dock.cube.crystal .tt-cube-launch-row {
+  flex-wrap: nowrap;
+  justify-content: center;
+}
+
+.tt-bottom-dock.cube.crystal .tt-cube-desc {
+  flex: 1;
+  align-items: center;
+  text-align: center;
+}
+
+.tt-bottom-dock.cube.crystal .tt-cube-btns {
+  width: 100%;
+  justify-content: center;
+}
+
+.tt-self-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #fef9c3;
+  background: rgba(8, 15, 32, 0.7);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  white-space: nowrap;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-height: 500px) {
+  .tt-self-badge {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+
+  .tt-crystal-arrow {
+    width: 36px;
+    height: 36px;
+    font-size: 22px;
+  }
+
+  .tt-bottom-dock.cube.crystal {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 10px;
+  }
+
+  .tt-bottom-dock.cube.crystal .tt-cube-launch-row {
+    width: auto;
+    flex: 1 1 260px;
+  }
+
+  .tt-bottom-dock.cube.crystal .tt-cube-btns {
+    width: auto;
+  }
+
+  .tt-sub-stats {
+    display: none;
+  }
+
+  .tt-action-strip,
+  .tt-board-ctrl-bar {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .tt-bgm-name {
+    display: none;
+  }
+
+  .tt-inline-tip {
+    display: none;
   }
 }

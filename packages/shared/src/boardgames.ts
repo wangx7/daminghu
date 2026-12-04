@@ -6,7 +6,8 @@ export type BoardGameKind =
   | 'gomoku'
   | 'checkers'
   | 'doudizhu'
-  | 'mahjong';
+  | 'mahjong'
+  | 'billiards';
 
 export interface BoardGameMeta {
   id: BoardGameKind;
@@ -15,7 +16,7 @@ export interface BoardGameMeta {
   icon: string;
   minPlayers: number;
   maxPlayers: number;
-  category: 'board' | 'card';
+  category: 'board' | 'card' | 'sport';
   /** 3D 流光冲击波主色（Hex） */
   sweepColor: number;
   /** 3D 流光辅助光效色（Hex） */
@@ -140,6 +141,24 @@ export const BOARD_GAME_CATALOG: readonly BoardGameMeta[] = [
     bgmScene: 'board_mahjong',
     bgmTitle: '《雀阁茗香》',
     description: '136 张标准国标休闲麻将（万条筒+风箭），支持多人联机吃碰杠胡、3D 滑牌听牌提示与番型结算！',
+    implemented: true,
+  },
+  {
+    id: 'billiards',
+    name: '3D 星河台球（中式八球）',
+    shortName: '台球',
+    icon: '🎱',
+    minPlayers: 2,
+    maxPlayers: 2,
+    category: 'sport',
+    sweepColor: 0x22d3ee,
+    accentColor: 0xa3e635,
+    cssGlow: '#22d3ee',
+    themeTitle: '星河球厅 · 极光开杆',
+    themeSubtitle: '翡翠绒台凌空展开 · 15 彩球霓虹列阵',
+    bgmScene: 'board_billiards',
+    bgmTitle: '《星河开杆》',
+    description: '真 3D 物理台球：全尺寸实木球台与球杆跟随视角；左右拖动瞄准、滑杆调力度后击球，球球碰撞、库边反弹、六袋落球；单色/花色分组，清台后黑八制胜，支持人机对战。',
     implemented: true,
   },
 ] as const;
