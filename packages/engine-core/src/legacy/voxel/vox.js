@@ -383,14 +383,25 @@ export function heightfield({ X0, X1, Z0, Z1, height, color, maxDrop = 60 }) {
   return { geometry: b.geometry(), getH };
 }
 
+// InstancedMesh 把本帧可见实例紧凑写到缓冲区开头，只同步这些元素。
+export function uploadInstanceRange(attribute, count) {
+  if (!attribute || count <= 0) return;
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, count);
+  attribute.needsUpdate = true;
+}
+
 // 一池子小方块，每帧重新摆：雪花、火星、纸屑、热气、花瓣都用它
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler();
 export class Bits {
   constructor(n) {
-    this.n = n; this.i = 0; this._lastCount = -1;
+    this.n = n; this.i = 0;
     this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }), n);
     this.mesh.frustumCulled = false; this.mesh.setColorAt(0, _c.set(0xffffff));
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     this.mesh.count = 0;
+    this.mesh.visible = false;
   }
   begin() { this.i = 0; }
   // gain > 1 会发亮（配合泛光）；sy 不给就是正方块
@@ -401,11 +412,8 @@ export class Bits {
   }
   end() {
     this.mesh.count = this.i;
-    if (this.i === 0 && this._lastCount === 0) return;
-    this._lastCount = this.i;
-    if (this.i > 0) {
-      this.mesh.instanceMatrix.needsUpdate = true;
-      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    }
+    this.mesh.visible = this.i > 0;
+    uploadInstanceRange(this.mesh.instanceMatrix, this.i * 16);
+    uploadInstanceRange(this.mesh.instanceColor, this.i * 3);
   }
 }

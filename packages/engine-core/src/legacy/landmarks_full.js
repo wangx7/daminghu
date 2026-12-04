@@ -547,7 +547,7 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
   let signY = 6.8, signZ = 4.4;
 
   if (style === 'grand_square') {
-    // 升级版高挑通透全景双层「湖心亭」（14m×14m、一层挑高 7m 四面 11m 无遮挡湖景大开间、悬浮轻阶登二层 360° 露台、总高 20m！）
+    // 升级版高挑通透全景双层「湖心亭」（14m×14m、一层挑高 7m 四面 11m 无遮挡湖景大开间、可飞行登二层 360° 露台、总高 20m！）
     v.box(-7, 0, -7, 7, 1, 7, (px, py, pz) => ((px + pz) & 1) ? C.STONE : C.MARBLE);
     // 汉白玉一层临水低栏（四面各留 5m 宽敞入口，不挡坐姿看湖视野）
     for (let k = -7; k <= 7; k++) {
@@ -563,13 +563,7 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
       const sz = pz > 0 ? -1 : 1;
       v.set(px + sx, 8, pz, C.GOLD).set(px, 8, pz + sz, C.GOLD);
     }
-    // 西北侧轻盈镂空木阶梯（x=-5, z=-5..2，镂空踏步透出夕阳湖水，彻底告别笨重遮光木墙！）
-    for (let step = 0; step < 8; step++) {
-      const yTop = 2 + step;
-      const yBot = Math.max(2, yTop - 1);
-      v.box(-5, yBot, -5 + step, -5, yTop, -5 + step, (step & 1) ? C.WOOD : C.WOOD_L);
-    }
-    // 下层出厦飞檐 + 二层 360° 全景汉白玉观景大露台（y=9，预留楼梯口 x=-5..-4, z=-5..3）
+    // 下层出厦飞檐 + 二层 360° 全景汉白玉观景大露台（y=9，预留 x=-5..-4, z=-5..3 垂直飞行通道）
     v.box(-8, 9, -8, 8, 9, 8, (px, py, pz) => (Math.abs(px) <= 5 && Math.abs(pz) <= 5 ? C.MARBLE : C.ROOF));
     for (let sz = -5; sz <= 3; sz++) {
       v.del(-5, 9, sz);
@@ -819,9 +813,6 @@ function buildOsmScenicSteles(solidMat, collider, snowMeshes) {
     ['鸟啼绿荫', 737, -153, '明湖新景'],
     ['稼轩悠韵',-517,  179, '明湖新景'],
     ['超然致远', 541,  -78, '明湖新景'],
-    ['湖心岛',  -231,  -56, '宋环波亭址'],
-    ['汇泉岛',   238, -112, '湖心古岛'],
-    ['翠柳屏岛',-393,   76, '四棵柳岛'],
     ['生态鸟岛', 372, -276, '白鹭栖息地'],
     ['葭芦洲',   432, -291, '曾堤东洲'],
     ['北洋洲',  -178, -222, '湖心古洲'],

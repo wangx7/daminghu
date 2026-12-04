@@ -1,11 +1,14 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef, watch } from 'vue';
-import { STORAGE_KEYS, readJson, readStorage, writeJson, writeStorage } from '../utils/storage';
+import { STORAGE_KEYS, readStorage, writeJson, writeStorage } from '../utils/storage';
+import {
+  loadDivinationHistory,
+  loadGamePreferences,
+  loadGameUnlocks,
+} from '../utils/gameProgress';
 import type { TabletopHudSnapshot } from '@daminghu/engine-core';
 import {
   DEFAULT_ROOM_CONFIG,
-  SEASON_SKINS,
-  WEAPON_CATALOG,
   type ChatBubbleEvent,
   type DivinationResult,
   type HitFeedbackEvent,
@@ -33,86 +36,9 @@ const STORAGE_KEY = STORAGE_KEYS.unlocks;
 const DIVINATION_STORAGE_KEY = STORAGE_KEYS.divination;
 const PREFS_STORAGE_KEY = STORAGE_KEYS.prefs;
 
-const VALID_SKIN_IDS = new Set<string>(SEASON_SKINS.map((s) => s.id));
-const VALID_WEAPON_IDS = new Set<string>(WEAPON_CATALOG.map((w) => w.id));
-const VALID_QUIZ_CATS = new Set<string>(['mixed', 'poetry', 'math']);
-
-function loadPrefs(): {
-  quizCategory: QuizCategory;
-  antiAddictionEnabled: boolean;
-  antiAddictionMinutes: number;
-} {
-  try {
-    const parsed = readJson(PREFS_STORAGE_KEY);
-    if (parsed) {
-      const cat = VALID_QUIZ_CATS.has(parsed?.quizCategory) ? (parsed.quizCategory as QuizCategory) : 'mixed';
-      const enabled = typeof parsed?.antiAddictionEnabled === 'boolean' ? parsed.antiAddictionEnabled : true;
-      const mins =
-        typeof parsed?.antiAddictionMinutes === 'number' && [10, 15, 20, 30].includes(parsed.antiAddictionMinutes)
-          ? parsed.antiAddictionMinutes
-          : 15;
-      return { quizCategory: cat, antiAddictionEnabled: enabled, antiAddictionMinutes: mins };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return { quizCategory: 'mixed', antiAddictionEnabled: true, antiAddictionMinutes: 15 };
-}
-
-function loadDivinationHistory(): DivinationResult[] {
-  try {
-    const parsed = readJson(DIVINATION_STORAGE_KEY);
-    if (Array.isArray(parsed)) {
-      return parsed
-        .filter(
-          (item): item is DivinationResult =>
-            !!item &&
-            typeof item === 'object' &&
-            typeof item.id === 'string' &&
-            typeof item.method === 'string' &&
-            typeof item.title === 'string' &&
-            typeof item.fortune === 'string' &&
-            typeof item.poem === 'string' &&
-            Array.isArray(item.yi) &&
-            Array.isArray(item.ji),
-        )
-        .slice(0, 12);
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return [];
-}
-
-function loadUnlocks(): { skins: SkinId[]; weapons: WeaponId[]; solved: number; visitedIds: string[] } {
-  try {
-    const parsed = readJson(STORAGE_KEY);
-    if (parsed) {
-      const skins: SkinId[] = Array.isArray(parsed.skins)
-        ? Array.from(new Set(parsed.skins.filter((v: unknown): v is SkinId => typeof v === 'string' && VALID_SKIN_IDS.has(v))))
-        : ['summer_lotus'];
-      if (!skins.includes('summer_lotus')) skins.unshift('summer_lotus');
-      const weapons: WeaponId[] = Array.isArray(parsed.weapons)
-        ? Array.from(new Set(parsed.weapons.filter((v: unknown): v is WeaponId => typeof v === 'string' && VALID_WEAPON_IDS.has(v))))
-        : [];
-      return {
-        skins,
-        weapons,
-        solved: typeof parsed.solved === 'number' && Number.isFinite(parsed.solved) && parsed.solved >= 0 ? Math.floor(parsed.solved) : 0,
-        visitedIds: Array.isArray(parsed.visitedIds)
-          ? Array.from(new Set(parsed.visitedIds.filter((v: unknown): v is string => typeof v === 'string')))
-          : [],
-      };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return { skins: ['summer_lotus'], weapons: [], solved: 0, visitedIds: [] };
-}
-
 export const useGameStore = defineStore('game', () => {
-  const saved = loadUnlocks();
-  const savedPrefs = loadPrefs();
+  const saved = loadGameUnlocks();
+  const savedPrefs = loadGamePreferences();
 
   const hud = shallowRef<HudSnapshot>({
     x: -217,

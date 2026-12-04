@@ -41,6 +41,10 @@ const FEATURED_LANDMARK_IDS: ReadonlyArray<string> = [
 
 // 静态底图离屏缓存（避免 15~30Hz 重复绘制数百条 OSM 湖泊/岛屿/道路矢量路径！）
 const BASEMAP_CACHE = new Map<string, HTMLCanvasElement>();
+
+export function clearMinimapCache() {
+  BASEMAP_CACHE.clear();
+}
 // Canvas CSS 尺寸缓存（通过 ResizeObserver 自动同步，消除每帧读取 clientWidth/clientHeight 导致的强制同步布局回流！）
 const CANVAS_CSS_SIZE = new WeakMap<HTMLCanvasElement, { w: number; h: number }>();
 const CANVAS_OBSERVED = new WeakSet<HTMLCanvasElement>();
@@ -73,6 +77,8 @@ export function bindMinimapResizeCallback(canvas: HTMLCanvasElement, cb: (() => 
     }
   } else {
     CANVAS_RESIZE_CB.delete(canvas);
+    CANVAS_RESIZE_OBS?.unobserve(canvas);
+    CANVAS_OBSERVED.delete(canvas);
   }
 }
 

@@ -4,7 +4,7 @@
 // 3. 7 组湖面野鸭家族 + 28 条 3D 精雕体素锦鲤：搭载 O(1) 水岸距离场围栏，游动与追食全程严守水界绝不上岸！
 // 4. 鲜活荷塘微生态：蹲荷叶眨眼轻跳的 3D 小青蛙「呱呱」+ 随船/游泳向两侧推开的 3D 动态碧绿浮萍（「浮萍一道开」）+ 红蜻蜓点水 + 众泉汇流涌泉气泡 + 实时扩散水波纹源
 import * as THREE from 'three';
-import { Vox, Bits, charMaterial, hash } from './voxel/vox.js';
+import { Vox, Bits, charMaterial, hash, uploadInstanceRange } from './voxel/vox.js';
 import { frog } from './voxel/cast.js';
 import {
   RING_ROAD, sampleTerrain, getBridgeHeight, getWaterSignedDist, getWaterPushDir,
@@ -241,15 +241,6 @@ function buildVoxelKoiGeo(mainHex, accentHex, finHex) {
   v.box(0, 1, -4, 0, 1, -3, mainHex);
   v.set(0, 2, -5, finHex).set(0, 0, -5, finHex).set(-1, 1, -5, finHex).set(1, 1, -5, finHex);
   return v.geometry(0.018);
-}
-
-function uploadInstRange(attr, count) {
-  if (!attr || count <= 0) return;
-  if (typeof attr.clearUpdateRanges === 'function') {
-    attr.clearUpdateRanges();
-    attr.addUpdateRange(0, count);
-  }
-  attr.needsUpdate = true;
 }
 
 export class LivingWorld {
@@ -842,7 +833,7 @@ export class LivingWorld {
       const cnt = pedWriteCounts[vi];
       im.count = cnt;
       im.visible = cnt > 0;
-      if (cnt > 0) uploadInstRange(im.instanceMatrix, cnt * 16);
+      if (cnt > 0) uploadInstanceRange(im.instanceMatrix, cnt * 16);
     }
 
     for (let i = this.foodSpots.length - 1; i >= 0; i--) {
@@ -899,10 +890,10 @@ export class LivingWorld {
     }
     this.momDuckMesh.count = momCount;
     this.momDuckMesh.visible = momCount > 0;
-    if (momCount > 0) uploadInstRange(this.momDuckMesh.instanceMatrix, momCount * 16);
+    if (momCount > 0) uploadInstanceRange(this.momDuckMesh.instanceMatrix, momCount * 16);
     this.babyDuckMesh.count = babyCount;
     this.babyDuckMesh.visible = babyCount > 0;
-    if (babyCount > 0) uploadInstRange(this.babyDuckMesh.instanceMatrix, babyCount * 16);
+    if (babyCount > 0) uploadInstanceRange(this.babyDuckMesh.instanceMatrix, babyCount * 16);
 
     // 4. 3D 体素锦鲤（InstancedMesh 打包，180m 外休眠跳过水岸查表与渲染！）
     const koiWriteCounts = this._koiWriteCounts;
@@ -964,7 +955,7 @@ export class LivingWorld {
       const cnt = koiWriteCounts[vi];
       im.count = cnt;
       im.visible = cnt > 0;
-      if (cnt > 0) uploadInstRange(im.instanceMatrix, cnt * 16);
+      if (cnt > 0) uploadInstanceRange(im.instanceMatrix, cnt * 16);
     }
 
     // 5. 3D 荷叶小青蛙「呱呱」（InstancedMesh 打包，160m 外休眠）
@@ -984,7 +975,7 @@ export class LivingWorld {
     }
     this.frogInstMesh.count = frogCount;
     this.frogInstMesh.visible = showLotus && frogCount > 0;
-    if (frogCount > 0) uploadInstRange(this.frogInstMesh.instanceMatrix, frogCount * 16);
+    if (frogCount > 0) uploadInstanceRange(this.frogInstMesh.instanceMatrix, frogCount * 16);
 
     // 6. 动态 3D 浮萍海（按 5 大荷塘中心做 140m 距离剔除：无近距荷塘时 0 矩阵计算、0 GPU 上传！）
     let dwCount = 0;
@@ -1031,8 +1022,8 @@ export class LivingWorld {
     this.duckweedMesh.count = dwCount;
     this.duckweedMesh.visible = showLotus && dwCount > 0;
     if (dwCount > 0) {
-      uploadInstRange(this.duckweedMesh.instanceMatrix, dwCount * 16);
-      uploadInstRange(this.duckweedMesh.instanceColor, dwCount * 3);
+      uploadInstanceRange(this.duckweedMesh.instanceMatrix, dwCount * 16);
+      uploadInstanceRange(this.duckweedMesh.instanceColor, dwCount * 3);
     }
 
     // 7. 粒子池合并渲染：鱼食颗粒 + 水花飞沫 + 众泉汇流晶莹气泡 + 荷塘振翅红蜻蜓

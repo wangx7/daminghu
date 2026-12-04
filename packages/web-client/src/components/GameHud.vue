@@ -19,13 +19,9 @@ import {
   type QuizCategory,
   type SkinId,
 } from '@daminghu/shared';
-import {
-  bindMinimapResizeCallback,
-  getMinimapTransform,
-  invalidateMinimapCanvasSize,
-  type DamingLakeGame,
-} from '@daminghu/engine-core';
+import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
+import { useMinimap } from '../composables/useMinimap';
 import MobileControls from './MobileControls.vue';
 import { STORAGE_KEYS, readNumber, writeStorage } from '../utils/storage';
 
@@ -41,9 +37,13 @@ const props = defineProps<{
 }>();
 
 const store = useGameStore();
-const minimapCanvas = ref<HTMLCanvasElement | null>(null);
-const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
-const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
+const {
+  minimapCanvas,
+  fullMapCanvas,
+  hoveredMapLandmark,
+  handleFullMapMove,
+  handleFullMapClick,
+} = useMinimap(() => props.game, store);
 const bgmVol = ref(26);
 bgmVol.value = readNumber(STORAGE_KEYS.bgmVolume, 0, 100) ?? bgmVol.value;
 watch(() => [props.game, bgmVol.value] as const, ([game, vol]) => {
@@ -60,7 +60,6 @@ function saveAimSensitivity() {
 const chatDraft = ref('');
 const chatInputRef = ref<HTMLInputElement | null>(null);
 const keyboardOffsetPx = ref(0);
-const portraitDismissed = ref(false);
 const equippedFirework = computed(() =>
   store.hud.fireworkId ? FIREWORK_TOOL_MAP[store.hud.fireworkId] : null,
 );
@@ -186,7 +185,7 @@ function syncFullscreenState() {
   isFullscreen.value = !!(document.fullscreenElement || doc.webkitFullscreenElement);
 }
 
-async function toggleFullscreenLandscape() {
+async function toggleFullscreen() {
   const doc = document as Document & {
     webkitFullscreenElement?: Element | null;
     webkitExitFullscreen?: () => Promise<void> | void;
@@ -210,22 +209,14 @@ async function toggleFullscreenLandscape() {
     } else {
       store.showNotice(
         '全屏提示',
-        '当前浏览器（如 iOS Safari / 微信）不支持网页一键全屏，请横屏游玩或「添加到主屏幕」以获得纯全屏体验。',
+        '当前浏览器不支持网页全屏；可直接横屏或竖屏游玩，也可将游戏添加到主屏幕以获得更完整的全屏体验。',
       );
       return;
     }
 
     syncFullscreenState();
-    const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
-    if (orientation?.lock) {
-      try {
-        await orientation.lock('landscape');
-      } catch {
-        // 部分浏览器允许全屏但不允许脚本强制锁屏，忽略即可
-      }
-    }
   } catch {
-    store.showNotice('全屏提示', '请将手机横向旋转，享受 1:1 大明湖横屏全视野！');
+    store.showNotice('全屏提示', '当前浏览器未能进入全屏，可继续在横屏或竖屏下游玩。');
   }
 }
 
@@ -270,21 +261,6 @@ function sendPhrase(phrase: string) {
 // 儿童护眼防沉迷计时器
 let playSeconds = 0;
 let guardianTimer: number | null = null;
-
-function redrawMaps() {
-  if (minimapCanvas.value && props.game) {
-    props.game.renderMinimap(minimapCanvas.value, false);
-  }
-  if (store.landmarksOpen && fullMapCanvas.value && props.game) {
-    props.game.renderMinimap(fullMapCanvas.value, true, hoveredMapLandmark.value?.id ?? null);
-  }
-}
-
-function handleViewportMapResize() {
-  invalidateMinimapCanvasSize(minimapCanvas.value);
-  invalidateMinimapCanvasSize(fullMapCanvas.value);
-  redrawMaps();
-}
 
 function handleGlobalEsc(e: KeyboardEvent) {
   if (e.code === 'F3' && !e.isComposing) {
@@ -340,17 +316,9 @@ function handleGlobalEsc(e: KeyboardEvent) {
 onMounted(() => {
   document.addEventListener('fullscreenchange', syncFullscreenState);
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
-  window.addEventListener('resize', handleViewportMapResize, { passive: true });
-  window.addEventListener('orientationchange', handleViewportMapResize, { passive: true });
   window.addEventListener('keydown', handleGlobalEsc);
   window.visualViewport?.addEventListener('resize', updateKeyboardOffset);
   window.visualViewport?.addEventListener('scroll', updateKeyboardOffset);
-  if (minimapCanvas.value) {
-    bindMinimapResizeCallback(minimapCanvas.value, redrawMaps);
-  }
-  redrawMaps();
-  nextTick(() => redrawMaps());
-  document.fonts?.ready?.then(() => redrawMaps()).catch(() => {});
   syncPerfPolling();
   guardianTimer = window.setInterval(() => {
     if (document.hidden || !store.antiAddictionEnabled || store.activeQuiz) return;
@@ -371,86 +339,13 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', syncFullscreenState);
   document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
-  window.removeEventListener('resize', handleViewportMapResize);
-  window.removeEventListener('orientationchange', handleViewportMapResize);
   window.removeEventListener('keydown', handleGlobalEsc);
   window.visualViewport?.removeEventListener('resize', updateKeyboardOffset);
   window.visualViewport?.removeEventListener('scroll', updateKeyboardOffset);
-  if (minimapCanvas.value) bindMinimapResizeCallback(minimapCanvas.value, null);
-  if (fullMapCanvas.value) bindMinimapResizeCallback(fullMapCanvas.value, null);
   stopDesktopFire();
   if (perfTimer !== null) window.clearInterval(perfTimer);
   if (guardianTimer !== null) window.clearInterval(guardianTimer);
 });
-
-// 监听整个 HUD 快照（已由引擎 15Hz 节流）及 game 实例就绪，确保首帧静止与重连/重建时小地图立即绘制
-watch(
-  () => [props.game, store.hud] as const,
-  () => {
-    redrawMaps();
-  },
-  { flush: 'post' },
-);
-
-watch(
-  () => store.landmarksOpen,
-  async (open) => {
-    hoveredMapLandmark.value = null;
-    if (!open) return;
-    await nextTick();
-    if (fullMapCanvas.value && props.game) {
-      bindMinimapResizeCallback(fullMapCanvas.value, redrawMaps);
-      invalidateMinimapCanvasSize(fullMapCanvas.value);
-      props.game.renderMinimap(fullMapCanvas.value, true);
-    }
-  },
-);
-
-function resolveLandmarkAtMapEvent(ev: MouseEvent): { id: string; name: string } | null {
-  const canvas = fullMapCanvas.value;
-  if (!canvas) return null;
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  const px = ev.clientX - rect.left;
-  const py = ev.clientY - rect.top;
-  const { scale, toWorldX, toWorldZ } = getMinimapTransform(rect.width, rect.height);
-  const wx = toWorldX(px);
-  const wz = toWorldZ(py);
-  // 自适应触控与鼠标吸附半径（手机小屏保证至少 ~18px 舒适触控半径，不偏位不漏点）
-  const maxDist = Math.min(115, Math.max(72, 18 / Math.max(scale, 0.05)));
-  let best: { id: string; name: string } | null = null;
-  let bestDist = maxDist;
-  for (const lm of store.landmarks) {
-    const d = Math.hypot(lm.x - wx, lm.z - wz);
-    if (d < bestDist) {
-      bestDist = d;
-      best = { id: lm.id, name: lm.name };
-    }
-  }
-  return best;
-}
-
-watch(
-  () => hoveredMapLandmark.value?.id ?? null,
-  () => {
-    if (store.landmarksOpen && fullMapCanvas.value && props.game) {
-      props.game.renderMinimap(fullMapCanvas.value, true, hoveredMapLandmark.value?.id ?? null);
-    }
-  },
-);
-
-function handleFullMapMove(ev: MouseEvent) {
-  hoveredMapLandmark.value = resolveLandmarkAtMapEvent(ev);
-}
-
-function handleFullMapClick(ev: MouseEvent) {
-  if (!props.game) return;
-  const hit = resolveLandmarkAtMapEvent(ev);
-  if (hit) {
-    props.game.teleportTo(hit.id);
-    store.landmarksOpen = false;
-  }
-}
 
 function openGarage(tab: GarageTab = 'skins') {
   previewSkinId.value = store.hud.skinId;
@@ -703,13 +598,14 @@ function downloadPostcard() {
     <div class="hud-tr">
       <div class="minimap-card interactive" title="点击展开大明湖景点导览与传送" @click="store.landmarksOpen = true">
         <canvas ref="minimapCanvas" class="minimap-canvas" width="352" height="150" />
+        <span class="minimap-caption">明湖 · 导览</span>
       </div>
       <div class="tr-btn-row">
         <button
           class="mp-chat-toggle mobile-fs-btn"
-          :aria-label="isFullscreen ? '退出全屏' : '全屏横屏'"
-          :title="isFullscreen ? '退出全屏' : '全屏横屏'"
-          @click="toggleFullscreenLandscape"
+          :aria-label="isFullscreen ? '退出全屏' : '进入全屏'"
+          :title="isFullscreen ? '退出全屏' : '进入全屏'"
+          @click="toggleFullscreen"
         >
           <svg class="m-ico" viewBox="0 0 24 24">
             <path v-if="!isFullscreen" d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
@@ -1425,21 +1321,6 @@ function downloadPostcard() {
     <!-- 多人联机对局结算弹窗（按需懒加载） -->
     <MatchResultModal v-if="store.matchResult" :game="game" />
 
-    <!-- 手机竖屏横屏引导蒙层（支持安卓一键全屏锁横屏，亦可跳过继续竖屏浏览） -->
-    <div v-if="!portraitDismissed" class="portrait-lock-overlay interactive">
-      <svg class="rotate-phone-ico" viewBox="0 0 24 24">
-        <rect x="5" y="2" width="14" height="20" rx="2.5" />
-        <path d="M12 18h.01" />
-      </svg>
-      <div class="portrait-lock-title">请将手机横屏游玩</div>
-      <div class="portrait-lock-sub">横屏畅享 1:1 真实大明湖全景漫游与全载具操控</div>
-      <button class="primary-btn portrait-lock-btn" @click="toggleFullscreenLandscape">
-        一键全屏横屏（安卓支持）
-      </button>
-      <button class="guofeng-btn" style="margin-top: 2px; font-size: 12px;" @click="portraitDismissed = true">
-        仍要竖屏浏览
-      </button>
-    </div>
   </div>
 </template>
 

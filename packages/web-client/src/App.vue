@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { DamingLakeGame } from '@daminghu/engine-core';
+import type { DamingLakeGame } from '@daminghu/engine-core';
 import { WEAPON_CATALOG } from '@daminghu/shared';
 import GameHud from './components/GameHud.vue';
 import { getP2PNetworkOptions } from './netConfig';
@@ -53,7 +53,8 @@ async function mountGame() {
   updateBootSplash(12, '正在铺展泉城画卷…');
 
   try {
-    const instance = await DamingLakeGame.createAsync(
+    const { DamingLakeGame: Game } = await import('@daminghu/engine-core');
+    const instance = await Game.createAsync(
       stageRef.value,
       {
         onHudUpdate: (snapshot) => store.updateHud(snapshot),

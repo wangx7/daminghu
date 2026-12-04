@@ -241,7 +241,7 @@ export class SkyAndLighting {
     this.renderer.shadowMap.needsUpdate = true;
 
     const isWebGL2 = !!renderer.capabilities?.isWebGL2;
-    this._rtSamples = !isWebGL2 || initialQuality === 'low' ? 0 : (initialQuality === 'medium' ? 2 : 4);
+    this._rtSamples = !isWebGL2 || initialQuality === 'low' ? 0 : 2;
     this._buildComposer(this._rtSamples);
 
     this.mode = detectCurrentTimePeriod();
@@ -256,10 +256,10 @@ export class SkyAndLighting {
     const pr = this.renderer.getPixelRatio();
     // UnrealBloomPass 内部会自动按 1/2 ~ 1/32 生成 5 级 mip；
     // 若直接传入 CSS 尺寸 / 2，手机横屏（h≈390）最粗 mip 仅剩 ~6px，会把高光糊满整个夜空！
-    // 按真实绘制像素自适应缩放并封顶在 720px 高：桌面端保持轻量化，手机端分辨率显著提升、光晕不再刺眼发白。
+    // 按真实绘制像素自适应缩放并封顶，避免高 DPI 夜景后处理占用整屏大缓存。
     const bufW = Math.max(1, Math.round(w * pr));
     const bufH = Math.max(1, Math.round(h * pr));
-    const maxBloomH = 720;
+    const maxBloomH = this.quality === 'high' ? 600 : 420;
     const scale = bufH > maxBloomH ? maxBloomH / bufH : 1;
     return {
       bw: Math.max(1, Math.round(bufW * scale)),
@@ -290,7 +290,7 @@ export class SkyAndLighting {
       samples: rtSamples,
     });
     this.composer = new EffectComposer(this.renderer, renderTarget);
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setPixelRatio(this._getComposerPixelRatio());
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(bw, bh),
@@ -303,6 +303,11 @@ export class SkyAndLighting {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
     this._rtSamples = rtSamples;
+  }
+
+  _getComposerPixelRatio() {
+    const cap = this.quality === 'high' ? 1.0 : (this.quality === 'medium' ? 0.9 : 0.75);
+    return Math.min(this.renderer.getPixelRatio(), cap);
   }
 
   registerDynamicLight(source) {
@@ -328,7 +333,7 @@ export class SkyAndLighting {
 
   resize(w, h) {
     this._viewportH = h;
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setPixelRatio(this._getComposerPixelRatio());
     this.composer.setSize(w, h);
     const { bw, bh } = this._computeBloomSize(w, h);
     this.bloomPass.setSize(bw, bh);
@@ -460,10 +465,12 @@ export class SkyAndLighting {
     this._lastPlayerX = playerPos.x;
     this._lastPlayerZ = playerPos.z;
 
-    // 阴影智能刷新：太阳/玩家移动时实时更新，静止观景时按 6 帧周期更新以大幅降低阴影 Pass 负载并错开外圈分块流式构建
+    // 阴影不必与主画面逐帧同步；移动时降频刷新，静止时进一步省电。
     this._shadowFrame++;
-    const interval = this.quality === 'low' ? 6 : (this.quality === 'medium' ? (playerMoved ? 2 : 6) : (playerMoved ? 1 : 6));
-    if (this._forceShadowUpdate || sunMoved || this._shadowFrame >= interval) {
+    const interval = this.quality === 'low'
+      ? (playerMoved ? 4 : 8)
+      : (this.quality === 'medium' ? (playerMoved ? 3 : 8) : (playerMoved ? 2 : 8));
+    if (this._forceShadowUpdate || this._shadowFrame >= interval) {
       this._forceShadowUpdate = false;
       this._shadowFrame = 0;
       this.renderer.shadowMap.needsUpdate = true;
@@ -485,14 +492,14 @@ export class SkyAndLighting {
     const shadowD = level === 'low' ? 72 : level === 'medium' ? 96 : 120;
     const enableBloom = level !== 'low';
     const isWebGL2 = !!this.renderer.capabilities?.isWebGL2;
-    const targetSamples = !isWebGL2 || level === 'low' ? 0 : (level === 'medium' ? 2 : 4);
+    const targetSamples = !isWebGL2 || level === 'low' ? 0 : 2;
 
     this.bloomEnabled = enableBloom;
     if (targetSamples !== this._rtSamples && enableBloom) {
       this._buildComposer(targetSamples);
     } else {
       this.bloomPass.enabled = enableBloom;
-      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setPixelRatio(this._getComposerPixelRatio());
     }
 
     const targetShadowType = level === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;

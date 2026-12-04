@@ -255,6 +255,7 @@ export class ChunkWorld {
     this.collider = collider;
     this.chunks = new Map();
     this.group = new THREE.Group();
+    this.group.matrixAutoUpdate = false;
     scene.add(this.group);
     this.palette = SEASON_PALETTES.summer;
 
@@ -299,6 +300,7 @@ export class ChunkWorld {
     this._macroGrid = null;
     this.macroGroup = new THREE.Group();
     this.macroGroup.name = 'MacroTerrainLOD';
+    this.macroGroup.matrixAutoUpdate = false;
     this.scene.add(this.macroGroup);
     this.macroTiles = [];
     this.macroTerrainMesh = this.macroGroup; // 保持字段向后兼容

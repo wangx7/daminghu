@@ -20,7 +20,7 @@ export default defineConfig({
           if (id.includes('node_modules/qrcode')) return 'vendor-qrcode';
           if (id.includes('node_modules/vue') || id.includes('node_modules/pinia')) return 'vendor-vue';
           if (id.includes('legacy/osm_data')) return 'data-osm';
-          if (id.includes('legacy/landmarks') || id.includes('legacy/walls')) return 'world-landmarks';
+          if (id.includes('packages/engine-core/src/legacy/')) return 'world-runtime';
         },
       },
     },

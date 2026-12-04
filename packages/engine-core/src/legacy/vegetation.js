@@ -1211,9 +1211,9 @@ transformed.z += cos(uVegTime * 1.15 + vegPhase * 1.2 + position.x * 0.3) * uSwa
 }
 
 const QUALITY_VEG_CONFIG = {
-  low: { nearDist: 92, shadowDist: 0, farDist: 360, castShadow: false },
+  low: { nearDist: 76, shadowDist: 0, farDist: 340, castShadow: false },
   medium: { nearDist: 132, shadowDist: 102, farDist: 490, castShadow: true },
-  high: { nearDist: 175, shadowDist: 132, farDist: 600, castShadow: true },
+  high: { nearDist: 160, shadowDist: 120, farDist: 560, castShadow: true },
 };
 
 const _tmpColor = new THREE.Color();

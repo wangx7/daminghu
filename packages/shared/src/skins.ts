@@ -167,15 +167,15 @@ export const BGM_SCENE_LABELS: Record<BgmScene, string> = {
   day: '《明湖春晓》古筝竹笛',
   night: '《超然夜月》古琴洞箫',
   battle: '《历下剑影》堂鼓琵琶',
-  ceremony: '《鹊华喜乐》盛典礼乐',
+  ceremony: '《明湖春晓》盛典礼乐',
   board_cube: '《湖心星枢》编钟星韵',
-  board_jungle: '《万兽灵踪》俏笛中阮',
-  board_xiangqi: '《楚汉风云》战鼓琵琶',
-  board_gomoku: '《竹院手谈》古琴清箫',
-  board_checkers: '《六芒星跃》云锣扬琴',
-  board_doudizhu: '《金殿欢歌》喜笛檀板',
-  board_mahjong: '《雀阁茗香》江南丝竹',
-  board_billiards: '《星河开杆》电子古韵',
+  board_jungle: '《湖心星枢》雅弈编钟',
+  board_xiangqi: '《湖心星枢》雅弈编钟',
+  board_gomoku: '《湖心星枢》雅弈编钟',
+  board_checkers: '《湖心星枢》雅弈编钟',
+  board_doudizhu: '《湖心星枢》雅弈编钟',
+  board_mahjong: '《湖心星枢》雅弈编钟',
+  board_billiards: '《湖心星枢》雅弈编钟',
 };
 export type GameMode = 'roam' | 'hunt' | 'practice_solo' | 'practice_team';
 export type TeamId = 'none' | 'red' | 'blue';

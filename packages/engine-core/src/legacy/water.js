@@ -11,16 +11,9 @@ const MAX_POSTS = 16;
 const MAX_RIPPLES = 8;
 
 export function createLakeWater(scene) {
-  // 构建跨平台兼容（WebGL1/WebGL2 通用 RGBAFormat）的全湖水岸距离场纹理
+  // 距离场仅采样红色通道，直接使用原始字节作为 WebGL 2 单通道纹理。
   const { data: sdfRaw, w: sdfW, h: sdfH, minX, maxX, minZ, maxZ } = SHORE_SDF_INFO;
-  const rgba = new Uint8Array(sdfW * sdfH * 4);
-  for (let i = 0; i < sdfW * sdfH; i++) {
-    rgba[i * 4 + 0] = sdfRaw[i];
-    rgba[i * 4 + 1] = 255;
-    rgba[i * 4 + 2] = 255;
-    rgba[i * 4 + 3] = 255;
-  }
-  const shoreTex = new THREE.DataTexture(rgba, sdfW, sdfH, THREE.RGBAFormat);
+  const shoreTex = new THREE.DataTexture(sdfRaw, sdfW, sdfH, THREE.RedFormat);
   shoreTex.minFilter = THREE.LinearFilter;
   shoreTex.magFilter = THREE.LinearFilter;
   shoreTex.wrapS = THREE.ClampToEdgeWrapping;
@@ -30,7 +23,8 @@ export function createLakeWater(scene) {
 
   const postArr = Array.from({ length: MAX_POSTS }, () => new THREE.Vector2(99999, 99999));
   const rippleArr = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(99999, 99999, 99, 0));
-  const cruiseArr = [new THREE.Vector4(99999, 99999, 0, 0), new THREE.Vector4(99999, 99999, 0, 0)];
+  // 各画舫的水面坐标与朝向向量，缺席时将坐标移出地图。
+  const cruiseArr = [new THREE.Vector4(99999, 99999, 1, 0), new THREE.Vector4(99999, 99999, 1, 0)];
 
   const uniforms = {
     uTime: { value: 0 },
@@ -203,8 +197,10 @@ export function createLakeWater(scene) {
         if (uWaterQuality >= 1 && uPostCount > 0 && camDist < postRange) {
           for (int i = 0; i < ${MAX_POSTS}; i++) {
             if (i >= uPostCount) break;
-            float pd = length(xz - uPosts[i]);
-            if (pd < 2.35) {
+            vec2 postOffset = xz - uPosts[i];
+            float pdSq = dot(postOffset, postOffset);
+            if (pdSq < 2.35 * 2.35) {
+              float pd = sqrt(pdSq);
               float postCollar = 1.0 - smoothstep(0.20, 0.46, pd);
               float postRings = smoothstep(0.72, 0.95, sin(pd * 8.2 - uTime * 3.1))
                               * smoothstep(0.24, 0.45, pd) * (1.0 - pd / 2.35);
@@ -216,8 +212,7 @@ export function createLakeWater(scene) {
         // 8. 团团小木船 / 畅游：船身吃水线翻滚纯白像素浪花 + 船尾 V 字劈波尾迹！
         if (uBoatActive > 0.5 && camDist < 150.0) {
           vec2 rel = xz - uBoatPos.xz;
-          float bDist = length(rel);
-          if (bDist < 14.0) {
+          if (dot(rel, rel) < 14.0 * 14.0) {
             float along = dot(rel, uBoatDir);
             float perp = abs(dot(rel, vec2(-uBoatDir.y, uBoatDir.x)));
             // 椭圆船体吃水线白沫圈（静止泛舟也有灵动水线，划动时翻起白浪！）
@@ -243,17 +238,17 @@ export function createLakeWater(scene) {
           for (int ci = 0; ci < 2; ci++) {
             vec4 cr = uCruises[ci];
             vec2 crel = xz - cr.xy;
-            float cDist = length(crel);
-            if (cDist < 28.0 && cr.w > 0.1) {
-              vec2 cDir = vec2(cos(-cr.z), sin(-cr.z));
+            if (dot(crel, crel) < 28.0 * 28.0) {
+              float cruiseScale = ci == 0 ? 1.0 : 0.8;
+              vec2 cDir = cr.zw;
               float cAlong = dot(crel, cDir);
               float cPerp = abs(dot(crel, vec2(-cDir.y, cDir.x)));
-              float cHull = length(vec2(cAlong / (10.5 * cr.w), cPerp / (4.0 * cr.w)));
+              float cHull = length(vec2(cAlong / (10.5 * cruiseScale), cPerp / (4.0 * cruiseScale)));
               float cCollar = smoothstep(0.82, 0.98, cHull) * (1.0 - smoothstep(1.0, 1.24, cHull));
               foamMask = max(foamMask, cCollar * 0.75);
-              if (cAlong < -4.0 * cr.w) {
-                float tl = -cAlong - 4.0 * cr.w;
-                float vw = 3.2 * cr.w + tl * 0.36;
+              if (cAlong < -4.0 * cruiseScale) {
+                float tl = -cAlong - 4.0 * cruiseScale;
+                float vw = 3.2 * cruiseScale + tl * 0.36;
                 float inWake = (1.0 - smoothstep(vw * 0.45, vw, cPerp)) * (1.0 - smoothstep(2.0, 22.0, tl));
                 float wakeRip = 0.55 + 0.45 * sin(cPerp * 1.8 - tl * 0.9 + uTime * 5.0);
                 foamMask = max(foamMask, inWake * wakeRip * 0.52);
@@ -268,9 +263,12 @@ export function createLakeWater(scene) {
             if (ri >= uRippleCount) break;
             vec4 rp = uRipples[ri];
             if (rp.w <= 0.01) continue;
-            float rd = length(xz - rp.xy);
+            vec2 rippleOffset = xz - rp.xy;
+            float rdSq = dot(rippleOffset, rippleOffset);
             float maxR = 1.2 + rp.z * 3.8;
-            if (rd < maxR + 1.2) {
+            float outerR = maxR + 1.2;
+            if (rdSq < outerR * outerR) {
+              float rd = sqrt(rdSq);
               float ring = 1.0 - smoothstep(0.0, 0.55, abs(rd - maxR));
               float ring2 = (rp.z > 0.35) ? (1.0 - smoothstep(0.0, 0.45, abs(rd - maxR * 0.62))) * 0.65 : 0.0;
               foamMask = max(foamMask, (ring + ring2) * rp.w * 0.82);
@@ -398,9 +396,9 @@ export function createLakeWater(scene) {
       for (let ci = 0; ci < 2; ci++) {
         const c = cruises[ci];
         if (c) {
-          uniforms.uCruises.value[ci].set(c.x, c.z, c.yaw, ci === 0 ? 1.0 : 0.8);
+          cruiseArr[ci].set(c.x, c.z, Math.cos(-c.yaw), Math.sin(-c.yaw));
         } else {
-          uniforms.uCruises.value[ci].set(99999, 99999, 0, 0);
+          cruiseArr[ci].set(99999, 99999, 1, 0);
         }
       }
 

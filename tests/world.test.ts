@@ -3,7 +3,7 @@ import test from 'node:test';
 import { WEAPON_MAP } from '../packages/shared/src/index.ts';
 import { traceAuthoritativeBallistic, type BallisticTarget } from '../packages/engine-core/src/combatBallistics.ts';
 import { WorldCollider, ensureSnowMeshesBuilt } from '../packages/engine-core/src/legacy/collider.js';
-import { Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
+import { Bits, Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
 import {
   BRIDGES,
   CRUISE_EAST_PATH,
@@ -12,6 +12,7 @@ import {
   ISLAND_POLYS,
   LANDMARKS,
   RING_ROAD,
+  SHORE_SDF_INFO,
   getBridgeHeight,
   getWaterSignedDist,
   sampleTerrain,
@@ -28,6 +29,28 @@ import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.
 import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
 import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
 import * as THREE from 'three';
+
+test('Bits uploads the active prefix when a particle pool shrinks and becomes visible again', () => {
+  const bits = new Bits(64);
+  const mesh = bits.mesh;
+  assert.equal(mesh.visible, false);
+
+  for (const active of [3, 1, 0, 2]) {
+    const matrixVersion = mesh.instanceMatrix.version;
+    const colorVersion = mesh.instanceColor!.version;
+    bits.begin();
+    for (let i = 0; i < active; i++) bits.add(i, 1, 0, 1, 0xffffff);
+    bits.end();
+    assert.equal(mesh.count, active);
+    assert.equal(mesh.visible, active > 0);
+    assert.equal(mesh.instanceMatrix.version, matrixVersion + Number(active > 0));
+    assert.equal(mesh.instanceColor!.version, colorVersion + Number(active > 0));
+    if (active > 0) {
+      assert.deepEqual(mesh.instanceMatrix.updateRanges, [{ start: 0, count: active * 16 }]);
+      assert.deepEqual(mesh.instanceColor!.updateRanges, [{ start: 0, count: active * 3 }]);
+    }
+  }
+});
 
 test('WorldCollider: AABB volume, raycastSolid wall blocking, and scope cleanup', () => {
   const collider = new WorldCollider();
@@ -660,6 +683,18 @@ test('rendering performance architecture: static batching, lazy snow, vegetation
     assert.equal(water.uniforms.uWaterQuality.value, 0.0);
     water.setQuality?.('high');
     assert.equal(water.uniforms.uWaterQuality.value, 2.0);
+    const shoreTexture = water.uniforms.uShoreTex.value as THREE.DataTexture;
+    assert.equal(shoreTexture.format, THREE.RedFormat);
+    assert.equal(shoreTexture.image.data, SHORE_SDF_INFO.data);
+    water.update(1, null, [{ x: 4, z: 7, yaw: Math.PI / 2 }, { x: 21, z: 35, yaw: 0 }]);
+    const [firstCruise, secondCruise] = water.uniforms.uCruises.value;
+    assert.deepEqual([firstCruise.x, firstCruise.y], [4, 7]);
+    assert.ok(Math.abs(firstCruise.z) < 1e-10);
+    assert.equal(firstCruise.w, -1);
+    assert.deepEqual(secondCruise.toArray(), [21, 35, 1, -0]);
+    water.update(2, null);
+    assert.deepEqual(firstCruise.toArray(), [99999, 99999, 1, 0]);
+    assert.deepEqual(secondCruise.toArray(), [99999, 99999, 1, 0]);
 
     // 2) 核心片区合批 + 懒构建积雪：合批应合并大量静态网格且不冻结动态画舫/摩天轮
     const districts = new DistrictManager({ scene, voxelMat, collider, snowMeshes });

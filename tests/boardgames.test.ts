@@ -3,6 +3,7 @@ import test from 'node:test';
 import { BOARD_GAME_CATALOG } from '../packages/shared/src/index.ts';
 import { maskTableStateForSeat } from '../packages/engine-core/src/p2pRoomClient.ts';
 import { HuxinMagicArena, HUXIN_ARENA_CENTER } from '../packages/engine-core/src/boardgames/huxinMagicArena.ts';
+import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
 import {
   JUNGLE_COLS,
   JUNGLE_ROWS,
@@ -67,7 +68,18 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
 
   // 1) 湖心岛星核魔方与全岛流光变身系统
   const scene = new THREE.Scene();
-  const arena = new HuxinMagicArena(scene, null);
+  const collider = new WorldCollider();
+  const arena = new HuxinMagicArena(scene, null, collider);
+  assert.equal(collider.isSolidInStaticStructures(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y + 0.5, HUXIN_ARENA_CENTER.z), true);
+  assert.equal(
+    collider.isSolidInStaticStructures(
+      HUXIN_ARENA_CENTER.x - 3.95,
+      HUXIN_ARENA_CENTER.y + 0.3,
+      HUXIN_ARENA_CENTER.z,
+    ),
+    true,
+  );
+  assert.equal(collider.isSolidInStaticStructures(HUXIN_ARENA_CENTER.x + 3, HUXIN_ARENA_CENTER.y + 0.5, HUXIN_ARENA_CENTER.z), false);
   assert.equal(arena.seats.length, 6);
   assert.equal(arena.isPlayerNear(HUXIN_ARENA_CENTER.x + 2, HUXIN_ARENA_CENTER.y, HUXIN_ARENA_CENTER.z), true);
   const testCam = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 1000);

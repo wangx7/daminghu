@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { STORAGE_KEYS, readJson, readNumber, readStorage, writeJson, writeStorage } from '../packages/web-client/src/utils/storage.ts';
+import {
+  loadDivinationHistory,
+  loadGamePreferences,
+  loadGameUnlocks,
+} from '../packages/web-client/src/utils/gameProgress.ts';
 
 function installStorage(impl: Partial<Storage>) {
   (globalThis as unknown as { localStorage: Partial<Storage> }).localStorage = impl;
@@ -39,4 +44,60 @@ test('web-client storage: round-trips values, validates numbers and survives a d
   assert.equal(readStorage('x'), null);
   writeStorage('x', '1');
   assert.equal(readNumber('x'), undefined);
+});
+
+test('game progress: sanitizes persisted preferences, unlocks and divination history', () => {
+  const data = new Map<string, string>();
+  installStorage({
+    getItem: (key: string) => data.get(key) ?? null,
+  });
+
+  data.set(
+    STORAGE_KEYS.prefs,
+    JSON.stringify({
+      quizCategory: 'unknown',
+      antiAddictionEnabled: 'yes',
+      antiAddictionMinutes: 99,
+    }),
+  );
+  data.set(
+    STORAGE_KEYS.unlocks,
+    JSON.stringify({
+      skins: ['winter_snow', 'invalid', 'winter_snow'],
+      weapons: ['spring_blaster', 'missing', 'spring_blaster'],
+      solved: 3.8,
+      visitedIds: ['chaoranlou', 42, 'chaoranlou'],
+    }),
+  );
+  data.set(
+    STORAGE_KEYS.divination,
+    JSON.stringify([
+      {
+        id: 'valid',
+        method: 'coin',
+        title: '卦',
+        fortune: '平',
+        poem: '诗',
+        yi: ['游览'],
+        ji: ['冒进'],
+      },
+      { id: 'invalid' },
+    ]),
+  );
+
+  assert.deepEqual(loadGamePreferences(), {
+    quizCategory: 'mixed',
+    antiAddictionEnabled: true,
+    antiAddictionMinutes: 15,
+  });
+  assert.deepEqual(loadGameUnlocks(), {
+    skins: ['summer_lotus', 'winter_snow'],
+    weapons: ['spring_blaster'],
+    solved: 3,
+    visitedIds: ['chaoranlou'],
+  });
+  assert.deepEqual(
+    loadDivinationHistory().map((result) => result.id),
+    ['valid'],
+  );
 });

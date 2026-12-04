@@ -471,6 +471,21 @@ const PATTERNS: Record<BgmScene, PatternSpec> = {
   },
 };
 
+const MUSIC_PROFILE: Record<BgmScene, 'day' | 'night' | 'battle' | 'board_cube'> = {
+  day: 'day',
+  ceremony: 'day',
+  night: 'night',
+  battle: 'battle',
+  board_cube: 'board_cube',
+  board_jungle: 'board_cube',
+  board_xiangqi: 'board_cube',
+  board_gomoku: 'board_cube',
+  board_checkers: 'board_cube',
+  board_doudizhu: 'board_cube',
+  board_mahjong: 'board_cube',
+  board_billiards: 'board_cube',
+};
+
 const MARBLE_SCALE = [N.D5, N.E5, N.Fs5, N.A5, N.B5, N.D6, N.E6, N.G6];
 
 /**
@@ -613,7 +628,7 @@ export class GuofengBgmEngine {
       if (!this.ctx || !this.bgmGain || !this.bgmEnabled || this.platform.isHidden()) return;
       if (this.ctx.state === 'suspended') return;
 
-      const pattern = PATTERNS[this.scene] ?? PATTERNS.day;
+      const pattern = PATTERNS[MUSIC_PROFILE[this.scene]] ?? PATTERNS.day;
       const stepSec = (60 / pattern.bpm) * 0.5; // 八分音符基准步长
       const now = this.ctx.currentTime;
       if (this.nextNoteTime < now - 0.24 || this.nextNoteTime > now + 1.5) {

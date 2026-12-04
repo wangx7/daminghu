@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BOARD_GAME_MAP, type BgmScene, type BoardGameKind } from '@daminghu/shared';
 import type { BoardSfxKind } from '../bgmEngine';
 import { disposeObject3D } from '../threeDispose';
+import type { WorldCollider } from '../legacy/collider.js';
 import { HuxinMagicCube } from './huxinMagicCube';
 import { SettlementStage3D } from './tabletop3d/settlementStage3D';
 import { buildHuxinThemeGroup } from './huxinThemes';
@@ -152,12 +153,28 @@ export class HuxinMagicArena {
   /** 一局结束并展示完 3D 结算后，请求自动返回选局水晶 */
   public onRequestAutoReturn?: () => void;
 
-  constructor(scene: THREE.Scene, sound: any = null) {
+  constructor(scene: THREE.Scene, sound: any = null, collider?: Pick<WorldCollider, 'addBoxVolume'>) {
     this.sound = sound;
     this.group = new THREE.Group();
     this.group.name = 'huxin_magic_arena';
     this.group.position.set(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.y, HUXIN_ARENA_CENTER.z);
     this.group.userData.noStaticBatch = true;
+    collider?.addBoxVolume(
+      HUXIN_ARENA_CENTER.x - 1.85,
+      HUXIN_ARENA_CENTER.y,
+      HUXIN_ARENA_CENTER.z - 1.85,
+      HUXIN_ARENA_CENTER.x + 1.85,
+      HUXIN_ARENA_CENTER.y + 0.72,
+      HUXIN_ARENA_CENTER.z + 1.85,
+    );
+    collider?.addBoxVolume(
+      HUXIN_ARENA_CENTER.x - 2.62,
+      HUXIN_ARENA_CENTER.y + 0.72,
+      HUXIN_ARENA_CENTER.z - 2.62,
+      HUXIN_ARENA_CENTER.x + 2.62,
+      HUXIN_ARENA_CENTER.y + 1.03,
+      HUXIN_ARENA_CENTER.z + 2.62,
+    );
 
     // 1. 升级版大尺寸国风科幻「万象星核玉台」（直径 5.1m 雕花红木+青玉桌面+鎏金星环，6 大真 3D 棋牌直接落于其上！）
     const rosewoodMat = new THREE.MeshStandardMaterial({ color: 0x3b2214, roughness: 0.46, metalness: 0.16 });
@@ -244,6 +261,14 @@ export class HuxinMagicArena {
       const ang = Math.PI + (i / 6) * Math.PI * 2;
       const sx = Math.cos(ang) * 3.95;
       const sz = Math.sin(ang) * 3.95;
+      collider?.addBoxVolume(
+        HUXIN_ARENA_CENTER.x + sx - 0.46,
+        HUXIN_ARENA_CENTER.y,
+        HUXIN_ARENA_CENTER.z + sz - 0.46,
+        HUXIN_ARENA_CENTER.x + sx + 0.46,
+        HUXIN_ARENA_CENTER.y + 0.56,
+        HUXIN_ARENA_CENTER.z + sz + 0.46,
+      );
       const stoolNode = new THREE.Group();
       stoolNode.position.set(sx, 0, sz);
       const stool = new THREE.Mesh(stoolGeo, stoolTopMat);

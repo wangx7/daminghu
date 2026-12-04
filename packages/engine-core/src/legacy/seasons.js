@@ -4,6 +4,7 @@ import { Bits, hash } from './voxel/vox.js';
 
 export class SeasonWeather {
   constructor(scene) {
+    this.scene = scene;
     this.count = 420;
     this.bits = new Bits(this.count);
     scene.add(this.bits.mesh);
@@ -93,5 +94,12 @@ export class SeasonWeather {
       }
     }
     this.bits.end();
+  }
+
+  dispose() {
+    this.scene.remove(this.bits.mesh);
+    this.bits.mesh.geometry.dispose();
+    this.bits.mesh.material.dispose();
+    this.particles.length = 0;
   }
 }
