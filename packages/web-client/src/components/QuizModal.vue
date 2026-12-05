@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { pickQuizQuestion, type QuizQuestion } from '@daminghu/shared';
 import { useGameStore } from '../stores/gameStore';
+import HudIcon from './HudIcon.vue';
 
 const emit = defineEmits<{
   (e: 'unlocked'): void;
@@ -71,12 +72,14 @@ function closeIfAllowed() {
           <h3>{{ quiz.title }}</h3>
           <span>{{ quiz.subtitle }}（进度 {{ solvedCount }}/{{ quiz.requiredCount }}）</span>
         </div>
-        <button v-if="!quiz.mandatory" class="close-btn" @click="closeIfAllowed">✕</button>
+        <button v-if="!quiz.mandatory" class="close-btn" @click="closeIfAllowed">
+          <HudIcon name="close" size="sm" />
+        </button>
       </div>
 
       <div class="quiz-badge-row">
         <span class="skin-pill">{{ question.badge }}</span>
-        <span class="quiz-hint">💡 {{ question.hint }}</span>
+        <span class="quiz-hint ico-inline"><HudIcon name="bulb" size="xs" /> {{ question.hint }}</span>
       </div>
 
       <div class="quiz-prompt">{{ question.prompt }}</div>
@@ -99,7 +102,10 @@ function closeIfAllowed() {
 
       <div v-if="selectedIdx !== null" class="quiz-feedback" :class="{ ok: isCorrect, err: isWrong }">
         <div>
-          <strong>{{ isCorrect ? '🎉 答对啦！太棒了！' : '🌿 差一点点，再接再厉！' }}</strong>
+          <strong class="ico-inline">
+            <HudIcon :name="isCorrect ? 'sparkle' : 'lotus'" size="sm" />
+            <span>{{ isCorrect ? '答对啦！太棒了！' : '差一点点，再接再厉！' }}</span>
+          </strong>
           <p>{{ question.explanation }}</p>
         </div>
         <button class="primary-btn" @click="nextStep">

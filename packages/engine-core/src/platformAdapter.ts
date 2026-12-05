@@ -16,6 +16,7 @@ export interface PlatformAdapter {
   onVisibilityChange(cb: (hidden: boolean) => void): () => void;
   getDevicePixelRatio(): number;
   isMobileViewport(): boolean;
+  detectRecommendedQuality?(): 'low' | 'medium' | 'high' | 'ultra';
   vibrate?(pattern: number | number[]): void;
 }
 
@@ -78,6 +79,29 @@ export function createBrowserPlatformAdapter(): PlatformAdapter {
         window.innerWidth <= 960 ||
         (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
       );
+    },
+    detectRecommendedQuality(): 'low' | 'medium' | 'high' | 'ultra' {
+      if (typeof window === 'undefined') return 'high';
+      const dpr = window.devicePixelRatio || 1;
+      const scrW = window.screen?.width || window.innerWidth || 1280;
+      const scrH = window.screen?.height || window.innerHeight || 720;
+      const longEdge = Math.max(scrW, scrH);
+      const shortEdge = Math.min(scrW, scrH);
+      const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 6 : 6;
+      const isMobile =
+        window.innerWidth <= 960 ||
+        (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+      if (!isMobile) {
+        return cores >= 8 && dpr >= 1.5 ? 'ultra' : 'high';
+      }
+      // iPhone 12 Pro Max (428×926, DPR=3, A14) 及同级高分屏旗舰手机/iPad 默认启用臻享超清 (high)
+      if ((dpr >= 2.5 && longEdge >= 800 && cores >= 4) || shortEdge >= 744) {
+        return 'high';
+      }
+      if (dpr < 2 && cores <= 4) {
+        return 'low';
+      }
+      return 'medium';
     },
     vibrate(pattern: number | number[]): void {
       try {

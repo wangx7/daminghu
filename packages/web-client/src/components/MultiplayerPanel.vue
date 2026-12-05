@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import type { RoomMode, TeamId, TeamSize } from '@daminghu/shared';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore } from '../stores/gameStore';
+import HudIcon from './HudIcon.vue';
 
 const props = defineProps<{
   game: DamingLakeGame | null;
@@ -32,6 +33,8 @@ const inviteUrl = computed(() => {
 });
 
 const localMember = computed(() => store.room.members.find((m) => m.id === store.room.localPlayerId) || null);
+const redMembers = computed(() => store.room.members.filter((m) => m.team === 'red'));
+const blueMembers = computed(() => store.room.members.filter((m) => m.team === 'blue'));
 
 watch(
   inviteUrl,
@@ -44,7 +47,7 @@ watch(
       qrDataUrl.value = await QRCode.toDataURL(url, {
         width: 164,
         margin: 1,
-        color: { dark: '#101c29', light: '#fff9ee' },
+        color: { dark: '#0b1829', light: '#fff9eb' },
       });
     } catch {
       qrDataUrl.value = '';
@@ -108,6 +111,9 @@ function switchTeam(team: TeamId) {
 
 function handleStartMatch() {
   store.matchResult = null;
+  if (!store.unlockedWeapons.includes('spring_blaster')) {
+    store.unlockWeapon('spring_blaster');
+  }
   props.game?.startMultiplayerMatch();
   store.garageOpen = false;
 }
@@ -117,7 +123,7 @@ async function copyInviteLink() {
   try {
     await navigator.clipboard.writeText(inviteUrl.value);
     copiedTip.value = true;
-    store.showNotice('已复制邀请链接', '直接发给微信好友，点开就能秒进房间！');
+    store.showNotice('已复制开黑链接', '发给微信/QQ好友，点击即可秒进房间并肩作战！');
     if (copiedTimer !== null) window.clearTimeout(copiedTimer);
     copiedTimer = window.setTimeout(() => {
       copiedTimer = null;
@@ -143,36 +149,40 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="mp-panel">
-    <!-- 未进房状态：建房 / 输码加入 -->
+    <!-- 未进房状态：王者荣耀组队开黑入口 -->
     <template v-if="!isConnected">
-      <div class="mp-hero">
-        <strong>🌐 明湖同游 · 结伴踏青</strong>
-        <p>支持自由同游、个人混战（FFA）及 1v1 ~ 5v5 红蓝对抗，好友不在同一 Wi-Fi 也能点链接直连！</p>
+      <div class="hok-banner-card">
+        <div class="hok-banner-badge">P2P 零延迟直连</div>
+        <strong class="ico-inline"><HudIcon name="globe" size="md" /> 王者同游 · 组队开黑大厅</strong>
+        <p>支持 1v1~5v5 红蓝阵营对抗、个人混战（FFA）及自由同游（双方持枪即可随时切磋，空手赏景 100% 免伤）！</p>
       </div>
 
       <div class="mp-field">
-        <label>我的江湖昵称</label>
+        <label>召唤师昵称</label>
         <input
           v-model="nicknameInput"
           class="mp-input"
           type="text"
           maxlength="12"
-          placeholder="输入昵称（如：大明湖团团）"
+          placeholder="输入昵称（如：明湖剑仙）"
         />
       </div>
 
       <div class="mp-entry-grid">
-        <div class="item-card mp-box">
-          <strong>🏠 我当房主 · 一键建房</strong>
-          <span class="card-desc">生成 6 位房间码与面对面二维码，发链接邀请最多 9 位好友同屏畅玩。</span>
+        <div class="hok-mode-card gold mp-box">
+          <span class="hok-mode-kicker">HOST · 创建房间</span>
+          <strong class="ico-inline"><HudIcon name="crown" size="md" /> 我当房主 · 一键开房</strong>
+          <span class="card-desc">生成 6 位房间口令与扫码名片，支持随时切换漫游、混战与团队赛，所在区域即为赛场！</span>
           <button class="primary-btn" :disabled="isBusy" @click="handleCreateRoom">
-            {{ store.room.status === 'creating' ? '正在创建房间...' : '✨ 创建联机房间' }}
+            <HudIcon v-if="store.room.status !== 'creating'" name="sparkle" size="sm" />
+            <span>{{ store.room.status === 'creating' ? '正在开辟房间…' : '创建开黑房间' }}</span>
           </button>
         </div>
 
-        <div class="item-card mp-box">
-          <strong>🔗 加入好友房间</strong>
-          <span class="card-desc">输入房主的 6 位房间码，或直接扫描房主屏幕上的二维码。</span>
+        <div class="hok-mode-card sapphire mp-box">
+          <span class="hok-mode-kicker">JOIN · 口令进房</span>
+          <strong class="ico-inline"><HudIcon name="link" size="md" /> 输入口令 · 秒进车队</strong>
+          <span class="card-desc">输入好友的 6 位房间码，或直接扫描房主屏幕二维码立即集结。</span>
           <div class="mp-join-row">
             <input
               v-model="joinCodeInput"
@@ -182,49 +192,63 @@ onBeforeUnmount(() => {
               placeholder="6位房间码"
               @keyup.enter="handleJoinRoom"
             />
-            <button class="guofeng-btn active" :disabled="isBusy || joinCodeInput.trim().length < 4" @click="handleJoinRoom">
-              {{ store.room.status === 'joining' ? '连接中...' : '加入' }}
+            <button class="primary-btn" :disabled="isBusy || joinCodeInput.trim().length < 4" @click="handleJoinRoom">
+              {{ store.room.status === 'joining' ? '连接中…' : '立即加入' }}
             </button>
           </div>
         </div>
       </div>
 
       <div v-if="isInAppBrowser" class="mp-warn">
-        📱 检测到微信/QQ 内置浏览器，WebRTC 联机可能受限；若加入失败，请点击右上角「···」选择「在浏览器打开」（Safari / Chrome）。
+        <HudIcon name="alert" size="sm" />
+        <span>检测到微信/QQ 内置浏览器，WebRTC 联机可能受限；若加入失败，请点击右上角「···」选择「在浏览器打开」（Safari / Chrome）。</span>
       </div>
 
       <div v-if="store.room.statusHint" class="mp-hint">
-        ⏳ {{ store.room.statusHint }}
+        <HudIcon name="timer" size="sm" />
+        <span>{{ store.room.statusHint }}</span>
       </div>
 
       <div v-if="store.room.errorMessage" class="mp-error">
-        ⚠️ {{ store.room.errorMessage }}
+        <HudIcon name="alert" size="sm" />
+        <span>{{ store.room.errorMessage }}</span>
       </div>
     </template>
 
-    <!-- 已进房状态：房间码、二维码、玩法配置、队员列表 -->
+    <!-- 已进房状态：王者荣耀 5v5 阵营房间布局 -->
     <template v-else>
       <div v-if="store.room.statusHint" class="mp-hint">
-        🔄 {{ store.room.statusHint }}
+        <HudIcon name="swap" size="sm" />
+        <span>{{ store.room.statusHint }}</span>
       </div>
-      <div v-if="isHost" class="mp-hint">
-        💡 手机建房若切去微信发链接，切回本页会自动恢复连接；面对面让好友直接扫码最稳。
-      </div>
+
       <div class="mp-room-head">
         <div class="mp-code-info">
           <div class="mp-code-row">
-            <span class="skin-pill">{{ isHost ? '房主' : '成员' }}</span>
+            <span class="hok-tag gold">
+              <HudIcon :name="isHost ? 'crown' : 'swords'" size="xs" />
+              <span>{{ isHost ? '房主' : '队员' }}</span>
+            </span>
+            <span class="mp-code-label">房间口令</span>
             <strong class="mp-code-text">{{ store.room.roomCode }}</strong>
-            <span class="skin-pill">在线 {{ store.room.members.filter((m) => !m.isBot).length }} 人</span>
+            <span class="hok-tag cyan">真人 {{ store.room.members.filter((m) => !m.isBot).length }} 人</span>
           </div>
-          <div class="btn-wrap" style="margin-top: 8px">
+          <p class="mp-sub-tip">
+            {{ store.room.config.mode === 'coop_roam' ? '当前：自由同游（游乐场同乘/放烟花/双方拔枪即可切磋）' : '当前：竞技对抗（开局自动收起烟花并切换主武器，可随时切回同游）' }}
+          </p>
+          <div class="btn-wrap" style="margin-top: 10px">
             <button v-if="isHost" class="primary-btn mp-start-btn" @click="handleStartMatch">
-              {{ store.room.phase === 'playing' ? '🔄 重新开局' : '🚀 开始联机游玩' }}
+              <HudIcon :name="store.room.phase === 'playing' ? 'reset' : 'swords'" size="sm" />
+              <span>{{ store.room.phase === 'playing' ? '重新开局' : '开始对局' }}</span>
             </button>
             <button class="guofeng-btn active" @click="copyInviteLink">
-              {{ copiedTip ? '✓ 已复制链接' : '📋 复制邀请链接' }}
+              <HudIcon :name="copiedTip ? 'check' : 'copy'" size="sm" />
+              <span>{{ copiedTip ? '已复制口令链接' : '邀请好友链接' }}</span>
             </button>
-            <button class="guofeng-btn" @click="handleLeaveRoom">
+            <button class="guofeng-btn" @click="store.garageOpen = false">
+              返回场景
+            </button>
+            <button class="guofeng-btn danger" @click="handleLeaveRoom">
               {{ isHost ? '解散房间' : '退出房间' }}
             </button>
           </div>
@@ -236,115 +260,159 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 玩法配置区（房主可调，成员实时同步预览） -->
-      <div class="section-label" style="margin-top: 12px">
-        联机玩法模式 {{ isHost ? '（房主可随时切换）' : '（由房主配置）' }}
+      <!-- 模式秒切条（对局进行中房主亦可直接无缝切换，无需重开房间） -->
+      <div class="section-label" style="margin-top: 8px">
+        房间模式 {{ isHost ? '（支持局内实时无缝切换）' : '（房主配置）' }}
       </div>
-      <div class="btn-wrap">
+      <div class="hok-seg-bar">
         <button
-          class="guofeng-btn"
-          :class="{ active: store.room.config.mode === 'coop_roam' }"
-          :disabled="!isHost"
-          @click="setMode('coop_roam')"
-        >
-          🌸 自由同游
-        </button>
-        <button
-          class="guofeng-btn"
-          :class="{ active: store.room.config.mode === 'ffa' }"
-          :disabled="!isHost"
-          @click="setMode('ffa')"
-        >
-          ⚔️ 个人混战 (FFA)
-        </button>
-        <button
-          class="guofeng-btn"
+          class="hok-seg-btn"
           :class="{ active: store.room.config.mode === 'team' }"
           :disabled="!isHost"
           @click="setMode('team')"
         >
-          🚩 团队对抗
+          <HudIcon name="flag" size="sm" />
+          <span>红蓝团战</span>
         </button>
-      </div>
-
-      <div v-if="store.room.config.mode === 'team'" class="btn-wrap" style="margin-top: 8px">
         <button
-          v-for="sz in TEAM_SIZES"
-          :key="sz"
-          class="guofeng-btn"
-          :class="{ active: store.room.config.teamSize === sz }"
+          class="hok-seg-btn"
+          :class="{ active: store.room.config.mode === 'ffa' }"
           :disabled="!isHost"
-          @click="setTeamSize(sz)"
+          @click="setMode('ffa')"
         >
-          {{ sz }}v{{ sz }}
+          <HudIcon name="swords" size="sm" />
+          <span>个人混战</span>
+        </button>
+        <button
+          class="hok-seg-btn"
+          :class="{ active: store.room.config.mode === 'coop_roam' }"
+          :disabled="!isHost"
+          @click="setMode('coop_roam')"
+        >
+          <HudIcon name="lotus" size="sm" />
+          <span>自由同游·切磋</span>
         </button>
       </div>
 
-      <div v-if="store.room.config.mode !== 'coop_roam'" class="btn-wrap" style="margin-top: 8px">
+      <div v-if="store.room.config.mode !== 'coop_roam'" class="btn-wrap" style="margin-top: 6px">
+        <template v-if="store.room.config.mode === 'team'">
+          <button
+            v-for="sz in TEAM_SIZES"
+            :key="sz"
+            class="guofeng-btn"
+            :class="{ active: store.room.config.teamSize === sz }"
+            :disabled="!isHost"
+            @click="setTeamSize(sz)"
+          >
+            {{ sz }}v{{ sz }}
+          </button>
+        </template>
         <button
           class="guofeng-btn"
           :class="{ active: store.room.config.fillBots }"
           :disabled="!isHost"
           @click="toggleFillBots"
         >
-          空位自动补 AI：{{ store.room.config.fillBots ? '已开启' : '关闭（纯真人）' }}
+          AI 补位：{{ store.room.config.fillBots ? '开启' : '纯真人' }}
         </button>
       </div>
 
-      <!-- 团队模式下支持自由切换红/蓝队 -->
-      <div v-if="store.room.config.mode === 'team'" class="btn-wrap" style="margin-top: 10px">
-        <button
-          class="guofeng-btn"
-          :class="{ active: localMember?.team === 'red' }"
-          @click="switchTeam('red')"
-        >
-          加入超然红
-        </button>
-        <button
-          class="guofeng-btn"
-          :class="{ active: localMember?.team === 'blue' }"
-          @click="switchTeam('blue')"
-        >
-          加入历下蓝
-        </button>
-      </div>
-
-      <!-- 房间成员列表 -->
-      <div class="section-label" style="margin-top: 12px">
-        房间成员（{{ store.room.members.length }}）
-      </div>
-      <div class="mp-member-list">
-        <div
-          v-for="m in store.room.members"
-          :key="m.id"
-          class="mp-member-row"
-          :class="m.team"
-        >
-          <div class="mp-member-left">
-            <span class="mp-team-dot" :class="m.team" />
-            <strong>{{ m.name }}</strong>
-            <span v-if="m.isHost" class="skin-pill">房主</span>
-            <span v-if="m.id === store.room.localPlayerId" class="skin-pill">我</span>
-          </div>
-          <div class="mp-member-right">
-            <span v-if="store.room.phase === 'playing'" class="coord-line">{{ m.kills }}杀 / {{ m.deaths }}倒</span>
+      <!-- 团队模式：王者荣耀双翼红蓝阵营席位 -->
+      <div v-if="store.room.config.mode === 'team'" class="mp-vs-wings">
+        <div class="mp-wing red">
+          <div class="mp-wing-head">
+            <strong class="ico-inline"><HudIcon name="flame" size="sm" /> 超然红方 ({{ redMembers.length }})</strong>
             <button
-              v-if="m.id !== store.room.localPlayerId && !m.isBot"
+              v-if="localMember?.team !== 'red'"
               class="unequip-btn"
-              @click="teleportToFriend(m.id)"
+              @click="switchTeam('red')"
             >
-              传送
+              转入红方
             </button>
+          </div>
+          <div v-for="m in redMembers" :key="m.id" class="mp-member-row red">
+            <div class="mp-member-left">
+              <span class="mp-team-dot red" />
+              <strong>{{ m.name }}</strong>
+              <span v-if="m.isHost" class="skin-pill">房主</span>
+              <span v-if="m.id === store.room.localPlayerId" class="skin-pill">我</span>
+            </div>
+            <div class="mp-member-right">
+              <span v-if="store.room.phase === 'playing'" class="coord-line">{{ m.kills }}/{{ m.deaths }}</span>
+              <button
+                v-if="m.id !== store.room.localPlayerId && !m.isBot"
+                class="unequip-btn"
+                @click="teleportToFriend(m.id)"
+              >
+                传送
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mp-wing blue">
+          <div class="mp-wing-head">
+            <strong class="ico-inline"><HudIcon name="shield" size="sm" /> 历下蓝方 ({{ blueMembers.length }})</strong>
+            <button
+              v-if="localMember?.team !== 'blue'"
+              class="unequip-btn"
+              @click="switchTeam('blue')"
+            >
+              转入蓝方
+            </button>
+          </div>
+          <div v-for="m in blueMembers" :key="m.id" class="mp-member-row blue">
+            <div class="mp-member-left">
+              <span class="mp-team-dot blue" />
+              <strong>{{ m.name }}</strong>
+              <span v-if="m.isHost" class="skin-pill">房主</span>
+              <span v-if="m.id === store.room.localPlayerId" class="skin-pill">我</span>
+            </div>
+            <div class="mp-member-right">
+              <span v-if="store.room.phase === 'playing'" class="coord-line">{{ m.kills }}/{{ m.deaths }}</span>
+              <button
+                v-if="m.id !== store.room.localPlayerId && !m.isBot"
+                class="unequip-btn"
+                @click="teleportToFriend(m.id)"
+              >
+                传送
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- 底部返回按钮 -->
-      <div v-if="!isHost" class="mp-footer-actions">
-        <button class="guofeng-btn" @click="store.garageOpen = false">
-          返回大明湖场景
-        </button>
-      </div>
+      <!-- 自由同游 / 个人混战成员列表 -->
+      <template v-else>
+        <div class="section-label" style="margin-top: 8px">
+          集结成员（{{ store.room.members.length }}）
+        </div>
+        <div class="mp-member-list">
+          <div
+            v-for="m in store.room.members"
+            :key="m.id"
+            class="mp-member-row"
+            :class="m.team"
+          >
+            <div class="mp-member-left">
+              <span class="mp-team-dot" :class="m.team" />
+              <strong>{{ m.name }}</strong>
+              <span v-if="m.isHost" class="skin-pill">房主</span>
+              <span v-if="m.id === store.room.localPlayerId" class="skin-pill">我</span>
+            </div>
+            <div class="mp-member-right">
+              <span v-if="store.room.phase === 'playing'" class="coord-line">{{ m.kills }}杀 / {{ m.deaths }}倒</span>
+              <button
+                v-if="m.id !== store.room.localPlayerId && !m.isBot"
+                class="unequip-btn"
+                @click="teleportToFriend(m.id)"
+              >
+                传送至身边
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
     </template>
   </div>
 </template>

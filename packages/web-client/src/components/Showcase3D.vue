@@ -17,6 +17,7 @@ let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let avatarGroup: THREE.Group | null = null;
 let ringMesh: THREE.Mesh | null = null;
+let outerRingMesh: THREE.Mesh | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let rafId = 0;
 let rotY = 0.45;
@@ -71,9 +72,9 @@ onMounted(() => {
     camera = null;
     return;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMappingExposure = 1.18;
   hostRef.value.appendChild(renderer.domElement);
 
   const dom = renderer.domElement;
@@ -87,30 +88,48 @@ onMounted(() => {
   dom.addEventListener('webglcontextlost', onContextLost, false);
   dom.addEventListener('webglcontextrestored', onContextRestored, false);
 
-  // QQ 飞车车库展台三点打光
-  scene.add(new THREE.AmbientLight(0xdbeafe, 0.95));
-  const keyLight = new THREE.DirectionalLight(0xfff4d6, 1.65);
-  keyLight.position.set(3.5, 6, 4.5);
+  // 王者荣耀「万象星盘」英雄展台三点立体打光
+  scene.add(new THREE.AmbientLight(0xdbeafe, 1.02));
+  const keyLight = new THREE.DirectionalLight(0xfff1cc, 1.85);
+  keyLight.position.set(3.6, 6.2, 4.6);
   scene.add(keyLight);
-  const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.15);
-  rimLight.position.set(-4, 3.5, -3.5);
+  const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.35);
+  rimLight.position.set(-4.2, 3.8, -3.6);
   scene.add(rimLight);
+  const stageGlow = new THREE.PointLight(0xf5c86b, 0.9, 6.5);
+  stageGlow.position.set(0, 0.55, 0.6);
+  scene.add(stageGlow);
 
-  // 霓虹鎏金旋转展台底座
+  // 玄夜流金双层星轨底座
   const podium = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.45, 1.68, 0.24, 32),
-    new THREE.MeshStandardMaterial({ color: 0x162636, roughness: 0.35, metalness: 0.55 }),
+    new THREE.CylinderGeometry(1.48, 1.74, 0.24, 48),
+    new THREE.MeshStandardMaterial({ color: 0x0b1930, roughness: 0.28, metalness: 0.72 }),
   );
   podium.position.y = -0.14;
   scene.add(podium);
 
+  const podiumRim = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.52, 1.56, 0.05, 48),
+    new THREE.MeshStandardMaterial({ color: 0xe6c173, roughness: 0.25, metalness: 0.85 }),
+  );
+  podiumRim.position.y = -0.025;
+  scene.add(podiumRim);
+
   ringMesh = new THREE.Mesh(
-    new THREE.RingGeometry(1.36, 1.5, 48),
-    new THREE.MeshBasicMaterial({ color: 0xd9b468, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    new THREE.RingGeometry(1.32, 1.48, 64),
+    new THREE.MeshBasicMaterial({ color: 0xf3d285, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
   );
   ringMesh.rotation.x = -Math.PI / 2;
-  ringMesh.position.y = 0.0;
+  ringMesh.position.y = 0.005;
   scene.add(ringMesh);
+
+  outerRingMesh = new THREE.Mesh(
+    new THREE.RingGeometry(1.62, 1.69, 64),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.52 }),
+  );
+  outerRingMesh.rotation.x = -Math.PI / 2;
+  outerRingMesh.position.y = -0.01;
+  scene.add(outerRingMesh);
 
   avatarGroup = new THREE.Group();
   scene.add(avatarGroup);
@@ -142,7 +161,10 @@ onMounted(() => {
       avatarGroup.position.y = Math.sin(t * 2.4) * 0.05;
     }
     if (ringMesh) {
-      ringMesh.rotation.z = t * 0.4;
+      ringMesh.rotation.z = t * 0.42;
+    }
+    if (outerRingMesh) {
+      outerRingMesh.rotation.z = -t * 0.28;
     }
     renderer.render(scene, camera);
   };
@@ -201,6 +223,7 @@ onBeforeUnmount(() => {
   camera = null;
   avatarGroup = null;
   ringMesh = null;
+  outerRingMesh = null;
   onContextLost = null;
   onContextRestored = null;
   contextLost = false;
@@ -214,6 +237,6 @@ onBeforeUnmount(() => {
         {{ fallbackMsg }}
       </div>
     </div>
-    <div class="showcase-tip">左右拖动 360° 赏析上手效果</div>
+    <div class="showcase-tip">左右滑动 360° 鉴赏英雄装扮</div>
   </div>
 </template>

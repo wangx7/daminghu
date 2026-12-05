@@ -257,3 +257,73 @@ test('aim assist: direct crosshair enemy beats nearby edge bird, and angular err
   });
   assert.equal(lockedAngular?.id, 'far-center');
 });
+
+test('spring_blaster straight-ray regression: distant hill higher than muzzle never blocks close opponent hit', () => {
+  const blaster = WEAPON_MAP.spring_blaster;
+  const closeEnemy: BallisticTarget = {
+    id: 'enemy-close',
+    x: 0,
+    y: 3.15,
+    z: 18,
+    hitRadius: 1.32,
+    capsuleBottomY: 2.3,
+    capsuleTopY: 4.25,
+  };
+
+  // 近处地面 y=2.0，远处 z>=80 山丘高至 y=9.0（高于枪口 y=3.42）
+  const trace = traceAuthoritativeBallistic({
+    originX: 0,
+    originY: 3.42,
+    originZ: 0.55,
+    dirX: 0,
+    dirY: 0,
+    dirZ: 1,
+    weapon: blaster,
+    targets: [closeEnemy],
+    getGroundHeight: (_x, z) => (z >= 80 ? 9.0 : 2.0),
+  });
+
+  assert.equal(trace.hitType, 'target');
+  assert.equal(trace.directTargetId, 'enemy-close');
+});
+
+test('capsule hitbox: head and leg shots hit full-body capsule even where a center sphere would miss', () => {
+  const blaster = WEAPON_MAP.spring_blaster;
+  const capsuleEnemy: BallisticTarget = {
+    id: 'capsule-enemy',
+    x: 0,
+    y: 3.15,
+    z: 20,
+    hitRadius: 1.05,
+    capsuleBottomY: 2.3,
+    capsuleTopY: 4.25,
+  };
+
+  // 横向偏移 0.85m + 头部高度 y=4.18（距中心点 3.15 达 1.33m > 1.05m，旧球体必漏判，新胶囊体必命中）
+  const headShot = traceAuthoritativeBallistic({
+    originX: 0.85,
+    originY: 4.18,
+    originZ: 0,
+    dirX: 0,
+    dirY: 0,
+    dirZ: 1,
+    weapon: blaster,
+    targets: [capsuleEnemy],
+    getGroundHeight: () => 2.0,
+  });
+  assert.equal(headShot.directTargetId, 'capsule-enemy', 'headshot within capsule cylinder should hit');
+
+  // 横向偏移 0.85m + 小腿高度 y=2.35（旧球体距离 1.17m 漏判，新胶囊体必命中）
+  const legShot = traceAuthoritativeBallistic({
+    originX: 0.85,
+    originY: 2.35,
+    originZ: 0,
+    dirX: 0,
+    dirY: 0,
+    dirZ: 1,
+    weapon: blaster,
+    targets: [capsuleEnemy],
+    getGroundHeight: () => 2.0,
+  });
+  assert.equal(legShot.directTargetId, 'capsule-enemy', 'leg shot within capsule cylinder should hit');
+});

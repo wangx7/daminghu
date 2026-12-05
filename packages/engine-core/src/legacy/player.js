@@ -1818,9 +1818,10 @@ export class TuanPlayer {
     const pivotX = this.pos.x + rxCam * shoulderRight;
     const pivotZ = this.pos.z + rzCam * shoulderRight;
 
-    // 持枪或手持烟花/仰望天空时去掉漫游模式的 +0.6 俯视偏置，自然仰望高空烟花与明湖夜色
+    // 持枪（含乘坐游乐设施/画舫/叮铛车/副驾开火时）或手持烟花/仰望天空时去掉漫游模式的 +0.6 俯视偏置，确保准星与视线 100% 对齐！
+    const armedSight = this.armed ? 1 : 0;
     const skyTiltUp = THREE.MathUtils.clamp((-this.camPitch - 0.04) / 0.36, 0, 1);
-    const flatBiasSuppress = Math.max(ab, fb, skyTiltUp);
+    const flatBiasSuppress = Math.max(ab, armedSight, fb, skyTiltUp);
     const dirX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
     const dirY = (0.6 * (1 - flatBiasSuppress) + Math.sin(this.camPitch) * desiredDist) / desiredDist;
     const dirZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
@@ -1841,8 +1842,8 @@ export class TuanPlayer {
     const cz = pivotZ + nz * this.smoothCamDist;
     camera.position.set(cx, cy, cz);
 
-    // 持枪、放烟花或单人/多人仰望天空时，沿真实镜头仰角前伸视线目标，彻底避免被地面高度压平看不到空中烟花！
-    const skyLookBlend = Math.max(ab, fb, skyTiltUp);
+    // 持枪、放烟花或单人/多人仰望天空时，沿真实镜头仰角前伸视线目标，彻底避免被地面高度压平看不到空中烟花或射偏！
+    const skyLookBlend = Math.max(ab, armedSight, fb, skyTiltUp);
     const lookForward = 86 * skyLookBlend;
     const floorLift = cy - (pivotY + ny * this.smoothCamDist);
     // 放烟花时再给一点柔和的仰望抬高，让玩家与升空绽放的满天礼花同时入画

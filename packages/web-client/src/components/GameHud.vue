@@ -5,6 +5,7 @@ import {
   FIREWORK_TOOL_MAP,
   PLAYER_ACTIONS,
   QUICK_CHAT_PHRASES,
+  ROOFTOP_VIEWPOINTS,
   SEASON_SKINS,
   SKIN_MAP,
   WEAPON_CATALOG,
@@ -17,12 +18,20 @@ import {
   type PerfStats,
   type PlayerActionId,
   type QuizCategory,
+  type RoomMode,
   type SkinId,
 } from '@daminghu/shared';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
 import { useMinimap } from '../composables/useMinimap';
 import MobileControls from './MobileControls.vue';
+import HudIcon from './HudIcon.vue';
+import {
+  FIREWORK_ICON_MAP,
+  PLAYER_ACTION_ICON_MAP,
+  cleanUiText,
+  getVehicleIcon,
+} from '../utils/hudIcons';
 import { STORAGE_KEYS, readNumber, writeStorage } from '../utils/storage';
 
 const Showcase3D = defineAsyncComponent(() => import('./Showcase3D.vue'));
@@ -44,19 +53,42 @@ const {
   handleFullMapMove,
   handleFullMapClick,
 } = useMinimap(() => props.game, store);
+
 const bgmVol = ref(26);
 bgmVol.value = readNumber(STORAGE_KEYS.bgmVolume, 0, 100) ?? bgmVol.value;
-watch(() => [props.game, bgmVol.value] as const, ([game, vol]) => {
-  game?.setBgmVolume(vol / 100);
-}, { immediate: true });
+watch(
+  () => [props.game, bgmVol.value] as const,
+  ([game, vol]) => {
+    game?.setBgmVolume(vol / 100);
+  },
+  { immediate: true },
+);
+
 const aimSensitivity = ref(100);
 aimSensitivity.value = readNumber(STORAGE_KEYS.aimSensitivity, 40, 240) ?? aimSensitivity.value;
-watch(() => [props.game, aimSensitivity.value] as const, ([game, percent]) => {
-  game?.setAimSensitivity(percent / 100);
-}, { immediate: true });
+watch(
+  () => [props.game, aimSensitivity.value] as const,
+  ([game, percent]) => {
+    game?.setAimSensitivity(percent / 100);
+  },
+  { immediate: true },
+);
 function saveAimSensitivity() {
   writeStorage(STORAGE_KEYS.aimSensitivity, String(aimSensitivity.value));
 }
+
+const QUALITY_OPTIONS: ReadonlyArray<{
+  id: GraphicsQuality;
+  label: string;
+  tag: string;
+  desc: string;
+}> = [
+  { id: 'low', label: '流畅节能', tag: '省电稳帧', desc: '1.15x 渲染 · 基础阴影 · 低功耗长续航' },
+  { id: 'medium', label: '均衡高清', tag: '主流手机', desc: '1.55x 渲染 · 1024 柔化阴影 · 细腻水波' },
+  { id: 'high', label: '臻享超清', tag: '超清推荐', desc: '2.0x 超清 · 2048 软阴影 · 4x MSAA · 动态稳 60 帧' },
+  { id: 'ultra', label: '极致原画', tag: '旗舰满血', desc: '2.5x 原画 · 全量植被光影 · 影院级夜景辉光' },
+];
+
 const chatDraft = ref('');
 const chatInputRef = ref<HTMLInputElement | null>(null);
 const keyboardOffsetPx = ref(0);
@@ -74,11 +106,15 @@ function handleFireworkSelect(toolId: EquippedFireworkId) {
   store.garageOpen = false;
 }
 
+function handleRooftopTeleport(vpId: string) {
+  props.game?.teleportToRooftop(vpId);
+  store.garageOpen = false;
+}
+
 function isActionActive(actionId: PlayerActionId): boolean {
   if (actionId === 'sit') return store.hud.sittingAnywhere;
   return store.hud.activeEmote === actionId;
 }
-const CHAT_QUICK_EMOJIS = ['🎆', '✨', '🌌', '❤️', '😂', '👏', '🔥', '🏮'];
 
 function updateKeyboardOffset() {
   if (typeof window === 'undefined' || !window.visualViewport) {
@@ -120,14 +156,6 @@ function submitChatMessage(overrideText?: string) {
   closeChatComposer();
 }
 
-function appendChatEmoji(emoji: string) {
-  chatDraft.value = (chatDraft.value + emoji).slice(0, 36);
-  chatInputRef.value?.focus({ preventScroll: true });
-}
-
-function selectFireworkTool(id: EquippedFireworkId) {
-  props.game?.setFireworkTool(id);
-}
 const perfVisible = ref(
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('perf') === '1',
 );
@@ -149,7 +177,12 @@ function syncPerfPolling() {
   }, 250);
 }
 
-// QQ 飞车车库左侧 3D 展台预览状态（可先 3D 预览再决定解锁/穿戴）
+function togglePerfOverlay() {
+  perfVisible.value = !perfVisible.value;
+  syncPerfPolling();
+}
+
+// 左侧王者荣耀 3D 英雄展台预览状态
 const previewSkinId = ref<SkinId>(store.hud.skinId);
 const previewWeaponId = ref<EquippedWeaponId>(store.hud.weaponId);
 
@@ -157,6 +190,10 @@ const currentSkin = computed(() => SKIN_MAP[store.hud.skinId]);
 const previewSkin = computed(() => SKIN_MAP[previewSkinId.value]);
 const previewWeapon = computed(() => (previewWeaponId.value ? WEAPON_MAP[previewWeaponId.value] : null));
 const equippedWeapon = computed(() => (store.hud.weaponId ? WEAPON_MAP[store.hud.weaponId] : null));
+const hpPercent = computed(() =>
+  Math.round(Math.max(0, Math.min(1, store.hud.hp / Math.max(1, store.hud.maxHp))) * 100),
+);
+
 const showCrosshair = computed(
   () =>
     !!equippedWeapon.value &&
@@ -209,7 +246,7 @@ async function toggleFullscreen() {
     } else {
       store.showNotice(
         '全屏提示',
-        '当前浏览器不支持网页全屏；可直接横屏或竖屏游玩，也可将游戏添加到主屏幕以获得更完整的全屏体验。',
+        'iPhone Safari 可点击底部分享按钮选择「添加到主屏幕」，即可享受无地址栏沉浸全屏！',
       );
       return;
     }
@@ -265,8 +302,7 @@ let guardianTimer: number | null = null;
 function handleGlobalEsc(e: KeyboardEvent) {
   if (e.code === 'F3' && !e.isComposing) {
     e.preventDefault();
-    perfVisible.value = !perfVisible.value;
-    syncPerfPolling();
+    togglePerfOverlay();
     return;
   }
   if (e.code === 'Enter' && !e.isComposing && !store.chatOpen) {
@@ -347,7 +383,7 @@ onBeforeUnmount(() => {
   if (guardianTimer !== null) window.clearInterval(guardianTimer);
 });
 
-function openGarage(tab: GarageTab = 'skins') {
+function openGarage(tab: GarageTab = 'modes') {
   previewSkinId.value = store.hud.skinId;
   previewWeaponId.value = store.hud.weaponId;
   store.garageTab = tab;
@@ -362,7 +398,7 @@ function handleSkinAction(id: SkinId) {
   }
   const skin = SKIN_MAP[id];
   store.requestQuiz({
-    title: `解锁皮肤 · ${skin.name}`,
+    title: `解锁华服 · ${skin.name}`,
     subtitle: '答对 1 道趣味古诗/数学题即可免费穿戴',
     requiredCount: 1,
     mandatory: false,
@@ -377,7 +413,7 @@ function handleWeaponAction(id: EquippedWeaponId) {
   previewWeaponId.value = id;
   if (id === null) {
     props.game?.setWeapon(null);
-    store.showNotice('已收起武器', '空手轻松漫游大明湖');
+    store.showNotice('已收起兵器', '空手轻松漫游大明湖');
     return;
   }
   if (store.unlockedWeapons.includes(id)) {
@@ -386,28 +422,68 @@ function handleWeaponAction(id: EquippedWeaponId) {
   }
   const w = WEAPON_MAP[id];
   store.requestQuiz({
-    title: `解锁免费武器 · ${w.name}`,
-    subtitle: '答对 1 道趣味古诗/数学题即可立即上手（可打鸟抓鱼/对战）',
+    title: `解锁免费兵器 · ${w.name}`,
+    subtitle: '答对 1 道趣味古诗/数学题即可立即上手（支持对战与打鸟抓鱼）',
     requiredCount: 1,
     mandatory: false,
     onSuccess: () => {
       store.unlockWeapon(id);
       props.game?.setWeapon(id);
-      store.showNotice('武器解锁', `已装备「${w.name}」，去湖畔试试打鸟抓鱼吧！`);
+      store.showNotice('兵器解锁', `已装备「${w.name}」，随时畅享水战与捕猎！`);
     },
   });
+}
+
+/** 一键拔枪进入战斗态（放烟花、坐游乐设施、自由漫游时皆可零门槛秒切主武器） */
+function quickDrawCombatWeapon() {
+  if (!store.unlockedWeapons.includes('spring_blaster')) {
+    store.unlockWeapon('spring_blaster');
+  }
+  const equipped = props.game?.equipPreferredWeapon() ?? 'spring_blaster';
+  if (!store.unlockedWeapons.includes(equipped)) {
+    store.unlockWeapon(equipped);
+  }
+  previewWeaponId.value = equipped;
 }
 
 function selectMode(mode: GameMode) {
   if (isOnlineRoom.value && mode !== 'roam') {
     props.game?.leaveMultiplayerRoom();
-    store.showNotice('已退出联机房间', '正在进入单机挑战模式');
+    store.showNotice('已切至单人挑战', '已自动退出联机房间并开启本地试炼');
   }
-  if (mode !== 'roam' && store.unlockedWeapons.length === 0) {
+  if (mode !== 'roam' && !store.unlockedWeapons.includes('spring_blaster')) {
     store.unlockWeapon('spring_blaster');
   }
   props.game?.setGameMode(mode);
   store.garageOpen = false;
+}
+
+/** 局内左上角一键无缝切换单机模式（游乐场/烟花/漫游/对战来去自如，不弹窗阻断） */
+function quickSelectSoloMode(mode: GameMode) {
+  if (mode !== 'roam' && !store.unlockedWeapons.includes('spring_blaster')) {
+    store.unlockWeapon('spring_blaster');
+  }
+  props.game?.setGameMode(mode);
+}
+
+/** 联机房主局内一键无缝切房间模式 */
+function quickSelectOnlineMode(mode: RoomMode) {
+  if (!store.room.isHost) return;
+  if (mode !== 'coop_roam' && !store.unlockedWeapons.includes('spring_blaster')) {
+    store.unlockWeapon('spring_blaster');
+  }
+  props.game?.updateRoomConfig({ mode });
+  if (mode !== 'coop_roam' && store.room.phase !== 'playing') {
+    props.game?.startMultiplayerMatch();
+  }
+}
+
+function toggleGuestSparring() {
+  if (store.hud.weaponId !== null) {
+    props.game?.setWeapon(null);
+  } else {
+    quickDrawCombatWeapon();
+  }
 }
 
 function triggerSampleQuiz() {
@@ -430,6 +506,7 @@ function selectBgmScene(scene: BgmScene) {
 
 function selectQuality(level: GraphicsQuality) {
   props.game?.setQuality(level);
+  writeStorage(STORAGE_KEYS.quality, level);
 }
 
 function onVolumeChange() {
@@ -463,7 +540,7 @@ function downloadPostcard() {
     <!-- 受击红边闪屏提示 -->
     <div v-if="store.playerHurtFlash" class="hurt-vignette" />
 
-    <!-- 屏幕中央动态准星 + 实时锁敌变红/目标距离 + 命中叉 (Hitmarker) + 伤害飘字 -->
+    <!-- 屏幕中央动态准星 + 实时锁敌距离/血条 + 命中叉 + 伤害飘字 -->
     <div
       v-if="showCrosshair && equippedWeapon"
       class="aim-crosshair"
@@ -506,35 +583,122 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 左上角：极简不挡视野的团团徽章胶囊 -->
-    <div class="hud-tl interactive" @click="openGarage('skins')">
-      <div class="avatar-seal">{{ store.playerNickname.slice(0, 1) || '团' }}</div>
-      <div class="player-meta">
-        <div class="player-name-row">
-          <span>{{ store.playerNickname }}</span>
-          <span class="skin-pill">{{ currentSkin.name }}</span>
+    <!-- 左上角：王者荣耀召唤师铭牌 + 生命条 + 一键多玩法秒切条 -->
+    <div class="hud-tl-stack">
+      <div class="hud-tl interactive" @click="openGarage('skins')">
+        <div class="avatar-seal">
+          <span>{{ store.playerNickname.slice(0, 1) || '团' }}</span>
         </div>
-        <div class="coord-line">
-          {{ store.hud.seasonLabel }} · 印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}
+        <div class="player-meta">
+          <div class="player-name-row">
+            <span class="player-nick">{{ store.playerNickname }}</span>
+            <span class="skin-pill">{{ equippedWeapon ? equippedWeapon.name.slice(0, 4) : currentSkin.name }}</span>
+          </div>
+          <div class="tl-hp-row">
+            <div class="tl-hp-track" :class="{ low: store.hud.hp <= 35 }">
+              <i :style="{ width: `${hpPercent}%` }" />
+            </div>
+            <span class="coord-line">
+              {{ store.hud.hp }}HP · 印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}
+            </span>
+          </div>
         </div>
+      </div>
+
+      <!-- 局内全地形一键切模式（游乐场/湖畔/屋顶放烟花皆可直接秒切对战或漫游） -->
+      <div v-if="!isOnlineRoom" class="hud-mode-strip interactive" role="toolbar" aria-label="快捷玩法切换">
+        <button
+          class="mode-quick-chip"
+          :class="{ active: store.hud.scoreboard.mode === 'roam' }"
+          @click="quickSelectSoloMode('roam')"
+        >
+          <HudIcon name="compass" size="xs" />
+          <span>漫游</span>
+        </button>
+        <button
+          class="mode-quick-chip"
+          :class="{ active: store.hud.scoreboard.mode === 'practice_solo' }"
+          @click="quickSelectSoloMode('practice_solo')"
+        >
+          <HudIcon name="swords" size="xs" />
+          <span>单排</span>
+        </button>
+        <button
+          class="mode-quick-chip"
+          :class="{ active: store.hud.scoreboard.mode === 'practice_team' }"
+          @click="quickSelectSoloMode('practice_team')"
+        >
+          <HudIcon name="flag" size="xs" />
+          <span>4v4</span>
+        </button>
+        <button
+          class="mode-quick-chip"
+          :class="{ active: store.hud.scoreboard.mode === 'hunt' }"
+          @click="quickSelectSoloMode('hunt')"
+        >
+          <HudIcon name="bird" size="xs" />
+          <span>捕猎</span>
+        </button>
+      </div>
+
+      <div v-else class="hud-mode-strip interactive" role="toolbar" aria-label="联机快捷切换">
+        <template v-if="store.room.isHost">
+          <button
+            class="mode-quick-chip"
+            :class="{ active: store.room.config.mode === 'coop_roam' }"
+            @click="quickSelectOnlineMode('coop_roam')"
+          >
+            <HudIcon name="lotus" size="xs" />
+            <span>同游</span>
+          </button>
+          <button
+            class="mode-quick-chip"
+            :class="{ active: store.room.config.mode === 'ffa' }"
+            @click="quickSelectOnlineMode('ffa')"
+          >
+            <HudIcon name="swords" size="xs" />
+            <span>混战</span>
+          </button>
+          <button
+            class="mode-quick-chip"
+            :class="{ active: store.room.config.mode === 'team' }"
+            @click="quickSelectOnlineMode('team')"
+          >
+            <HudIcon name="flag" size="xs" />
+            <span>团战</span>
+          </button>
+        </template>
+        <template v-else>
+          <button class="mode-quick-chip active" @click="openGarage('multiplayer')">
+            <HudIcon name="globe" size="xs" />
+            <span>房 {{ store.room.roomCode }}</span>
+          </button>
+          <button class="mode-quick-chip" :class="{ active: !!equippedWeapon }" @click="toggleGuestSparring">
+            <HudIcon :name="equippedWeapon ? 'stow' : 'swords'" size="xs" />
+            <span>{{ equippedWeapon ? '收枪' : '拔枪切磋' }}</span>
+          </button>
+        </template>
       </div>
     </div>
 
-    <!-- F3 / ?perf=1 轻量无毛玻璃性能监测条 -->
+    <!-- F3 / 画质页可开关的轻量帧率监测条 -->
     <div v-if="perfVisible && perfStats" class="perf-hud">
       <span>FPS {{ perfStats.fps }} ({{ perfStats.frameMs }}ms · P95 {{ perfStats.p95Ms }}ms)</span>
       <span>DC {{ perfStats.calls }} · Tris {{ (perfStats.triangles / 1000).toFixed(0) }}k · Trees {{ perfStats.visibleTrees }}</span>
-      <span>Geo {{ perfStats.geometries }} · Tex {{ perfStats.textures }} · Bloom {{ perfStats.bloomActive ? 'ON' : 'OFF' }}{{ perfStats.jsHeapMB !== null ? ` · Heap ${perfStats.jsHeapMB}MB` : '' }}</span>
+      <span>Quality {{ perfStats.quality.toUpperCase() }} · Bloom {{ perfStats.bloomActive ? 'ON' : 'OFF' }}{{ perfStats.jsHeapMB !== null ? ` · Heap ${perfStats.jsHeapMB}MB` : '' }}</span>
     </div>
 
-    <!-- 顶部中央：自由漫游时留空；联机对战 / 打鸟抓鱼 / AI 演练时显示轻量化计分条与聊天气泡 -->
+    <!-- 顶部中央：王者荣耀鎏金对局顶栏与击败播报 -->
     <div class="hud-tc">
       <div v-if="isOnlinePlaying && store.room.config.mode === 'team'" class="scoreboard-bar">
         <div class="team-score red">
           <span>超然红</span>
           <strong>{{ store.room.redScore }}</strong>
         </div>
-        <div class="match-timer">{{ matchTimerText }}</div>
+        <div class="match-timer">
+          <HudIcon name="swords" size="xs" />
+          <span>{{ matchTimerText }}</span>
+        </div>
         <div class="team-score blue">
           <strong>{{ store.room.blueScore }}</strong>
           <span>历下蓝</span>
@@ -542,14 +706,14 @@ function downloadPostcard() {
       </div>
 
       <div v-else-if="isOnlinePlaying && store.room.config.mode === 'ffa'" class="hunt-bar">
-        <span>⚔️ 个人混战</span>
-        <span>⏱ {{ matchTimerText }}</span>
-        <span>❤️ {{ store.hud.hp }}</span>
+        <span class="ico-inline"><HudIcon name="swords" size="xs" /> 个人混战</span>
+        <span class="ico-inline"><HudIcon name="timer" size="xs" /> {{ matchTimerText }}</span>
+        <span class="ico-inline"><HudIcon name="heart" size="xs" /> {{ store.hud.hp }}</span>
       </div>
 
       <div v-else-if="store.hud.scoreboard.mode === 'hunt'" class="hunt-bar">
-        <span>🕊️ 惊鸟 {{ store.hud.scoreboard.birdsCaught }}</span>
-        <span>🐟 锦鲤 {{ store.hud.scoreboard.fishCaught }}</span>
+        <span class="ico-inline"><HudIcon name="bird" size="xs" /> 惊鸟 {{ store.hud.scoreboard.birdsCaught }}</span>
+        <span class="ico-inline"><HudIcon name="fish" size="xs" /> 锦鲤 {{ store.hud.scoreboard.fishCaught }}</span>
       </div>
 
       <div
@@ -560,18 +724,20 @@ function downloadPostcard() {
           <span>超然红</span>
           <strong>{{ store.hud.scoreboard.redScore }}</strong>
         </div>
-        <div class="match-timer">{{ matchTimerText }}</div>
+        <div class="match-timer">
+          <HudIcon name="swords" size="xs" />
+          <span>{{ matchTimerText }}</span>
+        </div>
         <div class="team-score blue">
           <strong>{{ store.hud.scoreboard.blueScore }}</strong>
           <span>历下蓝</span>
         </div>
-        <div class="hp-pill" :class="{ low: store.hud.hp <= 35 }">❤️ {{ store.hud.hp }}</div>
       </div>
 
       <!-- URL 邀请扫码进房横幅 -->
       <div v-if="store.pendingInviteCode && !isOnlineRoom" class="invite-banner interactive">
-        <span>好友邀你进房 <b>{{ store.pendingInviteCode }}</b></span>
-        <button class="primary-btn" @click="acceptPendingInvite">一键加入</button>
+        <span>好友邀你开黑 <b>{{ store.pendingInviteCode }}</b></span>
+        <button class="primary-btn" @click="acceptPendingInvite">立即进房</button>
         <button class="unequip-btn" @click="dismissPendingInvite">忽略</button>
       </div>
 
@@ -590,15 +756,15 @@ function downloadPostcard() {
 
     <!-- 中心提示 Toast -->
     <div v-if="store.notice" class="notice-toast">
-      <strong>{{ store.notice.title }}</strong>
-      <span>{{ store.notice.body }}</span>
+      <strong>{{ cleanUiText(store.notice.title) }}</strong>
+      <span>{{ cleanUiText(store.notice.body) }}</span>
     </div>
 
-    <!-- 右上角：紧凑小地图 + 唯一统一「玩法」入口（联机中附带快捷聊天键） -->
+    <!-- 右上角：王者荣耀鎏金切角雷达小地图 + 快捷工具 + 万象玩法大厅 -->
     <div class="hud-tr">
-      <div class="minimap-card interactive" title="点击展开大明湖景点导览与传送" @click="store.landmarksOpen = true">
+      <div class="minimap-card interactive" title="点击展开大明湖全景舆图与地标传送" @click="store.landmarksOpen = true">
         <canvas ref="minimapCanvas" class="minimap-canvas" width="352" height="150" />
-        <span class="minimap-caption">明湖 · 导览</span>
+        <span class="minimap-caption">明湖舆图</span>
       </div>
       <div class="tr-btn-row">
         <button
@@ -607,10 +773,7 @@ function downloadPostcard() {
           :title="isFullscreen ? '退出全屏' : '进入全屏'"
           @click="toggleFullscreen"
         >
-          <svg class="m-ico" viewBox="0 0 24 24">
-            <path v-if="!isFullscreen" d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
-            <path v-else d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
-          </svg>
+          <HudIcon :name="isFullscreen ? 'fullscreen-exit' : 'fullscreen-enter'" />
         </button>
         <button
           class="mp-chat-toggle"
@@ -619,7 +782,7 @@ function downloadPostcard() {
           title="聊天打字（Enter，文字从角色头顶冒出）"
           @click="toggleChatComposer"
         >
-          💬
+          <HudIcon name="chat" />
         </button>
         <button
           class="garage-entry-btn"
@@ -627,12 +790,13 @@ function downloadPostcard() {
           @click="openGarage(isOnlineRoom ? 'multiplayer' : 'modes')"
         >
           <span v-if="isOnlineRoom" class="online-dot" />
-          <span>{{ isOnlineRoom ? `玩法 · ${onlineHumanCount}人` : '玩法' }}</span>
+          <HudIcon :name="isOnlineRoom ? 'globe' : 'emblem'" size="sm" />
+          <span>{{ isOnlineRoom ? `开黑 · ${onlineHumanCount}人` : '万象玩法' }}</span>
         </button>
       </div>
     </div>
 
-    <!-- 自由打字头顶冒泡聊天条（单机 & 联机通用；移动端监听 visualViewport 精准紧贴软键盘上方） -->
+    <!-- 自由打字头顶冒泡聊天条 -->
     <div
       v-if="store.chatOpen"
       class="chat-composer-shell interactive"
@@ -640,22 +804,13 @@ function downloadPostcard() {
     >
       <div class="chat-quick-strip">
         <button
-          v-for="em in CHAT_QUICK_EMOJIS"
-          :key="em"
-          type="button"
-          class="chat-emoji-btn"
-          @click="appendChatEmoji(em)"
-        >
-          {{ em }}
-        </button>
-        <button
           v-for="p in QUICK_CHAT_PHRASES"
           :key="p"
           type="button"
           class="chat-phrase-chip"
-          @click="sendPhrase(p)"
+          @click="sendPhrase(cleanUiText(p))"
         >
-          {{ p }}
+          {{ cleanUiText(p) }}
         </button>
       </div>
       <form class="chat-input-row" @submit.prevent="submitChatMessage()">
@@ -667,20 +822,23 @@ function downloadPostcard() {
           maxlength="36"
           enterkeyhint="send"
           autocomplete="off"
-          placeholder="说点什么… 文字会从你头顶冒出来 ✨"
+          placeholder="发送局内信号或头顶气泡文字"
           @keydown.esc.stop.prevent="closeChatComposer"
         />
         <button type="submit" class="chat-send-btn">发送</button>
-        <button type="button" class="chat-close-btn" aria-label="关闭聊天框" @click="closeChatComposer">✕</button>
+        <button type="button" class="chat-close-btn" aria-label="关闭聊天框" @click="closeChatComposer">
+          <HudIcon name="close" size="sm" />
+        </button>
       </form>
     </div>
 
-    <!-- 左下角（手机端自动移至左上角下方避开摇杆）：乘坐载具/同乘时显示速度、海拔、氮气与载具耐久 -->
+    <!-- 载具仪表（手机端自动贴左上角下方避开方向轮盘） -->
     <div v-if="store.hud.vehicle !== 'foot' || store.hud.isPassenger" class="hud-bl">
       <div class="vehicle-badge">
+        <HudIcon :name="getVehicleIcon(store.hud.vehicle, store.hud.boatStyle)" size="md" class="vehicle-badge-ico" />
         <span class="speed-num">{{ store.hud.speedKmh }}</span>
         <div class="vehicle-meta">
-          <span>{{ store.hud.isPassenger ? '副驾/舱位' : `${store.hud.altitude}m` }} · KM/H</span>
+          <span>{{ store.hud.isPassenger ? '同乘席位' : `${store.hud.altitude}m` }} · KM/H</span>
           <div v-if="store.hud.vehicle === 'car'" class="nitro-mini-bar">
             <i :style="{ width: `${Math.round(Math.max(0, Math.min(1, store.hud.nitroRatio)) * 100)}%` }" />
           </div>
@@ -691,11 +849,12 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 底部中央：乘骑专属快捷条（换座/第一人称/发车/叮铛摇铃/切船型）+ 靠近互动提示 -->
+    <!-- 底部中央：乘骑专属控制条（游乐场设施/叮铛车/画舫/游船） -->
     <div v-if="store.hud.activeRideId || store.hud.vehicle === 'boat'" class="ride-control-bar interactive">
       <template v-if="store.hud.activeRideId">
         <span class="ride-badge">
-          {{ store.hud.statusText }}
+          <HudIcon :name="getVehicleIcon(store.hud.vehicle, store.hud.boatStyle)" size="sm" />
+          <span>{{ cleanUiText(store.hud.statusText) }}</span>
           <b v-if="store.hud.activeRideSeatLabel"> · {{ store.hud.activeRideSeatLabel }}</b>
           <em v-if="store.hud.activeRideCapacity"> {{ store.hud.activeRideOccupants }}/{{ store.hud.activeRideCapacity }}人</em>
         </span>
@@ -707,20 +866,24 @@ function downloadPostcard() {
           立即发车
         </button>
         <button v-if="store.hud.canRingDingdangBell" class="ride-chip accent" @click="game?.ringDingdangBell()">
-          🔔 摇铃
+          <HudIcon name="bell" size="xs" />
+          <span>摇铃</span>
         </button>
         <button v-if="store.hud.canRingDingdangBell" class="ride-chip" @click="game?.toggleDingdangVoice()">
-          {{ store.hud.dingdangVoiceEnabled ? '🔊 唱词开' : '🔇 唱词关' }}
+          <HudIcon :name="store.hud.dingdangVoiceEnabled ? 'volume-on' : 'volume-off'" size="xs" />
+          <span>{{ store.hud.dingdangVoiceEnabled ? '唱词开' : '唱词关' }}</span>
         </button>
         <button class="ride-chip exit" @click="game?.leavePublicRide()">下来</button>
       </template>
       <template v-else-if="store.hud.vehicle === 'boat' && !store.hud.isPassenger">
         <span class="ride-badge">
-          {{ store.hud.statusText }}
+          <HudIcon :name="store.hud.boatStyle === 'swan' ? 'swan' : 'boat'" size="sm" />
+          <span>{{ cleanUiText(store.hud.statusText) }}</span>
           <em> {{ store.hud.activeRideOccupants || 1 }}/{{ store.hud.activeRideCapacity || 4 }}人</em>
         </span>
         <button class="ride-chip accent" @click="game?.toggleBoatStyle()">
-          {{ store.hud.boatStyle === 'swan' ? '🛶 换古典木船' : '🦢 换天鹅脚踏船' }}
+          <HudIcon :name="store.hud.boatStyle === 'swan' ? 'boat' : 'swan'" size="xs" />
+          <span>{{ store.hud.boatStyle === 'swan' ? '换古典木船' : '换天鹅脚踏船' }}</span>
         </button>
       </template>
     </div>
@@ -732,47 +895,66 @@ function downloadPostcard() {
         :class="{ clickable: store.hud.actionCanAct }"
         @click="store.hud.actionCanAct && game?.triggerEAction()"
       >
-        {{ store.hud.nearPrompt }}
+        <HudIcon v-if="store.hud.actionCanAct" name="sparkle" size="xs" />
+        <span>{{ cleanUiText(store.hud.nearPrompt) }}</span>
       </button>
     </div>
 
-    <!-- 右下角：桌面端跳跃；仅当装备战斗武器或拿出随身烟花后才临时浮现快捷条与开火/燃放键，平时零常驻干扰 -->
-    <div class="hud-br">
-      <div v-if="equippedWeapon" class="armed-pill interactive">
-        <div class="quick-weapon-slots">
-          <button
-            v-for="w in WEAPON_CATALOG"
-            :key="w.id"
-            class="slot-chip"
-            :class="{ active: store.hud.weaponId === w.id, locked: !store.unlockedWeapons.includes(w.id) }"
-            :title="`${w.name}（快捷键 ${w.slot}）`"
-            @click="handleWeaponAction(w.id)"
-          >
-            <b>{{ w.slot }}</b>
-            <span>{{ w.name.slice(0, 2) }}</span>
+    <!-- 右下角桌面端技能与武器快捷切换栏（移动端隐藏并交由 MobileControls 王者轮盘接管） -->
+    <div class="hud-br desktop-only-actions">
+      <div class="armed-pill interactive">
+        <template v-if="equippedWeapon">
+          <div class="quick-weapon-slots">
+            <button
+              v-for="w in WEAPON_CATALOG"
+              :key="w.id"
+              class="slot-chip"
+              :class="{ active: store.hud.weaponId === w.id, locked: !store.unlockedWeapons.includes(w.id) }"
+              :title="`${w.name}（快捷键 ${w.slot}）`"
+              @click="handleWeaponAction(w.id)"
+            >
+              <b>{{ w.slot }}</b>
+              <span>{{ w.name.slice(0, 2) }}</span>
+            </button>
+          </div>
+          <button class="unequip-btn" title="切换随身烟花 (B)" @click="game?.cycleFireworkTool(false)">
+            <HudIcon name="firework" size="xs" />
+            <span>烟花</span>
           </button>
-        </div>
-        <button class="unequip-btn" @click="handleWeaponAction(null)">收起</button>
+          <button class="unequip-btn" @click="handleWeaponAction(null)">收枪</button>
+        </template>
+        <template v-else-if="equippedFirework">
+          <button class="unequip-btn combat-switch" @click="quickDrawCombatWeapon">
+            <HudIcon name="swords" size="xs" />
+            <span>切战拔枪</span>
+          </button>
+          <button class="unequip-btn" title="切换烟花款式 (B)" @click="game?.cycleFireworkTool(false)">
+            <HudIcon :name="FIREWORK_ICON_MAP[equippedFirework.id]" size="xs" />
+            <span>{{ equippedFirework.shortName }} · 换款</span>
+          </button>
+          <button
+            v-if="!store.hud.isNightView"
+            class="unequip-btn night-shortcut"
+            @click="game?.switchToNightView()"
+          >
+            <HudIcon name="moon" size="xs" />
+            <span>夜景</span>
+          </button>
+          <button class="unequip-btn" @click="game?.setFireworkTool(null)">收起</button>
+        </template>
+        <template v-else>
+          <button class="unequip-btn combat-switch" @click="quickDrawCombatWeapon">
+            <HudIcon name="swords" size="xs" />
+            <span>拔枪备战</span>
+          </button>
+          <button class="unequip-btn" @click="game?.cycleFireworkTool(false)">
+            <HudIcon name="firework" size="xs" />
+            <span>随身烟花</span>
+          </button>
+        </template>
       </div>
-      <div v-else-if="equippedFirework" class="armed-pill interactive">
-        <button
-          class="unequip-btn"
-          title="切换烟花款式 (B)"
-          @click="game?.cycleFireworkTool(false)"
-        >
-          {{ equippedFirework.icon }}{{ equippedFirework.shortName }} · 换款
-        </button>
-        <button
-          v-if="!store.hud.isNightView"
-          class="unequip-btn night-shortcut"
-          @click="game?.switchToNightView()"
-        >
-          🌙夜景
-        </button>
-        <button class="unequip-btn" @click="game?.setFireworkTool(null)">收起</button>
-      </div>
-      <div class="action-cluster desktop-only-actions">
-        <button class="circle-btn jump" @click="game?.triggerJump()">跳跃</button>
+      <div class="action-cluster">
+        <button class="circle-btn jump" @click="game?.triggerJump()">轻功</button>
         <button
           v-if="equippedFirework"
           class="circle-btn fire fw-fire"
@@ -798,23 +980,23 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 手机端 / 触控设备专属多点触控系统（摇杆 / 跑车双区驾驶 / 飞机爬升下降跳伞 / 划船互动） -->
+    <!-- 手机端 / 触控设备专属王者荣耀双轮盘系统 -->
     <MobileControls :game="game" />
 
-    <!-- ===== 统一「玩法」大厅（左 3D 展台常显 + 右配置） ===== -->
+    <!-- ===== 王者荣耀「万象天工」玩法与备战大厅 ===== -->
     <div v-if="store.garageOpen" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="store.garageOpen = false">
       <div class="qq-garage">
-        <!-- 左侧：3D 旋转展示台（全端全标签常显） -->
+        <!-- 左侧：王者荣耀 3D 英雄星盘舞台 -->
         <div class="garage-left">
           <div class="garage-brand">
-            <span class="brand-tag">大明湖 · 明湖藏珍阁</span>
+            <span class="brand-tag"><HudIcon name="emblem" size="xs" /> 万象天工 · 英雄备战台</span>
             <template v-if="store.garageTab === 'weapons'">
-              <h3>{{ previewWeapon ? previewWeapon.name : '空手悠闲漫游' }}</h3>
-              <p>{{ previewWeapon ? `${previewWeapon.role} · 皮肤：${previewSkin.name}` : `当前穿戴：${previewSkin.name} · 无对战模式` }}</p>
+              <h3>{{ previewWeapon ? previewWeapon.name : '空手漫游姿态' }}</h3>
+              <p>{{ previewWeapon ? `${previewWeapon.role} · 华服：${previewSkin.name}` : `穿戴：${previewSkin.name} · 闲庭信步` }}</p>
             </template>
             <template v-else>
               <h3>{{ previewSkin.name }}</h3>
-              <p>{{ previewWeapon ? `手持：${previewWeapon.name}（${previewWeapon.role}）` : '当前状态：空手悠闲漫游' }}</p>
+              <p>{{ previewWeapon ? `执掌：${previewWeapon.name}（${previewWeapon.role}）` : equippedFirework ? `手持：${equippedFirework.name}` : '当前姿态：空手漫游（可一键拔枪）' }}</p>
             </template>
           </div>
 
@@ -823,81 +1005,197 @@ function downloadPostcard() {
             :weapon-id="previewWeaponId"
           />
 
+          <div class="garage-stage-actions">
+            <button
+              class="guofeng-btn"
+              :class="{ active: !!equippedWeapon }"
+              @click="quickDrawCombatWeapon(); store.garageOpen = false"
+            >
+              <HudIcon name="swords" size="sm" />
+              <span>拔枪迎战</span>
+            </button>
+            <button
+              class="guofeng-btn"
+              :class="{ active: !!equippedFirework }"
+              @click="game?.cycleFireworkTool(false); store.garageOpen = false"
+            >
+              <HudIcon name="firework" size="sm" />
+              <span>放烟花</span>
+            </button>
+          </div>
+
           <div class="garage-left-footer">
-            <span class="skin-pill">🕊️ 惊鸟 {{ store.hud.scoreboard.birdsCaught }}</span>
-            <span class="skin-pill">🐟 锦鲤 {{ store.hud.scoreboard.fishCaught }}</span>
-            <span class="skin-pill">📖 已答题 {{ store.totalQuizSolved }}</span>
+            <span class="skin-pill"><HudIcon name="bird" size="xs" /> 惊鸟 {{ store.hud.scoreboard.birdsCaught }}</span>
+            <span class="skin-pill"><HudIcon name="fish" size="xs" /> 锦鲤 {{ store.hud.scoreboard.fishCaught }}</span>
+            <span class="skin-pill"><HudIcon name="book" size="xs" /> 状元题 {{ store.totalQuizSolved }}</span>
           </div>
         </div>
 
-        <!-- 右侧：功能标签与配置列表 -->
+        <!-- 右侧：王者荣耀鎏金导航栏与功能面板 -->
         <div class="garage-right">
           <div class="garage-tabs-bar">
-            <div class="garage-tabs">
-              <button :class="{ active: store.garageTab === 'modes' }" @click="store.garageTab = 'modes'">行游</button>
-              <button :class="{ active: store.garageTab === 'actions' }" @click="store.garageTab = 'actions'">百戏</button>
-              <button :class="{ active: store.garageTab === 'multiplayer' }" @click="store.garageTab = 'multiplayer'">同游</button>
-              <button :class="{ active: store.garageTab === 'skins' }" @click="store.garageTab = 'skins'">华服</button>
-              <button :class="{ active: store.garageTab === 'weapons' }" @click="store.garageTab = 'weapons'">兵器</button>
-              <button :class="{ active: store.garageTab === 'scene' }" @click="store.garageTab = 'scene'">山水</button>
-              <button :class="{ active: store.garageTab === 'guardian' }" @click="store.garageTab = 'guardian'">书院</button>
-              <button :class="{ active: store.garageTab === 'guide' }" @click="store.garageTab = 'guide'">游册</button>
+            <div class="garage-tabs" role="tablist">
+              <button :class="{ active: store.garageTab === 'modes' }" @click="store.garageTab = 'modes'">
+                <HudIcon name="swords" size="sm" />
+                <span>万象玩法</span>
+              </button>
+              <button :class="{ active: store.garageTab === 'multiplayer' }" @click="store.garageTab = 'multiplayer'">
+                <HudIcon name="globe" size="sm" />
+                <span>组队开黑</span>
+              </button>
+              <button :class="{ active: store.garageTab === 'weapons' }" @click="store.garageTab = 'weapons'">
+                <HudIcon name="bow" size="sm" />
+                <span>兵器备战</span>
+              </button>
+              <button :class="{ active: store.garageTab === 'skins' }" @click="store.garageTab = 'skins'">
+                <HudIcon name="crown" size="sm" />
+                <span>英雄华服</span>
+              </button>
+              <button :class="{ active: store.garageTab === 'actions' }" @click="store.garageTab = 'actions'">
+                <HudIcon name="firework" size="sm" />
+                <span>烟花动作</span>
+              </button>
+              <button :class="{ active: store.garageTab === 'scene' }" @click="store.garageTab = 'scene'">
+                <HudIcon name="sliders" size="sm" />
+                <span>画质设置</span>
+              </button>
+              <button
+                :class="{ active: store.garageTab === 'guide' || store.garageTab === 'guardian' }"
+                @click="store.garageTab = 'guide'"
+              >
+                <HudIcon name="book" size="sm" />
+                <span>书院攻略</span>
+              </button>
             </div>
-            <button class="close-btn" @click="store.garageOpen = false">✕</button>
+            <button class="close-btn" aria-label="关闭大厅" @click="store.garageOpen = false">
+              <HudIcon name="close" size="sm" />
+            </button>
           </div>
 
-          <!-- Tab 1: 皮肤库 -->
-          <div v-if="store.garageTab === 'skins'" class="garage-body">
-            <div class="card-grid">
+          <!-- Tab 1: 万象玩法（王者荣耀风格海报卡片 + 跨场景秒传） -->
+          <div v-if="store.garageTab === 'modes'" class="garage-body">
+            <div class="section-label">核心竞技与探索模式（全地图/游乐场内皆可就地开战，自动收烟花切主武器）</div>
+            <div class="hok-mode-grid">
               <div
-                v-for="skin in SEASON_SKINS"
-                :key="skin.id"
-                class="item-card"
-                :class="{ equipped: previewSkinId === skin.id }"
-                @click="previewSkinId = skin.id"
+                class="hok-mode-card crimson"
+                :class="{ equipped: store.hud.scoreboard.mode === 'practice_team' }"
+                @click="selectMode('practice_team')"
               >
-                <div class="skin-swatch" :style="{ background: skin.previewGradient }">
-                  <span>{{ skin.tag }}</span>
-                  <span>{{ store.unlockedSkins.includes(skin.id) ? '已拥有' : '答题解锁' }}</span>
+                <div class="hok-mode-top">
+                  <span class="hok-mode-kicker">4V4 TEAM BATTLE</span>
+                  <span class="hok-tag gold">热门对抗</span>
                 </div>
-                <strong>{{ skin.name }}</strong>
-                <span class="card-desc">{{ skin.subtitle }}</span>
-                <button class="primary-btn" @click.stop="handleSkinAction(skin.id)">
-                  {{
-                    store.hud.skinId === skin.id
-                      ? '已穿戴'
-                      : store.unlockedSkins.includes(skin.id)
-                        ? '立即穿戴'
-                        : '📖 答题免费解锁'
-                  }}
-                </button>
+                <strong class="ico-inline"><HudIcon name="flag" size="md" /> 4v4 阵营团战</strong>
+                <span class="card-desc">超然红 vs 历下蓝阵营激战，支持边坐摩天轮/过山车边开火，全胶囊体精准受击判定。</span>
+                <button class="primary-btn" @click.stop="selectMode('practice_team')">立即开团</button>
+              </div>
+
+              <div
+                class="hok-mode-card sapphire"
+                :class="{ equipped: store.hud.scoreboard.mode === 'practice_solo' }"
+                @click="selectMode('practice_solo')"
+              >
+                <div class="hok-mode-top">
+                  <span class="hok-mode-kicker">SOLO ARENA</span>
+                  <span class="hok-tag cyan">身法试炼</span>
+                </div>
+                <strong class="ico-inline"><HudIcon name="swords" size="md" /> 单排觉醒试炼</strong>
+                <span class="card-desc">在你当前所在位置（含西北游乐园、湖畔长廊）即时召唤 6 名游侠 AI 实战切磋。</span>
+                <button class="primary-btn" @click.stop="selectMode('practice_solo')">开启试炼</button>
+              </div>
+
+              <div
+                class="hok-mode-card emerald"
+                :class="{ equipped: store.hud.scoreboard.mode === 'hunt' }"
+                @click="selectMode('hunt')"
+              >
+                <div class="hok-mode-top">
+                  <span class="hok-mode-kicker">LAKE HUNTING</span>
+                  <span class="hok-tag jade">休闲趣味</span>
+                </div>
+                <strong class="ico-inline"><HudIcon name="bird" size="md" /> 湖畔打鸟抓鱼</strong>
+                <span class="card-desc">自动装备趁手水系兵器，在荷塘柳岸惊飞白鹭翠鸟、捕捉大明湖红锦鲤。</span>
+                <button class="primary-btn" @click.stop="selectMode('hunt')">前往捕猎</button>
+              </div>
+
+              <div
+                class="hok-mode-card gold"
+                :class="{ equipped: store.hud.scoreboard.mode === 'roam' }"
+                @click="selectMode('roam')"
+              >
+                <div class="hok-mode-top">
+                  <span class="hok-mode-kicker">OPEN WORLD</span>
+                  <span class="hok-tag gold">1:1 实景</span>
+                </div>
+                <strong class="ico-inline"><HudIcon name="lotus" size="md" /> 自由漫游赏景</strong>
+                <span class="card-desc">25 处泉城名胜打卡、游乐园畅玩、屋顶烟花与青云道长问卦，右下角可随时一键拔枪。</span>
+                <button class="guofeng-btn active" @click.stop="selectMode('roam')">切换漫游</button>
               </div>
             </div>
+
+            <div class="section-label" style="margin-top: 16px">特色场景传送与水陆空载具</div>
+            <div class="hok-quick-grid">
+              <button class="hok-quick-tile" @click="game?.teleportTo('ferris'); store.garageOpen = false">
+                <span class="qt-ico"><HudIcon name="ferris" size="lg" /></span>
+                <div>
+                  <strong>西北欢乐游乐园</strong>
+                  <small>摩天轮·过山车·海盗船·可对战</small>
+                </div>
+              </button>
+              <button class="hok-quick-tile" @click="game?.enterHuxinMagicArena(true); store.garageOpen = false">
+                <span class="qt-ico"><HudIcon name="cube" size="lg" /></span>
+                <div>
+                  <strong>湖心亭魔方棋牌</strong>
+                  <small>象棋·五子棋·麻将·斗地主·台球</small>
+                </div>
+              </button>
+              <button class="hok-quick-tile" :class="{ active: store.hud.vehicle === 'car' }" @click="game?.toggleCar(); store.garageOpen = false">
+                <span class="qt-ico"><HudIcon name="car" size="lg" /></span>
+                <div>
+                  <strong>召唤敞篷跑车</strong>
+                  <small>氮气漂移 · 副驾 360° 开火</small>
+                </div>
+              </button>
+              <button class="hok-quick-tile" :class="{ active: store.hud.vehicle === 'heli' }" @click="game?.toggleHeli(); store.garageOpen = false">
+                <span class="qt-ico"><HudIcon name="heli" size="lg" /></span>
+                <div>
+                  <strong>直升机与高空跳伞</strong>
+                  <small>4 座空降 · 俯瞰整片大明湖</small>
+                </div>
+              </button>
+              <button class="hok-quick-tile" :class="{ active: store.hud.vehicle === 'bus' }" @click="game?.toggleBus(); store.garageOpen = false">
+                <span class="qt-ico"><HudIcon name="tram" size="lg" /></span>
+                <div>
+                  <strong>泉水叮铛观光车</strong>
+                  <small>环湖有轨电车 · 摇铃听曲</small>
+                </div>
+              </button>
+              <button class="hok-quick-tile" @click="takePostcard">
+                <span class="qt-ico"><HudIcon name="camera" size="lg" /></span>
+                <div>
+                  <strong>宣纸诗词明信片</strong>
+                  <small>一键生成高清国风留影</small>
+                </div>
+              </button>
+            </div>
           </div>
 
-          <!-- Tab 2: 武器库 -->
+          <!-- Tab 2: 组队开黑 -->
+          <div v-else-if="store.garageTab === 'multiplayer'" class="garage-body">
+            <MultiplayerPanel :game="game" />
+          </div>
+
+          <!-- Tab 3: 兵器备战 -->
           <div v-else-if="store.garageTab === 'weapons'" class="garage-body">
-            <label class="stat-row">
-              <span>持枪转向灵敏度</span>
-              <input v-model.number="aimSensitivity" type="range" min="40" max="240" step="5" @change="saveAimSensitivity" />
-              <span>{{ aimSensitivity }}%</span>
-            </label>
-            <div class="card-grid">
-              <div
-                class="item-card"
-                :class="{ equipped: previewWeaponId === null }"
-                @click="previewWeaponId = null"
-              >
-                <div class="weapon-head">
-                  <strong>空手漫游</strong>
-                  <span class="skin-pill">默认无对战</span>
-                </div>
-                <span class="card-desc">收起武器，纯享大明湖 1:1 实景风光、喂鱼划船与宣纸留影。</span>
-                <button class="guofeng-btn" @click.stop="handleWeaponAction(null)">
-                  {{ store.hud.weaponId === null ? '当前状态' : '收起武器' }}
-                </button>
-              </div>
+            <div class="hok-slider-card">
+              <label class="stat-row">
+                <span class="ico-inline"><HudIcon name="crosshair" size="sm" /> 准星转向灵敏度</span>
+                <input v-model.number="aimSensitivity" type="range" min="40" max="240" step="5" @change="saveAimSensitivity" />
+                <strong>{{ aimSensitivity }}%</strong>
+              </label>
+            </div>
 
+            <div class="card-grid" style="margin-top: 12px">
               <div
                 v-for="w in WEAPON_CATALOG"
                 :key="w.id"
@@ -907,7 +1205,7 @@ function downloadPostcard() {
               >
                 <div class="weapon-head">
                   <strong>{{ w.name }}</strong>
-                  <span class="skin-pill">{{ w.role }}</span>
+                  <span class="hok-tag gold">{{ w.role }}</span>
                 </div>
                 <span class="card-desc">{{ w.description }}</span>
                 <div class="stat-row">
@@ -926,54 +1224,85 @@ function downloadPostcard() {
                   <span>{{ w.maxRange }}m</span>
                 </div>
                 <button class="primary-btn" @click.stop="handleWeaponAction(w.id)">
-                  {{
-                    store.hud.weaponId === w.id
-                      ? '已上手'
-                      : store.unlockedWeapons.includes(w.id)
-                        ? '立即上手'
-                        : '📖 答题免费解锁'
-                  }}
+                  <HudIcon v-if="store.hud.weaponId === w.id" name="check" size="xs" />
+                  <HudIcon v-else-if="!store.unlockedWeapons.includes(w.id)" name="book" size="xs" />
+                  <span>
+                    {{
+                      store.hud.weaponId === w.id
+                        ? '当前装备中'
+                        : store.unlockedWeapons.includes(w.id)
+                          ? '立即装备'
+                          : '答题免费解锁'
+                    }}
+                  </span>
+                </button>
+              </div>
+
+              <div
+                class="item-card"
+                :class="{ equipped: previewWeaponId === null }"
+                @click="previewWeaponId = null"
+              >
+                <div class="weapon-head">
+                  <strong class="ico-inline"><HudIcon name="lotus" size="sm" /> 空手漫游姿态</strong>
+                  <span class="skin-pill">和平赏景</span>
+                </div>
+                <span class="card-desc">收起兵器，联机自由同游下空手享受 100% 免伤保护，专心赏景、划船与拍照。</span>
+                <button class="guofeng-btn" @click.stop="handleWeaponAction(null)">
+                  <HudIcon v-if="store.hud.weaponId === null" name="check" size="xs" />
+                  <span>{{ store.hud.weaponId === null ? '当前空手' : '收起兵器' }}</span>
                 </button>
               </div>
             </div>
           </div>
 
-          <!-- Tab 2.5: 动作道具（趣味姿态动作 + 随身烟花） -->
-          <div v-else-if="store.garageTab === 'actions'" class="garage-body">
-            <div class="section-label">🎭 姿态与社交动作（联机好友同步可见）</div>
+          <!-- Tab 4: 英雄华服 -->
+          <div v-else-if="store.garageTab === 'skins'" class="garage-body">
             <div class="card-grid">
               <div
-                v-for="act in PLAYER_ACTIONS"
-                :key="act.id"
+                v-for="skin in SEASON_SKINS"
+                :key="skin.id"
                 class="item-card"
-                :class="{ equipped: isActionActive(act.id) }"
+                :class="{ equipped: previewSkinId === skin.id }"
+                @click="previewSkinId = skin.id"
               >
-                <div class="weapon-head">
-                  <strong>{{ act.icon }} {{ act.name }}</strong>
-                  <span class="skin-pill">{{ act.toggleable ? '可切换' : '动作' }}</span>
+                <div class="skin-swatch" :style="{ background: skin.previewGradient }">
+                  <span class="swatch-badge">{{ skin.tag }}</span>
+                  <span class="swatch-status">{{ store.unlockedSkins.includes(skin.id) ? '已拥有' : '免费解锁' }}</span>
                 </div>
-                <span class="card-desc">{{ act.description }}</span>
-                <button class="guofeng-btn" :class="{ active: isActionActive(act.id) }" @click="handlePlayerAction(act.id)">
-                  {{
-                    act.id === 'sit'
-                      ? store.hud.sittingAnywhere
-                        ? '起身'
-                        : '原地坐下'
-                      : isActionActive(act.id)
-                        ? '取消动作'
-                        : `做「${act.shortName}」`
-                  }}
+                <strong>{{ skin.name }}</strong>
+                <span class="card-desc">{{ skin.subtitle }}</span>
+                <button class="primary-btn" @click.stop="handleSkinAction(skin.id)">
+                  <HudIcon v-if="store.hud.skinId === skin.id" name="check" size="xs" />
+                  <HudIcon v-else-if="!store.unlockedSkins.includes(skin.id)" name="book" size="xs" />
+                  <span>
+                    {{
+                      store.hud.skinId === skin.id
+                        ? '穿戴中'
+                        : store.unlockedSkins.includes(skin.id)
+                          ? '立即穿戴'
+                          : '答题免费解锁'
+                    }}
+                  </span>
                 </button>
               </div>
             </div>
+          </div>
 
-            <div class="section-label" style="margin-top: 16px">🎆 随身烟花道具（自由燃放 · 零伤害纯观赏）</div>
+          <!-- Tab 5: 烟花动作 + 高台观景机位 -->
+          <div v-else-if="store.garageTab === 'actions'" class="garage-body">
+            <div class="section-label">
+              <HudIcon name="firework" size="xs" />
+              <span>随身烟花礼炮（持烟花时点轮盘「切战」可 0 延迟秒换主武器迎战）</span>
+            </div>
             <div class="btn-wrap" style="margin-bottom: 10px">
-              <button v-if="!store.hud.isNightView" class="guofeng-btn" @click="game?.switchToNightView(); store.garageOpen = false">
-                🌙 一键切至夜景赏烟花
+              <button v-if="!store.hud.isNightView" class="primary-btn" @click="game?.switchToNightView(); store.garageOpen = false">
+                <HudIcon name="moon" size="sm" />
+                <span>一键切至星夜赏烟花</span>
               </button>
               <button v-if="store.hud.fireworkId" class="guofeng-btn" @click="handleFireworkSelect(null)">
-                收起当前烟花
+                <HudIcon name="stow" size="sm" />
+                <span>收起手持烟花</span>
               </button>
             </div>
             <div class="card-grid">
@@ -984,260 +1313,245 @@ function downloadPostcard() {
                 :class="{ equipped: store.hud.fireworkId === fw.id }"
               >
                 <div class="weapon-head">
-                  <strong>{{ fw.icon }} {{ fw.name }}</strong>
-                  <span class="skin-pill">{{ fw.holdToFire ? '长按连发' : '单次燃放' }}</span>
+                  <strong class="ico-inline"><HudIcon :name="FIREWORK_ICON_MAP[fw.id]" size="sm" /> {{ fw.name }}</strong>
+                  <span class="hok-tag gold">{{ fw.holdToFire ? '长按连发' : '礼花绽放' }}</span>
                 </div>
                 <span class="card-desc">{{ fw.description }}</span>
                 <button class="primary-btn" @click="handleFireworkSelect(fw.id)">
-                  {{ store.hud.fireworkId === fw.id ? '已手持（点击返回燃放）' : `拿出${fw.shortName}` }}
+                  <HudIcon v-if="store.hud.fireworkId === fw.id" name="check" size="xs" />
+                  <span>{{ store.hud.fireworkId === fw.id ? '已手持（返回燃放）' : `装备${fw.shortName}` }}</span>
                 </button>
               </div>
             </div>
-          </div>
 
-          <!-- Tab 3: 玩法与载具 -->
-          <div v-else-if="store.garageTab === 'modes'" class="garage-body">
-            <div class="section-label">玩法模式</div>
-            <div class="card-grid">
-              <div class="item-card" :class="{ equipped: store.hud.scoreboard.mode === 'roam' }">
-                <strong>自由漫游（默认）</strong>
-                <span class="card-desc">无对战、空手赏景、{{ store.hud.totalLandmarks }} 景点印章打卡。</span>
-                <button class="guofeng-btn" @click="selectMode('roam')">切换自由漫游</button>
-              </div>
-              <div class="item-card" :class="{ equipped: store.hud.scoreboard.mode === 'hunt' }">
-                <strong>🕊️ 打鸟抓鱼趣味挑战</strong>
-                <span class="card-desc">拿起武器在湖畔惊飞白鹭翠鸟、用水炮捕获大明湖锦鲤！</span>
-                <button class="primary-btn" @click="selectMode('hunt')">开始打鸟抓鱼</button>
-              </div>
-              <div class="item-card" :class="{ equipped: store.hud.scoreboard.mode === 'practice_solo' }">
-                <strong>单排试炼（AI 靶场）</strong>
-                <span class="card-desc">6 名移动游侠靶练习枪法，随时切换「联机开黑」体验好友实战。</span>
-                <button class="guofeng-btn" @click="selectMode('practice_solo')">进入单排试炼</button>
-              </div>
-              <div class="item-card" :class="{ equipped: store.hud.scoreboard.mode === 'practice_team' }">
-                <strong>红蓝对抗练习（4v4）</strong>
-                <span class="card-desc">超然红 vs 历下蓝 AI 阵营对抗演练。</span>
-                <button class="guofeng-btn" @click="selectMode('practice_team')">进入红蓝练习</button>
-              </div>
+            <div class="section-label" style="margin-top: 16px">
+              <HudIcon name="lantern" size="xs" />
+              <span>登高放烟花绝佳机位（一键登顶俯瞰全湖）</span>
+            </div>
+            <div class="hok-quick-grid">
+              <button
+                v-for="vp in ROOFTOP_VIEWPOINTS"
+                :key="vp.id"
+                class="hok-quick-tile"
+                @click="handleRooftopTeleport(vp.id)"
+              >
+                <span class="qt-ico"><HudIcon name="lantern" size="lg" /></span>
+                <div>
+                  <strong>{{ vp.name }}</strong>
+                  <small>{{ vp.subtitle }}</small>
+                </div>
+              </button>
             </div>
 
-            <div class="section-label" style="margin-top: 14px">快捷载具与留影</div>
+            <div class="section-label" style="margin-top: 16px">
+              <HudIcon name="emote" size="xs" />
+              <span>局内社交动作（联机全员实时同步）</span>
+            </div>
             <div class="btn-wrap">
-              <button class="guofeng-btn" :class="{ active: store.hud.vehicle === 'car' }" @click="game?.toggleCar(); store.garageOpen = false">
-                敞篷跑车 (R)
+              <button
+                v-for="act in PLAYER_ACTIONS"
+                :key="act.id"
+                class="guofeng-btn"
+                :class="{ active: isActionActive(act.id) }"
+                @click="handlePlayerAction(act.id)"
+              >
+                <HudIcon :name="PLAYER_ACTION_ICON_MAP[act.id]" size="sm" />
+                <span>{{ act.name }}</span>
               </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.vehicle === 'heli' }" @click="game?.toggleHeli(); store.garageOpen = false">
-                直升机 / 跳伞 (G)
-              </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.vehicle === 'bus' }" @click="game?.toggleBus(); store.garageOpen = false">
-                🚃 泉水叮铛车 (F)
-              </button>
-              <button class="guofeng-btn" @click="game?.toggleBoatStyle()">
-                {{ store.hud.boatStyle === 'swan' ? '🦢 当前：天鹅脚踏船(4人)' : '🛶 当前：古风小木船(4人)' }}
-              </button>
-              <button class="guofeng-btn" @click="game?.teleportTo('ferris'); store.garageOpen = false">
-                🎡 去西北游乐园
-              </button>
-              <button class="guofeng-btn" @click="game?.enterHuxinMagicArena(true); store.garageOpen = false">
-                🧊 湖心岛 · 魔方棋牌 (6大桌游)
-              </button>
-              <button class="guofeng-btn" @click="game?.feedFish(); store.garageOpen = false">湖畔喂鱼 (H)</button>
-              <button class="primary-btn" @click="takePostcard">📷 拍宣纸明信片</button>
             </div>
           </div>
 
-          <!-- Tab 3.5: WebRTC P2P 多人联机大厅 -->
-          <div v-else-if="store.garageTab === 'multiplayer'" class="garage-body">
-            <MultiplayerPanel :game="game" />
-          </div>
-
-          <!-- Tab 4: 景致与仙侠国风丝竹 BGM -->
+          <!-- Tab 6: 画质与景致音频设置（含 iPhone 12 Pro Max 专属 4 档画质调节） -->
           <div v-else-if="store.garageTab === 'scene'" class="garage-body">
-            <div class="section-label">大明湖景致与演出</div>
-            <div class="btn-wrap">
-              <button class="guofeng-btn" @click="game?.cycleSeason()">四季：{{ store.hud.seasonLabel }}</button>
-              <button class="guofeng-btn" @click="game?.cycleTime()">时辰：{{ store.hud.timeLabel }}</button>
-              <button class="guofeng-btn" :class="{ active: store.hud.chaoranLit }" @click="game?.toggleChaoranLight()">
-                超然楼亮灯
+            <div class="section-label">
+              <HudIcon name="sparkle" size="xs" />
+              <span>画面品质与帧率平衡（已针对 iPhone 12 Pro Max 超视网膜屏深度调优）</span>
+            </div>
+            <div class="hok-quality-grid">
+              <button
+                v-for="q in QUALITY_OPTIONS"
+                :key="q.id"
+                class="hok-quality-card"
+                :class="{ active: store.hud.quality === q.id }"
+                @click="selectQuality(q.id)"
+              >
+                <div class="weapon-head">
+                  <strong>{{ q.label }}</strong>
+                  <span class="hok-tag" :class="q.id === 'high' ? 'gold' : 'cyan'">{{ q.tag }}</span>
+                </div>
+                <span class="card-desc">{{ q.desc }}</span>
               </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.minghuShowActive }" @click="game?.toggleMinghuShow(); store.garageOpen = false">
-                明湖秀水幕烟花
+            </div>
+
+            <div class="btn-wrap" style="margin-top: 10px">
+              <button class="guofeng-btn" :class="{ active: perfVisible }" @click="togglePerfOverlay">
+                <HudIcon name="chart" size="sm" />
+                <span>局内帧率监测 (FPS)：{{ perfVisible ? '显示中' : '已隐藏' }}</span>
+              </button>
+              <button class="guofeng-btn" @click="toggleFullscreen">
+                <HudIcon name="monitor" size="sm" />
+                <span>{{ isFullscreen ? '退出全屏模式' : '进入沉浸全屏' }}</span>
+              </button>
+            </div>
+
+            <div class="section-label" style="margin-top: 16px">
+              <HudIcon name="lantern" size="xs" />
+              <span>四季昼夜与大明湖灯光秀</span>
+            </div>
+            <div class="btn-wrap">
+              <button class="guofeng-btn" @click="game?.cycleSeason()">
+                <HudIcon name="lotus" size="sm" />
+                <span>四季：{{ store.hud.seasonLabel }}</span>
+              </button>
+              <button class="guofeng-btn" @click="game?.cycleTime()">
+                <HudIcon name="sun" size="sm" />
+                <span>时辰：{{ store.hud.timeLabel }}</span>
+              </button>
+              <button class="guofeng-btn" :class="{ active: store.hud.chaoranLit }" @click="game?.toggleChaoranLight()">
+                <HudIcon name="lantern" size="sm" />
+                <span>超然楼亮灯</span>
               </button>
               <button class="guofeng-btn" :class="{ active: store.hud.chaoranFireworksActive }" @click="game?.toggleChaoranFireworks(); store.garageOpen = false">
-                🎆 超然楼盛大烟花秀
+                <HudIcon name="firework" size="sm" />
+                <span>超然楼无人机烟花秀</span>
+              </button>
+              <button class="guofeng-btn" :class="{ active: store.hud.minghuShowActive }" @click="game?.toggleMinghuShow(); store.garageOpen = false">
+                <HudIcon name="waves" size="sm" />
+                <span>明湖秀水幕大秀</span>
               </button>
               <button class="guofeng-btn" :class="{ active: store.hud.directorActive }" @click="game?.toggleDirector(); store.garageOpen = false">
-                导演巡游
+                <HudIcon name="film" size="sm" />
+                <span>全景巡游运镜</span>
               </button>
             </div>
 
-            <div class="section-label" style="margin-top: 16px">画面品质（低配手机推荐流畅/均衡）</div>
-            <div class="btn-wrap">
-              <button class="guofeng-btn" :class="{ active: store.hud.quality === 'low' }" @click="selectQuality('low')">
-                流畅省电
-              </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.quality === 'medium' }" @click="selectQuality('medium')">
-                均衡推荐
-              </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.quality === 'high' }" @click="selectQuality('high')">
-                极致光影
-              </button>
+            <div class="section-label" style="margin-top: 16px">
+              <HudIcon name="music" size="xs" />
+              <span>国风丝竹配乐与音效</span>
             </div>
-
-            <div class="section-label" style="margin-top: 16px">原创丝竹国风背景音乐（借鉴高山流水的留白与流水意象）</div>
-            <div class="btn-wrap">
+            <div class="hok-slider-card">
+              <label class="stat-row">
+                <span>背景音乐音量</span>
+                <input v-model.number="bgmVol" type="range" min="0" max="100" @input="onVolumeChange" />
+                <strong>{{ bgmVol }}%</strong>
+              </label>
+            </div>
+            <div class="btn-wrap" style="margin-top: 10px">
               <button class="guofeng-btn" :class="{ active: store.hud.bgmEnabled }" @click="game?.toggleBgm()">
                 BGM：{{ store.hud.bgmEnabled ? '开启' : '关闭' }}
               </button>
               <button class="guofeng-btn" :class="{ active: store.hud.sfxEnabled }" @click="game?.toggleSfx()">
                 音效：{{ store.hud.sfxEnabled ? '开启' : '关闭' }}
               </button>
-            </div>
-            <label class="stat-row" style="margin: 12px 0">
-              <span>音乐音量</span>
-              <input v-model.number="bgmVol" type="range" min="0" max="100" @input="onVolumeChange" />
-              <span>{{ bgmVol }}%</span>
-            </label>
-            <div class="btn-wrap">
               <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'day' }" @click="selectBgmScene('day')">《大明湖》主曲</button>
-              <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'battle' }" @click="selectBgmScene('battle')">对战堂鼓琵琶</button>
-              <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'ceremony' }" @click="selectBgmScene('ceremony')">婚礼结义喜乐</button>
+              <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'battle' }" @click="selectBgmScene('battle')">《历下剑影》战曲</button>
+              <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'ceremony' }" @click="selectBgmScene('ceremony')">《鹊桥明湖》礼乐</button>
             </div>
           </div>
 
-          <!-- Tab 5: 明湖书院出题与儿童防沉迷护眼 -->
-          <div v-else-if="store.garageTab === 'guardian'" class="garage-body">
-            <div class="section-label">题库类型（用于解锁装备 & 护眼防沉迷）</div>
-            <div class="btn-wrap">
-              <button class="guofeng-btn" :class="{ active: store.quizCategory === 'mixed' }" @click="setQuizCategory('mixed')">
-                古诗 + 数学混合
+          <!-- Tab 7: 书院护眼 & 新手攻略合集 -->
+          <div v-else-if="store.garageTab === 'guardian' || store.garageTab === 'guide'" class="garage-body">
+            <div class="hok-seg-bar" style="margin-bottom: 14px">
+              <button class="hok-seg-btn" :class="{ active: store.garageTab === 'guide' }" @click="store.garageTab = 'guide'">
+                <HudIcon name="scroll" size="sm" />
+                <span>操控与玩法秘籍</span>
               </button>
-              <button class="guofeng-btn" :class="{ active: store.quizCategory === 'poetry' }" @click="setQuizCategory('poetry')">
-                仅大明湖 / 小学古诗
-              </button>
-              <button class="guofeng-btn" :class="{ active: store.quizCategory === 'math' }" @click="setQuizCategory('math')">
-                仅趣味数学口算
+              <button class="hok-seg-btn" :class="{ active: store.garageTab === 'guardian' }" @click="store.garageTab = 'guardian'">
+                <HudIcon name="cap" size="sm" />
+                <span>明湖书院 · 护眼防沉迷</span>
               </button>
             </div>
 
-            <div class="section-label" style="margin-top: 16px">儿童防沉迷护眼定时出题</div>
-            <div class="btn-wrap">
-              <button
-                class="guofeng-btn"
-                :class="{ active: store.antiAddictionEnabled }"
-                @click="store.antiAddictionEnabled = !store.antiAddictionEnabled"
-              >
-                定时护眼出题：{{ store.antiAddictionEnabled ? '已开启' : '已关闭' }}
-              </button>
-              <button
-                v-for="min in [10, 15, 20, 30]"
-                :key="min"
-                class="guofeng-btn"
-                :class="{ active: store.antiAddictionMinutes === min }"
-                @click="store.antiAddictionMinutes = min"
-              >
-                每 {{ min }} 分钟
-              </button>
-            </div>
+            <template v-if="store.garageTab === 'guardian'">
+              <div class="section-label">题库类型（答题免费解锁全部华服与兵器）</div>
+              <div class="btn-wrap">
+                <button class="guofeng-btn" :class="{ active: store.quizCategory === 'mixed' }" @click="setQuizCategory('mixed')">
+                  古诗 + 数学混合
+                </button>
+                <button class="guofeng-btn" :class="{ active: store.quizCategory === 'poetry' }" @click="setQuizCategory('poetry')">
+                  仅大明湖 / 小学古诗
+                </button>
+                <button class="guofeng-btn" :class="{ active: store.quizCategory === 'math' }" @click="setQuizCategory('math')">
+                  仅趣味数学口算
+                </button>
+              </div>
 
-            <div class="section-label" style="margin-top: 16px">趣味互动与体验</div>
-            <div class="btn-wrap">
-              <button class="primary-btn" @click="triggerSampleQuiz">📖 立即来一道状元题</button>
-              <button class="guofeng-btn" @click="store.unlockAllForDemo()">家长一键解锁全部体验</button>
-            </div>
-          </div>
+              <div class="section-label" style="margin-top: 16px">儿童防沉迷护眼定时提醒</div>
+              <div class="btn-wrap">
+                <button
+                  class="guofeng-btn"
+                  :class="{ active: store.antiAddictionEnabled }"
+                  @click="store.antiAddictionEnabled = !store.antiAddictionEnabled"
+                >
+                  定时护眼出题：{{ store.antiAddictionEnabled ? '已开启' : '已关闭' }}
+                </button>
+                <button
+                  v-for="min in [10, 15, 20, 30]"
+                  :key="min"
+                  class="guofeng-btn"
+                  :class="{ active: store.antiAddictionMinutes === min }"
+                  @click="store.antiAddictionMinutes = min"
+                >
+                  每 {{ min }} 分钟
+                </button>
+              </div>
 
-          <!-- Tab 6: 新手教程与功能总览 -->
-          <div v-else-if="store.garageTab === 'guide'" class="garage-body">
-            <div class="guide-grid">
+              <div class="section-label" style="margin-top: 16px">快速体验</div>
+              <div class="btn-wrap">
+                <button class="primary-btn" @click="triggerSampleQuiz">
+                  <HudIcon name="book" size="sm" />
+                  <span>立即挑战一道状元题</span>
+                </button>
+                <button class="guofeng-btn active" @click="store.unlockAllForDemo()">
+                  <HudIcon name="sparkle" size="sm" />
+                  <span>一键解锁全部皮肤与兵器</span>
+                </button>
+              </div>
+            </template>
+
+            <div v-else class="guide-grid">
               <div class="guide-card">
                 <div class="guide-head">
                   <span class="guide-num">01</span>
-                  <strong>基础移动与视角</strong>
+                  <strong>王者双轮盘与键鼠操控</strong>
                 </div>
                 <ul class="guide-list">
-                  <li><b>移动</b>：电脑端 <kbd>W A S D</kbd> + <kbd>Space</kbd> 三段跳；手机端使用左下角 360° 虚拟摇杆与右下角跳跃键。</li>
-                  <li><b>视角</b>：单指/鼠标拖动旋转视角，手机双指捏合或鼠标滚轮缩放远近。</li>
-                  <li><b>快速传送</b>：点击右上角<b>导览小地图</b>，一键飞往 {{ store.hud.totalLandmarks }} 处大明湖实景地标并集齐印章。</li>
+                  <li><b>手机端</b>：左下角灵动星轨摇杆走位，右下角<b>普攻大圆盘按住拖动即可边瞄准边连发</b>；扇形三技能键支持<b>一键拔枪、切枪、烟花秒切战斗、场景互动</b>。</li>
+                  <li><b>电脑端</b>：<kbd>W A S D</kbd> 移动，<kbd>Space</kbd> 三段轻功跳，装备武器后<b>左键开火</b>，<kbd>1/2/3</kbd> 秒切兵器，<kbd>0</kbd> 收枪，<kbd>B</kbd> 切烟花。</li>
                 </ul>
               </div>
 
               <div class="guide-card">
                 <div class="guide-head">
                   <span class="guide-num">02</span>
-                  <strong>水陆空全载具漫游（已适配手机触控）</strong>
+                  <strong>多玩法无缝切换（游乐场/烟花/对战）</strong>
                 </div>
                 <ul class="guide-list">
-                  <li><b>敞篷跑车</b>：按 <kbd>R</kbd> 或点「跑车」上车；手机端自动切换左右转向 + 前进/加速/漂移/后退/复位专属驾驶按键！</li>
-                  <li><b>体素直升机 & 跳伞</b>：按 <kbd>G</kbd> 或点「飞机」起飞，按住「爬升/下降」调高度，高空点「跳伞」开伞空降！</li>
-                  <li><b>四人游湖船 / 双层画舫 / 泉水叮铛车</b>：靠近码头、画舫或「泉水叮铛车」时按 <kbd>E</kbd>/<kbd>F</kbd> 多人同乘！支持 <kbd>Tab</kbd> 换座、叮铛车按 <kbd>H</kbd> 摇铃，游湖船支持切换古风木船与白天鹅脚踏船！</li>
-                  <li><b>西北欢乐游乐园</b>：支持多人同玩大摩天轮（同舱 4 座）、起伏旋转木马（12 座）、泉城飞龙过山车（12 座，按 <kbd>V</kbd> 切第一人称）、彩虹三滑道滑滑梯、明湖海盗船、秋千与弹跳蹦床！</li>
+                  <li><b>全图随地开战</b>：左上角常驻<b>漫游 / 单排 / 4v4 / 捕猎</b>快捷条，在西北游乐园坐摩天轮或过山车时也能拔枪射击！</li>
+                  <li><b>烟花秒切对战</b>：手持烟花时点右下角<b>「切战」</b>或切换任意对战模式，自动收起烟花并切回趁手主武器。</li>
                 </ul>
               </div>
 
               <div class="guide-card">
                 <div class="guide-head">
                   <span class="guide-num">03</span>
-                  <strong>3D 车库 · 四季皮肤与免费武器</strong>
+                  <strong>水陆空全载具与多人同乘</strong>
                 </div>
                 <ul class="guide-list">
-                  <li><b>四季皮肤</b>：春/夏/秋/冬 4 套主题装扮（同步跑车涂装），左侧 3D 展台可 360° 试穿。</li>
-                  <li><b>3 把免费武器</b>：泉水连发枪（均衡）、荷花水炮（范围溅射）、鹊华长弓（远射高伤）。</li>
-                  <li><b>开火与切枪</b>：默认空手；装备武器后<b>按下左键即刻开火/按住连发</b>（移动鼠标或右键拖拽瞄准，按 <kbd>Esc</kbd> 释放指针，也支持长按 <kbd>J</kbd>），按 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 秒切武器，按 <kbd>0</kbd> 收枪。</li>
+                  <li><b>敞篷跑车 & 直升机</b>：主驾漂移/飞行，副驾与舱门乘客可 <b>360° 探身射击</b>；跑车驾驶席支持「迎战」一键拔枪下车！</li>
+                  <li><b>叮铛车 / 画舫 / 游乐园</b>：支持多人同乘换座、过山车第一人称视角与彩虹滑梯。</li>
                 </ul>
-                <div class="btn-wrap" style="margin-top: 4px">
-                  <button class="guofeng-btn" @click="store.garageTab = 'skins'">去试穿皮肤</button>
-                  <button class="guofeng-btn" @click="store.garageTab = 'weapons'">去挑武器</button>
-                </div>
               </div>
 
               <div class="guide-card">
                 <div class="guide-head">
                   <span class="guide-num">04</span>
-                  <strong>打鸟抓鱼 · 对战练习 · 明湖书院</strong>
+                  <strong>联机开黑与自由同游切磋</strong>
                 </div>
                 <ul class="guide-list">
-                  <li><b>打鸟抓鱼</b>：持武器在湖畔射击盘旋白鹭/翠鸟与水中大锦鲤，触发水花特效并累计战绩。</li>
-                  <li><b>对战练习</b>：支持单排 AI 靶场、4v4 红蓝对抗演练，以及「联机开黑」WebRTC P2P 扫码联机对战。</li>
-                  <li><b>古诗/数学出题</b>：答对 1 题免费解锁皮肤与武器，并可开启定时护眼防沉迷测验。</li>
+                  <li><b>组队开黑</b>：支持 6 位口令或面对面扫码直连，房主可在不解散房间的情况下实时切换<b>红蓝团战 / 混战 / 自由同游</b>。</li>
+                  <li><b>友好切磋</b>：自由同游下双方同时持枪即可互相切磋练习枪法，收枪空手则 100% 免疫伤害安心赏景！</li>
                 </ul>
-                <div class="btn-wrap" style="margin-top: 4px">
-                  <button class="primary-btn" @click="selectMode('hunt')">试试打鸟抓鱼</button>
-                  <button class="guofeng-btn" @click="triggerSampleQuiz">来一道状元题</button>
-                </div>
-              </div>
-
-              <div class="guide-card">
-                <div class="guide-head">
-                  <span class="guide-num">05</span>
-                  <strong>四季景致 · 明湖秀 · 丝竹配乐</strong>
-                </div>
-                <ul class="guide-list">
-                  <li><b>四季与时辰</b>：<kbd>Q</kbd> 切换春夏秋冬（含冬日冰湖积雪），<kbd>T</kbd> 切换清晨/正午/晚照/夜景。</li>
-                  <li><b>标志演出</b>：<kbd>L</kbd> 点亮超然楼，<kbd>M</kbd> 观赏明湖秀水幕烟花，<kbd>H</kbd> 湖畔喂鱼，<kbd>V</kbd> 导演运镜巡游。</li>
-                  <li><b>宣纸明信片 & BGM</b>：一键生成带诗词朱砂印章的高清明信片；内置原创五声音阶动态配乐。</li>
-                </ul>
-                <div class="btn-wrap" style="margin-top: 4px">
-                  <button class="guofeng-btn" @click="store.garageTab = 'scene'">切换景致与丝竹</button>
-                  <button class="guofeng-btn" @click="takePostcard">拍一张明信片</button>
-                </div>
-              </div>
-
-              <div class="guide-card">
-                <div class="guide-head">
-                  <span class="guide-num">06</span>
-                  <strong>多人载具同乘 · 副驾射击 · 高空空降</strong>
-                </div>
-                <ul class="guide-list">
-                  <li><b>一键搭顺风车</b>：在「自由同游」或「团队对抗」中靠近好友/队友的跑车、直升机或小木船，按 <kbd>E</kbd> 或点手机端绿色互动键（上副驾 / 登飞机 / 同乘船）即可同乘！</li>
-                  <li><b>跑车双座（车神 + 移动炮台）</b>：主驾专心漂移加速，副驾可 <b>360° 探身开火</b>（对战时跑车耐久 180 HP，打爆熄火弹出）。</li>
-                  <li><b>直升机 4 座（空运 + 伞兵空降）</b>：机长负责飞行盘旋，最多 3 名乘客可空中舱门压制，并随时按 <kbd>G</kbd>/<kbd>E</kbd> 或点「跳伞」<b>一键高空开伞空降偷袭</b>！</li>
-                  <li><b>防空与安全迫降</b>：<b>鹊华长弓</b>对空中直升机造成 <b>1.5 倍防空伤害</b>；直升机（140 HP）被击毁时全员<b>自动张开彩色降落伞迫降</b>，绝不直接摔死！</li>
-                  <li><b>双人小木船（湖面水战）</b>：一人划桨穿梭荷花荡，一人坐船头赏景或打荷花水炮；自由同游模式下全部载具免疫伤害，纯享兜风！</li>
-                </ul>
-                <div class="btn-wrap" style="margin-top: 4px">
-                  <button class="primary-btn" @click="store.garageTab = 'multiplayer'">去联机大厅开黑</button>
-                </div>
               </div>
             </div>
           </div>
@@ -1245,15 +1559,17 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 大明湖景点导览与快速传送弹窗（点击右上小地图打开） -->
+    <!-- 大明湖全景舆图与快速传送弹窗 -->
     <div v-if="store.landmarksOpen" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="store.landmarksOpen = false">
       <div class="guofeng-modal map-guide-modal">
         <div class="modal-header map-guide-header">
           <div class="map-guide-title-group">
-            <h3>大明湖景点导览</h3>
-            <span class="skin-pill">已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
+            <h3 class="ico-inline"><HudIcon name="compass" size="md" /> 大明湖 1:1 全景舆图</h3>
+            <span class="hok-tag gold">已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
           </div>
-          <button class="close-btn" aria-label="关闭导览图" @click="store.landmarksOpen = false">✕</button>
+          <button class="close-btn" aria-label="关闭导览图" @click="store.landmarksOpen = false">
+            <HudIcon name="close" size="sm" />
+          </button>
         </div>
         <div class="map-guide-body">
           <div class="full-map-wrap">
@@ -1271,7 +1587,7 @@ function downloadPostcard() {
             <div class="full-map-legend">
               <span><i class="lg-swatch island" />湖心洲岛</span>
               <span><i class="lg-swatch bridge" />跨水古桥</span>
-              <span><i class="lg-swatch visited" />点击地图或列表直达</span>
+              <span><i class="lg-swatch visited" />点击地图或右侧名录瞬移直达</span>
             </div>
           </div>
           <div class="landmark-grid">
@@ -1284,7 +1600,8 @@ function downloadPostcard() {
               @mouseleave="hoveredMapLandmark = null"
               @click="game?.teleportTo(lm.id); store.landmarksOpen = false"
             >
-              {{ store.hud.visitedIds.includes(lm.id) ? '★ ' : '' }}{{ lm.name }}
+              <HudIcon v-if="store.hud.visitedIds.includes(lm.id)" name="star" size="xs" />
+              <span>{{ lm.name }}</span>
             </button>
           </div>
         </div>
@@ -1296,7 +1613,9 @@ function downloadPostcard() {
       <div class="guofeng-modal">
         <div class="modal-header">
           <h3>大明湖宣纸游记明信片</h3>
-          <button class="close-btn" @click="store.postcard = null">✕</button>
+          <button class="close-btn" @click="store.postcard = null">
+            <HudIcon name="close" size="sm" />
+          </button>
         </div>
         <img :src="store.postcard.dataUrl" alt="大明湖明信片" class="postcard-img" />
         <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px">
@@ -1306,7 +1625,7 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 明湖书院趣味出题弹窗（按需懒加载：解锁皮肤/武器 & 防沉迷） -->
+    <!-- 明湖书院趣味出题 / 青云道长问卦 / 湖心亭桌游 / 对局结算 -->
     <QuizModal v-if="store.activeQuiz" />
     <DivinationModal v-if="store.divinationOpen" :game="game" />
     <TabletopOverlayHud
@@ -1316,10 +1635,7 @@ function downloadPostcard() {
       :player-name="store.playerNickname"
       @close="store.magicArenaOpen = false"
     />
-
-    <!-- 多人联机对局结算弹窗（按需懒加载） -->
     <MatchResultModal v-if="store.matchResult" :game="game" />
-
   </div>
 </template>
 
@@ -1332,17 +1648,17 @@ function downloadPostcard() {
 }
 .perf-hud {
   position: fixed;
-  top: 66px;
-  left: 12px;
+  top: 96px;
+  left: max(12px, env(safe-area-inset-left));
   z-index: 40;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 9px;
-  border-radius: 6px;
-  background: rgba(8, 14, 18, 0.84);
-  border: 1px solid rgba(217, 180, 104, 0.35);
-  color: #d8f3dc;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(7, 15, 28, 0.88);
+  border: 1px solid rgba(240, 204, 128, 0.42);
+  color: #7dd3fc;
   font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   pointer-events: none;
 }

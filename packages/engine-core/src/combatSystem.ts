@@ -367,22 +367,24 @@ export class CombatSystem {
 
     if (mode === 'practice_solo') {
       this.playerTeam = 'red';
+      const avoid = { x: centerX, z: centerZ };
       for (let i = 0; i < 6; i++) {
         const angle = (i / 6) * Math.PI * 2;
-        const dist = 26 + (i % 2) * 14;
-        this.spawnBot(`solo-${i}`, `游侠靶 ${i + 1}`, 'blue', centerX + Math.cos(angle) * dist, centerZ + Math.sin(angle) * dist, i * 1.1);
+        const dist = 24 + (i % 2) * 12;
+        this.spawnBot(`solo-${i}`, `游侠靶 ${i + 1}`, 'blue', centerX + Math.cos(angle) * dist, centerZ + Math.sin(angle) * dist, i * 1.1, avoid);
       }
     } else if (mode === 'practice_team') {
       this.playerTeam = 'red';
+      const avoid = { x: centerX, z: centerZ };
       for (let i = 0; i < 3; i++) {
         const x = centerX - 14 + i * 12;
         const z = centerZ - 14;
-        this.spawnBot(`red-${i}`, `超然红队·${i + 1}`, 'red', x, z, i * 1.4);
+        this.spawnBot(`red-${i}`, `超然红队·${i + 1}`, 'red', x, z, i * 1.4, avoid);
       }
       for (let i = 0; i < 4; i++) {
         const x = centerX - 20 + i * 13;
-        const z = centerZ - 52;
-        this.spawnBot(`blue-${i}`, `历下蓝队·${i + 1}`, 'blue', x, z, i * 1.2 + 0.5);
+        const z = centerZ - 46;
+        this.spawnBot(`blue-${i}`, `历下蓝队·${i + 1}`, 'blue', x, z, i * 1.2 + 0.5, avoid);
       }
     }
   }
@@ -469,8 +471,12 @@ export class CombatSystem {
     return typeof t === 'number' ? t : (t?.height ?? 1.2);
   }
 
-  private findSafeBotSpot(x: number, z: number): { x: number; y: number; z: number } {
+  private findSafeBotSpot(x: number, z: number, avoidPos?: { x: number; z: number }): { x: number; y: number; z: number } {
     const tryPos = (cx: number, cz: number) => {
+      if (avoidPos && Math.hypot(cx - avoidPos.x, cz - avoidPos.z) < 2.6) return null;
+      for (const other of this.bots) {
+        if (other.alive && Math.hypot(cx - other.pos.x, cz - other.pos.z) < 2.0) return null;
+      }
       const terr = sampleTerrain(cx, cz);
       if (terr?.isWater) return null;
       const ground = this.collider ? Math.max(terr.height, this.collider.findGroundBelow(cx, cz, 12)) : Math.max(1.2, terr.height);
@@ -479,7 +485,7 @@ export class CombatSystem {
     };
     const direct = tryPos(x, z);
     if (direct) return direct;
-    for (let r = 3; r <= 24; r += 3) {
+    for (let r = 3; r <= 30; r += 3) {
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
         const cand = tryPos(x + Math.cos(a) * r, z + Math.sin(a) * r);
         if (cand) return cand;
@@ -488,8 +494,8 @@ export class CombatSystem {
     return { x, y: Math.max(1.2, this.getTerrainHeight(x, z)), z };
   }
 
-  private spawnBot(id: string, name: string, team: TeamId, x: number, z: number, phase: number) {
-    const spot = this.findSafeBotSpot(x, z);
+  private spawnBot(id: string, name: string, team: TeamId, x: number, z: number, phase: number, avoidPos?: { x: number; z: number }) {
+    const spot = this.findSafeBotSpot(x, z, avoidPos);
     const { root, bodyMat, hpBarGroup, hpBarFill } = buildBotMesh(team);
     root.position.set(spot.x, spot.y, spot.z);
     this.scene.add(root);
@@ -514,22 +520,22 @@ export class CombatSystem {
     });
   }
 
-  // 防止玩家与 AI 角色互相穿模（圆柱推离）
-  resolvePlayerPushOut(px: number, py: number, pz: number, minDist = 1.35): { dx: number; dz: number } {
+  // 防止玩家与 AI 角色互相穿模（扩大圆柱推离半径至 1.95m，彻底覆盖双方体素身体与手持武器包络）
+  resolvePlayerPushOut(px: number, py: number, pz: number, minDist = 1.95): { dx: number; dz: number } {
     let pushX = 0;
     let pushZ = 0;
     for (const bot of this.bots) {
       if (!bot.alive) continue;
-      if (Math.abs(py - bot.pos.y) > 2.1) continue;
-      const dx = px - bot.pos.x;
-      const dz = pz - bot.pos.z;
+      if (Math.abs(py - bot.pos.y) > 2.35) continue;
+      const dx = px + pushX - bot.pos.x;
+      const dz = pz + pushZ - bot.pos.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.001 && dist < minDist) {
         const overlap = minDist - dist;
         pushX += (dx / dist) * overlap;
         pushZ += (dz / dist) * overlap;
       } else if (dist <= 0.001) {
-        pushX += minDist * 0.5;
+        pushX += minDist * 0.55;
       }
     }
     return { dx: pushX, dz: pushZ };
@@ -624,10 +630,11 @@ export class CombatSystem {
       ).normalize();
     }
 
+    // 从胸前近身安全距离 (0.55m) 起算弹道，杜绝贴脸交火时子弹在对手身后生成穿模漏判！
     const origin = new THREE.Vector3(
-      playerPos.x + Math.sin(yaw) * 1.4,
-      playerPos.y + 1.45,
-      playerPos.z + Math.cos(yaw) * 1.4,
+      playerPos.x + Math.sin(yaw) * 0.55,
+      playerPos.y + 1.42,
+      playerPos.z + Math.cos(yaw) * 0.55,
     );
     this.spawnProjectile(origin, dir, weapon, this.playerTeam, true);
     this.bgm.playWeaponFire(weapon.id);
@@ -767,7 +774,13 @@ export class CombatSystem {
     }));
   }
 
-  update(dt: number, elapsed: number, playerPos: THREE.Vector3, camera: THREE.Camera) {
+  update(
+    dt: number,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    camera: THREE.Camera,
+    externalTargets?: readonly BallisticTarget[],
+  ) {
     if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
 
     // 枪身后坐力弹性复位 + 枪口闪光衰减
@@ -843,9 +856,11 @@ export class CombatSystem {
       if (!bot.alive) {
         bot.respawnTimer -= dt;
         if (bot.respawnTimer <= 0) {
+          const safeSpot = this.findSafeBotSpot(bot.homePos.x, bot.homePos.z, { x: playerPos.x, z: playerPos.z });
           bot.alive = true;
           bot.hp = bot.maxHp;
-          bot.pos.copy(bot.homePos);
+          bot.pos.set(safeSpot.x, safeSpot.y, safeSpot.z);
+          bot.root.position.copy(bot.pos);
           bot.root.visible = true;
           bot.hpBarFill.scale.x = 1;
         }
@@ -866,10 +881,10 @@ export class CombatSystem {
         if (terr?.isWater) return false;
         const gy = Math.max(1.2, terr.height);
         if (this.collider && this.collider.collidesBox(cx, gy + 0.05, cz, 0.52, 1.75)) return false;
-        if (Math.abs(playerPos.y - gy) < 2.1 && Math.hypot(cx - playerPos.x, cz - playerPos.z) < 1.25) return false;
+        if (Math.abs(playerPos.y - gy) < 2.35 && Math.hypot(cx - playerPos.x, cz - playerPos.z) < 1.98) return false;
         for (const other of this.bots) {
           if (other === bot || !other.alive) continue;
-          if (Math.hypot(cx - other.pos.x, cz - other.pos.z) < 1.35) return false;
+          if (Math.hypot(cx - other.pos.x, cz - other.pos.z) < 1.95) return false;
         }
         return true;
       };
@@ -977,13 +992,25 @@ export class CombatSystem {
             hitRadius: (w.kind === 'bird' ? 2.4 : 2.6) + p.weapon.projectileRadius,
           });
         }
+        if (externalTargets && externalTargets.length > 0) {
+          for (let ei = 0; ei < externalTargets.length; ei++) {
+            const ext = externalTargets[ei];
+            segTargets.push({
+              ...ext,
+              id: `ext:${ext.id}`,
+              hitRadius: ext.hitRadius + p.weapon.projectileRadius,
+            });
+          }
+        }
       } else if (p.ownerTeam === 'none' || p.ownerTeam !== this.playerTeam) {
         segTargets.push({
           id: '__player__',
           x: playerPos.x,
           y: playerPos.y + 1.15,
           z: playerPos.z,
-          hitRadius: 1.35 + p.weapon.projectileRadius,
+          capsuleBottomY: playerPos.y + 0.35,
+          capsuleTopY: playerPos.y + 2.05,
+          hitRadius: 1.2 + p.weapon.projectileRadius,
         });
       }
       for (let bi = 0; bi < this.bots.length; bi++) {
@@ -995,7 +1022,9 @@ export class CombatSystem {
           x: bot.pos.x,
           y: bot.pos.y + 1.3,
           z: bot.pos.z,
-          hitRadius: 1.85 + p.weapon.projectileRadius,
+          capsuleBottomY: bot.pos.y + 0.35,
+          capsuleTopY: bot.pos.y + 2.35,
+          hitRadius: 1.38 + p.weapon.projectileRadius,
         });
       }
 

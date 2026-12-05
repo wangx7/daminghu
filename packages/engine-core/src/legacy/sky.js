@@ -211,7 +211,7 @@ export class SkyAndLighting {
     scene.add(this.hemi);
 
     const initShadowSize = initialQuality === 'low' ? 512 : initialQuality === 'medium' ? 1024 : 2048;
-    const initShadowD = initialQuality === 'low' ? 72 : initialQuality === 'medium' ? 96 : 120;
+    const initShadowD = initialQuality === 'low' ? 72 : initialQuality === 'medium' ? 100 : initialQuality === 'ultra' ? 138 : 120;
     this.sun = new THREE.DirectionalLight(0xfff8e6, 1.6);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(initShadowSize, initShadowSize);
@@ -221,7 +221,8 @@ export class SkyAndLighting {
     this.sun.shadow.camera.right = initShadowD;
     this.sun.shadow.camera.top = initShadowD;
     this.sun.shadow.camera.bottom = -initShadowD;
-    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.bias = -0.00035;
+    this.sun.shadow.normalBias = 0.024;
     scene.add(this.sun);
     scene.add(this.sun.target);
 
@@ -241,7 +242,9 @@ export class SkyAndLighting {
     this.renderer.shadowMap.needsUpdate = true;
 
     const isWebGL2 = !!renderer.capabilities?.isWebGL2;
-    this._rtSamples = !isWebGL2 || initialQuality === 'low' ? 0 : 2;
+    const maxHwSamples = renderer.capabilities?.maxSamples ?? 2;
+    const wantSamples = !isWebGL2 || initialQuality === 'low' ? 0 : (initialQuality === 'high' || initialQuality === 'ultra' ? 4 : 2);
+    this._rtSamples = Math.min(maxHwSamples, wantSamples);
     this._buildComposer(this._rtSamples);
 
     this.mode = detectCurrentTimePeriod();
@@ -253,13 +256,12 @@ export class SkyAndLighting {
   }
 
   _computeBloomSize(w, h) {
-    const pr = this.renderer.getPixelRatio();
+    const pr = this._getComposerPixelRatio();
     // UnrealBloomPass 内部会自动按 1/2 ~ 1/32 生成 5 级 mip；
-    // 若直接传入 CSS 尺寸 / 2，手机横屏（h≈390）最粗 mip 仅剩 ~6px，会把高光糊满整个夜空！
-    // 按真实绘制像素自适应缩放并封顶，避免高 DPI 夜景后处理占用整屏大缓存。
+    // 主场景 RenderTarget 保持 2K 视网膜级锐利度，仅对 Bloom 辉光金字塔限高，兼顾极致清晰与移动端低功耗！
     const bufW = Math.max(1, Math.round(w * pr));
     const bufH = Math.max(1, Math.round(h * pr));
-    const maxBloomH = this.quality === 'high' ? 600 : 420;
+    const maxBloomH = this.quality === 'ultra' ? 680 : this.quality === 'high' ? 560 : 440;
     const scale = bufH > maxBloomH ? maxBloomH / bufH : 1;
     return {
       bw: Math.max(1, Math.round(bufW * scale)),
@@ -306,7 +308,8 @@ export class SkyAndLighting {
   }
 
   _getComposerPixelRatio() {
-    const cap = this.quality === 'high' ? 1.0 : (this.quality === 'medium' ? 0.9 : 0.75);
+    // 彻底修复此前 0.9x/1.0x CSS 分辨率上限导致 iPhone 12PM 等 3x Retina 屏幕夜景/晚霞/烟花模糊糊成马赛克的问题！
+    const cap = this.quality === 'ultra' ? 2.35 : this.quality === 'high' ? 1.9 : this.quality === 'medium' ? 1.45 : 1.0;
     return Math.min(this.renderer.getPixelRatio(), cap);
   }
 
@@ -489,10 +492,12 @@ export class SkyAndLighting {
   setQuality(level) {
     this.quality = level;
     const shadowSize = level === 'low' ? 512 : level === 'medium' ? 1024 : 2048;
-    const shadowD = level === 'low' ? 72 : level === 'medium' ? 96 : 120;
+    const shadowD = level === 'low' ? 72 : level === 'medium' ? 100 : level === 'ultra' ? 138 : 120;
     const enableBloom = level !== 'low';
     const isWebGL2 = !!this.renderer.capabilities?.isWebGL2;
-    const targetSamples = !isWebGL2 || level === 'low' ? 0 : 2;
+    const maxHwSamples = this.renderer.capabilities?.maxSamples ?? 2;
+    const wantSamples = !isWebGL2 || level === 'low' ? 0 : (level === 'high' || level === 'ultra' ? 4 : 2);
+    const targetSamples = Math.min(maxHwSamples, wantSamples);
 
     this.bloomEnabled = enableBloom;
     if (targetSamples !== this._rtSamples && enableBloom) {
@@ -502,7 +507,7 @@ export class SkyAndLighting {
       this.composer.setPixelRatio(this._getComposerPixelRatio());
     }
 
-    const targetShadowType = level === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const targetShadowType = level === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     if (this.renderer.shadowMap.type !== targetShadowType) {
       this.renderer.shadowMap.type = targetShadowType;
     }

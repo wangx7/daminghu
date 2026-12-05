@@ -585,3 +585,127 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
     (globalThis as any).document = prevDoc;
   }
 });
+
+test('seamless multi-mode: coop armed sparring, live mode switch without match abort, and rides allowed in combat', () => {
+  const fake = createFakePlatform(50000);
+  let hubX = 0;
+  let hubY = 2;
+  let hubZ = 0;
+  const registry = new PublicRideRegistry();
+  registry.register({
+    id: 'ferris_test',
+    kind: 'ferris',
+    name: '测试摩天轮',
+    seatCount: 4,
+    interactRadius: 18,
+    supportsSeatSwitch: true,
+    getInteractAnchor: (px, py, pz) => ({
+      x: hubX,
+      y: hubY,
+      z: hubZ,
+      dist: Math.hypot(px - hubX, py - hubY, pz - hubZ),
+    }),
+    getSeatPose: (_seat, out) => {
+      out.x = hubX;
+      out.y = hubY + 4;
+      out.z = hubZ;
+      out.yaw = 0;
+      return true;
+    },
+    getExitPos: () => ({ x: hubX + 2, y: hubY, z: hubZ, yaw: 0 }),
+  });
+
+  const room = new P2PRoomClient({}, null, fake.platform);
+  room.setRideHooks(registry);
+  const r = room as any;
+  r.status = 'connected';
+  r.isHost = true;
+  r.localPlayerId = 'host-1';
+  r.config = { mode: 'coop_roam', teamSize: 2, matchDurationSec: 180, fillBots: false };
+
+  const hostEnt = {
+    id: 'host-1',
+    name: '房主',
+    isHost: true,
+    isBot: false,
+    team: 'none',
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot',
+    passengerOf: null,
+    seatIndex: -1,
+    rideId: null,
+    rideSeatIndex: -1,
+    vehicleHp: 0,
+    vehicleMaxHp: 0,
+    skinId: 'summer_lotus',
+    weaponId: 'spring_blaster',
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    kills: 0,
+    deaths: 0,
+    respawnTimer: 0,
+    respawnAt: 0,
+    lastFireAt: 0,
+    botHomeX: 0,
+    botHomeZ: 0,
+    botPhase: 0,
+    botFireCd: 0,
+  };
+  const guestEnt = {
+    ...hostEnt,
+    id: 'guest-1',
+    name: '好友',
+    isHost: false,
+    z: 16,
+    weaponId: null as 'spring_blaster' | null,
+  };
+  r.hostEntities.set('host-1', hostEnt);
+  r.hostEntities.set('guest-1', guestEnt);
+  room.startMatch();
+
+  // 对齐开火方向 (+Z) 与测试摩天轮中心
+  hostEnt.x = -217;
+  hostEnt.y = sampleTerrain(-217, 260).height;
+  hostEnt.z = 260;
+  guestEnt.x = -217;
+  guestEnt.y = sampleTerrain(-217, 276).height;
+  guestEnt.z = 276;
+  hubX = hostEnt.x;
+  hubY = hostEnt.y;
+  hubZ = hostEnt.z;
+
+  // 1) 自由同游下空手好友 100% 免伤
+  r.processAuthoritativeFire('host-1', hostEnt.x, hostEnt.y, hostEnt.z, 0, 'spring_blaster', 0);
+  assert.equal(guestEnt.hp, 100, 'unarmed sightseer in coop_roam must remain immune');
+
+  // 2) 好友拔枪后即可在自由同游/游乐场中友好切磋
+  fake.advanceMs(300);
+  guestEnt.weaponId = 'spring_blaster';
+  r.processAuthoritativeFire('host-1', hostEnt.x, hostEnt.y, hostEnt.z, 0, 'spring_blaster', 0);
+  assert.ok(guestEnt.hp < 100, 'armed players in coop_roam should be able to spar');
+
+  // 3) 房主在局内实时切换至个人混战 (FFA)，对局不应因旧计时器归零而瞬间结束
+  room.updateConfig({ mode: 'ffa' });
+  room.update(1 / 60, {
+    x: hostEnt.x,
+    y: hostEnt.y,
+    z: hostEnt.z,
+    yaw: 0,
+    vehicle: 'foot',
+    skinId: 'summer_lotus',
+    weaponId: 'spring_blaster',
+  });
+  assert.equal(r.phase, 'playing', 'switching coop_roam -> ffa live should keep match active');
+  assert.ok(r.timeRemainingSec > 100, 'live combat switch should initialize match timer');
+
+  // 4) 对战模式中依然允许登上游乐场设施边玩边打
+  hubX = hostEnt.x;
+  hubY = hostEnt.y;
+  hubZ = hostEnt.z;
+  room.requestBoardRide('ferris_test', 0);
+  assert.equal(hostEnt.rideId, 'ferris_test', 'players should be allowed to board playground rides during combat');
+});

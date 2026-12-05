@@ -13,10 +13,16 @@ import {
   type VehicleMode,
   type WeaponId,
 } from '@daminghu/shared';
-import { selectBestAimTarget, type AimCandidate } from './combatBallistics';
+import {
+  segmentCapsuleIntersectT,
+  selectBestAimTarget,
+  type AimCandidate,
+  type BallisticTarget,
+} from './combatBallistics';
 import { buildWeaponMesh } from './combatSystem';
 import { createFireworkToolMesh } from './handheldFireworks';
 import type { WorldCollider } from './legacy/collider.js';
+import { sampleTerrain } from './legacy/map_data.js';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { createEmptySeatPose, type PublicRideRegistry } from './rides/rideRegistry';
 import { buildSeasonalTuanMesh } from './skinRenderer';
@@ -233,6 +239,7 @@ interface RemoteAvatar {
 }
 
 interface RemoteProjectile {
+  shooterId: string;
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
   gravity: number;
@@ -747,7 +754,7 @@ export class RemotePlayerManager {
     a.labelDirty = true;
   }
 
-  spawnProjectileFx(x: number, y: number, z: number, yaw: number, weaponId: WeaponId, pitch = 0) {
+  spawnProjectileFx(x: number, y: number, z: number, yaw: number, weaponId: WeaponId, pitch = 0, shooterId = '') {
     const weapon = WEAPON_MAP[weaponId] || WEAPON_MAP.spring_blaster;
     let geo = this.projGeoCache.get(weapon.id);
     if (!geo) {
@@ -764,11 +771,12 @@ export class RemotePlayerManager {
     const fx = Math.sin(yaw) * cosP;
     const fy = Math.sin(pitch);
     const fz = Math.cos(yaw) * cosP;
-    mesh.position.set(x + Math.sin(yaw) * 1.4, y + 1.45, z + Math.cos(yaw) * 1.4);
+    mesh.position.set(x + Math.sin(yaw) * 0.65, y + 1.42, z + Math.cos(yaw) * 0.65);
     this.scene.add(mesh);
 
     const vel = new THREE.Vector3(fx * weapon.projectileSpeed, fy * weapon.projectileSpeed, fz * weapon.projectileSpeed);
     this.projectiles.push({
+      shooterId,
       mesh,
       vel,
       gravity: weapon.gravity,
@@ -791,12 +799,17 @@ export class RemotePlayerManager {
     return count;
   }
 
-  /** 返回当前联机房内可被准星锁定的远端敌对目标候选列表 */
-  getAimCandidates(localTeam: TeamId, roomMode: 'coop_roam' | 'ffa' | 'team'): AimCandidate[] {
+  /** 返回当前联机房内可被准星锁定或阻挡本地视觉子弹的远端敌对目标候选列表 */
+  getAimCandidates(
+    localTeam: TeamId,
+    roomMode: 'coop_roam' | 'ffa' | 'team',
+    allowArmedSpar = true,
+  ): AimCandidate[] {
     const out: AimCandidate[] = [];
     for (const a of this.avatars.values()) {
       if (!a.alive) continue;
       if (roomMode === 'team' && localTeam !== 'none' && a.team === localTeam) continue;
+      if (roomMode === 'coop_roam' && (!allowArmedSpar || a.weaponId === null)) continue;
       const isHeli = a.vehicle === 'heli';
       out.push({
         id: `remote:${a.id}`,
@@ -806,9 +819,41 @@ export class RemotePlayerManager {
         kind: 'enemy',
         name: a.name,
         hpRatio: a.maxHp > 0 ? a.hp / a.maxHp : undefined,
-        directRadius: isHeli ? 2.4 : 1.25,
-        assistBaseRadius: isHeli ? 3.8 : 2.1,
+        directRadius: isHeli ? 2.4 : 1.35,
+        assistBaseRadius: isHeli ? 3.8 : 2.15,
         assistMaxRadius: 4.6,
+      });
+    }
+    return out;
+  }
+
+  /** 返回供本地子弹视觉碰撞使用的远端对手全身胶囊碰撞列表，杜绝子弹视觉穿过对手身体 */
+  getBallisticTargets(
+    localTeam: TeamId,
+    roomMode: 'coop_roam' | 'ffa' | 'team',
+    allowArmedSpar = true,
+  ): BallisticTarget[] {
+    const out: BallisticTarget[] = [];
+    for (const a of this.avatars.values()) {
+      if (!a.alive) continue;
+      if (roomMode === 'team' && localTeam !== 'none' && a.team === localTeam) continue;
+      if (roomMode === 'coop_roam' && (!allowArmedSpar || a.weaponId === null)) continue;
+      const isHeli = a.vehicle === 'heli';
+      const isVehicle = a.vehicle === 'car' || a.vehicle === 'boat';
+      const bx = a.root.position.x;
+      const by = a.root.position.y;
+      const bz = a.root.position.z;
+      out.push({
+        id: a.id,
+        x: bx,
+        y: by + 1.25,
+        z: bz,
+        capsuleBottomY: by + 0.35,
+        capsuleTopY: by + (isHeli ? 2.8 : 2.25),
+        hitRadius: isHeli ? 3.6 : isVehicle ? 2.0 : 1.35,
+        splashX: bx,
+        splashY: by,
+        splashZ: bz,
       });
     }
     return out;
@@ -907,12 +952,12 @@ export class RemotePlayerManager {
     return best;
   }
 
-  // 防止本地玩家与联机好友/远端 AI 角色互相穿模（自动忽略同车司机与本车乘客）
+  // 防止本地玩家与联机好友/远端 AI 角色互相穿模（自动适配对方步行/跑车/游船包络，并忽略同车司机与本车乘客）
   resolvePlayerPushOut(
     px: number,
     py: number,
     pz: number,
-    minDist = 1.35,
+    minDist = 1.95,
     ignoreDriverId: string | null = null,
     localPlayerId = '',
   ): { dx: number; dz: number } {
@@ -923,16 +968,19 @@ export class RemotePlayerManager {
       if (a.rideId) continue;
       if (ignoreDriverId && a.id === ignoreDriverId) continue;
       if (localPlayerId && a.passengerOf === localPlayerId) continue;
-      if (Math.abs(py - a.root.position.y) > 2.2) continue;
-      const dx = px - a.root.position.x;
-      const dz = pz - a.root.position.z;
+      if (a.passengerOf && ignoreDriverId && a.passengerOf === ignoreDriverId) continue;
+      if (Math.abs(py - a.root.position.y) > 2.45) continue;
+      const remoteHasWideHull = a.vehicle === 'car' || a.vehicle === 'boat';
+      const reqDist = remoteHasWideHull ? Math.max(minDist, 2.85) : minDist;
+      const dx = px + pushX - a.root.position.x;
+      const dz = pz + pushZ - a.root.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.001 && dist < minDist) {
-        const overlap = minDist - dist;
+      if (dist > 0.001 && dist < reqDist) {
+        const overlap = reqDist - dist;
         pushX += (dx / dist) * overlap;
         pushZ += (dz / dist) * overlap;
       } else if (dist <= 0.001) {
-        pushX += minDist * 0.5;
+        pushX += reqDist * 0.55;
       }
     }
     return { dx: pushX, dz: pushZ };
@@ -1089,10 +1137,61 @@ export class RemotePlayerManager {
       const prevZ = p.mesh.position.z;
       p.vel.y -= p.gravity * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
+      const curX = p.mesh.position.x;
+      const curY = p.mesh.position.y;
+      const curZ = p.mesh.position.z;
+      const groundY = Math.max(0.35, sampleTerrain(curX, curZ)?.height ?? 1.2);
+      const hitGround = curY <= groundY;
       const hitWall =
+        !hitGround &&
         this.collider &&
-        this.collider.raycastSolid(prevX, prevY, prevZ, p.mesh.position.x, p.mesh.position.y, p.mesh.position.z, 0.45);
-      if (p.life <= 0 || hitWall) {
+        this.collider.raycastSolid(prevX, prevY, prevZ, curX, curY, curZ, 0.45);
+      let hitBody = false;
+      if (!hitGround && !hitWall) {
+        if (
+          localDriver &&
+          localDriver.id &&
+          localDriver.id !== p.shooterId &&
+          segmentCapsuleIntersectT(
+            prevX,
+            prevY,
+            prevZ,
+            curX,
+            curY,
+            curZ,
+            localDriver.x,
+            localDriver.y + 0.35,
+            localDriver.y + 2.15,
+            localDriver.z,
+            1.35,
+          ) !== null
+        ) {
+          hitBody = true;
+        } else {
+          for (const a of this.avatars.values()) {
+            if (!a.alive || a.id === p.shooterId) continue;
+            if (
+              segmentCapsuleIntersectT(
+                prevX,
+                prevY,
+                prevZ,
+                curX,
+                curY,
+                curZ,
+                a.root.position.x,
+                a.root.position.y + 0.35,
+                a.root.position.y + 2.25,
+                a.root.position.z,
+                a.vehicle === 'heli' ? 3.2 : 1.35,
+              ) !== null
+            ) {
+              hitBody = true;
+              break;
+            }
+          }
+        }
+      }
+      if (p.life <= 0 || hitGround || hitWall || hitBody) {
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }

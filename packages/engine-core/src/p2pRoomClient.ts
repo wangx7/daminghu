@@ -49,6 +49,7 @@ export interface LocalPlayerNetState {
   boatStyle?: BoatStyle;
   skinId: SkinId;
   weaponId: EquippedWeaponId;
+  lastWeaponId?: WeaponId;
   fireworkId?: EquippedFireworkId;
   sitting?: boolean;
   emote?: EmoteId | null;
@@ -319,26 +320,57 @@ export function maskTableStateForSeat(game: BoardGameKind | null, rawState: unkn
   return rawState;
 }
 
-function getSafeSpawnPoint(team: TeamId, slotIdx: number, collider?: WorldCollider | null): { x: number; y: number; z: number; yaw: number } {
-  // 大明湖正南门广场（红队）、南岸北广场（蓝队）与正南门内空旷广场（自由，避开南门牌坊 z=294！）
-  const base =
-    team === 'red'
-      ? { x: -217, z: 298, yaw: Math.PI }
-      : team === 'blue'
-        ? { x: -217, z: 248, yaw: 0 }
-        : { x: -217, z: 264, yaw: Math.PI };
+function getSafeSpawnPoint(
+  team: TeamId,
+  slotIdx: number,
+  collider?: WorldCollider | null,
+  arenaCenter?: { x: number; z: number } | null,
+  avoidPoints?: ReadonlyArray<{ x: number; z: number }>,
+): { x: number; y: number; z: number; yaw: number } {
+  let base: { x: number; z: number; yaw: number };
+  if (arenaCenter && (Math.abs(arenaCenter.x) > 1 || Math.abs(arenaCenter.z) > 1)) {
+    const teamOffsetZ = team === 'red' ? 18 : team === 'blue' ? -18 : 0;
+    base = {
+      x: Math.max(WORLD.MIN_X + 24, Math.min(WORLD.MAX_X - 24, arenaCenter.x)),
+      z: Math.max(WORLD.MIN_Z + 24, Math.min(WORLD.MAX_Z - 24, arenaCenter.z + teamOffsetZ)),
+      yaw: team === 'blue' ? 0 : Math.PI,
+    };
+  } else {
+    // 大明湖正南门广场（红队）、南岸北广场（蓝队）与正南门内空旷广场（自由，避开南门牌坊 z=294！）
+    base =
+      team === 'red'
+        ? { x: -217, z: 298, yaw: Math.PI }
+        : team === 'blue'
+          ? { x: -217, z: 248, yaw: 0 }
+          : { x: -217, z: 264, yaw: Math.PI };
+  }
+
+  const isTooClose = (cx: number, cz: number) => {
+    if (!avoidPoints) return false;
+    for (let i = 0; i < avoidPoints.length; i++) {
+      if (Math.hypot(cx - avoidPoints[i].x, cz - avoidPoints[i].z) < 2.1) return true;
+    }
+    return false;
+  };
+
   const angle = (slotIdx / 8) * Math.PI * 2;
-  const radius = 6 + (slotIdx % 3) * 4;
-  for (let r = radius; r <= 28; r += 3) {
-    const nx = base.x + Math.cos(angle) * r;
-    const nz = base.z + Math.sin(angle) * r;
-    const terr = sampleTerrain(nx, nz);
-    if (!terr.isWater && (!collider || !collider.collidesBox(nx, terr.height + 0.05, nz, 0.55, 1.8))) {
-      return { x: nx, y: Math.max(2, terr.height), z: nz, yaw: base.yaw };
+  const radius = 5 + (slotIdx % 3) * 4;
+  for (let r = radius; r <= 42; r += 3) {
+    for (let k = 0; k < 8; k++) {
+      const a = angle + (k * Math.PI) / 4;
+      const nx = base.x + Math.cos(a) * r;
+      const nz = base.z + Math.sin(a) * r;
+      if (nx <= WORLD.MIN_X + 12 || nx >= WORLD.MAX_X - 12 || nz <= WORLD.MIN_Z + 12 || nz >= WORLD.MAX_Z - 12) continue;
+      if (isTooClose(nx, nz)) continue;
+      const terr = sampleTerrain(nx, nz);
+      if (!terr.isWater && (!collider || !collider.collidesBox(nx, terr.height + 0.05, nz, 0.55, 1.8))) {
+        return { x: nx, y: Math.max(2, terr.height), z: nz, yaw: base.yaw };
+      }
     }
   }
-  const baseTerr = sampleTerrain(base.x, base.z);
-  return { ...base, y: Math.max(2, baseTerr?.height ?? 2) };
+  const fallbackBase = { x: -217, z: team === 'blue' ? 248 : 264, yaw: base.yaw };
+  const baseTerr = sampleTerrain(fallbackBase.x, fallbackBase.z);
+  return { ...fallbackBase, y: Math.max(2, baseTerr?.height ?? 2) };
 }
 
 let peerCtorPromise: Promise<typeof Peer> | null = null;
@@ -375,6 +407,7 @@ export class P2PRoomClient {
   // Host 权威实体表 / Guest 镜像成员表
   private hostEntities = new Map<string, HostEntity>();
   private hostProjectiles: HostProjectile[] = [];
+  private arenaCenter: { x: number; z: number } | null = null;
   private matchEndAt = 0;
   private guestMembers: RoomMember[] = [];
   private localHp = 100;
@@ -978,6 +1011,7 @@ export class P2PRoomClient {
     }
     this.hostEntities.clear();
     this.hostProjectiles = [];
+    this.arenaCenter = null;
     this.matchEndAt = 0;
     this.guestMembers = [];
     this.status = 'disconnected';
@@ -1015,7 +1049,35 @@ export class P2PRoomClient {
   // ===== 3. 房间配置与开局 =====
   updateConfig(patch: Partial<RoomConfig>) {
     if (!this.isHost || this.status !== 'connected') return;
+    const prevMode = this.config.mode;
     this.config = { ...this.config, ...patch };
+    if (this.phase === 'playing' && patch.mode !== undefined && patch.mode !== prevMode) {
+      // 进行中实时切换玩法模式：从自由同游切入对战自动初始化计时与AI，切回自由同游自动清理AI并全员满血继续同游！
+      if (patch.mode === 'coop_roam') {
+        for (const [id, e] of this.hostEntities.entries()) {
+          if (e.isBot) this.hostEntities.delete(id);
+          else {
+            e.team = 'none';
+            e.hp = 100;
+            e.alive = true;
+            e.respawnTimer = 0;
+            e.respawnAt = 0;
+          }
+        }
+        this.hostProjectiles = [];
+        this.timeRemainingSec = 0;
+        this.matchEndAt = 0;
+        this.localHp = 100;
+        this.localAlive = true;
+        this.broadcastRoomSync();
+        this.broadcastWorldSnapshot();
+        this.emitRoom();
+        this.callbacks.onNotice?.('已切回自由同游', '随时可赏景游玩，双方同时拔枪亦可原地自由切磋！');
+        return;
+      }
+      this.startMatch();
+      return;
+    }
     if (this.config.mode === 'team') {
       this.rebalanceHumanTeams();
     } else {
@@ -1056,6 +1118,14 @@ export class P2PRoomClient {
     this.matchEndAt =
       this.config.mode === 'coop_roam' ? 0 : this.platform.now() + this.config.matchDurationSec * 1000;
 
+    // 以房主当前所在区域（如西北游乐园、超然楼、历下亭等）作为本局主战场，不再强制拉回南门！
+    const hostMe = this.hostEntities.get(this.localPlayerId);
+    if (hostMe && (Math.abs(hostMe.x) > 1 || Math.abs(hostMe.z) > 1)) {
+      this.arenaCenter = { x: hostMe.x, z: hostMe.z };
+    } else {
+      this.arenaCenter = null;
+    }
+
     if (this.config.mode === 'team') {
       this.rebalanceHumanTeams();
       if (this.config.fillBots) this.spawnTeamBots();
@@ -1066,8 +1136,9 @@ export class P2PRoomClient {
       for (const e of this.hostEntities.values()) e.team = 'none';
     }
 
-    // 重置血量、战绩、同乘状态并分发出生点
+    // 重置血量、战绩并就近分发安全出生点（保留游乐场等同区域畅玩体验）
     let idx = 0;
+    const placedPoints: Array<{ x: number; z: number }> = [];
     for (const e of this.hostEntities.values()) {
       const wasPassenger = e.passengerOf !== null;
       e.hp = 100;
@@ -1094,7 +1165,8 @@ export class P2PRoomClient {
         e.vehicle = 'foot';
         e.vehicleHp = 0;
         e.vehicleMaxHp = 0;
-        const sp = getSafeSpawnPoint(e.team, idx++, this.collider);
+        const sp = getSafeSpawnPoint(e.team, idx++, this.collider, this.arenaCenter, placedPoints);
+        placedPoints.push({ x: sp.x, z: sp.z });
         e.x = sp.x;
         e.z = sp.z;
         e.y = sp.y;
@@ -1183,7 +1255,7 @@ export class P2PRoomClient {
 
   private addBot(team: TeamId, name: string, idx: number) {
     const id = `bot_${team}_${idx}_${Date.now()}`;
-    const sp = getSafeSpawnPoint(team, idx + 2, this.collider);
+    const sp = getSafeSpawnPoint(team, idx + 2, this.collider, this.arenaCenter);
     this.hostEntities.set(id, {
       id,
       name: `${name}[AI]`,
@@ -1505,10 +1577,6 @@ export class P2PRoomClient {
     if (!this.rideRegistry) return;
     const entity = this.hostEntities.get(playerId);
     if (!entity || !entity.alive) return;
-    if (this.phase === 'playing' && this.config.mode !== 'coop_roam') {
-      this.emitRideSync(playerId, null, -1, '联机对战进行中不可乘坐公共游乐设施！');
-      return;
-    }
     const ride = this.rideRegistry.get(rideId);
     if (!ride) return;
 
@@ -1852,8 +1920,16 @@ export class P2PRoomClient {
     } else if (msg.type === 'fire') {
       if (entity.alive && Number.isFinite(msg.yaw)) {
         const safePitch = typeof msg.pitch === 'number' && Number.isFinite(msg.pitch) ? msg.pitch : 0;
-        // 房主权威：忽略客端上报坐标，强制以服务端记录的实体坐标开火，杜绝坐标欺骗隔空秒杀！
-        this.processAuthoritativeFire(guestId, entity.x, entity.y, entity.z, msg.yaw, msg.weaponId, safePitch);
+        // 房主权威：在 4.5m 防作弊包络内采纳客端当前帧精确开火坐标，彻底消除横移/跑射时的 20Hz 快照延迟偏弹！
+        const hasValidPos =
+          Number.isFinite(msg.x) &&
+          Number.isFinite(msg.y) &&
+          Number.isFinite(msg.z) &&
+          Math.hypot(msg.x - entity.x, msg.y - entity.y, msg.z - entity.z) <= 4.5;
+        const fx = hasValidPos ? msg.x : entity.x;
+        const fy = hasValidPos ? msg.y : entity.y;
+        const fz = hasValidPos ? msg.z : entity.z;
+        this.processAuthoritativeFire(guestId, fx, fy, fz, msg.yaw, msg.weaponId, safePitch);
       }
     } else if (msg.type === 'switch_team') {
       if (this.phase !== 'playing' && VALID_TEAMS.has(msg.team)) {
@@ -2117,9 +2193,14 @@ export class P2PRoomClient {
     ) {
       return;
     }
-    const x = shooter.x;
-    const y = shooter.y;
-    const z = shooter.z;
+    const hasCloseOrigin =
+      Number.isFinite(_x) &&
+      Number.isFinite(_y) &&
+      Number.isFinite(_z) &&
+      Math.hypot(_x - shooter.x, _y - shooter.y, _z - shooter.z) <= 4.5;
+    const x = hasCloseOrigin ? _x : shooter.x;
+    const y = hasCloseOrigin ? _y : shooter.y;
+    const z = hasCloseOrigin ? _z : shooter.z;
     const safePitch = Number.isFinite(pitch) ? pitch : 0;
 
     if (!Object.prototype.hasOwnProperty.call(WEAPON_MAP, weaponId)) return;
@@ -2139,7 +2220,9 @@ export class P2PRoomClient {
       this.callbacks.onProjectileFx?.(shooterId, x, y, z, yaw, safeWeaponId, safePitch);
     }
 
-    if (this.phase !== 'playing' || this.config.mode === 'coop_roam') return;
+    const isFormalCombat = this.phase === 'playing' && this.config.mode !== 'coop_roam';
+    // 自由同游 / 游乐场 / 大厅准备期间，若双方均手持武器则支持随时自由切磋对战（空手赏景玩家 100% 免伤保护）！
+    if (!isFormalCombat && shooter.isBot) return;
 
     const clampedPitch = Math.max(-1.15, Math.min(1.15, safePitch));
     const cosP = Math.cos(clampedPitch);
@@ -2147,10 +2230,10 @@ export class P2PRoomClient {
     const fy = Math.sin(clampedPitch);
     const fz = Math.cos(yaw) * cosP;
 
-    // 与本地 CombatSystem 保持一致的枪口起点、弹道重力步进、最近目标首次碰撞与溅射范围衰减
-    const originX = x + Math.sin(yaw) * 1.4;
-    const originY = y + 1.45;
-    const originZ = z + Math.cos(yaw) * 1.4;
+    // 与本地 CombatSystem 保持一致的胸前近距安全起点（0.55m，杜绝贴脸穿模漏判）、全身胶囊与溅射衰减
+    const originX = x + Math.sin(yaw) * 0.55;
+    const originY = y + 1.42;
+    const originZ = z + Math.cos(yaw) * 0.55;
 
     // 飞行时间明显的抛物线溅射武器（荷花水炮）按房主时钟逐帧推进，使移动靶预判与落点时机和本地练习场一致
     if (weapon.gravity > 0 && weapon.splashRadius > 0) {
@@ -2205,20 +2288,34 @@ export class P2PRoomClient {
     shooterTeam: TeamId,
     weapon: (typeof WEAPON_MAP)[WeaponId],
   ): BallisticTarget[] {
-    const defaultHitRadius = Math.max(2.15, 1.85 + weapon.projectileRadius);
+    const isFormalCombat = this.phase === 'playing' && this.config.mode !== 'coop_roam';
+    const shooter = this.hostEntities.get(shooterId);
+    const lagCompSec = shooter && !shooter.isHost && !shooter.isBot ? 0.048 : 0;
+    const baseHitRadius = Math.max(1.55, 1.38 + weapon.projectileRadius);
     const targets: BallisticTarget[] = [];
     for (const target of this.hostEntities.values()) {
       if (target.id === shooterId || !target.alive) continue;
-      if (this.config.mode === 'team' && target.team === shooterTeam) continue;
+      if (!isFormalCombat && target.weaponId === null) continue;
+      if (isFormalCombat && this.config.mode === 'team' && target.team === shooterTeam) continue;
+      const vx = target.vx ?? 0;
+      const vy = target.vy ?? 0;
+      const vz = target.vz ?? 0;
+      const speed = Math.hypot(vx, vz);
+      const tx = target.x - vx * lagCompSec;
+      const ty = target.y - vy * lagCompSec;
+      const tz = target.z - vz * lagCompSec;
+      const motionPad = lagCompSec > 0 ? Math.min(0.55, speed * 0.045) : 0;
       targets.push({
         id: target.id,
-        x: target.x,
-        y: target.y + 1.25,
-        z: target.z,
-        hitRadius: target.vehicle === 'heli' ? 4.2 : defaultHitRadius,
-        splashX: target.x,
-        splashY: target.y,
-        splashZ: target.z,
+        x: tx,
+        y: ty + 1.25,
+        z: tz,
+        capsuleBottomY: ty + 0.3,
+        capsuleTopY: ty + (target.vehicle === 'heli' ? 2.85 : 2.35),
+        hitRadius: (target.vehicle === 'heli' ? 4.2 : baseHitRadius) + motionPad,
+        splashX: tx,
+        splashY: ty,
+        splashZ: tz,
       });
     }
     return targets;
@@ -2246,7 +2343,7 @@ export class P2PRoomClient {
       const outOfRange = Math.hypot(nextX - p.originX, nextY - p.originY, nextZ - p.originZ) > weapon.maxRange;
 
       if (seg.hitType !== 'none' || outOfRange || p.life <= 0) {
-        if (shooter && this.phase === 'playing') {
+        if (shooter) {
           if (weapon.splashRadius > 0) {
             for (const tgt of targets) {
               const tx = tgt.splashX ?? tgt.x;
@@ -2358,11 +2455,15 @@ export class P2PRoomClient {
     }
 
     if (eliminated) {
+      const isFormalCombat = this.phase === 'playing' && this.config.mode !== 'coop_roam';
       target.alive = false;
-      target.deaths++;
-      target.respawnTimer = 3.0;
-      target.respawnAt = this.platform.now() + 3000;
-      shooter.kills++;
+      if (isFormalCombat) {
+        target.deaths++;
+        shooter.kills++;
+      }
+      const respawnSec = isFormalCombat ? 3.0 : 2.2;
+      target.respawnTimer = respawnSec;
+      target.respawnAt = this.platform.now() + respawnSec * 1000;
 
       // 淘汰时同步弹出车内乘客并清除自身乘客状态，避免幽灵座位卡死！
       if (getVehicleMaxPassengers(target.vehicle) > 0) {
@@ -2387,17 +2488,24 @@ export class P2PRoomClient {
         this.localAlive = false;
         this.localVehicleHp = 0;
         this.localVehicleMaxHp = 0;
-        this.callbacks.onNotice?.('已被淘汰', `被「${shooter.name}」的${weaponName}命中，3 秒后自动复活`);
+        this.callbacks.onNotice?.(
+          isFormalCombat ? '已被淘汰' : '切磋落败',
+          `被「${shooter.name}」的${weaponName}命中，${respawnSec} 秒后原地重整旗鼓`,
+        );
       }
 
-      if (this.config.mode === 'team') {
-        if (shooter.team === 'red') this.redScore++;
-        else if (shooter.team === 'blue') this.blueScore++;
-      } else {
-        this.redScore = Math.max(this.redScore, shooter.kills);
+      if (isFormalCombat) {
+        if (this.config.mode === 'team') {
+          if (shooter.team === 'red') this.redScore++;
+          else if (shooter.team === 'blue') this.blueScore++;
+        } else {
+          this.redScore = Math.max(this.redScore, shooter.kills);
+        }
       }
 
-      const text = `${shooter.name} [${weaponName}] 淘汰了 ${target.name}`;
+      const text = isFormalCombat
+        ? `${shooter.name} [${weaponName}] 淘汰了 ${target.name}`
+        : `⚡ 自由切磋：${shooter.name} [${weaponName}] 击败了 ${target.name}`;
       this.callbacks.onKillFeed?.({
         id: 500000 + this.msgSeq++,
         text,
@@ -2408,12 +2516,14 @@ export class P2PRoomClient {
       this.broadcastRoomSync();
       this.emitRoom();
 
-      // 提前达到目标分结束对局
-      const scoreTarget = this.config.mode === 'team' ? Math.max(5, this.config.teamSize * 5) : 15;
-      if (this.config.mode === 'team' && (this.redScore >= scoreTarget || this.blueScore >= scoreTarget)) {
-        this.finishMatch();
-      } else if (this.config.mode === 'ffa' && shooter.kills >= scoreTarget) {
-        this.finishMatch();
+      if (isFormalCombat) {
+        // 提前达到目标分结束对局
+        const scoreTarget = this.config.mode === 'team' ? Math.max(5, this.config.teamSize * 5) : 15;
+        if (this.config.mode === 'team' && (this.redScore >= scoreTarget || this.blueScore >= scoreTarget)) {
+          this.finishMatch();
+        } else if (this.config.mode === 'ffa' && shooter.kills >= scoreTarget) {
+          this.finishMatch();
+        }
       }
     }
   }
@@ -2446,7 +2556,7 @@ export class P2PRoomClient {
         if (this.collider && this.collider.collidesBox(cx, gy + 0.05, cz, 0.52, 1.75)) return false;
         for (const other of all) {
           if (other.id === bot.id || !other.alive) continue;
-          if (Math.abs(other.y - gy) < 2.2 && Math.hypot(cx - other.x, cz - other.z) < 1.35) return false;
+          if (Math.abs(other.y - gy) < 2.35 && Math.hypot(cx - other.x, cz - other.z) < 1.95) return false;
         }
         return true;
       };
@@ -2622,8 +2732,9 @@ export class P2PRoomClient {
         e.vz = drv.vz ?? 0;
       }
 
-      if (this.phase === 'playing' && this.config.mode !== 'coop_roam') {
-        const now = this.platform.now();
+      const now = this.platform.now();
+      const isFormalCombat = this.phase === 'playing' && this.config.mode !== 'coop_roam';
+      if (isFormalCombat) {
         const prevSec = Math.ceil(this.timeRemainingSec);
         if (this.matchEndAt > 0) {
           this.timeRemainingSec = Math.max(0, (this.matchEndAt - now) / 1000);
@@ -2635,38 +2746,43 @@ export class P2PRoomClient {
         } else if (Math.ceil(this.timeRemainingSec) !== prevSec) {
           this.emitRoom();
         }
+        this.updateHostBots(dt);
+      }
 
-        // 复活计时（使用真实时钟截止时间，不受房主掉帧影响）
-        let slot = 0;
-        for (const e of this.hostEntities.values()) {
-          slot++;
-          if (!e.alive) {
-            e.respawnTimer = e.respawnAt > 0 ? Math.max(0, (e.respawnAt - now) / 1000) : Math.max(0, e.respawnTimer - dt);
-            if (e.respawnTimer <= 0) {
-              const sp = getSafeSpawnPoint(e.team, slot, this.collider);
-              e.hp = 100;
-              e.alive = true;
-              e.respawnAt = 0;
-              e.x = sp.x;
-              e.y = sp.y;
-              e.z = sp.z;
-              e.yaw = sp.yaw;
-              if (e.id === this.localPlayerId) {
-                this.localHp = 100;
-                this.localAlive = true;
-                this.callbacks.onLocalRespawn?.(sp.x, sp.z, sp.yaw);
-              } else if (!e.isBot) {
-                const conn = this.guestConns.get(e.id);
-                if (conn?.open) {
-                  conn.send({ type: 'respawn', targetId: e.id, x: sp.x, z: sp.z, yaw: sp.yaw } satisfies HostToClientMsg);
-                }
+      // 抛物线弹道与复活计时在正式对战与自由同游切磋中均全天候生效
+      this.updateHostProjectiles(dt);
+      let slot = 0;
+      const alivePoints: Array<{ x: number; z: number }> = [];
+      for (const a of this.hostEntities.values()) {
+        if (a.alive) alivePoints.push({ x: a.x, z: a.z });
+      }
+      for (const e of this.hostEntities.values()) {
+        slot++;
+        if (!e.alive) {
+          e.respawnTimer = e.respawnAt > 0 ? Math.max(0, (e.respawnAt - now) / 1000) : Math.max(0, e.respawnTimer - dt);
+          if (e.respawnTimer <= 0) {
+            const center = isFormalCombat ? this.arenaCenter : { x: e.x, z: e.z };
+            const sp = getSafeSpawnPoint(e.team, slot, this.collider, center, alivePoints);
+            alivePoints.push({ x: sp.x, z: sp.z });
+            e.hp = 100;
+            e.alive = true;
+            e.respawnAt = 0;
+            e.x = sp.x;
+            e.y = sp.y;
+            e.z = sp.z;
+            e.yaw = sp.yaw;
+            if (e.id === this.localPlayerId) {
+              this.localHp = 100;
+              this.localAlive = true;
+              this.callbacks.onLocalRespawn?.(sp.x, sp.z, sp.yaw);
+            } else if (!e.isBot) {
+              const conn = this.guestConns.get(e.id);
+              if (conn?.open) {
+                conn.send({ type: 'respawn', targetId: e.id, x: sp.x, z: sp.z, yaw: sp.yaw } satisfies HostToClientMsg);
               }
             }
           }
         }
-
-        this.updateHostProjectiles(dt);
-        this.updateHostBots(dt);
       }
 
       this.syncAcc += dt;

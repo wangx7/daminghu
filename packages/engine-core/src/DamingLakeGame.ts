@@ -33,6 +33,7 @@ import {
   type SkinId,
   type TeamId,
   type VehicleMode,
+  type WeaponId,
   type WorldRidesSyncState,
 } from '@daminghu/shared';
 import { GuofengBgmEngine } from './bgmEngine';
@@ -162,6 +163,8 @@ export class DamingLakeGame {
 
   private fireworkId: EquippedFireworkId = null;
   private selectedFireworkAmmo: FireworkToolId = 'gatling';
+  private lastCombatWeaponId: WeaponId = 'spring_blaster';
+  private wasInOnlineCombatMatch = false;
   private fireworkCooldown = 0;
   private sparklerBurnSec = 0;
   private fireworkCastSeq = 1;
@@ -188,6 +191,9 @@ export class DamingLakeGame {
   private skinId: SkinId = 'summer_lotus';
   private quality: GraphicsQuality = 'high';
   private effectiveQuality: GraphicsQuality = 'high';
+  private dynamicDprScale = 1.0;
+  private dprGovernorAcc = 0;
+  private lastInteractionAt = 0;
   private flightRenderingActive = false;
   private renderPaused = false;
   private inputBlocked = false;
@@ -314,7 +320,10 @@ export class DamingLakeGame {
     this.container = container;
     this.callbacks = callbacks;
     this.platform = options.platform ?? createBrowserPlatformAdapter();
-    this.quality = options.initialQuality ?? (this.platform.isMobileViewport() ? 'medium' : 'high');
+    this.quality =
+      options.initialQuality ??
+      (this.platform.detectRecommendedQuality?.() ?? (this.platform.isMobileViewport() ? 'medium' : 'high'));
+    this.lastInteractionAt = this.platform.now();
     if (options.initialVisitedIds?.length) {
       for (const id of options.initialVisitedIds) {
         this.visitedIds.add(id);
@@ -338,11 +347,13 @@ export class DamingLakeGame {
       antialias: this.quality !== 'low',
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(this.platform.getDevicePixelRatio(), this.quality === 'high' ? 2 : 1.5));
+    this.renderer.setPixelRatio(
+      Math.min(this.platform.getDevicePixelRatio(), this.getPixelRatioCap(this.quality, false)),
+    );
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.quality === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.info.autoReset = false;
     this.container.appendChild(this.renderer.domElement);
 
@@ -353,8 +364,8 @@ export class DamingLakeGame {
 
     const voxelMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.04,
+      roughness: 0.78,
+      metalness: 0.05,
     });
     voxelMat.userData.keepAlive = true;
     this.voxelMat = voxelMat;
@@ -525,15 +536,14 @@ export class DamingLakeGame {
             this.huxinArena.clearTableGame();
           }
         }
-        if (snap.phase === 'playing') {
-          if (this.combat.mode !== 'roam') {
-            this.combat.setMode('roam', this.player.pos.x, this.player.pos.z);
-          }
-          if (snap.config.mode !== 'coop_roam' && this.combat.weaponId === null) {
-            this.combat.setWeapon('spring_blaster');
-            this.syncArmedCameraState();
-          }
+        const inOnlineCombat = snap.status === 'connected' && snap.phase === 'playing' && snap.config.mode !== 'coop_roam';
+        if (snap.phase === 'playing' && this.combat.mode !== 'roam') {
+          this.combat.setMode('roam', this.player.pos.x, this.player.pos.z);
         }
+        if (inOnlineCombat && (!this.wasInOnlineCombatMatch || this.combat.weaponId === null || this.fireworkId !== null)) {
+          this.prepareModeTransition(true);
+        }
+        this.wasInOnlineCombatMatch = inOnlineCombat;
         this.syncBgmScene();
         this.callbacks.onRoomUpdate?.(snap);
         this.emitHud();
@@ -568,8 +578,8 @@ export class DamingLakeGame {
           }
         }
       },
-      onProjectileFx: (_shooterId, x, y, z, yaw, weaponId, pitch) => {
-        this.remotePlayers.spawnProjectileFx(x, y, z, yaw, weaponId, pitch ?? 0);
+      onProjectileFx: (shooterId, x, y, z, yaw, weaponId, pitch) => {
+        this.remotePlayers.spawnProjectileFx(x, y, z, yaw, weaponId, pitch ?? 0, shooterId);
       },
       onLocalRespawn: (x, z, yaw) => {
         this.player.teleport(x, z, yaw);
@@ -988,6 +998,7 @@ export class DamingLakeGame {
   }
 
   rotateCamera(dx: number, dy: number) {
+    this.lastInteractionAt = this.platform.now();
     if (this.localRideId && this.player.activeRideKind === 'coaster' && this.player.rideFirstPerson) {
       this.player.fpLookYaw = THREE.MathUtils.clamp((this.player.fpLookYaw ?? 0) - dx * 0.0048, -1.85, 1.85);
       this.player.fpLookPitch = THREE.MathUtils.clamp((this.player.fpLookPitch ?? 0) + dy * 0.0038, -0.68, 0.72);
@@ -1001,10 +1012,12 @@ export class DamingLakeGame {
   }
 
   zoomCamera(delta: number) {
+    this.lastInteractionAt = this.platform.now();
     this.player.camDist = THREE.MathUtils.clamp((this.player.camDist ?? 14) + delta, 6, 62);
   }
 
   setVirtualFire(active: boolean) {
+    this.lastInteractionAt = this.platform.now();
     this.virtualFire = active;
     if (active && !this.inputBlocked) {
       if (this.fireworkId !== null) {
@@ -1016,6 +1029,9 @@ export class DamingLakeGame {
   }
 
   setVirtualJoystick(moveX: number, moveZ: number) {
+    if (Math.abs(moveX) > 0.02 || Math.abs(moveZ) > 0.02) {
+      this.lastInteractionAt = this.platform.now();
+    }
     this.virtualInput.moveX = moveX;
     this.virtualInput.moveZ = moveZ;
     if (this.director.active && (Math.abs(moveX) > 0.15 || Math.abs(moveZ) > 0.15)) {
@@ -1058,8 +1074,8 @@ export class DamingLakeGame {
     this.lastBatchCullX = focusPos.x;
     this.lastBatchCullZ = focusPos.z;
     this.lastBatchCullQuality = level;
-    const maxDist = level === 'low' ? 420 : level === 'medium' ? 500 : 545;
-    const shadowDist = level === 'low' ? 78 : level === 'medium' ? 104 : 128;
+    const maxDist = level === 'low' ? 420 : level === 'medium' ? 500 : level === 'ultra' ? 585 : 545;
+    const shadowDist = level === 'low' ? 78 : level === 'medium' ? 104 : level === 'ultra' ? 142 : 128;
     const children = grp.children;
     for (let i = 0; i < children.length; i++) {
       const mesh = children[i] as THREE.Mesh;
@@ -1085,18 +1101,24 @@ export class DamingLakeGame {
   }
 
   private getRenderIntervalMs(): number {
-    if (this.player.flying || this.room.currentPassengerVehicle === 'heli') return 1000 / 45;
+    const recentlyInteracted = this.platform.now() - this.lastInteractionAt < 4500;
+    if (this.player.flying || this.room.currentPassengerVehicle === 'heli') {
+      return this.quality === 'high' || this.quality === 'ultra' ? 1000 / 60 : 1000 / 48;
+    }
     const activeEffects =
+      recentlyInteracted ||
+      this.lookPointers.size > 0 ||
       this.minghuShow.active ||
       this.chaoranFireworks.hasActiveFx() ||
       this.handheldFireworks.getActiveFountainCount() > 0 ||
       this.combat.weaponId !== null ||
+      this.fireworkId !== null ||
       this.virtualFire ||
       this.mouseAutoFire ||
       this.dialogueActive ||
       this.director.active ||
       this.huxinArena.stage !== 'idle';
-    if (activeEffects || (this.player.speed || 0) > 1.25 || this.localRideId) return 1000 / 60;
+    if (activeEffects || (this.player.speed || 0) > 0.35 || this.localRideId) return 1000 / 60;
     return 1000 / 30;
   }
 
@@ -1167,9 +1189,18 @@ export class DamingLakeGame {
 
   setQuality(level: GraphicsQuality) {
     this.quality = level;
+    this.dynamicDprScale = 1.0;
+    this.dprGovernorAcc = 0;
     this.applyQualitySettings(level);
     this.bgm.playUiClick();
-    const label = level === 'low' ? '流畅省电' : level === 'medium' ? '均衡推荐' : '极致光影';
+    const label =
+      level === 'low'
+        ? '流畅节能'
+        : level === 'medium'
+          ? '均衡高清'
+          : level === 'ultra'
+            ? '极致原画'
+            : '臻享超清';
     this.callbacks.onNotice?.('画质切换', `已切换至「${label}」画质`);
     this.emitHud();
   }
@@ -1182,13 +1213,28 @@ export class DamingLakeGame {
   }
 
   private getPixelRatioCap(level: GraphicsQuality, isFlying: boolean) {
-    if (!isFlying) return level === 'low' ? 1.0 : level === 'medium' ? 1.35 : 1.75;
-    return level === 'low' ? 1.0 : level === 'medium' ? 1.15 : 1.5;
+    const base = !isFlying
+      ? level === 'low'
+        ? 1.15
+        : level === 'medium'
+          ? 1.55
+          : level === 'ultra'
+            ? 2.5
+            : 2.0
+      : level === 'low'
+        ? 1.0
+        : level === 'medium'
+          ? 1.3
+          : level === 'ultra'
+            ? 2.0
+            : 1.65;
+    const scaled = level === 'low' ? base : Math.max(1.25, base * this.dynamicDprScale);
+    return Number(scaled.toFixed(2));
   }
 
-  private syncFlightQuality() {
+  private syncFlightQuality(forceApplyDpr = false) {
     const isFlying = this.isFlightRenderingActive();
-    if (isFlying === this.flightRenderingActive) return;
+    if (!forceApplyDpr && isFlying === this.flightRenderingActive) return;
     this.flightRenderingActive = isFlying;
     this.renderer.setPixelRatio(Math.min(
       this.platform.getDevicePixelRatio(),
@@ -1197,12 +1243,34 @@ export class DamingLakeGame {
     this.resize();
   }
 
+  private updateDynamicQualityGovernor(dt: number) {
+    if (this.quality === 'low' || this.perfFrameCount < 24) return;
+    this.dprGovernorAcc += dt;
+    if (this.dprGovernorAcc < 1.6) return;
+    this.dprGovernorAcc = 0;
+    let sum = 0;
+    for (let i = 0; i < this.perfFrameCount; i++) sum += this.perfFrameTimes[i];
+    const avgMs = sum / this.perfFrameCount;
+    let nextScale = this.dynamicDprScale;
+    // 若仅在静默待机降帧（30fps）期间则不触发画质缩放
+    if (this.getRenderIntervalMs() > 20) return;
+    if (avgMs > 23.5 && this.dynamicDprScale > 0.84) {
+      nextScale = Math.max(0.84, Number((this.dynamicDprScale - 0.08).toFixed(2)));
+    } else if (avgMs < 15.6 && this.dynamicDprScale < 1.0) {
+      nextScale = Math.min(1.0, Number((this.dynamicDprScale + 0.08).toFixed(2)));
+    }
+    if (nextScale !== this.dynamicDprScale) {
+      this.dynamicDprScale = nextScale;
+      this.syncFlightQuality(true);
+    }
+  }
+
   private applyQualitySettings(level: GraphicsQuality) {
     this.effectiveQuality = level;
     this.flightRenderingActive = this.isFlightRenderingActive();
     const maxDpr = this.getPixelRatioCap(level, this.flightRenderingActive);
     this.renderer.setPixelRatio(Math.min(this.platform.getDevicePixelRatio(), maxDpr));
-    this.world.viewRadius = level === 'low' ? 3 : level === 'medium' ? 4 : 5;
+    this.world.viewRadius = level === 'low' ? 3 : level === 'medium' ? 4 : level === 'ultra' ? 6 : 5;
     this.vegetation.setQuality(level);
     this.water.setQuality?.(level);
     this.sky.setQuality?.(level);
@@ -1222,25 +1290,96 @@ export class DamingLakeGame {
     const isArmed = this.combat.weaponId !== null;
     const wasArmed = !!this.player.armed;
     this.player.armed = isArmed;
-    // 刚拔枪时若镜头俯角过大，自动回正到舒适平视角度，方便直接瞄准远处敌人
-    if (isArmed && !wasArmed && (this.player.camPitch ?? 0) > 0.14) {
-      this.player.camPitch = 0.05;
+    // 刚拔枪（或从放烟花仰视切入对战）时自动将俯角/大仰角回正到平视水平线，方便即刻锁敌开火！
+    if (isArmed && !wasArmed) {
+      const pitch = this.player.camPitch ?? 0;
+      if (pitch > 0.14 || pitch < -0.16) {
+        this.player.camPitch = 0.04;
+      }
     }
   }
 
-  setWeapon(weaponId: EquippedWeaponId) {
+  /**
+   * 统一跨玩法状态切换协调器：确保棋牌桌、巡游镜头、闲坐、随身烟花与对战武器之间切换零残留、来去自如
+   */
+  private prepareModeTransition(enteringCombat: boolean) {
+    if (this.huxinArena.stage !== 'idle') {
+      this.leaveHuxinMagicArena();
+    }
+    if (this.director.active) {
+      this.director.stopTour();
+    }
+    if (this.dialogueActive) {
+      this.dialogueActive = false;
+    }
+    if (enteringCombat) {
+      if (this.fireworkId !== null) {
+        this.setFireworkTool(null, true);
+      }
+      if (this.player.sittingSeat) {
+        this.player.sittingSeat = null;
+      }
+      if (this.player.activeEmote) {
+        this.player.activeEmote = null;
+        this.player.emoteTimer = 0;
+      }
+      const targetWeapon = this.combat.weaponId ?? this.lastCombatWeaponId ?? 'spring_blaster';
+      this.setWeapon(targetWeapon, true);
+      const pitch = this.player.camPitch ?? 0;
+      if (pitch > 0.14 || pitch < -0.16) {
+        this.player.camPitch = 0.04;
+      }
+    }
+  }
+
+  setWeapon(weaponId: EquippedWeaponId, silent = false) {
+    if (weaponId !== null) {
+      this.lastCombatWeaponId = weaponId;
+    }
     this.combat.setWeapon(weaponId);
     if (weaponId !== null && this.fireworkId !== null) {
       this.setFireworkTool(null, true);
     }
     if (weaponId === null) {
       this.mouseAutoFire = false;
+      this.virtualFire = false;
       this.lastAimTargetId = null;
       this.releasePointerLock();
     }
     this.syncArmedCameraState();
-    this.bgm.playUiClick();
+    if (!silent) {
+      this.bgm.playUiClick();
+    }
     this.emitHud(true);
+  }
+
+  /** 一键拔出上次使用的趁手兵器（在游乐场、自由漫游或放烟花时皆可秒切进入战斗态） */
+  equipPreferredWeapon(): WeaponId {
+    this.boundUnlockAudio();
+    if (this.fireworkId !== null) {
+      this.setFireworkTool(null, true);
+    }
+    const target = this.combat.weaponId ?? this.lastCombatWeaponId ?? 'spring_blaster';
+    this.setWeapon(target);
+    return target;
+  }
+
+  /** 循环秒切已解锁武器列表（单手轮盘快捷切枪） */
+  cycleWeapon(unlockedList?: readonly WeaponId[]): WeaponId {
+    this.boundUnlockAudio();
+    const pool: readonly WeaponId[] =
+      unlockedList && unlockedList.length > 0
+        ? unlockedList
+        : (['spring_blaster', 'lotus_mortar', 'quehua_bow'] as const);
+    if (this.combat.weaponId === null) {
+      const preferred = pool.includes(this.lastCombatWeaponId) ? this.lastCombatWeaponId : pool[0];
+      this.setWeapon(preferred);
+      return preferred;
+    }
+    const curIdx = pool.indexOf(this.combat.weaponId);
+    const next = pool[(curIdx + 1) % pool.length];
+    this.setWeapon(next);
+    return next;
   }
 
   /**
@@ -1627,8 +1766,12 @@ export class DamingLakeGame {
     this._tmpAimTarget.copy(camPos).addScaledVector(this._tmpCamDir, aimDist);
 
     const candidates: AimCandidate[] = this.combat.getAimCandidates();
-    if (this.room.isCombatMatch) {
-      const netCandidates = this.remotePlayers.getAimCandidates(this.room.localTeam, this.room.currentRoomMode);
+    if (this.room.active && (this.room.isCombatMatch || this.combat.weaponId !== null)) {
+      const netCandidates = this.remotePlayers.getAimCandidates(
+        this.room.localTeam,
+        this.room.currentRoomMode,
+        this.combat.weaponId !== null,
+      );
       for (let i = 0; i < netCandidates.length; i++) {
         candidates.push(netCandidates[i]);
       }
@@ -1640,9 +1783,10 @@ export class DamingLakeGame {
       maxRange: aimDist,
       candidates,
       mode: this.combat.mode,
-      isMultiplayerCombat: this.room.isCombatMatch,
+      isMultiplayerCombat: this.room.isCombatMatch || (this.room.active && this.combat.weaponId !== null),
       isTouch: this.lastPointerType === 'touch' || this.platform.isMobileViewport(),
       previousTargetId: this.lastAimTargetId,
+      collider: this.collider,
     });
     this.lastAimTargetId = locked?.id ?? null;
 
@@ -1690,9 +1834,9 @@ export class DamingLakeGame {
     });
     const provisionalYaw = Math.atan2(provisional.x, provisional.z);
     this._tmpMuzzle.set(
-      this.player.pos.x + Math.sin(provisionalYaw) * 1.4,
-      this.player.pos.y + 1.45,
-      this.player.pos.z + Math.cos(provisionalYaw) * 1.4,
+      this.player.pos.x + Math.sin(provisionalYaw) * 0.55,
+      this.player.pos.y + 1.42,
+      this.player.pos.z + Math.cos(provisionalYaw) * 0.55,
     );
     const launchDir = computeBallisticAimDirection({
       origin: this._tmpMuzzle,
@@ -1733,6 +1877,7 @@ export class DamingLakeGame {
       boatStyle: this.player.boatStyle ?? 'rowboat',
       skinId: this.skinId,
       weaponId: this.combat.weaponId,
+      lastWeaponId: this.lastCombatWeaponId,
       fireworkId: this.fireworkId,
       sitting: !!this.player.sittingSeat,
       emote: (this.player.activeEmote as EmoteId | null) ?? null,
@@ -1820,23 +1965,23 @@ export class DamingLakeGame {
 
   setGameMode(mode: GameMode) {
     this.boundUnlockAudio();
+    this.lastInteractionAt = this.platform.now();
     this.combat.setMode(mode, this.player.pos.x, this.player.pos.z);
-    if (mode !== 'roam' && this.combat.weaponId === null) {
-      this.setWeapon('spring_blaster');
-    } else if (mode === 'roam') {
-      this.setWeapon(null);
+    if (mode !== 'roam') {
+      this.prepareModeTransition(true);
     } else {
-      this.syncArmedCameraState();
+      this.prepareModeTransition(false);
+      this.setWeapon(null, true);
     }
     this.syncBgmScene();
     const modeName =
       mode === 'roam'
-        ? '自由漫游（空手赏景）'
+        ? '自由漫游（随时可拔枪切磋或赏景）'
         : mode === 'hunt'
           ? '趣味打鸟抓鱼'
           : mode === 'practice_solo'
-            ? '单排试炼（6名移动靶）'
-            : '红蓝对抗练习（4v4）';
+            ? '单排觉醒试炼（6名游侠靶）'
+            : '4v4 阵营团战演练';
     this.callbacks.onNotice?.('模式切换', `当前模式：${modeName}`);
     this.emitHud();
   }
@@ -2047,10 +2192,6 @@ export class DamingLakeGame {
 
   boardPublicRide(rideId: string, preferredSeat?: number) {
     this.boundUnlockAudio();
-    if (this.room.isCombatMatch) {
-      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可乘坐公共游乐设施或叮铛车！');
-      return;
-    }
     this.director.stopTour();
     if (this.room.active) {
       this.room.requestBoardRide(rideId, preferredSeat);
@@ -2218,10 +2359,6 @@ export class DamingLakeGame {
     }
     if (this.localRideId) {
       this.leavePublicRide();
-    }
-    if (this.room.isCombatMatch) {
-      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可乘坐泉水叮铛车！');
-      return;
     }
     let target = this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 24);
     if (!target) {
@@ -2577,6 +2714,7 @@ export class DamingLakeGame {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
+    this.lastInteractionAt = this.platform.now();
     // 弹窗/车库打开或输入框/下拉框/可编辑区打字时拦截游戏快捷键
     const target = e.target as HTMLElement | null;
     const tag = target?.tagName;
@@ -2996,6 +3134,7 @@ export class DamingLakeGame {
       maxHp: this.combat.playerMaxHp,
       skinId: this.skinId,
       weaponId: this.combat.weaponId,
+      lastWeaponId: this.lastCombatWeaponId,
       fireworkId: this.fireworkId,
       sittingAnywhere: !!this.player.sittingSeat,
       activeEmote: (this.player.activeEmote as EmoteId | null) ?? null,
@@ -3185,10 +3324,55 @@ export class DamingLakeGame {
             this.boardPublicRide('slide_nw', autoLane * 2);
           }
         }
+      }
+    }
 
-        // 人与人 / 人与 AI 实体防穿模推离（步行/跑车/划船均生效，自动忽略同车乘客/司机）
-        if (!this.player.ridingBus && !this.player.ridingCruise && this.player.ridingFerrisCabin < 0 && !this.player.inHeli) {
-          const minSep = this.player.inCar ? 2.1 : 1.35;
+    // 先推进联机状态、远端角色插值与本地 AI 对战步进，再做零滞后防穿模推离与相机结算！
+    const localNetState = this.getLocalNetState();
+    this.room.update(dt, localNetState);
+    if (!remoteUpdatedThisFrame) {
+      this.remotePlayers.update(
+        dt,
+        this.simTime,
+        this.room.active
+          ? {
+              id: this.room.currentPlayerId,
+              x: localNetState.x,
+              y: localNetState.y,
+              z: localNetState.z,
+              yaw: localNetState.yaw,
+              vehicle: localNetState.vehicle,
+            }
+          : null,
+        this.rideRegistry,
+      );
+    }
+
+    const remoteBallisticTargets =
+      this.room.active && (this.room.isCombatMatch || this.combat.weaponId !== null)
+        ? this.remotePlayers.getBallisticTargets(
+            this.room.localTeam,
+            this.room.currentRoomMode,
+            this.combat.weaponId !== null,
+          )
+        : undefined;
+    this.combat.update(dt, this.elapsed, this.player.pos, this.camera, remoteBallisticTargets);
+
+    if (!inDirector) {
+      const chunkBudget = this.getChunkBuildBudget();
+      // 人与人 / 人与 AI 实体零滞后防穿模推离（步行 1.95m / 跑车游船 2.85m，两轮迭代 + 法向速度消解，彻底消除贴脸穿模！）
+      if (
+        !this.localRideId &&
+        !this.room.currentPassengerOf &&
+        !this.player.ridingBus &&
+        !this.player.ridingCruise &&
+        this.player.ridingFerrisCabin < 0 &&
+        !this.player.inHeli
+      ) {
+        const minSep = this.player.inCar || this.player.inBoat ? 2.85 : 1.95;
+        const colR = this.player.inCar ? 0.72 : 0.38;
+        let movedAny = false;
+        for (let iter = 0; iter < 2; iter++) {
           const p1 = this.combat.resolvePlayerPushOut(this.player.pos.x, this.player.pos.y, this.player.pos.z, minSep);
           const p2 = this.remotePlayers.resolvePlayerPushOut(
             this.player.pos.x,
@@ -3200,18 +3384,37 @@ export class DamingLakeGame {
           );
           const totalDx = p1.dx + p2.dx;
           const totalDz = p1.dz + p2.dz;
-          const colR = this.player.inCar ? 0.72 : 0.38;
-          if (Math.abs(totalDx) > 1e-4 && !this.collider.collidesBox(this.player.pos.x + totalDx, this.player.pos.y, this.player.pos.z, colR, 1.4)) {
+          const pushLen = Math.hypot(totalDx, totalDz);
+          if (pushLen <= 1e-4) break;
+          if (
+            Math.abs(totalDx) > 1e-4 &&
+            !this.collider.collidesBox(this.player.pos.x + totalDx, this.player.pos.y, this.player.pos.z, colR, 1.4)
+          ) {
             this.player.pos.x += totalDx;
+            movedAny = true;
           }
-          if (Math.abs(totalDz) > 1e-4 && !this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z + totalDz, colR, 1.4)) {
+          if (
+            Math.abs(totalDz) > 1e-4 &&
+            !this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z + totalDz, colR, 1.4)
+          ) {
             this.player.pos.z += totalDz;
+            movedAny = true;
           }
-          if (Math.abs(totalDx) > 1e-4 || Math.abs(totalDz) > 1e-4) {
-            this.player.root.position.copy(this.player.pos);
+          // 消解朝向对手内部的水平残余速度分量，使贴身走位顺滑绕行不顶模
+          const nx = totalDx / pushLen;
+          const nz = totalDz / pushLen;
+          const inward = (this.player.velX || 0) * nx + (this.player.velZ || 0) * nz;
+          if (inward < 0) {
+            this.player.velX -= inward * nx;
+            this.player.velZ -= inward * nz;
           }
         }
+        if (movedAny) {
+          this.player.root.position.copy(this.player.pos);
+        }
+      }
 
+      if (!this.localRideId && !this.room.currentPassengerOf) {
         if (this.huxinArena.stage !== 'idle') {
           const vh = this.container.clientHeight || window.innerHeight || 900;
           this.huxinArena.updateTabletopCamera(this.camera, dt, this.camera.aspect, vh);
@@ -3220,7 +3423,7 @@ export class DamingLakeGame {
           }
         } else {
           this.huxinArena.releaseCamera(this.camera);
-          if (this.camera.fov !== 56) {
+          if (this.camera.fov !== 56 && (this.player.speed || 0) < 0.2) {
             this.camera.fov = 56;
             this.camera.updateProjectionMatrix();
           }
@@ -3231,6 +3434,7 @@ export class DamingLakeGame {
         }
       }
       this.syncFlightQuality();
+      this.updateDynamicQualityGovernor(dt);
       this.world.update(this.player.pos.x, this.player.pos.z, chunkBudget.max, chunkBudget.budgetMs);
       this.updateCameraEffects(dt);
       this.updateFiring(dt);
@@ -3260,26 +3464,6 @@ export class DamingLakeGame {
       carouselPos: this.coreRefs.playground?.carousel?.center,
       bgm: this.bgm,
     });
-    this.combat.update(dt, this.elapsed, this.player.pos, this.camera);
-    const localNetState = this.getLocalNetState();
-    this.room.update(dt, localNetState);
-    if (!remoteUpdatedThisFrame) {
-      this.remotePlayers.update(
-        dt,
-        this.simTime,
-        this.room.active
-          ? {
-              id: this.room.currentPlayerId,
-              x: localNetState.x,
-              y: localNetState.y,
-              z: localNetState.z,
-              yaw: localNetState.yaw,
-              vehicle: localNetState.vehicle,
-            }
-          : null,
-        this.rideRegistry,
-      );
-    }
     this.checkLandmarkDiscovery();
 
     this.hudEmitAcc += dt;

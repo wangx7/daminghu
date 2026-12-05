@@ -22,6 +22,8 @@ import {
   type FiveElement,
 } from '@daminghu/shared';
 import { useGameStore } from '../stores/gameStore';
+import { DIVINATION_TOPIC_ICON_MAP, type HudIconName } from '../utils/hudIcons';
+import HudIcon from './HudIcon.vue';
 
 const props = defineProps<{
   game: DamingLakeGame | null;
@@ -48,6 +50,7 @@ const followUpInput = ref('');
 const showFollowUpInput = ref(false);
 const scrollCollapsed = ref(false);
 const hasCastThisVisit = ref(false);
+let keepFarewellVoice = false;
 const result = ref<DivinationResult | null>(null);
 const readingStep = ref(0);
 const audioMode = ref<DaoistAudioMode>('neural_voice');
@@ -117,10 +120,16 @@ function speak(text: string, clipId?: DaoistVoiceClipId) {
   }, 26);
 }
 
+const audioModeIcon = computed<HudIconName>(() => {
+  if (audioMode.value === 'neural_voice') return 'volume-on';
+  if (audioMode.value === 'guqin_only') return 'music';
+  return 'volume-off';
+});
+
 const audioModeLabel = computed(() => {
-  if (audioMode.value === 'neural_voice') return '🎙️ 真人配音';
-  if (audioMode.value === 'guqin_only') return '🎻 古琴清磬';
-  return '🔇 已静音';
+  if (audioMode.value === 'neural_voice') return '真人配音';
+  if (audioMode.value === 'guqin_only') return '古琴清磬';
+  return '已静音';
 });
 
 function cycleAudioMode() {
@@ -173,6 +182,7 @@ function closeImmediately() {
 
 function sayFarewell() {
   const clip: DaoistVoiceClipId = hasCastThisVisit.value ? 'farewell_cast' : 'farewell_walk';
+  keepFarewellVoice = true;
   props.game?.playDivinationSfx('bell');
   props.game?.playDaoistDialogueCue(clip);
   closeImmediately();
@@ -231,12 +241,15 @@ watch(
   (open) => {
     if (open) {
       hasCastThisVisit.value = false;
+      keepFarewellVoice = false;
       audioMode.value = props.game?.getDaoistAudioMode() ?? 'neural_voice';
       openGreet();
       window.addEventListener('keydown', handleKeyDown);
     } else {
       window.removeEventListener('keydown', handleKeyDown);
-      props.game?.stopDaoistVoice();
+      if (!keepFarewellVoice) {
+        props.game?.stopDaoistVoice();
+      }
       clearActiveTimers();
     }
   },
@@ -245,7 +258,9 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeyDown);
-  props.game?.stopDaoistVoice();
+  if (!keepFarewellVoice) {
+    props.game?.stopDaoistVoice();
+  }
   clearActiveTimers();
 });
 
@@ -507,10 +522,11 @@ function formatTime(ts: number): string {
   <div v-if="store.divinationOpen" class="rpg-dialogue-layer" role="dialog" aria-modal="true">
     <!-- 顶部极轻电影条（含仙风道骨语音开关 + 离开） -->
     <div class="rpg-top-bar">
-      <span class="rpg-scene-tag">☯ 青云道长 · 卜算问卦</span>
+      <span class="rpg-scene-tag ico-inline"><HudIcon name="taiji" size="sm" /> 青云道长 · 卜算问卦</span>
       <div class="rpg-top-right">
-        <button class="rpg-voice-btn" :class="{ muted: audioMode === 'muted' }" @click="cycleAudioMode">
-          {{ audioModeLabel }}
+        <button class="rpg-voice-btn ico-inline" :class="{ muted: audioMode === 'muted' }" @click="cycleAudioMode">
+          <HudIcon :name="audioModeIcon" size="xs" />
+          <span>{{ audioModeLabel }}</span>
         </button>
         <button class="rpg-leave-btn" @click="store.closeDivination()">离开 (ESC)</button>
       </div>
@@ -555,7 +571,7 @@ function formatTime(ts: number): string {
 
       <!-- 浮空卡片 2：梅花易数报数 -->
       <div v-if="stage === 'cast_meihua'" class="rpg-float-card compact">
-        <div class="ritual-title">🌸 梅花报数（选填）</div>
+        <div class="ritual-title ico-inline"><HudIcon name="lotus" size="xs" /> 梅花报数（选填）</div>
         <div class="mh-inputs">
           <input v-model="mhNum1" type="number" min="1" max="9999" placeholder="数一（如 18）" />
           <input v-model="mhNum2" type="number" min="1" max="9999" placeholder="数二（如 36）" />
@@ -564,7 +580,7 @@ function formatTime(ts: number): string {
 
       <!-- 浮空卡片 2B：随心测字米字格 -->
       <div v-if="stage === 'cast_cezi'" class="rpg-float-card">
-        <div class="ritual-title">✍️ 随心写一字 · 观形断象</div>
+        <div class="ritual-title ico-inline"><HudIcon name="brush" size="xs" /> 随心写一字 · 观形断象</div>
         <form class="cezi-form" @submit.prevent="runCeZi()">
           <input
             v-model="ceziChar"
@@ -603,7 +619,7 @@ function formatTime(ts: number): string {
 
       <!-- 浮空卡片 2C：四柱八字生辰排盘 -->
       <div v-if="stage === 'cast_bazi'" class="rpg-float-card bazi-card">
-        <div class="ritual-title">📜 四柱八字 · 纯本地干支排盘</div>
+        <div class="ritual-title ico-inline"><HudIcon name="scroll" size="xs" /> 四柱八字 · 纯本地干支排盘</div>
         <div class="bazi-grid">
           <label>
             <span>公历年</span>
@@ -633,7 +649,7 @@ function formatTime(ts: number): string {
             </button>
           </div>
         </div>
-        <div class="bazi-privacy">🔒 仅在本地排盘计算，绝不上传任何信息</div>
+        <div class="bazi-privacy ico-inline"><HudIcon name="lock" size="xs" /> 仅在本地排盘计算，绝不上传任何信息</div>
       </div>
 
       <!-- 浮空玉简 3：玄墨鎏金古风玉简（支持一键收合为签条，彻底告别网页白底卡片） -->
@@ -763,7 +779,7 @@ function formatTime(ts: number): string {
       <div v-if="stage === 'history'" class="jade-scroll history-scroll">
         <div class="jade-scroll-rod" />
         <div class="jade-scroll-body">
-          <div class="jade-meta">📜 近日卦录（点选重温）</div>
+          <div class="jade-meta ico-inline"><HudIcon name="scroll" size="xs" /> 近日卦录（点选重温）</div>
           <div class="history-items">
             <button
               v-for="item in store.divinationHistory"
@@ -784,19 +800,19 @@ function formatTime(ts: number): string {
         <template v-if="stage === 'greet'">
           <div class="greet-grid">
             <button class="rpg-choice-btn compact-choice" @click="chooseMethod('liuyao')">
-              <span class="choice-dot">🪙</span> 铜钱六爻
+              <span class="choice-dot"><HudIcon name="coin" size="xs" /></span> 铜钱六爻
             </button>
             <button class="rpg-choice-btn compact-choice" @click="chooseMethod('meihua')">
-              <span class="choice-dot">🌸</span> 梅花易数
+              <span class="choice-dot"><HudIcon name="lotus" size="xs" /></span> 梅花易数
             </button>
             <button class="rpg-choice-btn compact-choice" @click="chooseMethod('xiaoliuren')">
-              <span class="choice-dot">✋</span> 小六壬
+              <span class="choice-dot"><HudIcon name="palm" size="xs" /></span> 小六壬
             </button>
             <button class="rpg-choice-btn compact-choice" @click="chooseMethod('cezi')">
-              <span class="choice-dot">✍️</span> 随心测字
+              <span class="choice-dot"><HudIcon name="brush" size="xs" /></span> 随心测字
             </button>
             <button class="rpg-choice-btn compact-choice" @click="chooseMethod('bazi')">
-              <span class="choice-dot">📜</span> 四柱八字
+              <span class="choice-dot"><HudIcon name="scroll" size="xs" /></span> 四柱八字
             </button>
             <button v-if="store.divinationHistory.length" class="rpg-choice-btn subtle compact-choice" @click="openHistory">
               <span class="choice-dot">◇</span> 卦录 ({{ store.divinationHistory.length }})
@@ -825,7 +841,7 @@ function formatTime(ts: number): string {
               class="rpg-choice-btn compact-choice"
               @click="proceedToCast(t.id, userQuestion)"
             >
-              <span class="choice-dot">{{ t.icon }}</span> 问{{ t.label }}
+              <span class="choice-dot"><HudIcon :name="DIVINATION_TOPIC_ICON_MAP[t.id]" size="xs" /></span> 问{{ t.label }}
             </button>
             <button class="rpg-choice-btn subtle compact-choice" @click="openGreet">
               <span class="choice-dot">◇</span> 换种古法
@@ -835,7 +851,7 @@ function formatTime(ts: number): string {
 
         <template v-else-if="stage === 'cast_liuyao'">
           <button class="rpg-choice-btn highlight" :disabled="coinSpinning" @click="throwOneYao">
-            <span class="choice-dot">🪙</span> 亲手掷第 {{ Math.min(6, coinThrows.length + 1) }} 爻（{{ coinThrows.length }}/6）
+            <span class="choice-dot"><HudIcon name="coin" size="xs" /></span> 亲手掷第 {{ Math.min(6, coinThrows.length + 1) }} 爻（{{ coinThrows.length }}/6）
           </button>
           <button class="rpg-choice-btn" :disabled="coinSpinning" @click="castLiuYaoRemaining">
             <span class="choice-dot">◆</span> 一气掷完剩余 {{ 6 - coinThrows.length }} 爻
@@ -847,10 +863,10 @@ function formatTime(ts: number): string {
 
         <template v-else-if="stage === 'cast_meihua'">
           <button v-if="userQuestion.trim()" class="rpg-choice-btn highlight" @click="castMeiHuaByText">
-            <span class="choice-dot">✍️</span> 以所写心念「测字起卦」
+            <span class="choice-dot"><HudIcon name="brush" size="xs" /></span> 以所写心念「测字起卦」
           </button>
           <button class="rpg-choice-btn" :class="{ highlight: !userQuestion.trim() }" @click="castMeiHuaByTime">
-            <span class="choice-dot">🌸</span> 按当前「{{ currentShichen }}」直接起卦
+            <span class="choice-dot"><HudIcon name="lotus" size="xs" /></span> 按当前「{{ currentShichen }}」直接起卦
           </button>
           <button class="rpg-choice-btn" @click="castMeiHuaRandom">
             <span class="choice-dot">◆</span> 随口报两数起卦
@@ -865,10 +881,10 @@ function formatTime(ts: number): string {
 
         <template v-else-if="stage === 'cast_xlr'">
           <button v-if="userQuestion.trim()" class="rpg-choice-btn highlight" @click="castXiaoLiuRenByText">
-            <span class="choice-dot">✍️</span> 依所写心念起课
+            <span class="choice-dot"><HudIcon name="brush" size="xs" /></span> 依所写心念起课
           </button>
           <button class="rpg-choice-btn" :class="{ highlight: !userQuestion.trim() }" @click="castXiaoLiuRenNow">
-            <span class="choice-dot">✋</span> 按此时辰掐指一算
+            <span class="choice-dot"><HudIcon name="palm" size="xs" /></span> 按此时辰掐指一算
           </button>
           <button class="rpg-choice-btn" @click="castXiaoLiuRenRandom">
             <span class="choice-dot">◆</span> 随缘起一课
@@ -881,7 +897,7 @@ function formatTime(ts: number): string {
         <template v-else-if="stage === 'cast_cezi'">
           <div class="reading-btn-row">
             <button class="rpg-choice-btn highlight compact-choice" :disabled="!ceziChar.trim()" @click="runCeZi()">
-              <span class="choice-dot">✍️</span> 请道长拆字断象
+              <span class="choice-dot"><HudIcon name="brush" size="xs" /></span> 请道长拆字断象
             </button>
             <button class="rpg-choice-btn subtle compact-choice" @click="openGreet">
               <span class="choice-dot">◇</span> 返回重选
@@ -892,7 +908,7 @@ function formatTime(ts: number): string {
         <template v-else-if="stage === 'cast_bazi'">
           <div class="reading-btn-row">
             <button class="rpg-choice-btn highlight compact-choice" @click="runBaZi">
-              <span class="choice-dot">📜</span> 请道长排盘批流年
+              <span class="choice-dot"><HudIcon name="scroll" size="xs" /></span> 请道长排盘批流年
             </button>
             <button class="rpg-choice-btn subtle compact-choice" @click="openGreet">
               <span class="choice-dot">◇</span> 返回重选
@@ -930,14 +946,14 @@ function formatTime(ts: number): string {
               class="rpg-choice-btn highlight compact-choice"
               @click="isTyping ? finishTypingOnly() : finishTypingOrAdvance()"
             >
-              <span class="choice-dot">◆</span> {{ isTyping ? '听完这句' : '继续听解 ▶' }}
+              <span class="choice-dot"><HudIcon name="chevron-right" size="xs" /></span> {{ isTyping ? '听完这句' : '继续听解' }}
             </button>
             <button
               class="rpg-choice-btn compact-choice"
               :class="{ highlight: readingStep >= 2 && !showFollowUpInput }"
               @click="toggleFollowUpPanel"
             >
-              <span class="choice-dot">💬</span> {{ showFollowUpInput ? '收起追问' : '向道长追问' }}
+              <span class="choice-dot"><HudIcon name="chat" size="xs" /></span> {{ showFollowUpInput ? '收起追问' : '向道长追问' }}
             </button>
             <button class="rpg-choice-btn compact-choice" @click="openGreet">
               <span class="choice-dot">◆</span> 再算一卦
@@ -1993,6 +2009,9 @@ function formatTime(ts: number): string {
 }
 
 .choice-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: #fde68a;
   font-size: 11.5px;
 }

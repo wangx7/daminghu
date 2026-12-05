@@ -31,6 +31,10 @@ export interface BallisticTarget {
   y: number;
   z: number;
   hitRadius: number;
+  /** Optional vertical capsule bottom Y (feet) for full-body hit detection */
+  capsuleBottomY?: number;
+  /** Optional vertical capsule top Y (head) for full-body hit detection */
+  capsuleTopY?: number;
   /** Optional ground/feet position for splash distance; defaults to (x, y, z) */
   splashX?: number;
   splashY?: number;
@@ -96,6 +100,65 @@ export function segmentSphereIntersectT(
 }
 
 /**
+ * 连续碰撞检测（CCD）：计算线段 A -> B 与竖直胶囊体 (cx, [y0, y1], cz, radius) 的精确首次相交参数 t ∈ [0, 1]。
+ * 利用集合恒等式 Capsule = Cylinder(y∈[y0,y1]) ∪ Sphere(y0) ∪ Sphere(y1)，闭式求最小入口 t，杜绝擦头/修脚漏判。
+ */
+export function segmentCapsuleIntersectT(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  y0: number,
+  y1: number,
+  cz: number,
+  radius: number,
+): number | null {
+  if (y0 >= y1) {
+    return segmentSphereIntersectT(ax, ay, az, bx, by, bz, cx, (y0 + y1) * 0.5, cz, radius);
+  }
+  let bestT = Infinity;
+
+  const tBot = segmentSphereIntersectT(ax, ay, az, bx, by, bz, cx, y0, cz, radius);
+  if (tBot !== null && tBot < bestT) bestT = tBot;
+  if (bestT === 0) return 0;
+
+  const tTop = segmentSphereIntersectT(ax, ay, az, bx, by, bz, cx, y1, cz, radius);
+  if (tTop !== null && tTop < bestT) bestT = tTop;
+  if (bestT === 0) return 0;
+
+  const rSq = radius * radius;
+  const fx = ax - cx;
+  const fz = az - cz;
+  const cXZ = fx * fx + fz * fz - rSq;
+  if (cXZ <= 0) {
+    if (ay >= y0 && ay <= y1) return 0;
+  } else {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const lenXZSq = dx * dx + dz * dz;
+    if (lenXZSq > 1e-10) {
+      const bXZ = 2 * (fx * dx + fz * dz);
+      const disc = bXZ * bXZ - 4 * lenXZSq * cXZ;
+      if (disc >= 0) {
+        const tCyl = (-bXZ - Math.sqrt(disc)) / (2 * lenXZSq);
+        if (tCyl >= 0 && tCyl <= 1 && tCyl < bestT) {
+          const hitY = ay + dy * tCyl;
+          if (hitY >= y0 && hitY <= y1) {
+            bestT = tCyl;
+          }
+        }
+      }
+    }
+  }
+
+  return bestT <= 1 ? bestT : null;
+}
+
+/**
  * 计算溅射衰减系数与伤害（本地练习场与联机房主共用，保证双端结算一致）
  */
 export function computeSplashFalloff(distance: number, splashRadius: number): number {
@@ -147,20 +210,41 @@ export function resolveBallisticSegment(
     }
   }
 
-  // 2. 地面/水面碰撞
+  // 2. 地面/水面碰撞（仅当起点在当前段地面上方且终点穿入地面以下时线性插值，避免远端高坡误判 t=0）
   if (groundY !== undefined && nextY <= groundY) {
-    const groundT = prevY > groundY && prevY !== nextY ? Math.max(0, Math.min(1, (prevY - groundY) / (prevY - nextY))) : 0;
-    if (groundT < bestT) {
-      bestT = groundT;
+    if (prevY > groundY && prevY !== nextY) {
+      const groundT = Math.max(0, Math.min(1, (prevY - groundY) / (prevY - nextY)));
+      if (groundT < bestT) {
+        bestT = groundT;
+        hitType = 'ground';
+        targetId = null;
+      }
+    } else if (prevY <= groundY - 0.35) {
+      bestT = 0;
       hitType = 'ground';
       targetId = null;
     }
   }
 
-  // 3. 所有候选目标的连续路径碰撞（取沿路径最近者）
+  // 3. 所有候选目标的连续路径碰撞（支持竖直胶囊全身判定，取沿路径最近者）
   for (let i = 0; i < targets.length; i++) {
     const tgt = targets[i];
-    const t = segmentSphereIntersectT(prevX, prevY, prevZ, nextX, nextY, nextZ, tgt.x, tgt.y, tgt.z, tgt.hitRadius);
+    const t =
+      tgt.capsuleBottomY !== undefined && tgt.capsuleTopY !== undefined
+        ? segmentCapsuleIntersectT(
+            prevX,
+            prevY,
+            prevZ,
+            nextX,
+            nextY,
+            nextZ,
+            tgt.x,
+            tgt.capsuleBottomY,
+            tgt.capsuleTopY,
+            tgt.z,
+            tgt.hitRadius,
+          )
+        : segmentSphereIntersectT(prevX, prevY, prevZ, nextX, nextY, nextZ, tgt.x, tgt.y, tgt.z, tgt.hitRadius);
     if (t !== null && t < bestT) {
       bestT = t;
       hitType = 'target';
@@ -240,19 +324,35 @@ export function traceAuthoritativeBallistic(params: {
   let impactZ = originZ;
   let travelDistance = 0;
 
-  // 无重力武器直接单段精确判定（含地面高度校验，快且无步进误差）
+  // 无重力武器按局部地形分段精确判定（避免直取 135m 远处高坡地面高度导致近处目标被 t=0 吞弹！）
   if (weapon.gravity <= 0) {
-    const endX = originX + ndx * weapon.maxRange;
-    const endY = originY + ndy * weapon.maxRange;
-    const endZ = originZ + ndz * weapon.maxRange;
-    const groundY = getGroundHeight ? Math.max(0.4, getGroundHeight(endX, endZ)) : undefined;
-    const seg = resolveBallisticSegment(originX, originY, originZ, endX, endY, endZ, targets, collider, groundY);
-    hitType = seg.hitType;
-    directTargetId = seg.targetId;
-    impactX = seg.impactX;
-    impactY = seg.impactY;
-    impactZ = seg.impactZ;
-    travelDistance = Math.hypot(impactX - originX, impactY - originY, impactZ - originZ);
+    const segStep = getGroundHeight ? 6.0 : weapon.maxRange;
+    const totalSteps = Math.max(1, Math.ceil(weapon.maxRange / segStep));
+    for (let s = 0; s < totalSteps; s++) {
+      const d0 = (s / totalSteps) * weapon.maxRange;
+      const d1 = ((s + 1) / totalSteps) * weapon.maxRange;
+      const sx0 = originX + ndx * d0;
+      const sy0 = originY + ndy * d0;
+      const sz0 = originZ + ndz * d0;
+      const sx1 = originX + ndx * d1;
+      const sy1 = originY + ndy * d1;
+      const sz1 = originZ + ndz * d1;
+      const groundY = getGroundHeight ? Math.max(0.4, getGroundHeight(sx1, sz1)) : undefined;
+      const seg = resolveBallisticSegment(sx0, sy0, sz0, sx1, sy1, sz1, targets, collider, groundY);
+      if (seg.hitType !== 'none') {
+        hitType = seg.hitType;
+        directTargetId = seg.targetId;
+        impactX = seg.impactX;
+        impactY = seg.impactY;
+        impactZ = seg.impactZ;
+        travelDistance = Math.hypot(impactX - originX, impactY - originY, impactZ - originZ);
+        break;
+      }
+      impactX = sx1;
+      impactY = sy1;
+      impactZ = sz1;
+      travelDistance = d1;
+    }
   } else {
     const maxSteps = Math.ceil(maxLifeSec / stepDt);
     for (let step = 0; step < maxSteps; step++) {
@@ -419,6 +519,7 @@ export function selectBestAimTarget(params: {
   isMultiplayerCombat?: boolean;
   isTouch?: boolean;
   previousTargetId?: string | null;
+  collider?: SolidRaycaster | null;
 }): AimSelectionResult | null {
   const {
     rayOrigin,
@@ -429,6 +530,7 @@ export function selectBestAimTarget(params: {
     isMultiplayerCombat = false,
     isTouch = false,
     previousTargetId = null,
+    collider = null,
   } = params;
 
   const preferKind: 'enemy' | 'wildlife' | null =
@@ -450,7 +552,7 @@ export function selectBestAimTarget(params: {
     const ry = c.y - rayOrigin.y;
     const rz = c.z - rayOrigin.z;
     const t = rx * rayDir.x + ry * rayDir.y + rz * rayDir.z;
-    if (t <= 2 || t > maxRange) continue;
+    if (t <= 0.6 || t > maxRange) continue;
 
     const px = rayOrigin.x + rayDir.x * t - c.x;
     const py = rayOrigin.y + rayDir.y * t - c.y;
@@ -463,6 +565,12 @@ export function selectBestAimTarget(params: {
       Math.min(c.assistMaxRadius * assistScale, c.assistBaseRadius * assistScale + t * distGrowRate),
     );
     if (!isDirect && perpDist > assistRadius) continue;
+
+    // 防止磁吸锁定被实心墙体完全遮挡的目标
+    if (!isDirect && collider && t > 3.5) {
+      const blocked = collider.raycastSolid(rayOrigin.x, rayOrigin.y, rayOrigin.z, c.x, c.y, c.z, 0.75);
+      if (blocked && blocked.dist < t - 1.4) continue;
+    }
 
     const angularError = perpDist / t;
     const isPreferred = preferKind !== null && c.kind === preferKind;

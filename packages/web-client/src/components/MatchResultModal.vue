@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore } from '../stores/gameStore';
+import type { HudIconName } from '../utils/hudIcons';
+import HudIcon from './HudIcon.vue';
 
 const props = defineProps<{
   game: DamingLakeGame | null;
@@ -9,13 +11,21 @@ const props = defineProps<{
 
 const store = useGameStore();
 
+const titleIcon = computed<HudIconName>(() => {
+  const res = store.matchResult;
+  if (!res) return 'trophy';
+  if (res.mode === 'ffa') return 'trophy';
+  if (res.winnerTeam === 'red' || res.winnerTeam === 'blue') return 'flag';
+  return 'swords';
+});
+
 const titleText = computed(() => {
   const res = store.matchResult;
   if (!res) return '';
-  if (res.mode === 'ffa') return `🏆 个人混战冠军 · ${res.mvpName}`;
-  if (res.winnerTeam === 'red') return '🚩 超然红队 获胜！';
-  if (res.winnerTeam === 'blue') return '🚩 历下蓝队 获胜！';
-  return '🤝 势均力敌 · 平局！';
+  if (res.mode === 'ffa') return `个人混战冠军 · ${res.mvpName}`;
+  if (res.winnerTeam === 'red') return '超然红队 获胜！';
+  if (res.winnerTeam === 'blue') return '历下蓝队 获胜！';
+  return '势均力敌 · 平局！';
 });
 
 function playAgain() {
@@ -76,8 +86,12 @@ function onLeave() {
     <div class="mr3d-scene" @pointermove="onMove" @pointerleave="onLeave">
       <div class="mr3d-trophy" aria-hidden="true">
         <div class="mr3d-cube">
-          <span class="f f1">🏆</span><span class="f f2">🏆</span><span class="f f3">🏆</span>
-          <span class="f f4">🏆</span><span class="f f5">✨</span><span class="f f6">✨</span>
+          <span class="f f1"><HudIcon name="trophy" size="xl" /></span>
+          <span class="f f2"><HudIcon name="trophy" size="xl" /></span>
+          <span class="f f3"><HudIcon name="trophy" size="xl" /></span>
+          <span class="f f4"><HudIcon name="trophy" size="xl" /></span>
+          <span class="f f5"><HudIcon name="sparkle" size="lg" /></span>
+          <span class="f f6"><HudIcon name="sparkle" size="lg" /></span>
         </div>
         <div class="mr3d-ring" />
         <div class="mr3d-ring r2" />
@@ -87,8 +101,10 @@ function onLeave() {
       :style="{ transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)` }"
     >
       <div class="modal-header">
-        <h3>{{ titleText }}</h3>
-        <button class="close-btn" @click="closeModal">✕</button>
+        <h3 class="ico-inline"><HudIcon :name="titleIcon" size="md" /> {{ titleText }}</h3>
+        <button class="close-btn" @click="closeModal">
+          <HudIcon name="close" size="sm" />
+        </button>
       </div>
 
       <div v-if="store.matchResult.mode === 'team'" class="result-score-banner">
@@ -183,7 +199,7 @@ function onLeave() {
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 34px;
+  color: #fef08a;
   background: linear-gradient(135deg, rgba(250, 204, 21, 0.4), rgba(34, 211, 238, 0.28));
   border: 1.5px solid rgba(253, 230, 138, 0.85);
   box-shadow: inset 0 0 16px rgba(250, 204, 21, 0.4);

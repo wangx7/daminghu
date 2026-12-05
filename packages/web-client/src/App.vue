@@ -5,6 +5,7 @@ import { WEAPON_CATALOG } from '@daminghu/shared';
 import GameHud from './components/GameHud.vue';
 import { getP2PNetworkOptions } from './netConfig';
 import { useGameStore } from './stores/gameStore';
+import { readQuality } from './utils/storage';
 
 const stageRef = ref<HTMLElement | null>(null);
 const game = shallowRef<DamingLakeGame | null>(null);
@@ -96,6 +97,7 @@ async function mountGame() {
       {
         playerName: store.playerNickname,
         initialVisitedIds: store.visitedLandmarks,
+        initialQuality: readQuality(),
         network: getP2PNetworkOptions(),
       },
       (progress) => {

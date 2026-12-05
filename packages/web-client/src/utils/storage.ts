@@ -1,5 +1,7 @@
 /** 统一的 localStorage 访问层：存储被禁用（隐私模式 / 配额满）时静默降级，不影响本次会话。 */
 
+import type { GraphicsQuality } from '@daminghu/shared';
+
 export const STORAGE_KEYS = {
   unlocks: 'daminghu_unlocks_v1',
   divination: 'daminghu_divination_v1',
@@ -8,7 +10,15 @@ export const STORAGE_KEYS = {
   boardScore: 'daminghu_board_score_v1',
   bgmVolume: 'daminghu.bgmVol',
   aimSensitivity: 'daminghu.aimSensitivity',
+  quality: 'daminghu.quality',
 } as const;
+
+const VALID_QUALITIES: ReadonlySet<string> = new Set(['low', 'medium', 'high', 'ultra']);
+
+export function readQuality(): GraphicsQuality | undefined {
+  const raw = readStorage(STORAGE_KEYS.quality);
+  return raw && VALID_QUALITIES.has(raw) ? (raw as GraphicsQuality) : undefined;
+}
 
 export function readStorage(key: string): string | null {
   try {

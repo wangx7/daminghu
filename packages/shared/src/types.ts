@@ -9,9 +9,10 @@ import type {
   SkinId,
   TeamId,
   VehicleMode,
+  WeaponId,
 } from './skins';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface LandmarkSummary {
   id: string;
@@ -97,6 +98,7 @@ export interface HudSnapshot {
   maxHp: number;
   skinId: SkinId;
   weaponId: EquippedWeaponId;
+  lastWeaponId?: WeaponId;
   fireworkId: EquippedFireworkId;
   sittingAnywhere: boolean;
   activeEmote: EmoteId | null;
