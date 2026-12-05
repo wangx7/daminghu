@@ -2,7 +2,7 @@
 // 严格对照济南大明湖历下亭岛实景测绘与航拍/平视照片：
 // 1. 中心「历下亭」：低矮八角青石单级台基（无外栏杆）+ 内外双圈 16 根朱红圆柱（鼓形柱础）+ 内圈青绿雕花坐栏
 //    + 苏式彩画额枋与飞椽 + 八角重檐攒尖起翘青瓦屋面（筒瓦垄 + 白灰垂脊 + 五脊兽 + 攒尖宝顶）+ 上层八角青绿鎏金花罩
-//    + 乾隆御书「历下亭」南匾、「历亭千秋」北匾、龚易图抱柱名联 + 亭内 2022 复刻 3.24m 玻璃罩「乾隆御碑」与石桌石鼓凳
+//    + 乾隆御书「历下亭」南匾、「历亭千秋」北匾、龚易图抱柱名联 + 亭内石桌石鼓凳
 // 2. 北侧「名士轩」+ 西耳房：三级青石台基与踏跺、五开间硬山出厦青瓦白灰脊、六朱红檐柱、青绿低栏、暗胡桃木花雕格扇门窗、
 //    青砖粉墙、黑底金字「名士轩」匾与郭沫若楹联、轩内西壁李邕杜甫石刻与东壁何绍基诗碑
 // 3. 南侧「海右古亭」歇山大门 + 东西游廊 + 门东「历下亭」卧碑 + 东廊「重修历下亭记」嵌墙石碑 + 门前南伸半圆形亲水石台
@@ -874,7 +874,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
   }
 
   // =========================================================================
-  // 1. 中心主角：历下亭（正八角双圈 16 柱重檐攒尖顶 + 低矮单级石台基无外栏 + 内圈坐栏 + 乾隆御碑）
+  // 1. 中心主角：历下亭（正八角双圈 16 柱重檐攒尖顶 + 低矮单级石台基无外栏 + 内圈坐栏）
   // =========================================================================
   {
     const cx = 0.5, cz = 0.5;
@@ -973,18 +973,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     kit.addCylinder(cx, 12.88, cz, 0.04, 0.20, 0.44, 10, PAL.FINIAL_GOLD);
     glowKit.addCylinder(cx, 13.28, cz, 0.06, 0.09, 0.14, 8, PAL.GLOW_GOLD);
 
-    // 1G) 亭内北半部：2022 复刻 3.24m 玻璃罩「乾隆御碑」
-    addGlassCasedStele(kit, glassGroup, glassMat, cx, 0.48, -2.05, 3.24, 0);
-    const qianlongSteleSign = createSignboard({
-      title: '乾隆御碑', subtitle: '御制游历下亭诗', width: 0.96, height: 1.55,
-      bgColor: '#2d3339', borderColor: '#b99b52', textColor: '#ebe3ce', seal: '乾隆',
-    });
-    qianlongSteleSign.position.set(cx, 2.08, -1.48);
-    group.add(qianlongSteleSign);
-    // 乾隆御碑实心碰撞（紧贴碑体后移，确保前方 -1.48 碑匾不被遮挡！）
-    addSolidBox(cx - 0.72, 0.48, -2.48, cx + 0.72, 3.85, -1.68);
-
-    // 1H) 亭内南半部：石桌茶具 + 三只深青石鼓凳（保留 E 键品茗坐席！）
+    // 1G) 亭内南半部：石桌茶具 + 三只深青石鼓凳（保留 E 键品茗坐席！）
     kit.addCylinder(cx, 0.48, 1.15, 0.46, 0.56, 0.66, 8, PAL.STONE_DARK);
     kit.addCylinder(cx, 1.14, 1.15, 0.88, 0.84, 0.14, 8, PAL.STONE_MID);
     // 桌上紫砂茶壶与青瓷茶杯
@@ -998,7 +987,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
       kit.addCylinder(sx, 0.96, sz, 0.33, 0.33, 0.05, 8, PAL.STONE_MID);
     }
 
-    // 1I) 历下亭正匾与名联：南檐乾隆御书红底金字「历下亭」、北檐「历亭千秋」、南前柱龚易图红底金字抱柱联
+    // 1H) 历下亭正匾与名联：南檐乾隆御书红底金字「历下亭」、北檐「历亭千秋」、南前柱龚易图红底金字抱柱联
     const signSouth = createSignboard({
       title: '历下亭', width: 3.8, height: 1.38,
       bgColor: '#8d1c18', borderColor: '#f0c24b', textColor: '#ffeb99', seal: '乾隆', tilt: 0.12,

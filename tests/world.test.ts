@@ -365,6 +365,7 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
 
     //   - 历下亭正北中轴 (0, -16) 御碑亭迁离后畅通无阻，名士轩前设汉白玉踏步 (z=-23) 且南门敞开，西南御碑亭与南游廊屋檐留有净空 (z=16)
     assert.equal(collider.isSolid(0.5, 4.5, -16), false, 'Lixia north central axis should be unobstructed');
+    assert.equal(collider.isSolid(0.5, 4.5, -2.05), false, 'Lixia pavilion interior should have no Qianlong stele obstruction');
     assert.equal(collider.isSolid(0.5, 3.5, -22.5), true, 'Mingshixuan front marble step should exist at z=-23');
     assert.equal(collider.isSolid(0.5, 5.5, -26), false, 'Mingshixuan south doorway should be open');
     assert.equal(collider.isSolid(-12, 9.5, 16.2), false, 'Yubeiting roof and South Corridor roof must not overlap');
@@ -387,7 +388,7 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     const joinedText = renderedTexts.join('');
     for (const expectedText of [
       '众泉汇流', '鹊华烟雨', '汇波晚照', '湖心亭', '得月亭',
-      '寿星柳', '大眀湖', '济南战役国民党守军临时指挥部旧址', '乾隆御碑', '湖山佳境',
+      '寿星柳', '大眀湖', '济南战役国民党守军临时指挥部旧址', '御碑亭', '湖山佳境',
     ]) {
       assert.ok(joinedText.includes(expectedText), `Expected plaque/stele text "${expectedText}" to be rendered`);
     }
