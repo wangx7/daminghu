@@ -969,3 +969,34 @@ test('billiards camera switching toggles scenic/topdown cleanly and allows free 
 
   arena.dispose();
 });
+
+test('mahjong camera switching makes the tabletop easier to inspect from above', async () => {
+  const arena = new HuxinMagicArena(new THREE.Scene(), null);
+  const aspect = 16 / 9;
+  const camera = new THREE.PerspectiveCamera(56, aspect, 0.1, 1000);
+  const settle = () => {
+    for (let i = 0; i < 65; i++) arena.updateTabletopCamera(camera, 0.05, aspect);
+    return camera.position.clone();
+  };
+
+  arena.enterTableSession();
+  await new Promise<void>((resolve) => {
+    arena.onHudUpdated = ({ stage, activeGame }) => {
+      if (stage === 'playing' && activeGame === 'mahjong') resolve();
+    };
+    arena.syncRemoteTableGame('mahjong', null, { enabled: true, isHost: true, mySeat: 0, humanSeats: [0] });
+  });
+  arena.onHudUpdated = undefined;
+
+  assert.equal(arena.cameraMode, 'scenic');
+  const scenicPos = settle();
+  arena.useTabletopCameraControl();
+  assert.equal(arena.cameraMode, 'topdown');
+  const overheadPos = settle();
+  assert.ok(overheadPos.y > scenicPos.y + 0.5, 'Mahjong overhead view should raise the camera above the discard area');
+
+  arena.useTabletopCameraControl();
+  assert.equal(arena.cameraMode, 'scenic');
+  assert.ok(settle().distanceTo(scenicPos) < 0.05, 'Toggling back should restore the default Mahjong view');
+  arena.dispose();
+});

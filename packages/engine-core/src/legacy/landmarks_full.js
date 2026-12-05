@@ -1577,8 +1577,37 @@ function buildFeaturedDocks(solidMat, glowMat, collider, snowMeshes) {
     const rotY = Math.atan2(dx, dz);
 
     const v = new Vox(), g = new Vox();
-    // 历下亭码头牌楼前移至 z=-1（远离岛西石道端点），其余立于码头入口侧 z=-4
-    const archZ = dk.id === 'lixia_dock' ? -1 : -4;
+    if (dk.id === 'lixia_dock') {
+      // 实景历下亭码头：贴水平整青石过渡 + 亲水木栈登船台 + 精细圆柱拴船桩（无牌楼、无粗笨大方柱）
+      for (let x = -3; x <= 3; x++) {
+        for (let z = -1; z <= 7; z++) {
+          v.set(x, -1, z, z <= 1 ? C.STONE : C.WOOD_L);
+        }
+      }
+      const dg = placeVox(v, g, solidMat, glowMat, dk.x, 3, dk.z, collider, snowMeshes, 6, rotY);
+      const bollardGeo = new THREE.CylinderGeometry(0.18, 0.21, 1.05, 8);
+      const bollardMat = new THREE.MeshStandardMaterial({ color: C.WOOD_D, roughness: 0.78 });
+      const ropeGeo = new THREE.TorusGeometry(0.21, 0.045, 6, 12);
+      ropeGeo.rotateX(Math.PI / 2);
+      const ropeMat = new THREE.MeshStandardMaterial({ color: 0xc9a063, roughness: 0.8 });
+      for (const bx of [-2.85, 3.85]) {
+        for (const bz of [3.5, 7.2]) {
+          const post = new THREE.Mesh(bollardGeo, bollardMat);
+          post.position.set(bx, 0.52, bz);
+          post.castShadow = true;
+          post.receiveShadow = true;
+          dg.add(post);
+          const rope = new THREE.Mesh(ropeGeo, ropeMat);
+          rope.position.set(bx, 0.76, bz);
+          dg.add(rope);
+        }
+      }
+      grp.add(dg);
+      continue;
+    }
+
+    // 超然楼与南门码头保留迎宾牌楼，立于码头入口侧 z=-4。
+    const archZ = -4;
     for (const px of [-4, -2, 2, 4]) {
       v.box(px, 0, archZ, px, 5, archZ, C.RED);
       v.set(px, 0, archZ, C.MARBLE); // 汉白玉柱础

@@ -200,6 +200,11 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
     }
     return best;
   };
+  const canBoardNow = () => {
+    const cabinIdx = getNearestCabinIndex();
+    cabins[cabinIdx].getWorldPosition(_tmpV);
+    return _tmpV.y <= 9.0;
+  };
 
   const getSeatWorldPose = (seatIndex, out) => {
     const total = cabins.length * SEATS_PER_CABIN;
@@ -241,6 +246,8 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
         interactRadius: 23,
         deterministicRemoteSnap: true,
         supportsSeatSwitch: true,
+        canBoardNow: () => canBoardNow(),
+        getBoardingBlockedReason: () => '摩天轮吊篮尚未停靠登舱区，请稍候几秒再上车',
         getInteractAnchor(px, _py, pz) {
           const dist = Math.hypot(px - OX, pz - OZ);
           return {
@@ -248,7 +255,9 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
             y: 3.5,
             z: OZ,
             dist,
-            promptLabel: '按 E 键乘坐「明湖大摩天轮」（每舱 4 座，可与好友同舱赏全湖！）',
+            promptLabel: canBoardNow()
+              ? '按 E 键乘坐「明湖大摩天轮」（吊篮已停靠，可与好友同舱赏全湖！）'
+              : '明湖大摩天轮接驳中，请稍候吊篮抵达登舱区',
             actionLabel: '坐摩天轮',
           };
         },
@@ -957,16 +966,20 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
         supportsFirstPerson: true,
         supportsLaunch: true,
         canLaunchNow: () => state.phase === 'boarding',
+        canBoardNow: () => state.phase === 'boarding',
+        getBoardingBlockedReason: () => '过山车正在运行，请等待列车返回站台后乘坐',
         getInteractAnchor(px, _py, pz) {
           const dist = Math.hypot(px - ST_X, pz - ST_Z);
           const waitSec = Math.max(1, Math.ceil(BOARDING_SEC - state.phaseTime));
-          const sub = state.phase === 'boarding' ? `站台候车 ${waitSec}s` : '巡航中可直登空座';
+          const sub = state.phase === 'boarding' ? `站台候车 ${waitSec}s` : '运行中';
           return {
             x: ST_X,
             y: 4.0,
             z: ST_Z,
             dist,
-            promptLabel: `按 E 键乘坐「泉城飞龙过山车」（12 座 · ${sub}）`,
+            promptLabel: state.phase === 'boarding'
+              ? `按 E 键乘坐「泉城飞龙过山车」（12 座 · ${sub}）`
+              : '泉城飞龙过山车运行中，请稍候列车回站',
             actionLabel: '坐过山车',
           };
         },
@@ -1097,9 +1110,10 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
     if (Math.abs(i) > 2) v.set(i, 9, -5, C.MARBLE).set(i, 9, 5, C.MARBLE);
     if (Math.abs(i) > 2) v.set(-5, 9, i, C.MARBLE).set(5, 9, i, C.MARBLE);
   }
-  // 西侧 (-X) 宽阔可步行彩色阶梯（从地面 x=-13 步步登上 x=-6 平台顶 y=8！）
+  // 西侧 (-X) 宽阔可步行彩色阶梯：每级上升 1m，最后一阶平顺衔接 8m 顶台。
+  // 体素高度从 1 格开始逐级增加，不能从 2m 高的“墙面”起步。
   for (let step = 0; step < 8; step++) {
-    v.box(-13 + step, 0, -2, -13 + step, step + 1, 2, (step & 1) ? C.WOOD_L : C.YELLOW);
+    v.box(-13 + step, 0, -2, -13 + step, step, 2, (step & 1) ? C.WOOD_L : C.YELLOW);
   }
   // 顶部可爱白色云朵装饰亭顶
   v.box(-2, 9, -2, 2, 11, 2, (x, y, z) => (Math.abs(x) === 2 && Math.abs(z) === 2 ? C.RED : C.WALL_W));
@@ -1113,6 +1127,12 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
   sign.position.set(0.5, 5.2, 6.25);
   castleGrp.add(sign);
   root.add(castleGrp);
+
+  // 单向踏步补偿：角色脚底会始终贴住真实彩阶高度，避免斜向移动跨格时掉落或抖动。
+  // 这些踏板不阻挡玩家从下方跳起；最终仍由阶梯与平台本体负责实体碰撞。
+  for (let step = 0; step < 8; step++) {
+    collider.addCanopyPad(OX - 12.5 + step, 3 + step, OZ, 0.78);
+  }
 
   // 2) 4 条实景 3D 滑道样条（本地坐标叠加 OX, OZ）
   const laneSpecs = [
@@ -1233,7 +1253,6 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
     out.sitting = true;
     return true;
   };
-
   return {
     id: 'slide_nw',
     group: root,
@@ -1282,7 +1301,7 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
             preferredSeat: nearTop ? bestLane * 2 : undefined,
             promptLabel: nearTop
               ? `按 E 键从「${lanes[bestLane].name}」一冲而下！（可多人竞速同滑）`
-              : '按 E 键登顶体验「彩虹滑滑梯」（4 条滑道 · 支持多人竞速同滑！）',
+              : '走西侧彩色台阶登顶后进入滑道（到达滑道口自动滑下，也可按 E 直接体验）',
             actionLabel: '玩滑滑梯',
           };
         },
@@ -1433,6 +1452,7 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
     out.sitting = true;
     return true;
   };
+  const canBoardNow = () => Math.abs(curSwing) <= 0.22;
 
   return {
     id: 'pirate_nw',
@@ -1449,6 +1469,8 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
         interactRadius: 15,
         deterministicRemoteSnap: true,
         supportsSeatSwitch: true,
+        canBoardNow,
+        getBoardingBlockedReason: () => '海盗船正在高速摆动，请等船身回到登船平台后再上船',
         getInteractAnchor(px, _py, pz) {
           const dist = Math.hypot(px - OX, pz - OZ);
           return {
@@ -1456,7 +1478,9 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
             y: 4.0,
             z: OZ,
             dist,
-            promptLabel: '按 E 键登上「明湖海盗船」（8 座龙舟大摆船，体验高空失重！）',
+            promptLabel: canBoardNow()
+              ? '按 E 键登上「明湖海盗船」（已平稳停靠，可体验高空失重！）'
+              : '明湖海盗船摆幅较大，请等待船身靠近登船平台',
             actionLabel: '坐海盗船',
           };
         },
@@ -1606,6 +1630,12 @@ function buildSwingsAndTrampolines(solidMat, collider, snowMeshes) {
     out.sitting = true;
     return true;
   };
+  const canBoardNow = (seatIndex = -1) => {
+    if (seatIndex >= 0 && seatIndex < swingPivots.length) {
+      return Math.abs(swingPivots[seatIndex].angle) <= 0.18;
+    }
+    return swingPivots.some((sp) => Math.abs(sp.angle) <= 0.18);
+  };
 
   return {
     id: 'swing_nw',
@@ -1623,6 +1653,8 @@ function buildSwingsAndTrampolines(solidMat, collider, snowMeshes) {
         interactRadius: 11,
         deterministicRemoteSnap: true,
         supportsSeatSwitch: true,
+        canBoardNow,
+        getBoardingBlockedReason: () => '秋千仍在高位摆动，请等座板回到较低位置后乘坐',
         getInteractAnchor(px, _py, pz) {
           const dist = Math.hypot(px - OX, pz - OZ);
           return {
@@ -1630,9 +1662,17 @@ function buildSwingsAndTrampolines(solidMat, collider, snowMeshes) {
             y: 3.0,
             z: OZ,
             dist,
-            promptLabel: '按 E 键坐上「欢乐四人秋千」（4 座并排荡秋千！）',
+            promptLabel: canBoardNow()
+              ? '按 E 键坐上「欢乐四人秋千」（座板已回到安全高度！）'
+              : '欢乐四人秋千摆动中，请等待座板回到较低位置',
             actionLabel: '荡秋千',
           };
+        },
+        pickPreferredSeat(occupied) {
+          for (let i = 0; i < swingPivots.length; i++) {
+            if (!occupied.has(i) && canBoardNow(i)) return i;
+          }
+          return -1;
         },
         getSeatPose: getSeatWorldPose,
         getSeatLabel: (idx) => seatAnchors[idx % seatAnchors.length].label,

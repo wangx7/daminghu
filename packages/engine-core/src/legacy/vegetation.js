@@ -44,7 +44,7 @@ const LIXIA_ISLAND_WILLOWS = [
   { x: -26, z: 16, h: 7.8, leanX: -1, leanZ: 1 },
   { x: 18, z: -12, h: 8.4, leanX: 1, leanZ: -1 },
   { x: 22, z: 10, h: 7.6, leanX: 1, leanZ: 1 },
-  { x: 2, z: -19, h: 8.0, leanX: 0, leanZ: -1 },
+  { x: 8, z: -19, h: 8.0, leanX: 1, leanZ: -1 },
 ];
 
 // 建筑保护退让圈（防止自动配植树木侵入名亭、牌楼、长廊、泉池与观景广场）

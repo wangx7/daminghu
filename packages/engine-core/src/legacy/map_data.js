@@ -115,6 +115,10 @@ export const BRIDGES = [
       if (b.name === '园内拱桥' && Math.abs(b.x1 - 372) < 3 && Math.abs(b.z1 - 48) < 3) {
         return { ...b, name: '水西桥' };
       }
+      // 竹港清风水道上的鹊华路平板桥贴水而建会封死游船，抬高桥面形成桥洞供小木船通行
+      if (b.name === '鹊华路' && Math.abs(b.x1 - 554.7) < 1 && Math.abs(b.z1 + 292.1) < 1) {
+        return { ...b, arch: 3.0 };
+      }
       return b;
     }),
   {

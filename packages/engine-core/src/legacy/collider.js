@@ -427,6 +427,19 @@ EMPTY_SNOW_GEO.setAttribute('color', new THREE.BufferAttribute(new Float32Array(
 EMPTY_SNOW_GEO.userData.keepAlive = true;
 
 export function buildSnowCap(vox, minY = 2) {
+  return createLazySnowMesh(() => {
+    const snow = new Vox();
+    vox.each((x, y, z) => {
+      if (y >= minY && !vox.has(x, y + 1, z)) {
+        const c = hash(x, z, y) < 0.5 ? 0xf5faff : 0xe6f1fc;
+        snow.set(x, y + 1, z, c);
+      }
+    });
+    return snow.geometry(0.015);
+  });
+}
+
+export function createLazySnowMesh(buildGeoFn) {
   const mesh = new THREE.Mesh(EMPTY_SNOW_GEO, SNOW_MAT);
   mesh.castShadow = false;
   mesh.receiveShadow = true;
@@ -436,14 +449,7 @@ export function buildSnowCap(vox, minY = 2) {
   mesh.userData.ensureSnowGeometry = () => {
     if (!mesh.userData.isLazySnowPlaceholder) return;
     mesh.userData.isLazySnowPlaceholder = false;
-    const snow = new Vox();
-    vox.each((x, y, z) => {
-      if (y >= minY && !vox.has(x, y + 1, z)) {
-        const c = hash(x, z, y) < 0.5 ? 0xf5faff : 0xe6f1fc;
-        snow.set(x, y + 1, z, c);
-      }
-    });
-    mesh.geometry = snow.geometry(0.015);
+    mesh.geometry = buildGeoFn();
     mesh.userData.ensureSnowGeometry = null;
   };
   return mesh;

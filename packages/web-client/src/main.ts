@@ -11,6 +11,17 @@ if (typeof document !== 'undefined') {
   document.fonts?.load?.("24px 'WK'").catch(() => {});
 }
 
+// iOS Safari 会忽略 user-scalable=no：多指捏合会放大整页，导致右侧 HUD 被挤出视口且无法缩回
+if (typeof document !== 'undefined') {
+  for (const evt of ['gesturestart', 'gesturechange', 'gestureend']) {
+    document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+  }
+  const resetScroll = () => {
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+  };
+  window.visualViewport?.addEventListener('resize', resetScroll);
+}
+
 const app = createApp(App);
 app.use(createPinia());
 app.mount('#app');

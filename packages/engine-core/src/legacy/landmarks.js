@@ -1,6 +1,6 @@
 // 大明湖核心体素地标建筑库（4.0 精修版）：
 // 1. 超然楼 2.0：东西双面宏伟汉白玉御道石阶 + 实心雕花楼体 + 7层宽敞室外环绕观景走廊 + 斗拱吻兽
-// 2. 历下亭 2.0：舒展八角重檐翘角 + 金葫芦宝顶 + 亭内石桌茶具 + 杜甫名联
+// 2. 历下亭 5.1：八角重檐翘角 + 双层台基栏杆 + 金葫芦宝顶 + 亭内石桌茶具
 // 3. 大明湖正南门七楼大牌坊（面向正南迎客！正反双面蓝底金字「大明湖」+ 迎客亭房 + 石狮花坛）
 // 4. 北门 / 东门 / 老东门 + 真实 OSM 跨水桥梁 + 巡航画舫
 import * as THREE from 'three';
@@ -10,6 +10,7 @@ import {
 } from './map_data.js';
 import { buildSnowCap, createSignboard } from './collider.js';
 import { buildGates } from './gates.js';
+import { buildLixiaPavilionIsland } from './lixia_island.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -386,324 +387,9 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
   return { group, glowMat, light };
 }
 
-// ====== 2. 历下亭岛全岛皇家园林群 5.0（实景纠偏：八角十六柱历下亭 + 北侧名士轩(嵌李邕杜甫石刻) + 西侧临湖蔚蓝轩 + 西南乾隆御碑亭 + 东南古树寿星柳 + 南门海右古亭与门东卧碑）======
+// ====== 2. 历下亭岛全岛实景园林群（已迁至精细建筑模块 lixia_island.js）======
 function buildLixiaPavilion(solidMat, collider, snowMeshes) {
-  const v = new Vox();
-  const glow = new Vox();
-  const inOct = (x, z, R) => Math.max(Math.abs(x), Math.abs(z)) <= R && (Math.abs(x) + Math.abs(z)) <= Math.round(R * 1.414);
-
-  // 0) 全岛主轴与西渡口青石方砖御道（西码头 (-35,14) -> 传送点 (-22,1) -> 历下亭 (0,0) -> 南门 (0,19) & 北侧名士轩 (0,-24)）
-  const paveRoad = (x0, z0, x1, z1, hw = 2) => {
-    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0)));
-    for (let i = 0; i <= steps; i++) {
-      const cx = Math.round(x0 + ((x1 - x0) * i) / steps);
-      const cz = Math.round(z0 + ((z1 - z0) * i) / steps);
-      for (let dx = -hw; dx <= hw; dx++) {
-        for (let dz = -hw; dz <= hw; dz++) {
-          const px = cx + dx, pz = cz + dz;
-          v.set(px, -1, pz, ((px + pz) & 1) ? C.STONE : C.STONE_D);
-        }
-      }
-    }
-  };
-  paveRoad(-32, 14, -24, 6, 2);
-  paveRoad(-24, 6, -9, 0, 2);
-  paveRoad(-24, 6, -24, -8, 1);
-  paveRoad(0, -23, 0, 19, 2);
-  paveRoad(-11, 11, 0, 15, 1);
-  paveRoad(8, 0, 13, 0, 1);
-  // 中心历下亭院落开阔汉白玉/青石散水广场
-  for (let x = -11; x <= 11; x++) {
-    for (let z = -12; z <= 12; z++) {
-      if (Math.hypot(x, z) <= 11.5) v.set(x, -1, z, ((x + z) & 1) ? C.STONE : C.MARBLE);
-    }
-  }
-
-  // 1) 中心正八角汉白玉须弥座历下亭（内外双圈共 16 根朱红圆柱规制）
-  for (let x = -8; x <= 8; x++) {
-    for (let z = -8; z <= 8; z++) {
-      if (inOct(x, z, 8)) v.box(x, 0, z, x, 1, z, C.MARBLE);
-    }
-  }
-  // 四向亲水汉白玉阶梯
-  v.box(-2, 0, -9, 2, 0, -9, C.STONE);
-  v.box(-2, 0, 9, 2, 0, 9, C.STONE);
-  v.box(-9, 0, -2, -9, 0, 2, C.STONE);
-  v.box(9, 0, -2, 9, 0, 2, C.STONE);
-
-  // 外圈八根檐柱 + 柱头金彩雀替
-  const pillars = [[5, 2], [2, 5], [-2, 5], [-5, 2], [-5, -2], [-2, -5], [2, -5], [5, -2]];
-  for (const [px, pz] of pillars) {
-    v.box(px, 2, pz, px, 6, pz, C.RED);
-    v.set(px, 6, pz, C.GOLD);
-  }
-  // 南向与西向挂匾额枋
-  v.box(-2, 6, 5, 2, 6, 5, C.RED_D);
-  v.box(-5, 6, -2, -5, 6, 2, C.RED_D);
-
-  // 亭中偏南品茗石桌石凳（保留 E 键品茗坐席交互）
-  v.box(-1, 2, 0, 1, 3, 1, C.MARBLE);
-  v.set(0, 4, 0, C.ROOF_COPPER);
-  v.set(3, 2, 1, C.STONE).set(-3, 2, 1, C.STONE).set(0, 2, 3, C.STONE);
-
-  // 下层正八角重檐（八角飞檐翘角）
-  for (let step = 0; step < 3; step++) {
-    const R = 8 - step;
-    const M = Math.round(R * 1.414);
-    for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
-      if (Math.abs(x) + Math.abs(z) <= M) {
-        const isTip = step === 0 && (Math.abs(x) + Math.abs(z) === M) && (Math.abs(x) === R || Math.abs(z) === R);
-        v.set(x, 7 + step + (isTip ? 1 : 0), z, isTip ? C.ROOF_GOLD : C.ROOF);
-      }
-    }
-  }
-  for (const [px, pz] of pillars) {
-    glow.set(Math.sign(px) * (Math.abs(px) + 1), 6, Math.sign(pz) * (Math.abs(pz) + 1), C.LANTERN);
-  }
-
-  // 上层正八角亭身 + 攒尖金葫芦宝顶
-  for (let step = 0; step < 6; step++) {
-    const R = 5 - step;
-    if (R < 0) break;
-    const M = Math.round(R * 1.414);
-    for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
-      if (Math.abs(x) + Math.abs(z) <= M) v.set(x, 10 + step, z, step < 2 ? C.RED_D : C.ROOF);
-    }
-  }
-  v.box(0, 16, 0, 0, 18, 0, C.GOLD);
-  glow.set(0, 18, 0, C.GLOW_WARM);
-
-  // 2) 西南侧「乾隆御碑亭」（归位至岛南门西侧 x=-15..-9, z=8..14，青瓦卷棚顶，与南游廊留足净空且彻底让开北向名士轩中轴！）
-  v.box(-15, 0, 8, -9, 0, 14, C.STONE);
-  for (const [px, pz] of [[-14, 9], [-10, 9], [-14, 13], [-10, 13]]) {
-    v.box(px, 1, pz, px, 5, pz, C.RED);
-  }
-  v.box(-12, 1, 11, -12, 3, 11, C.STONE_D); // 约 2.5m 清代诗碑
-  // 青瓦卷棚圆润屋面（无尖耸正脊）
-  v.box(-16, 6, 7, -8, 6, 15, C.ROOF);
-  v.box(-15, 7, 9, -9, 7, 13, C.ROOF);
-
-  // 3) 北侧主殿「名士轩」（实景在主亭正北：坐北朝南面阔五间、带前外廊、汉白玉前踏步与东西耳房，敞门可见内壁李邕/杜甫线刻像！）
-  v.box(-12, 0, -33, 12, 1, -24, C.STONE);
-  v.box(-3, 0, -23, 3, 0, -23, C.MARBLE);
-  for (let x = -9; x <= 9; x++) {
-    for (let z = -32; z <= -26; z++) {
-      const onWall = Math.abs(x) === 9 || z === -32 || z === -26;
-      if (!onWall) continue;
-      // 南墙正中 x∈[-2,2] 敞开殿门，方便步入瞻仰东西两壁石刻
-      if (z === -26 && Math.abs(x) <= 2) {
-        v.set(x, 6, z, C.RED_D);
-        continue;
-      }
-      const isCornerOrPillar = Math.abs(x) === 9 || Math.abs(x) === 5 || Math.abs(x) === 3;
-      for (let y = 2; y <= 6; y++) {
-        v.set(x, y, z, isCornerOrPillar ? C.RED : C.WALL_W);
-      }
-    }
-  }
-  // 五开间前廊红柱
-  for (const px of [-9, -5, -3, 3, 5, 9]) v.box(px, 2, -24, px, 6, -24, C.RED);
-  // 东西耳房
-  for (const sx of [-1, 1]) {
-    const ex0 = sx < 0 ? -12 : 10, ex1 = sx < 0 ? -10 : 12;
-    v.box(ex0, 2, -31, ex1, 5, -27, C.WALL_W);
-    v.box(ex0 - 1, 6, -32, ex1 + 1, 6, -26, C.ROOF);
-  }
-  for (let s = 0; s < 4; s++) v.box(-10 + s, 7 + s, -33 + s, 10 - s, 7 + s, -23 - s, C.ROOF);
-  v.box(-6, 11, -28, 6, 11, -28, C.GOLD);
-  glow.set(-5, 6, -23, C.LANTERN).set(5, 6, -23, C.LANTERN);
-
-  // 4) 西侧临湖厅堂「蔚蓝轩」（实景在主亭西侧：红柱青瓦三间四面出厦，西望湖天一色蔚蓝！）
-  v.box(-31, 0, -20, -21, 1, -8, C.STONE);
-  v.box(-29, 2, -18, -23, 6, -10, (x, y, z) => {
-    const onEdge = x === -29 || x === -23 || z === -18 || z === -10;
-    if (!onEdge) return C.MARBLE;
-    if (y >= 3 && y <= 5 && ((x + z) & 1) === 0) return C.WOOD_D;
-    return (x === -29 || x === -23) && (z === -18 || z === -10 || z === -14) ? C.RED : C.WALL_W;
-  });
-  // 四面出厦外廊柱
-  for (const pz of [-19, -14, -9]) {
-    v.box(-30, 2, pz, -30, 6, pz, C.RED).box(-22, 2, pz, -22, 6, pz, C.RED);
-  }
-  for (let s = 0; s < 4; s++) v.box(-32 + s, 7 + s, -21 + s, -20 - s, 7 + s, -7 - s, C.ROOF);
-  v.box(-27, 11, -16, -26, 11, -12, C.GOLD);
-  glow.set(-21, 6, -16, C.LANTERN).set(-21, 6, -12, C.LANTERN);
-
-  // 5) 南侧登岛迎宾门「海右古亭」（x=-6..6, z=18..20）+ 门东侧卧碑 + 两侧沿湖长廊 + 东端「临湖阁」
-  for (const px of [-5, -2, 2, 5]) {
-    v.box(px, 0, 18, px, 6, 19, C.RED);
-  }
-  v.box(-5, 6, 18, 5, 6, 19, C.RED_D);
-  v.box(-7, 7, 17, 7, 7, 21, C.ROOF);
-  v.box(-5, 8, 18, 5, 8, 20, C.ROOF);
-  v.box(-3, 9, 19, 3, 9, 19, C.GOLD);
-  glow.set(-5, 5, 20, C.LANTERN).set(5, 5, 20, C.LANTERN);
-  // 门东侧卧碑（x=6..8, z=15）
-  v.box(6, 0, 15, 8, 2, 15, C.STONE_D);
-  // 南侧连缀游廊
-  for (let x = -14; x <= 11; x++) {
-    if (Math.abs(x) <= 5) continue;
-    v.set(x, 0, 18, C.STONE);
-    v.set(x, 1, 19, C.RED_D); // 临水美人靠
-    if (x % 4 === 0) v.box(x, 1, 17, x, 5, 17, C.RED).box(x, 1, 19, x, 5, 19, C.RED);
-    v.box(x, 6, 17, x, 6, 20, C.ROOF);
-  }
-  // 东侧临湖敞轩「临湖阁 / 杜公诗廊」（x=13..18, z=-4..4，避开东南 (12,10) 诗韵石碑与寿星柳）
-  v.box(13, 0, -4, 18, 1, 4, C.STONE);
-  for (const [px, pz] of [[14, -3], [17, -3], [14, 3], [17, 3]]) v.box(px, 2, pz, px, 5, pz, C.RED);
-  v.box(17, 2, -3, 17, 2, 3, C.WOOD_L);
-  for (let s = 0; s < 3; s++) v.box(12 + s, 6 + s, -5 + s, 19 - s, 6 + s, 5 - s, C.ROOF);
-  v.box(15, 9, -2, 15, 9, 2, C.GOLD);
-
-  // 6) 历下亭全岛古树（含东南古树「寿星柳 37010200556」、一级古国槐「AO-0002」及 5 株岛周垂柳）已全面迁至四季联动 InstancedMesh 植被系统（vegetation.js），此处保留太湖景石与石灯笼
-  {
-    for (const [rx, rz] of [[-16, -8], [-19, 14], [9, -15]]) {
-      v.box(rx - 1, 0, rz - 1, rx + 1, 2, rz + 1, C.STONE_D);
-      v.set(rx, 3, rz, C.STONE).set(rx + 1, 2, rz, C.STONE);
-    }
-    for (const [lx, lz] of [[-32, 11], [-32, 17], [-20, 4], [-20, 10], [-5, 14], [5, 14]]) {
-      v.box(lx, 0, lz, lx, 2, lz, C.STONE);
-      glow.set(lx, 3, lz, C.GLOW_WARM);
-      v.set(lx, 4, lz, C.ROOF);
-    }
-  }
-
-  // 防悬空底部石基延伸
-  const foot = [];
-  v.each((vx, vy, vz) => { if (vy === 0 || vy === -1) foot.push([vx, vy, vz]); });
-  for (const [fx, fy, fz] of foot) {
-    if (fy === 0) v.set(fx, -1, fz, C.STONE_D).set(fx, -2, fz, C.STONE_D);
-  }
-
-  const group = new THREE.Group();
-  group.add(v.mesh(solidMat, 0.03, glow));
-
-  // 补齐历下亭内圈 8 根朱红金箍圆柱（与外圈 8 柱合共 16 根圆柱实景规制，细圆柱不阻挡通行与坐席）
-  const innerColMat = new THREE.MeshStandardMaterial({ color: C.RED, roughness: 0.55 });
-  const innerColGeo = new THREE.CylinderGeometry(0.22, 0.24, 4.8, 10);
-  for (const [ix, iz] of [[3.2, 1.3], [1.3, 3.2], [-1.3, 3.2], [-3.2, 1.3], [-3.2, -1.3], [-1.3, -3.2], [1.3, -3.2], [3.2, -1.3]]) {
-    const cm = new THREE.Mesh(innerColGeo, innerColMat);
-    cm.position.set(ix + 0.5, 4.4, iz + 0.5);
-    group.add(cm);
-  }
-
-  // 2022 年按故宫拓片复刻安装的 3.24 米高「乾隆御碑」（置于主亭内偏北，二龙戏珠碑座 + 六龙捧珠碑额，不遮挡南侧品茗石凳）
-  const steleMat = new THREE.MeshStandardMaterial({ color: 0x5c636a, roughness: 0.75 });
-  const steleBase = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.64, 0.65), steleMat);
-  steleBase.position.set(0.5, 2.32, -2.5);
-  const steleBody = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.95, 0.34), steleMat);
-  steleBody.position.set(0.5, 3.62, -2.5);
-  const steleCrown = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.65, 0.42), steleMat);
-  steleCrown.position.set(0.5, 4.92, -2.5);
-  group.add(steleBase, steleBody, steleCrown);
-  const qianlongSteleSign = createSignboard({
-    title: '乾隆御碑', subtitle: '御制游历下亭诗', width: 0.96, height: 1.55,
-    bgColor: '#2d3339', borderColor: '#b99b52', textColor: '#ebe3ce', seal: '乾隆',
-  });
-  qianlongSteleSign.position.set(0.5, 3.65, -2.12);
-  group.add(qianlongSteleSign);
-  // 为主亭中央 3.24m 乾隆御碑注册实心碰撞盒，杜绝人物穿碑而过
-  collider.addBoxVolume(-0.2, 5.0, -2.85, 1.2, 8.35, -2.15);
-
-  const glowMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    emissive: new THREE.Color(0xff9933),
-    emissiveIntensity: 0.4,
-  });
-  group.add(glow.mesh(glowMat, 0.01));
-
-  // 乾隆御书红底金字「历下亭」主匾
-  const signSouth = createSignboard({
-    title: '历下亭', width: 4.4, height: 1.55,
-    bgColor: '#8a1c18', borderColor: '#f0c24b', textColor: '#ffeb99', seal: '乾隆', tilt: 0.08,
-  });
-  signSouth.position.set(0.5, 6.12, 6.22);
-
-  const signWest = createSignboard({
-    title: '历下亭', width: 4.2, height: 1.5,
-    bgColor: '#8a1c18', borderColor: '#f0c24b', textColor: '#ffeb99', seal: '乾隆', tilt: 0.08,
-  });
-  signWest.position.set(-5.22, 6.12, 0.5);
-  signWest.rotation.y = -Math.PI / 2;
-
-  // 岛南门「海右古亭」杜甫名联（按实景杜甫联悬挂于岛南门正柱，主亭仅悬乾隆御匾避免重复！）
-  const gateCoupletU = createSignboard({ title: '海右此亭古', width: 0.82, height: 3.4, vertical: true, bgColor: '#7a1814' });
-  gateCoupletU.position.set(2.5, 3.5, 20.16);
-  const gateCoupletL = createSignboard({ title: '济南名士多', width: 0.82, height: 3.4, vertical: true, bgColor: '#7a1814' });
-  gateCoupletL.position.set(-1.5, 3.5, 20.16);
-
-  // 北殿「名士轩」外匾 + 轩内东西两壁嵌墙石刻（西壁李邕/杜甫像，东壁何绍基诗碑）
-  const mingshiSign = createSignboard({ title: '名士轩', width: 4.4, height: 1.55 });
-  mingshiSign.position.set(0.5, 6.2, -22.82);
-
-  const liDuCarving = createSignboard({
-    title: '李邕 · 杜甫像', subtitle: '名士轩西壁石刻', width: 2.4, height: 1.43,
-    bgColor: '#2f3437', borderColor: '#8d887c', textColor: '#e7e1d3', seal: '',
-  });
-  liDuCarving.position.set(-7.82, 4.2, -28.5);
-  liDuCarving.rotation.y = Math.PI / 2;
-
-  const heShaojiStele = createSignboard({
-    title: '何绍基诗碑', subtitle: '名士轩东壁刻石', width: 2.4, height: 1.43,
-    bgColor: '#2f3437', borderColor: '#8d887c', textColor: '#e7e1d3', seal: '',
-  });
-  heShaojiStele.position.set(8.82, 4.2, -28.5);
-  heShaojiStele.rotation.y = -Math.PI / 2;
-
-  // 西殿「蔚蓝轩」东西双面牌匾（东迎历下亭、西望蔚蓝主湖）
-  const weilanEastSign = createSignboard({ title: '蔚蓝轩', width: 4.0, height: 1.5 });
-  weilanEastSign.position.set(-20.82, 6.15, -13.5);
-  weilanEastSign.rotation.y = Math.PI / 2;
-  const weilanWestSign = createSignboard({ title: '蔚蓝轩', width: 4.0, height: 1.5 });
-  weilanWestSign.position.set(-31.18, 6.15, -13.5);
-  weilanWestSign.rotation.y = -Math.PI / 2;
-
-  // 南门「海右古亭」、西南「御碑亭」、门东卧碑、东侧「临湖阁」及东南「寿星柳」保护铭牌
-  const southGateSign = createSignboard({ title: '海右古亭', width: 4.4, height: 1.5, bgColor: '#8a1c18', seal: '' });
-  southGateSign.position.set(0.5, 6.12, 20.18);
-
-  const stelePavSign = createSignboard({ title: '御碑亭', width: 3.0, height: 1.15 });
-  stelePavSign.position.set(-7.82, 5.35, 11.5);
-  stelePavSign.rotation.y = Math.PI / 2;
-
-  const wobieSign = createSignboard({ title: '历下亭记卧碑', width: 2.4, height: 0.95, bgColor: '#303437', seal: '' });
-  wobieSign.position.set(7.5, 1.55, 16.18);
-
-  const linhuSign = createSignboard({ title: '临湖阁', subtitle: '杜公诗廊', width: 3.4, height: 1.3 });
-  linhuSign.position.set(12.82, 5.2, 0.5);
-  linhuSign.rotation.y = -Math.PI / 2;
-
-  const shouxingSign = createSignboard({
-    title: '寿星柳', subtitle: '古树 37010200556', width: 2.2, height: 0.95,
-    bgColor: '#1d3b2a', borderColor: '#b59d5c', textColor: '#f2f0e4', seal: '',
-  });
-  shouxingSign.position.set(16.82, 1.8, 15.5);
-  shouxingSign.rotation.y = -Math.PI / 2;
-
-  group.add(
-    signSouth, signWest, gateCoupletU, gateCoupletL,
-    mingshiSign, liDuCarving, heShaojiStele, weilanEastSign, weilanWestSign,
-    southGateSign, stelePavSign, wobieSign, linhuSign, shouxingSign,
-  );
-
-  const snowMesh = buildSnowCap(v, 5);
-  group.add(snowMesh);
-  snowMeshes.push(snowMesh);
-
-  // 视觉微抬 +0.04m 彻底消除岛上青石御道与 ISLAND 草地顶面 (y=3.0) 的共面深度闪烁 (Z-Fighting)
-  group.position.set(0, 3.04, 0);
-  collider.registerVox(v, 0, 3, 0);
-  collider.addSeat({
-    id: 'seat_lixia_pavilion',
-    type: 'stool',
-    label: '🍵 按 E 键在「历下亭」古石凳坐下品茗观湖',
-    x: 0,
-    y: 6.08,
-    z: 3.0,
-    yaw: 0,
-    interactRadius: 5.8,
-  });
-  return { group, glowMat };
+  return buildLixiaPavilionIsland(solidMat, collider, snowMeshes);
 }
 
 // ====== 3. 全部入口大门楼（已迁至数据驱动模块 js/gates.js，单点真值源）======
@@ -807,14 +493,21 @@ function buildBridges(solidMat, collider, snowMeshes) {
         }
       } else if (style === 'flat_slab') {
         v.box(i, y, -halfW, i, y, halfW, (x) => (x & 1) ? C.STONE : C.STONE_D);
-        v.box(i, y - 1, -halfW, i, y - 1, halfW, C.STONE_D);
+        // 桥面抬高（arch >= 2）的平板桥仅在两端岸侧保留实心桥台，桥下留出通航净空
+        const raised = b.arch >= 2;
+        if (!raised || t < 0.2 || t > 0.7) v.box(i, y - 1, -halfW, i, y - 1, halfW, C.STONE_D);
         if (i % 5 === 0) {
           v.set(i, y + 1, -halfW, C.STONE).set(i, y + 1, halfW, C.STONE);
           railOnly.set(i, y + 1, -halfW, 1).set(i, y + 1, halfW, 1);
         }
-        if (i > 3 && i < len - 3 && i % 10 === 0) {
-          v.box(i - 1, -3, -halfW, i + 1, y - 2, halfW, C.STONE_D);
-          railOnly.box(i - 1, -1, -halfW, i + 1, y - 1, halfW, 1);
+        if (raised && (i <= 1 || i >= len - 1)) {
+          v.box(i, -2, -halfW, i, y - 1, halfW, C.STONE_D);
+        }
+        if (!raised && i > 3 && i < len - 3 && i % 10 === 0) {
+          v.box(i - 1, -3, -halfW, i + 1, y - 2, -3, C.STONE_D);
+          v.box(i - 1, -3, 2, i + 1, y - 2, halfW, C.STONE_D);
+          railOnly.box(i - 1, -1, -halfW, i + 1, y - 1, -3, 1);
+          railOnly.box(i - 1, -1, 2, i + 1, y - 1, halfW, 1);
         }
       } else if (style === 'multi_arch') {
         v.box(i, y, -halfW, i, y, halfW, (x) => (x & 1) ? C.STONE : C.STONE_D);

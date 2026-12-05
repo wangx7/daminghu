@@ -100,7 +100,7 @@ const GAME_RULES: Record<BoardGameKind, { summary: string; controls: string }> =
   },
   mahjong: {
     summary: '136 张国标麻将（万条筒+风箭），支持吃/碰/明暗杠/自摸与荣和胡牌，鸣牌优先级为 胡 > 碰杠 > 下家吃。',
-    controls: '轻点或横划手牌抬起预览听牌与牌河同款熟张，点底部「打出」或按 Space 确认出牌。',
+    controls: '轻点或横划手牌抬起预览听牌与牌河同款熟张；按 V 或点「俯看牌桌」查看弃牌，点底部「打出」或按 Space 确认出牌。',
   },
   billiards: {
     summary: '中式八球：开球后首个合法落袋球定组（全色 1-7 / 花色 9-15），清完己方球后合法打进黑八制胜；犯规送对方自由球。',
@@ -284,11 +284,11 @@ function claimLabel(kind: string, tiles: number[], discard: number): string {
             v-if="snap.stage === 'playing' || snap.stage === 'spectating'"
             type="button"
             class="tt-chip"
-            :class="{ active: snap.activeGame === 'billiards' && snap.cameraMode === 'topdown' }"
-            :title="snap.activeGame === 'billiards' ? '切换随杆视角 / 俯瞰全景（V）' : '拖动桌面空白处旋转，滚轮或双指捏合缩放，按 V 复位'"
+            :class="{ active: (snap.activeGame === 'billiards' || snap.activeGame === 'mahjong') && snap.cameraMode === 'topdown' }"
+            :title="snap.activeGame === 'billiards' ? '切换随杆视角 / 俯瞰全景（V）' : snap.activeGame === 'mahjong' ? '切换俯看牌桌 / 常规视角（V）' : '拖动桌面空白处旋转，滚轮或双指捏合缩放，按 V 复位'"
             @click="useCameraControl"
           >
-            {{ snap.activeGame === 'billiards' ? (snap.cameraMode === 'scenic' ? '俯瞰' : '随杆') : '复位视角' }}
+            {{ snap.activeGame === 'billiards' ? (snap.cameraMode === 'scenic' ? '俯瞰' : '随杆') : snap.activeGame === 'mahjong' ? (snap.cameraMode === 'scenic' ? '俯看牌桌' : '常规视角') : '复位视角' }}
           </button>
           <button v-if="snap.stage === 'spectating'" type="button" class="tt-chip primary" @click="claimSeatFromSpectating">
             入座

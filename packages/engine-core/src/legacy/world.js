@@ -1157,9 +1157,9 @@ export class ChunkWorld {
       }
     }
 
-    // 3. 码头木栈道（按各码头实际登船岸向排布长轴与栓船桩，湖西专用石木码头跳过防重影）
+    // 3. 码头木栈道（按各码头实际登船岸向排布长轴与栓船桩，湖西与历下亭专用石木码头跳过防重影）
     for (const dk of DOCKS) {
-      if (dk.id === 'huxi_dock') continue;
+      if (dk.id === 'huxi_dock' || dk.id === 'lixia_dock') continue;
       if (dk.x < X0 || dk.x >= X0 + S || dk.z < Z0 || dk.z >= Z0 + S) continue;
       const ew = Math.abs(dk.boatX - dk.x) > Math.abs(dk.boatZ - dk.z);
       const rx = ew ? 4 : 3;

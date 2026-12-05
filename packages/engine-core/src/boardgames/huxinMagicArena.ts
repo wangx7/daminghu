@@ -699,19 +699,23 @@ export class HuxinMagicArena {
 
   public useTabletopCameraControl() {
     if (this.stage !== 'playing' && this.stage !== 'spectating') return;
-    const switchToBilliardsOverhead = this.activeGame3D?.kind === 'billiards' && this.cameraMode === 'scenic';
+    const supportsOverheadView = this.activeGame3D?.kind === 'billiards' || this.activeGame3D?.kind === 'mahjong';
+    const switchToOverhead = supportsOverheadView && this.cameraMode === 'scenic';
     this.resetCameraPose(this.stage === 'spectating' ? SPECTATOR_INITIAL_YAW : 0);
-    if (switchToBilliardsOverhead) this.cameraMode = 'topdown';
+    if (switchToOverhead) this.cameraMode = 'topdown';
     this.emitHudSnapshot();
   }
 
   private getDefaultElevation(): number {
     const kind = this.activeGame3D?.kind;
     const isPortrait = this.lastAspect < 0.85;
+    if (kind === 'mahjong') {
+      return this.cameraMode === 'topdown' ? 1.3 : isPortrait ? 0.96 : 0.84;
+    }
     if (kind === 'billiards') {
       return this.cameraMode === 'topdown' ? 1.44 : isPortrait ? 0.88 : 0.53;
     }
-    if (kind === 'doudizhu' || kind === 'mahjong') return isPortrait ? 0.89 : 0.71;
+    if (kind === 'doudizhu') return isPortrait ? 0.89 : 0.71;
     return isPortrait ? 0.95 : 0.84;
   }
 

@@ -341,6 +341,7 @@ export class TuanPlayer {
     this._fpLookUp = new THREE.Vector3();
     this.trampolines = [];
     this.onTrampolineBounce = null;
+    this.trampolineCooldown = 0;
     this.playgroundRef = null;
     this.climbingRide = false;
     this.onMovingPlatform = false;
@@ -1394,6 +1395,7 @@ export class TuanPlayer {
       this.onMovingPlatform = false;
 
       if (this.waterJumpCooldown > 0) this.waterJumpCooldown = Math.max(0, this.waterJumpCooldown - dt);
+      if (this.trampolineCooldown > 0) this.trampolineCooldown = Math.max(0, this.trampolineCooldown - dt);
       const terr = sampleTerrain(this.pos.x, this.pos.z);
       // 检查是否直接跳上了游乐园动态设施（旋转木马转盘/起伏彩马/双人马车/顶棚、摩天轮吊篮、海盗船甲板、过山车车厢、秋千踏板！）
       const rideSurf = !didClimbRide
@@ -1492,7 +1494,7 @@ export class TuanPlayer {
         }
 
         // 西北游乐园彩色弹跳蹦床：踏上自动触发高空弹跳 + 彩星粒子（天然支持多人同跳！）
-        if (this.trampolines && this.trampolines.length > 0 && this.velY <= 1.2) {
+        if (this.trampolines && this.trampolines.length > 0 && this.velY <= 1.2 && this.trampolineCooldown <= 0) {
           for (let ti = 0; ti < this.trampolines.length; ti++) {
             const tr = this.trampolines[ti];
             if (
@@ -1502,6 +1504,7 @@ export class TuanPlayer {
             ) {
               this.pos.y = tr.y + 0.12;
               this.velY = 18.2;
+              this.trampolineCooldown = 0.2;
               this.onGround = false;
               this.jumpCount = 1;
               tr.triggerBounce?.();

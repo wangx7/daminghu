@@ -47,6 +47,8 @@ export interface PublicRideProvider {
   supportsFirstPerson?: boolean;
   supportsLaunch?: boolean;
   canLaunchNow?(): boolean;
+  canBoardNow?(seatIndex?: number): boolean;
+  getBoardingBlockedReason?(): string;
   supportsBell?: boolean;
   getInteractAnchor(
     px: number,
@@ -172,10 +174,6 @@ export class PublicRideRegistry {
     if (existing && existing.rideId === rideId) {
       return { ok: true, seatIndex: existing.seatIndex };
     }
-    if (existing) {
-      this.removeRider(riderId);
-    }
-
     const seatMap = this.occupancy.get(rideId) ?? new Map<number, string>();
     this.occupancy.set(rideId, seatMap);
     const occupied = new Set<number>(seatMap.keys());
@@ -203,6 +201,15 @@ export class PublicRideRegistry {
     }
     if (chosen < 0) {
       return { ok: false, reason: `「${ride.name}」当前座位已满（${ride.seatCount}/${ride.seatCount}）` };
+    }
+    if (ride.canBoardNow && !ride.canBoardNow(chosen)) {
+      return {
+        ok: false,
+        reason: ride.getBoardingBlockedReason?.() ?? `「${ride.name}」正在运行，请等待停靠后登乘`,
+      };
+    }
+    if (existing) {
+      this.removeRider(riderId);
     }
 
     seatMap.set(chosen, riderId);

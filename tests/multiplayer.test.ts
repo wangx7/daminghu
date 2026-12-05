@@ -509,6 +509,9 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
 
     coaster.launchNow();
     assert.equal(coasterRide.canLaunchNow?.(), false, 'Coaster should hide launch button once running');
+    const runningBoard = registry.assignRider('late_rider', 'coaster_nw', -738, 4, -308);
+    assert.equal(runningBoard.ok, false, 'Riders must not teleport into a running coaster');
+    if (!runningBoard.ok) assert.match(runningBoard.reason, /返回站台/, 'Blocked coaster boarding should explain that riders need to wait');
     let maxCoasterY = 0;
     const pose = createEmptySeatPose();
     const prevPos = new THREE.Vector3(stationPose.x, stationPose.y, stationPose.z);
@@ -544,6 +547,17 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
     assert.ok(horseSurf && horseSurf.id.startsWith('carousel_horse_'), 'Jumping onto a carousel horse should return horse moving surface');
     const autoSlideLane = refs.playground.findAutoSlideLane(-814 - 2.0, 10.2, -252 + 5.2);
     assert.equal(autoSlideLane, 0, 'Walking into top slide mouth should auto-trigger matching slide lane');
+    for (let step = 0; step < 8; step++) {
+      const stepX = -814 - 12.5 + step;
+      const stepTopY = 3 + step;
+      assert.equal(
+        collider.collidesBox(stepX, stepTopY, -252, 0.38, 1.4),
+        false,
+        `Slide stair ${step + 1} must provide a clear 1m-high walkable tread`,
+      );
+      const stairPad = collider.getCanopyPadAt(stepX, -252, stepTopY, 0.24, 0.56);
+      assert.ok(stairPad && Math.abs(stairPad.topY - stepTopY) < 0.01, `Slide stair ${step + 1} should keep the player aligned to its tread`);
+    }
     assert.ok(collider.getCanopyPadAt(-654, -338, 27.6, 0.5, 0.6), 'Coaster peak track should have walkable canopy pad');
 
     // 彩虹滑滑梯多人并发滑行直至到达终点触发自动下梯

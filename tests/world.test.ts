@@ -104,6 +104,7 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
   assert.equal(sampleTerrain(-12, 14).height, 3);   // 西南乾隆御碑亭地基
   assert.equal(sampleTerrain(18, 15).height, 3);    // 东南古树寿星柳地基
   assert.equal(sampleTerrain(-26, 10).height, 3);   // 历下亭西侧步道
+  assert.equal(sampleTerrain(-34, -25).height, 3);  // 西北临湖空旷广场
 
   // 4) 构建真实 3D 地标场景，验证超然楼电梯落点零卡墙、全部 6 面铜匾与抱柱名联零遮挡/零穿模
   const prevDoc = (globalThis as any).document;
@@ -150,6 +151,27 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
     assert.equal(collider.hasGroundSupport(510.0, 43.02, -69.5, 0.42), true, 'Chaoran top gallery lacks floor');
     assert.equal(collider.collidesBox(518.5, 11.02, -69.5, 0.42, 1.45), false, 'Chaoran 1F porch collides');
     assert.equal(collider.hasGroundSupport(518.5, 11.02, -69.5, 0.42), true, 'Chaoran 1F porch lacks floor');
+
+    // 竹港清风旁的鹊华路平板桥必须保留桥下中央 4m 航道，避免水面可见但四人船被跨宽水下桥墩封死。
+    const bambooBridge = BRIDGES.find((bridge) => bridge.name === '鹊华路');
+    assert.ok(bambooBridge, 'Bamboo Harbor road bridge is missing');
+    const bridgeAngle = Math.atan2(bambooBridge.z2 - bambooBridge.z1, bambooBridge.x2 - bambooBridge.x1);
+    for (const progress of [0.35, 0.5, 0.68]) {
+      const x: number = bambooBridge.x1 + (bambooBridge.x2 - bambooBridge.x1) * progress;
+      const z: number = bambooBridge.z1 + (bambooBridge.z2 - bambooBridge.z1) * progress;
+      const hullPoints: Array<[number, number]> = [
+        [x, z],
+        [x + Math.sin(bridgeAngle) * 1.65, z - Math.cos(bridgeAngle) * 1.65],
+        [x - Math.sin(bridgeAngle) * 1.65, z + Math.cos(bridgeAngle) * 1.65],
+        [x + Math.cos(bridgeAngle) * 0.95, z + Math.sin(bridgeAngle) * 0.95],
+        [x - Math.cos(bridgeAngle) * 0.95, z - Math.sin(bridgeAngle) * 0.95],
+      ];
+      assert.ok((getBridgeHeight(x, z) ?? 0) >= 4.5, `Bamboo Harbor bridge deck too low for boats at progress ${progress}`);
+      for (const [hx, hz] of hullPoints) {
+        assert.ok(getWaterSignedDist(hx, hz) >= 0.75, `Bamboo Harbor boat hull leaves water at (${hx.toFixed(1)},${hz.toFixed(1)})`);
+        assert.equal(collider.isSolidInStaticStructures(hx, 0.85, hz), false, `Bamboo Harbor bridge blocks boat at (${hx.toFixed(1)},${hz.toFixed(1)})`);
+      }
+    }
 
     // 验证超然楼东广场打卡点 (558, 4.7, -69.5) 与西湖岸打卡点 (448, 4.7, -69.5) 仰视东/西三层主铜匾与抱柱联 100% 无屋檐/柱体遮挡！
     const eastTargets = [
@@ -346,6 +368,10 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     assert.equal(collider.isSolid(0.5, 3.5, -22.5), true, 'Mingshixuan front marble step should exist at z=-23');
     assert.equal(collider.isSolid(0.5, 5.5, -26), false, 'Mingshixuan south doorway should be open');
     assert.equal(collider.isSolid(-12, 9.5, 16.2), false, 'Yubeiting roof and South Corridor roof must not overlap');
+    assert.equal(collider.hasGroundSupport(-34, 3.05, -25, 0.42), true, 'Lixia northwest open plaza must have paved support');
+    assert.equal(collider.isSolid(-34, 4.5, -25), false, 'Lixia northwest plaza must remain visually open and walkable');
+    assert.equal(collider.hasGroundSupport(8, 3.05, 22, 0.42), true, 'Lixia broad south forecourt must have paved support');
+    assert.equal(collider.isSolid(8, 4.5, 22), false, 'Lixia broad south forecourt must remain free of structures');
 
     //   - 明昌钟亭东檐 (x<=364) 与藕神祠西院墙 (x>=366) 留有退让净空，消除穿插闪烁
     assert.equal(collider.isSolid(365.2, 8.5, -335), false, 'Mingchang Bell eave and Oushenci west wall must have clearance');
