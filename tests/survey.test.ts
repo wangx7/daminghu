@@ -1,0 +1,454 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import * as THREE from 'three';
+import {
+  GEO_ORIGIN,
+  bd09ToGcj02,
+  bd09ToWgs84,
+  gcj02ToWgs84,
+  geoBoundsToLocalRect,
+  localToWgs84,
+  wgs84ToGcj02,
+  wgs84ToLocal,
+} from '../packages/shared/src/index.ts';
+import {
+  parseLandmarkManifest,
+  parseSatelliteConfig,
+  transformColliderBox,
+} from '../packages/engine-core/src/survey/surveyManifest.ts';
+import { SurveyLandmarkLoader } from '../packages/engine-core/src/survey/surveyLandmarks.ts';
+import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
+import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
+import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
+import { buildLixiaPavilionIsland } from '../packages/engine-core/src/legacy/lixia_island.js';
+
+test('geo: origin maps to (0, 0) and unit step aligns with North=-Z / East=+X', () => {
+  const origin = wgs84ToLocal(GEO_ORIGIN.lat, GEO_ORIGIN.lng);
+  assert.equal(origin.x, 0);
+  assert.equal(origin.z, 0);
+
+  const northStep = wgs84ToLocal(GEO_ORIGIN.lat + 0.001, GEO_ORIGIN.lng);
+  assert.ok(Math.abs(northStep.x) < 1e-6);
+  assert.ok(Math.abs(northStep.z - -111.3) < 0.5, `expected z ≈ -111.3, got ${northStep.z}`);
+
+  const eastStep = wgs84ToLocal(GEO_ORIGIN.lat, GEO_ORIGIN.lng + 0.001);
+  assert.ok(Math.abs(eastStep.z) < 1e-6);
+  assert.ok(Math.abs(eastStep.x - 89.3) < 0.5, `expected x ≈ 89.3, got ${eastStep.x}`);
+});
+
+test('geo: localToWgs84(wgs84ToLocal(p)) round-trip error < 1e-9 deg', () => {
+  const pts = [
+    { lat: 36.67419, lng: 117.02029 },
+    { lat: 36.6762, lng: 117.0265 },
+    { lat: 36.6705, lng: 117.0148 },
+  ];
+  for (const p of pts) {
+    const local = wgs84ToLocal(p.lat, p.lng);
+    const back = localToWgs84(local.x, local.z);
+    assert.ok(Math.abs(back.lat - p.lat) < 1e-9);
+    assert.ok(Math.abs(back.lng - p.lng) < 1e-9);
+  }
+});
+
+test('geo: GCJ-02 and BD-09 conversions around Jinan have expected offset and sub-0.5m inverse accuracy', () => {
+  const p = { lat: GEO_ORIGIN.lat, lng: GEO_ORIGIN.lng };
+  const gcj = wgs84ToGcj02(p.lat, p.lng);
+  const deltaLocal = wgs84ToLocal(gcj.lat, gcj.lng);
+  const offsetMeters = Math.hypot(deltaLocal.x, deltaLocal.z);
+  assert.ok(offsetMeters >= 100 && offsetMeters <= 1000, `expected 100-1000m GCJ offset, got ${offsetMeters}`);
+
+  const backWgs = gcj02ToWgs84(gcj.lat, gcj.lng);
+  const errLocal = wgs84ToLocal(backWgs.lat, backWgs.lng);
+  const errMeters = Math.hypot(errLocal.x, errLocal.z);
+  assert.ok(errMeters < 0.5, `expected round-trip error < 0.5m, got ${errMeters}`);
+
+  const bdTest = bd09ToGcj02(gcj.lat + 0.006, gcj.lng + 0.0065);
+  assert.ok(Number.isFinite(bdTest.lat) && Number.isFinite(bdTest.lng));
+  const bdWgs = bd09ToWgs84(gcj.lat + 0.006, gcj.lng + 0.0065);
+  assert.ok(Math.abs(bdWgs.lat - p.lat) < 0.01 && Math.abs(bdWgs.lng - p.lng) < 0.01);
+});
+
+test('geo: geoBoundsToLocalRect maps north to minZ and produces positive dimensions', () => {
+  const rect = geoBoundsToLocalRect({
+    north: 36.6785,
+    south: 36.668,
+    east: 117.03,
+    west: 117.011,
+  });
+  const northEdge = wgs84ToLocal(36.6785, 117.02029);
+  const southEdge = wgs84ToLocal(36.668, 117.02029);
+  assert.ok(Math.abs(rect.minZ - northEdge.z) < 1e-6);
+  assert.ok(Math.abs(rect.maxZ - southEdge.z) < 1e-6);
+  assert.ok(rect.minZ < rect.maxZ);
+  assert.ok(rect.width > 0);
+  assert.ok(rect.depth > 0);
+});
+
+test('surveyManifest: parseLandmarkManifest resolves coordinates and skips invalid/disabled/duplicate entries', () => {
+  const { landmarks, warnings } = parseLandmarkManifest({
+    landmarks: [
+      {
+        id: 'chaoran',
+        name: '超然楼',
+        model: 'models/chaoran.glb',
+        lat: GEO_ORIGIN.lat + 0.001,
+        lng: GEO_ORIGIN.lng + 0.001,
+        y: 1.5,
+        rotationYDeg: 90,
+        scale: 1,
+      },
+      {
+        id: 'missing_model',
+        lat: 36.674,
+        lng: 117.02,
+      },
+      {
+        id: 'disabled_item',
+        model: 'models/disabled.glb',
+        x: 10,
+        z: 20,
+        enabled: false,
+      },
+      {
+        id: 'chaoran',
+        model: 'models/chaoran_dup.glb',
+        x: 0,
+        z: 0,
+      },
+      {
+        id: 'local_only',
+        model: 'models/local.glb',
+        x: 120,
+        z: -45,
+        replaceProcedural: false,
+        replaceId: '明湖居',
+      },
+    ],
+  });
+
+  assert.equal(landmarks.length, 2);
+  assert.equal(warnings.length, 3);
+
+  assert.equal(landmarks[0].id, 'chaoran');
+  assert.ok(Math.abs(landmarks[0].x - 89.3) < 0.5);
+  assert.ok(Math.abs(landmarks[0].z - -111.3) < 0.5);
+  assert.equal(landmarks[0].y, 1.5);
+  assert.ok(Math.abs(landmarks[0].rotationY - Math.PI / 2) < 1e-9);
+  assert.equal(landmarks[0].castShadow, true);
+  assert.equal(landmarks[0].receiveShadow, true);
+  assert.equal(landmarks[0].replaceProcedural, true);
+  assert.equal(landmarks[0].replaceId, undefined);
+
+  assert.equal(landmarks[1].id, 'local_only');
+  assert.equal(landmarks[1].x, 120);
+  assert.equal(landmarks[1].z, -45);
+  assert.equal(landmarks[1].y, 0);
+  assert.equal(landmarks[1].scale, 1);
+  assert.equal(landmarks[1].replaceProcedural, false);
+  assert.equal(landmarks[1].replaceId, '明湖居');
+});
+
+test('surveyManifest: transformColliderBox applies scale, 90deg Y rotation, and translation', () => {
+  const aabb = transformColliderBox(
+    {
+      min: [-1, 0, -3],
+      max: [2, 4, 5],
+    },
+    {
+      x: 10,
+      y: 2,
+      z: 20,
+      rotationY: Math.PI / 2,
+      scale: 2,
+    },
+  );
+  // 局部先乘 scale=2 -> x in [-2, 4], y in [0, 8], z in [-6, 10]
+  // 绕 Y 旋转 +90° (x'=z, z'=-x) -> x' in [-6, 10], z' in [-4, 2]
+  // 再平移 (+10, +2, +20) -> x in [4, 20], y in [2, 10], z in [16, 22]
+  assert.ok(Math.abs(aabb.minX - 4) < 1e-6);
+  assert.ok(Math.abs(aabb.maxX - 20) < 1e-6);
+  assert.ok(Math.abs(aabb.minY - 2) < 1e-6);
+  assert.ok(Math.abs(aabb.maxY - 10) < 1e-6);
+  assert.ok(Math.abs(aabb.minZ - 16) < 1e-6);
+  assert.ok(Math.abs(aabb.maxZ - 22) < 1e-6);
+});
+
+test('surveyManifest: parseSatelliteConfig rejects invalid bounds and accepts valid config', () => {
+  assert.equal(
+    parseSatelliteConfig({
+      image: 'satellite.jpg',
+      north: 36.66,
+      south: 36.67,
+      east: 117.03,
+      west: 117.01,
+    }),
+    null,
+  );
+  assert.equal(
+    parseSatelliteConfig({
+      image: '',
+      north: 36.68,
+      south: 36.66,
+      east: 117.03,
+      west: 117.01,
+    }),
+    null,
+  );
+
+  const valid = parseSatelliteConfig({
+    image: 'satellite.jpg',
+    north: 36.6785,
+    south: 36.668,
+    east: 117.03,
+    west: 117.011,
+    opacity: 0.55,
+  });
+  assert.ok(valid);
+  assert.equal(valid.opacity, 0.55);
+});
+
+function withCanvasStub<T>(fn: () => T): T {
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  const noop = () => {};
+  (globalThis as { document?: unknown }).document = {
+    createElement: (tag: string) => {
+      if (tag === 'canvas') {
+        return {
+          width: 256,
+          height: 256,
+          getContext: () => ({
+            scale: noop,
+            clearRect: noop,
+            roundRect: noop,
+            createLinearGradient: () => ({ addColorStop: noop }),
+            createRadialGradient: () => ({ addColorStop: noop }),
+            fillRect: noop,
+            strokeRect: noop,
+            beginPath: noop,
+            closePath: noop,
+            moveTo: noop,
+            lineTo: noop,
+            quadraticCurveTo: noop,
+            bezierCurveTo: noop,
+            arc: noop,
+            ellipse: noop,
+            fill: noop,
+            stroke: noop,
+            save: noop,
+            restore: noop,
+            translate: noop,
+            rotate: noop,
+            fillText: noop,
+            strokeText: noop,
+            measureText: () => ({ width: 40 }),
+          }),
+        };
+      }
+      return {};
+    },
+  };
+  try {
+    return fn();
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  }
+}
+
+test('DistrictManager: replacedLandmarkIds skips procedural landmarks while preserving island ground and sky light refs', () => {
+  withCanvasStub(() => {
+    const baseScene = new THREE.Scene();
+    const baseMat = new THREE.MeshBasicMaterial();
+    const baseCollider = new WorldCollider() as any;
+    const baseSnow: THREE.Object3D[] = [];
+    const baseDistricts = new DistrictManager({
+      scene: baseScene,
+      voxelMat: baseMat,
+      collider: baseCollider,
+      snowMeshes: baseSnow,
+    });
+    baseDistricts.mountCore();
+
+    assert.equal(baseCollider.isSolid(512 + 16, 8, -70), true, 'Chaoran base should be solid by default');
+    assert.equal(baseCollider.isSolid(-3.4, 9, 1.38), true, 'Lixia upper roof collider should be solid by default');
+    assert.equal(baseCollider.isSolid(161, 6, -355), true, 'Beijige platform should be solid by default');
+    assert.equal(baseCollider.seats.has('seat_lixia_pavilion'), true, 'Lixia seat should exist by default');
+
+    const replacedScene = new THREE.Scene();
+    const replacedMat = new THREE.MeshBasicMaterial();
+    const replacedCollider = new WorldCollider() as any;
+    const replacedSnow: THREE.Object3D[] = [];
+    const replacedDistricts = new DistrictManager({
+      scene: replacedScene,
+      voxelMat: replacedMat,
+      collider: replacedCollider,
+      snowMeshes: replacedSnow,
+      replacedLandmarkIds: new Set(['lixia_pavilion', 'chaoran_tower', 'beijige']),
+    });
+    const refs = replacedDistricts.mountCore() as any;
+
+    assert.equal(replacedCollider.isSolid(512 + 16, 8, -70), false, 'Chaoran should be skipped when replaced');
+    assert.equal(replacedCollider.isSolid(-3.4, 9, 1.38), false, 'Lixia pavilion should be skipped when replaced');
+    assert.equal(replacedCollider.isSolid(161, 6, -355), false, 'Beijige should be skipped when replaced');
+    assert.equal(replacedCollider.seats.has('seat_lixia_pavilion'), false, 'Lixia seat should be skipped when replaced');
+    assert.equal(
+      replacedCollider.hasGroundSupport(8, 3.05, 22, 0.42),
+      true,
+      'Lixia island ground support must remain intact',
+    );
+    assert.ok(refs.chaoran?.glowMat, 'SkyAndLighting requires chaoran.glowMat stub when replaced');
+    assert.ok(refs.chaoran?.light, 'SkyAndLighting requires chaoran.light stub when replaced');
+    baseMat.dispose();
+    replacedMat.dispose();
+  });
+});
+
+test('landmarks.original.json: parsed colliders preserve walkable stairs, doorways, and solid walls', () => {
+  const manifestPath = resolve(process.cwd(), 'packages/web-client/public/assets/survey/landmarks.original.json');
+  const rawJson = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const { landmarks, warnings } = parseLandmarkManifest(rawJson);
+
+  assert.equal(warnings.length, 0);
+  assert.equal(landmarks.length, 3);
+
+  withCanvasStub(() => {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider() as any;
+    const snowMeshes: THREE.Object3D[] = [];
+    const replaced = new Set(landmarks.map((lm) => lm.id));
+
+    const districts = new DistrictManager({
+      scene,
+      voxelMat,
+      collider,
+      snowMeshes,
+      replacedLandmarkIds: replaced,
+    });
+    districts.mountCore();
+
+    collider.beginScope('survey_landmarks');
+    for (const lm of landmarks) {
+      for (const box of lm.colliders ?? []) {
+        const aabb = transformColliderBox(box, lm);
+        collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+      }
+    }
+    collider.endScope();
+
+    // 1) 历下亭：台基可站立，亭心走廊畅通（随岛体旋转 12.6°）
+    assert.equal(collider.hasGroundSupport(-2.5, 3.48, 5.3, 0.42), true, 'Lixia platform should support standing');
+    assert.equal(collider.collidesBox(-3.9, 4.2, -1.1, 0.42, 1.45), false, 'Lixia pavilion interior should be walkable');
+
+    // 2) 超然楼：东石阶与一层露台可站立，主阁内部实心防穿墙
+    assert.equal(collider.hasGroundSupport(534, 4.4, -69.5, 0.42), true, 'Chaoran east stairs should support standing');
+    assert.equal(collider.hasGroundSupport(528, 9.4, -69.5, 0.42), true, 'Chaoran 1F terrace should support standing');
+    assert.equal(collider.isSolid(513, 15, -69.5), true, 'Chaoran tower core should be solid');
+
+    // 3) 北极阁：南石阶全程连续可攀登，高台顶可站立，南门敞开，后墙实心
+    for (let z = -340; z <= -331; z += 1.0) {
+      assert.ok(collider.findGroundBelow(161.5, z, 11) >= 2.0, `Beijige staircase missing support at z=${z}`);
+    }
+    assert.equal(collider.hasGroundSupport(161.0, 10.0, -346.0, 0.42), true, 'Beijige platform top should support standing');
+    assert.equal(collider.collidesBox(161.0, 11.0, -349.0, 0.42, 1.45), false, 'Beijige south doorway should be open');
+    assert.equal(collider.isSolid(161.0, 12.0, -363.0), true, 'Beijige north rear wall should be solid');
+
+    voxelMat.dispose();
+  });
+});
+
+test('landmarks.json: default manifest parses cleanly and all referenced GLB assets exist on disk', () => {
+  const surveyDir = resolve(process.cwd(), 'packages/web-client/public/assets/survey');
+  const manifestPath = resolve(surveyDir, 'landmarks.json');
+  assert.equal(existsSync(manifestPath), true, 'default landmarks.json must exist');
+
+  const rawJson = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const { landmarks, warnings } = parseLandmarkManifest(rawJson);
+
+  assert.equal(warnings.length, 0);
+  assert.equal(landmarks.length, 3);
+  assert.deepEqual(
+    landmarks.map((lm) => lm.id),
+    ['lixia_pavilion', 'chaoran_tower', 'beijige'],
+  );
+
+  for (const lm of landmarks) {
+    const modelPath = resolve(surveyDir, lm.model);
+    assert.equal(existsSync(modelPath), true, `referenced model must exist: ${lm.model}`);
+  }
+});
+
+test('lixia_island: windowGlowMat stays off during daytime and illuminates only at night', () => {
+  withCanvasStub(() => {
+    const solidMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider() as any;
+    const snowMeshes: THREE.Object3D[] = [];
+
+    const island = buildLixiaPavilionIsland(solidMat, collider, snowMeshes);
+    assert.ok(island.windowGlowMat, 'buildLixiaPavilionIsland must expose windowGlowMat');
+    assert.equal(island.windowGlowMat.emissiveIntensity, 0, 'window glow must start off for daytime');
+
+    const scene = new THREE.Scene();
+    const allCollider = new WorldCollider() as any;
+    const allSnow: THREE.Object3D[] = [];
+    const landmarks = buildAllLandmarks(scene, solidMat, allCollider, allSnow);
+    assert.ok(landmarks.lixia.windowGlowMat, 'buildAllLandmarks lixia ref must retain windowGlowMat');
+
+    landmarks.update(0, 0);
+    assert.equal(landmarks.lixia.windowGlowMat.emissiveIntensity, 0, 'windows must stay dark at midday');
+
+    landmarks.update(0, 1);
+    assert.ok(landmarks.lixia.windowGlowMat.emissiveIntensity > 0.5, 'windows must light up at night');
+
+    solidMat.dispose();
+  });
+});
+
+test('SurveyLandmarkLoader.updateLighting: suppresses lixia daytime orange glow and tracks chaoranGlowVal', () => {
+  const scene = new THREE.Scene();
+  const collider = new WorldCollider() as any;
+  const loader = new SurveyLandmarkLoader(scene, collider);
+
+  const lixiaGroup = new THREE.Group();
+  const lixiaWinMat = new THREE.MeshStandardMaterial({
+    color: 0xe6d4b5,
+    emissive: 0xff580a,
+    emissiveIntensity: 0.35,
+  });
+  const lixiaRoofMat = new THREE.MeshStandardMaterial({
+    color: 0x3b444d,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+  });
+  lixiaGroup.add(
+    new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), lixiaWinMat),
+    new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), lixiaRoofMat),
+  );
+  loader.registerEmissiveMaterials({ id: 'lixia_pavilion' }, lixiaGroup);
+
+  const chaoranGroup = new THREE.Group();
+  const chaoranEaveMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffc952,
+    emissiveIntensity: 0.26,
+  });
+  chaoranGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), chaoranEaveMat));
+  loader.registerEmissiveMaterials({ id: 'chaoran_tower' }, chaoranGroup);
+
+  loader.updateLighting(0, 0);
+  assert.equal(lixiaWinMat.emissiveIntensity, 0, 'lixia GLB window glow must be off at midday');
+  assert.equal(lixiaWinMat.color.getHex(), 0x304242, 'lixia GLB window color must switch to dark day tone');
+  assert.ok(chaoranEaveMat.emissiveIntensity < 0.05, 'chaoran GLB glow must stay dim when unlit');
+
+  loader.updateLighting(1, 1);
+  assert.ok(lixiaWinMat.emissiveIntensity > 0.8, 'lixia GLB window glow must illuminate at night');
+  assert.equal(lixiaWinMat.color.getHex(), 0xe6d4b5, 'lixia GLB window color must restore warm base at night');
+  assert.ok(chaoranEaveMat.emissiveIntensity > 0.8, 'chaoran GLB glow must illuminate when chaoranGlowVal=1');
+
+  loader.dispose();
+});

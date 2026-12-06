@@ -8,6 +8,7 @@ import {
   ROOFTOP_VIEWPOINTS,
   SKIN_MAP,
   WEAPON_MAP,
+  localToWgs84,
   type AimTargetInfo,
   type BgmScene,
   type BoardGameKind,
@@ -59,6 +60,8 @@ import {
 import { applySkinToPlayer } from './skinRenderer';
 import { bakeSnowCapBatches, bakeStaticBatches } from './staticBatcher';
 import { disposeObject3D } from './threeDispose';
+import { SatelliteOverlay } from './survey/satelliteOverlay';
+import { SurveyLandmarkLoader } from './survey/surveyLandmarks';
 
 import { WorldCollider, ensureSnowMeshesBuilt, refreshSignboardsOnFontsReady } from './legacy/collider.js';
 import { ChunkWorld, SEASON_PALETTES } from './legacy/world.js';
@@ -102,6 +105,16 @@ export interface DamingLakeGameOptions {
   initialQuality?: GraphicsQuality;
   playerName?: string;
   initialVisitedIds?: string[];
+  /** 实测卫星图与 glTF 地标资源目录（默认 ./assets/survey/） */
+  surveyAssetBaseUrl?: string;
+  /** 实测地标清单文件名（默认 landmarks.json） */
+  surveyManifestFile?: string;
+  /** 用于加载实测地标的 Basis Universal 转码器资源 */
+  surveyBasisTranscoder?: { jsUrl: string; wasmUrl: string };
+  /** 启动时自动开启卫星底图对齐模式 */
+  surveyOverlayOnStart?: boolean;
+  /** 显式指定要跳过程序生成的地标 ID（默认由实测清单自动注入） */
+  replacedLandmarkIds?: Iterable<string>;
   /** 内部选项：配合 createAsync 分阶段异步初始化使用 */
   deferInit?: boolean;
 }
@@ -256,6 +269,13 @@ export class DamingLakeGame {
   private lastBatchCullX = 1e9;
   private lastBatchCullZ = 1e9;
   private lastBatchCullQuality: GraphicsQuality | '' = '';
+  private surveyAssetBaseUrl: string;
+  private surveyManifestFile: string;
+  private surveyOverlayOnStart: boolean;
+  private replacedLandmarkIds: Set<string>;
+  private surveyLoadedCount = 0;
+  private satelliteOverlay: SatelliteOverlay | null = null;
+  private surveyLandmarks: SurveyLandmarkLoader | null = null;
 
   private boundKeyDown!: (e: KeyboardEvent) => void;
   private boundKeyUp!: (e: KeyboardEvent) => void;
@@ -282,6 +302,7 @@ export class DamingLakeGame {
       onProgress?.({ percent: 16, label: '点燃光影画卷，铺展明湖碧波…' });
       await yieldToPaint();
       game.initStageRendererAndTerrain();
+      await game.initStageSurveyPreload(options);
 
       onProgress?.({ percent: 34, label: '筑起超然楼、历下亭与古城地标…' });
       await yieldToPaint();
@@ -301,7 +322,7 @@ export class DamingLakeGame {
 
       onProgress?.({ percent: 96, label: '铺就脚下荷塘，渲染首帧画卷…' });
       await yieldToPaint();
-      game.initStageFinalize();
+      game.initStageFinalize(options);
 
       onProgress?.({ percent: 100, label: '大明湖画卷已启，欢迎游览！' });
       await yieldToPaint();
@@ -320,6 +341,10 @@ export class DamingLakeGame {
     this.container = container;
     this.callbacks = callbacks;
     this.platform = options.platform ?? createBrowserPlatformAdapter();
+    this.surveyAssetBaseUrl = options.surveyAssetBaseUrl ?? './assets/survey/';
+    this.surveyManifestFile = options.surveyManifestFile ?? 'landmarks.json';
+    this.surveyOverlayOnStart = Boolean(options.surveyOverlayOnStart);
+    this.replacedLandmarkIds = new Set(options.replacedLandmarkIds ?? []);
     this.quality =
       options.initialQuality ??
       (this.platform.detectRecommendedQuality?.() ?? (this.platform.isMobileViewport() ? 'medium' : 'high'));
@@ -337,7 +362,7 @@ export class DamingLakeGame {
       this.initStageStaticBatches();
       this.initStageWorldEntities();
       this.initStagePlayerAndSystems(options);
-      this.initStageFinalize();
+      this.initStageFinalize(options);
     }
   }
 
@@ -375,6 +400,23 @@ export class DamingLakeGame {
     this.water = createLakeWater(this.scene);
   }
 
+  private async initStageSurveyPreload(options: DamingLakeGameOptions) {
+    this.satelliteOverlay = new SatelliteOverlay(this.scene, this.surveyAssetBaseUrl);
+    const transcoder = options.surveyBasisTranscoder;
+    this.surveyLandmarks = new SurveyLandmarkLoader(
+      this.scene,
+      this.collider,
+      this.surveyAssetBaseUrl,
+      transcoder && { ...transcoder, renderer: this.renderer },
+      this.surveyManifestFile,
+    );
+    const res = await this.surveyLandmarks.loadAll();
+    for (const id of res.replacedIds) {
+      this.replacedLandmarkIds.add(id);
+    }
+    this.surveyLoadedCount = res.loaded.length;
+  }
+
   private initStageDistricts() {
     const voxelMat = this.voxelMat;
     this.districts = new DistrictManager({
@@ -382,6 +424,7 @@ export class DamingLakeGame {
       voxelMat,
       collider: this.collider,
       snowMeshes: this.snowMeshes,
+      replacedLandmarkIds: this.replacedLandmarkIds,
     });
     this.coreRefs = this.districts.mountCore();
   }
@@ -446,6 +489,7 @@ export class DamingLakeGame {
       this.coreRefs.chaoran,
       this.quality,
     );
+    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
     this.weather = new SeasonWeather(this.scene);
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
     this.handheldFireworks = new HandheldFireworksSystem(this.scene, this.chaoranFireworks);
@@ -728,11 +772,35 @@ export class DamingLakeGame {
     }));
   }
 
-  private initStageFinalize() {
+  private initStageFinalize(options: DamingLakeGameOptions) {
     this.applyQualitySettings(this.quality);
     // 远景由 MacroTerrainLOD 无缝兜底，首屏仅同步构建脚下 3×3 核心区块，外圈由主循环平滑流式补齐，显著降低开屏阻塞！
     this.world.primeAround(this.player.pos.x, this.player.pos.z, 1);
     refreshSignboardsOnFontsReady();
+
+    if (!this.satelliteOverlay) {
+      this.satelliteOverlay = new SatelliteOverlay(this.scene, this.surveyAssetBaseUrl);
+    }
+    if (!this.surveyLandmarks) {
+      const transcoder = options.surveyBasisTranscoder;
+      this.surveyLandmarks = new SurveyLandmarkLoader(
+        this.scene,
+        this.collider,
+        this.surveyAssetBaseUrl,
+        transcoder && { ...transcoder, renderer: this.renderer },
+        this.surveyManifestFile,
+      );
+      void this.surveyLandmarks.loadAll().then((res) => {
+        if (res.loaded.length > 0) {
+          this.callbacks.onNotice?.('实测地标', `已加载 ${res.loaded.length} 个`);
+        }
+      });
+    } else if (this.surveyLoadedCount > 0) {
+      this.callbacks.onNotice?.('实测地标', `已加载 ${this.surveyLoadedCount} 个`);
+    }
+    if (this.surveyOverlayOnStart) {
+      void this.toggleSatelliteOverlay();
+    }
 
     // 音频解锁（共享单一 AudioContext，降低移动端功耗并规避 iOS 多实例限制）
     this.boundUnlockAudio = () => {
@@ -1125,6 +1193,7 @@ export class DamingLakeGame {
   /** 暂停主循环时（如打开景观设置面板）立即刷新单帧背景预览 */
   renderSingleFrame() {
     this.world.setNightFactor(this.sky.nightFactor);
+    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
     this.updateStaticBatchCulling(this.player.pos, true);
     this.vegetation.update(this.elapsed, this.camera, this.player.pos);
     this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
@@ -2059,7 +2128,7 @@ export class DamingLakeGame {
         Math.hypot(this.player.pos.x - CHAORAN_FIREWORKS_VIEW.x, this.player.pos.z - CHAORAN_FIREWORKS_VIEW.z) > 150
       ) {
         this.player.teleport(CHAORAN_FIREWORKS_VIEW.x, CHAORAN_FIREWORKS_VIEW.z, CHAORAN_FIREWORKS_VIEW.yaw);
-        this.world.primeAround(503, -70, 3);
+        this.world.primeAround(512, -70, 3);
       }
       // 自动微微仰视并略微拉远镜距，首帧即可把七层超然楼全貌、540无人机大字与高空烟花尽收眼底
       this.player.camPitch = -0.34;
@@ -2537,6 +2606,7 @@ export class DamingLakeGame {
     this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.districts.update(0.5, this.elapsed, this.sky.nightFactor, focusPos);
+    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
     this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
     this.sky.invalidateShadow();
     this.sky.update(1.0, focusPos);
@@ -2645,19 +2715,27 @@ export class DamingLakeGame {
     this.director.stopTour();
     const failures: string[] = [];
 
-    // 1. 验证超然楼 1F 抱厦平台 (518.5, 11.02, -69.5) <-> 7F 观景廊 (43.02) <-> 1F 抱厦廊 (11.02) 双向传送与防穿墙
-    this.player.teleport(518.5, -69.5, Math.PI, 11.02);
-    this.triggerEAction();
-    const topY = this.player.pos.y;
-    const topBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
-    if (Math.abs(topY - 43.02) > 0.25 || topBlocked) {
-      failures.push(`elevator_up(y=${topY.toFixed(2)},blocked=${topBlocked})`);
-    }
-    this.triggerEAction();
-    const downY = this.player.pos.y;
-    const downBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
-    if (Math.abs(downY - 11.02) > 0.25 || downBlocked) {
-      failures.push(`elevator_down(y=${downY.toFixed(2)},blocked=${downBlocked})`);
+    // 1. 验证超然楼 1F 抱厦平台 (527.5, 11.02, -69.5) <-> 7F 观景廊 (43.02) <-> 1F 抱厦廊 (11.02) 双向传送与防穿墙
+    let elevatorSummary = 'chaoran_elevator=skipped(survey_replaced)';
+    if (
+      !this.replacedLandmarkIds.has('chaoran_tower') &&
+      !this.replacedLandmarkIds.has('chaoran') &&
+      !this.replacedLandmarkIds.has('超然楼')
+    ) {
+      this.player.teleport(527.5, -69.5, Math.PI, 11.02);
+      this.triggerEAction();
+      const topY = this.player.pos.y;
+      const topBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
+      if (Math.abs(topY - 43.02) > 0.25 || topBlocked) {
+        failures.push(`elevator_up(y=${topY.toFixed(2)},blocked=${topBlocked})`);
+      }
+      this.triggerEAction();
+      const downY = this.player.pos.y;
+      const downBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
+      if (Math.abs(downY - 11.02) > 0.25 || downBlocked) {
+        failures.push(`elevator_down(y=${downY.toFixed(2)},blocked=${downBlocked})`);
+      }
+      elevatorSummary = `chaoran_elevator=1F(${downY.toFixed(2)})<->7F(${topY.toFixed(2)}) clear`;
     }
 
     // 2. 验证全园地标传送点全部位于坚实陆地/桥台，绝不落水
@@ -2681,7 +2759,7 @@ export class DamingLakeGame {
       ok: failures.length === 0,
       summary:
         failures.length === 0
-          ? `PASS | landmarks=${LANDMARKS.length} dry | chaoran_elevator=1F(${downY.toFixed(2)})<->7F(${topY.toFixed(2)}) clear`
+          ? `PASS | landmarks=${LANDMARKS.length} dry | ${elevatorSummary}`
           : `FAIL | ${failures.join('; ')}`,
     };
   }
@@ -2719,6 +2797,14 @@ export class DamingLakeGame {
     const target = e.target as HTMLElement | null;
     const tag = target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+    if (!e.repeat && e.code === 'KeyP' && !this.inputBlocked) {
+      void this.toggleSatelliteOverlay();
+      return;
+    }
+    if (!e.repeat && e.code === 'KeyO' && !this.inputBlocked) {
+      this.sampleSurveyPoint();
+      return;
+    }
     // 对局内快捷键：V 视角、Space/Enter 确认或出牌/击球、Z 悔棋、H 支招、方向键切晶石/台球微调、Esc 取消选中
     if (this.inputBlocked) {
       if (this.huxinArena.stage !== 'idle') {
@@ -3255,6 +3341,7 @@ export class DamingLakeGame {
     // 先推进叮铛车、画舫与西北游乐园运动体，确保本帧同乘玩家与相机 0 帧滞后贴合！
     this.living.update(dt, this.simTime, this.player, !!this.world.palette.showLotus, this.sky.nightFactor ?? 0, isGuestSynced);
     this.districts.update(dt, this.simTime, this.sky.nightFactor, this.player.pos, isGuestSynced);
+    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
     this.fortuneNpc.update(
       this.elapsed,
       dt,
@@ -3480,6 +3567,57 @@ export class DamingLakeGame {
     }
   };
 
+  sampleSurveyPoint() {
+    const x = Number(this.player.pos.x.toFixed(2));
+    const y = Number(this.player.pos.y.toFixed(2));
+    const z = Number(this.player.pos.z.toFixed(2));
+    const rawDeg = ((this.player.yaw ?? 0) * 180) / Math.PI;
+    const normDeg = (((rawDeg % 360) + 540) % 360) - 180;
+    const rotationYDeg = Number(normDeg.toFixed(1));
+    const wgs = localToWgs84(x, z);
+    const lat = Number(wgs.lat.toFixed(6));
+    const lng = Number(wgs.lng.toFixed(6));
+
+    const entry = {
+      id: 'sampled_landmark',
+      model: 'models/your_model.glb',
+      lat,
+      lng,
+      x,
+      y,
+      z,
+      rotationYDeg,
+      scale: 1,
+    };
+    const snippet = JSON.stringify(entry, null, 2);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(snippet).catch(() => {});
+    }
+    this.callbacks.onNotice?.(
+      '实测采点',
+      `本地 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}) · WGS84 (${lat.toFixed(6)}, ${lng.toFixed(6)}) · 朝向 ${rotationYDeg.toFixed(1)}°（已复制 JSON）`,
+    );
+    return { ...entry, snippet };
+  }
+
+  async toggleSatelliteOverlay() {
+    if (!this.satelliteOverlay) return 'missing' as const;
+    const mode = await this.satelliteOverlay.cycleMode();
+    if (mode === 'off') {
+      this.callbacks.onNotice?.('卫星底图', '卫星底图：已关闭');
+    } else if (mode === 'xray') {
+      this.callbacks.onNotice?.('卫星底图', '卫星底图：透视对齐模式（按 O 采点复制坐标，再按 P 切换）');
+    } else if (mode === 'ground') {
+      this.callbacks.onNotice?.('卫星底图', '卫星底图：水面贴地模式');
+    } else {
+      this.callbacks.onNotice?.(
+        '卫星底图',
+        '卫星底图：未找到 assets/survey/satellite.json，见 docs/实测数据接入指南.md',
+      );
+    }
+    return mode;
+  }
+
   dispose() {
     this.platform.cancelAnimationFrame(this.rafId);
     this.releasePointerLock();
@@ -3516,6 +3654,10 @@ export class DamingLakeGame {
     this.sound.dispose?.();
     this.bgm.dispose();
     this.sky.dispose?.();
+    this.satelliteOverlay?.dispose();
+    this.satelliteOverlay = null;
+    this.surveyLandmarks?.dispose();
+    this.surveyLandmarks = null;
     disposeObject3D(this.scene, { disposeTextures: true });
     this.voxelMat.dispose();
     clearMinimapCache();

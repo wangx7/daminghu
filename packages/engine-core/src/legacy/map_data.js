@@ -102,11 +102,236 @@ const EXTRA_CANAL_POLYS = [];
   }
 }
 
-// 供小地图直接渲染的真实水体（含补通支流）、14 座岛屿、真实建筑基底与全部园内主干道
-export const WATER_POLYS = [...OSM_DATA.waterPolys, ...EXTRA_CANAL_POLYS];
-export const ISLAND_POLYS = OSM_DATA.islandPolys;
+const CALIBRATED_WATER_POLYS = OSM_DATA.waterPolys.map((poly, idx) => {
+  if (idx === 1) {
+    const overrides = new Map([
+      ['681.2,-297.7', [681.2, -288.0]],
+      ['644.4,-303.3', [644.4, -291.5]],
+      ['612.3,-300.2', [612.3, -289.5]],
+      ['594.3,-301.1', [594.3, -290.0]],
+      ['832.5,22', [824.0, 18.0]],
+      ['845.3,7.2', [835.0, 4.0]],
+      ['844.6,-16.8', [834.0, -18.0]],
+    ]);
+    return poly.map((pt) => overrides.get(`${pt[0]},${pt[1]}`) || pt);
+  }
+  if (idx === 2) {
+    return [
+      [-595.2, 210.1], [-532.3, 213.3], [-467.3, 222.4], [-404.2, 233.6],
+      [-459.2, 257.6], [-511.5, 234.7], [-558.2, 249.2], [-592.1, 245.3],
+      [-595.2, 224.0], [-595.2, 210.1],
+    ];
+  }
+  return poly;
+});
+
+// 按 0.5m 天地图正射影像逐岛校准的 14 座湖心洲岛平面偏移量（下标严格对应 OSM_DATA.islandPolys）
+export const ISLAND_IMAGERY_OFFSETS = [
+  [2, 2],    // #0 翠柳屏岛（四棵柳岛）
+  [-4, 0],   // #1 湖心岛（环波亭岛）
+  [0, 0],    // #2 历下亭岛（全图 GPS 原点基准，保持不动）
+  [-2, 2],   // #3 北洋洲
+  [2, 2],    // #4 葭芦洲（曾堤东）
+  [-1, 1],   // #5 生态鸟岛（曾堤西）
+  [-2, -2],  // #6 汇泉岛
+  [-3, -2],  // #7 司家荷塘 · 芙蕖小洲
+  [-2, 2],   // #8 小南岛（湖居岛）
+  [-4, 1],   // #9 小东湖心 · 鸥鹭洲
+  [1, -1],   // #10 小东湖东湾 · 东北洲
+  [-2, 1],   // #11 小东湖东湾 · 西北洲
+  [-2, -2],  // #12 小东湖东湾 · 南洲
+  [-1, -3],  // #13 稼轩南池 · 听荷小洲
+];
+
+export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
+  const [dx, dz] = ISLAND_IMAGERY_OFFSETS[i] || [0, 0];
+  return dx === 0 && dz === 0 ? poly : poly.map(([x, z]) => [x + dx, z + dz]);
+});
+
+{
+  const pointInPoly = (x, z, poly) => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0];
+      const zi = poly[i][1];
+      const xj = poly[j][0];
+      const zj = poly[j][1];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  };
+
+  const polyBox = (poly, pad = 0) => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const [px, pz] = poly[i];
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz;
+      if (pz > maxZ) maxZ = pz;
+    }
+    return {
+      x0: Math.max(0, Math.floor(minX - pad) - OSM_DATA.minX),
+      x1: Math.min(W - 1, Math.ceil(maxX + pad) - OSM_DATA.minX),
+      z0: Math.max(0, Math.floor(minZ - pad) - OSM_DATA.minZ),
+      z1: Math.min(H - 1, Math.ceil(maxZ + pad) - OSM_DATA.minZ),
+    };
+  };
+
+  const shiftedIndices = [];
+  for (let i = 0; i < OSM_DATA.islandPolys.length; i++) {
+    const [dx, dz] = ISLAND_IMAGERY_OFFSETS[i] || [0, 0];
+    if (dx !== 0 || dz !== 0) shiftedIndices.push(i);
+  }
+
+  // 先修正外环主湖岸线失真段（w1 小东湖北岸/东南角 & w2 稼轩南池西尾翼），再执行洲岛重栅格化
+  for (const wi of [1, 2]) {
+    const oldPoly = OSM_DATA.waterPolys[wi];
+    const b = polyBox(oldPoly, 2);
+    for (let gz = b.z0; gz <= b.z1; gz++) {
+      const wz = gz + OSM_DATA.minZ + 0.5;
+      const row = gz * W;
+      for (let gx = b.x0; gx <= b.x1; gx++) {
+        const wx = gx + OSM_DATA.minX + 0.5;
+        const idx = row + gx;
+        const t = GRID[idx];
+        if ((t === TERRAIN.WATER || t === TERRAIN.STONE_BANK) &&
+            !CALIBRATED_WATER_POLYS.some((p) => pointInPoly(wx, wz, p))) {
+          GRID[idx] = TERRAIN.GRASS;
+        }
+      }
+    }
+    const shoreCells = [];
+    for (let gz = b.z0; gz <= b.z1; gz++) {
+      const row = gz * W;
+      for (let gx = b.x0; gx <= b.x1; gx++) {
+        const idx = row + gx;
+        if (GRID[idx] !== TERRAIN.GRASS) continue;
+        const touchesWater =
+          (gx > 0 && GRID[idx - 1] === TERRAIN.WATER) ||
+          (gx + 1 < W && GRID[idx + 1] === TERRAIN.WATER) ||
+          (gz > 0 && GRID[idx - W] === TERRAIN.WATER) ||
+          (gz + 1 < H && GRID[idx + W] === TERRAIN.WATER);
+        if (touchesWater) shoreCells.push(idx);
+      }
+    }
+    for (const idx of shoreCells) {
+      GRID[idx] = TERRAIN.STONE_BANK;
+    }
+  }
+
+  // 第一遍：先标记旧岛包围盒外的大陆格，再安全擦除旧岛栅格
+  const mainlandCells = new Set();
+  for (const i of shiftedIndices) {
+    const oldPoly = OSM_DATA.islandPolys[i];
+    const b = polyBox(oldPoly, 3);
+    for (let gz = b.z0; gz <= b.z1; gz++) {
+      const wz = gz + OSM_DATA.minZ + 0.5;
+      const row = gz * W;
+      for (let gx = b.x0; gx <= b.x1; gx++) {
+        const wx = gx + OSM_DATA.minX + 0.5;
+        const t = GRID[row + gx];
+        if (
+          (t === TERRAIN.GRASS || t === TERRAIN.ROAD || t === TERRAIN.PLAZA || t === TERRAIN.WALKWAY) &&
+          !pointInPoly(wx, wz, oldPoly)
+        ) {
+          mainlandCells.add(row + gx);
+        }
+      }
+    }
+  }
+
+  for (const i of shiftedIndices) {
+    const oldPoly = OSM_DATA.islandPolys[i];
+    const b = polyBox(oldPoly, 3);
+    for (let gz = b.z0; gz <= b.z1; gz++) {
+      const wz = gz + OSM_DATA.minZ + 0.5;
+      const row = gz * W;
+      for (let gx = b.x0; gx <= b.x1; gx++) {
+        const wx = gx + OSM_DATA.minX + 0.5;
+        const idx = row + gx;
+        const t = GRID[idx];
+        if (pointInPoly(wx, wz, oldPoly) || t === TERRAIN.ISLAND) {
+          GRID[idx] = TERRAIN.WATER;
+        } else if (t === TERRAIN.STONE_BANK) {
+          let nearMainland = false;
+          for (let dz = -1; dz <= 1 && !nearMainland; dz++) {
+            const nz = gz + dz;
+            if (nz < 0 || nz >= H) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = gx + dx;
+              if (nx >= 0 && nx < W && mainlandCells.has(nz * W + nx)) {
+                nearMainland = true;
+                break;
+              }
+            }
+          }
+          if (!nearMainland) GRID[idx] = TERRAIN.WATER;
+        }
+      }
+    }
+  }
+
+  // 第二遍：将平移后的 13 座岛屿重新写入 1m 地形格
+  for (const i of shiftedIndices) {
+    const newPoly = ISLAND_POLYS[i];
+    const b = polyBox(newPoly, 1);
+    for (let gz = b.z0; gz <= b.z1; gz++) {
+      const wz = gz + OSM_DATA.minZ + 0.5;
+      const row = gz * W;
+      for (let gx = b.x0; gx <= b.x1; gx++) {
+        const wx = gx + OSM_DATA.minX + 0.5;
+        if (pointInPoly(wx, wz, newPoly)) {
+          GRID[row + gx] = TERRAIN.ISLAND;
+        }
+      }
+    }
+  }
+
+  // 第三遍：为新岛屿生成 1m 亲水石驳岸外缘
+  const bankCells = [];
+  for (const i of shiftedIndices) {
+    const b = polyBox(ISLAND_POLYS[i], 1);
+    for (let gz = b.z0; gz <= b.z1; gz++) {
+      const row = gz * W;
+      for (let gx = b.x0; gx <= b.x1; gx++) {
+        const idx = row + gx;
+        if (GRID[idx] !== TERRAIN.ISLAND) continue;
+        const touchesWater =
+          (gx > 0 && GRID[idx - 1] === TERRAIN.WATER) ||
+          (gx + 1 < W && GRID[idx + 1] === TERRAIN.WATER) ||
+          (gz > 0 && GRID[idx - W] === TERRAIN.WATER) ||
+          (gz + 1 < H && GRID[idx + W] === TERRAIN.WATER);
+        if (touchesWater) bankCells.push(idx);
+      }
+    }
+  }
+  for (const idx of bankCells) {
+    GRID[idx] = TERRAIN.STONE_BANK;
+  }
+}
+
+// 供小地图直接渲染的真实水体（含修剪后外湖轮廓与补通支流）、14 座岛屿、真实建筑基底与全部园内主干道
+export const WATER_POLYS = [...CALIBRATED_WATER_POLYS, ...EXTRA_CANAL_POLYS];
 export const ROAD_LINES = OSM_DATA.roadLines;
 export const BUILDING_POLYS = OSM_DATA.buildingPolys || [];
+// 取天地图 EPSG:4326 影像中清晰可见的石桥面横断，校准桥轴的东西、南北平移（米）。
+const BRIDGE_IMAGERY_OFFSETS = new Map([
+  ['玉带桥', [1.2, 4.1]],
+  ['鹊华桥', [-1.8, 0.3]],
+  ['鹊华路', [3.9, -0.2]],
+  ['芙蓉桥', [0.0, -2.4]],
+  ['幼安桥', [2.2, 0.0]],
+  ['南丰桥', [1.2, 0.0]],
+  ['秋柳桥', [-1.2, 0.0]],
+  ['藕香桥', [0.0, -1.8]],
+]);
+const isBambooHarborBridge = (b) => b.name === '鹊华路' && Math.abs(b.x1 - 554.7) < 1 && Math.abs(b.z1 + 292.1) < 1;
 // 剔除遐园旱地重影廊桥段，并认领七桥风月中的「水西桥」与西岸跨渠「湖西桥」（补齐当代全部七桥名录！）
 export const BRIDGES = [
   ...OSM_DATA.bridges
@@ -115,9 +340,16 @@ export const BRIDGES = [
       if (b.name === '园内拱桥' && Math.abs(b.x1 - 372) < 3 && Math.abs(b.z1 - 48) < 3) {
         return { ...b, name: '水西桥' };
       }
-      // 竹港清风水道上的鹊华路平板桥贴水而建会封死游船，抬高桥面形成桥洞供小木船通行
-      if (b.name === '鹊华路' && Math.abs(b.x1 - 554.7) < 1 && Math.abs(b.z1 + 292.1) < 1) {
-        return { ...b, arch: 3.0 };
+      const bambooHarbor = isBambooHarborBridge(b);
+      const offset = b.name !== '鹊华路' || bambooHarbor ? BRIDGE_IMAGERY_OFFSETS.get(b.name) : undefined;
+      if (offset) {
+        const [dx, dz] = offset;
+        // 竹港清风桥保留已校验的游船净空；芙蓉桥按影像石桥实宽 5.6m 校准。
+        return {
+          ...b, x1: b.x1 + dx, z1: b.z1 + dz, x2: b.x2 + dx, z2: b.z2 + dz,
+          width: b.name === '芙蓉桥' ? 5.6 : b.width,
+          arch: bambooHarbor ? 3 : b.arch,
+        };
       }
       return b;
     }),
@@ -133,20 +365,25 @@ export const BRIDGES = [
   },
 ];
 
+const bambooHarborBridge = BRIDGES.find((b) => b.name === '鹊华路' && b.arch === 3);
+const quehuaBridge = BRIDGES.find((b) => b.name === '鹊华桥');
+const youanBridge = BRIDGES.find((b) => b.name === '幼安桥');
+
 // 小东湖东湾三联芳洲原木栈桥单一真值源（供 landmarks_full.js 与 minimapRenderer.ts 共用）
 export const XIAODONGHU_BOARDWALKS = [
-  [811, -80, 796, -80],
-  [773, -80, 766, -80],
-  [762, -48, 770, -41],
+  [811, -80, 797, -80],
+  [774, -79, 764, -79],
+  [759, -47, 768, -40],
 ];
 
 // 真实大明湖环湖观光车闭环主干道（基于 OSM 真实道路栅格校准：0 无桥跨水、0 擦碰桥栏与古建，中线精准过桥！）
 export const RING_ROAD = [
-  [569, -69], [585, -85], [583, -145], [579, -167], [561, -213], [559, -263],
-  [555.8, -263.3], [554.7, -292.1], [557, -319], [547, -329], [547, -337], [531, -353], [401, -351],
+  [569, -69], [585, -85], [583, -145], [579, -167], [561, -213], [559, -258],
+  [bambooHarborBridge.x2, bambooHarborBridge.z2], [bambooHarborBridge.x1, bambooHarborBridge.z1],
+  [557, -319], [547, -329], [547, -337], [531, -353], [401, -351],
   [396, -356], [391, -356], [377, -356], [372, -359], [307, -359], [283, -339], [263, -335],
-  [255, -363], [189, -363], [189, -325], [127, -325], [109, -321], [83, -345],
-  [59, -345], [39, -325], [7, -323], [-23, -337], [-31, -345], [-31, -363],
+  [255, -364], [225, -371], [191, -364], [189, -325], [127, -325], [109, -321], [93, -337],
+  [58, -337], [39, -325], [7, -323], [-23, -337], [-31, -345], [-31, -363],
   [-41, -383], [-59, -391], [-79, -391], [-87, -407], [-133, -407], [-189, -399], [-215, -389],
   [-247, -389], [-257, -379], [-293, -361], [-325, -353], [-353, -323], [-365, -317],
   [-384.4, -317], [-395.9, -320.1], [-419, -327], [-485, -337], [-581, -337], [-585, -329], [-585, -285],
@@ -154,15 +391,15 @@ export const RING_ROAD = [
   [-815, -11], [-821, -3], [-821, 61], [-825, 91], [-823, 233], [-819, 237],
   [-729, 237], [-689, 213], [-679, 219], [-663, 219], [-653, 227], [-637, 227],
   [-629, 233], [-617, 233], [-603, 247], [-603, 255], [-609, 261], [-609, 273],
-  [-507, 279], [-491, 267], [-491, 261], [-485.3, 247.4], [-479.2, 211.4], [-479, 179],
+  [-507, 279], [-491, 267], [-491, 261], [youanBridge.x2, youanBridge.z2], [youanBridge.x1, youanBridge.z1], [-479, 179],
   [-499, 159], [-505, 159], [-513, 151], [-513, 143], [-503, 139], [-465, 139],
   [-459, 143], [-309, 141], [-308, 152], [-306, 178], [-297, 235], [-287, 239], [-233, 243],
   [-219, 251], [-195, 249], [-179, 243], [-113, 187], [-75, 177], [-69, 183],
   [-69, 219], [-75, 229], [-75, 253], [-69, 259], [-67, 269], [-19, 269],
   [1, 259], [29, 259], [33, 255], [65, 253], [117, 253], [155, 243],
-  [169, 243], [219, 219], [303, 213], [341, 205], [397, 177], [445, 167],
-  [459, 165], [609, 135], [615, 129], [615, 107], [623, 97], [623, 89],
-  [613, 77], [610.6, 63.8], [605, 23.4], [605, 3], [599, -5], [599, -17],
+  [169, 243], [219, 219], [262, 216], [303, 213], [341, 205], [370, 191], [397, 177], [445, 167],
+  [459, 165], [525, 152], [575, 142], [609, 135], [615, 129], [615, 107], [623, 97], [623, 89],
+  [613, 77], [quehuaBridge.x2, quehuaBridge.z2], [quehuaBridge.x1, quehuaBridge.z1], [605, 3], [599, -5], [599, -17],
   [593, -27], [589, -59], [571, -67],
 ];
 
@@ -230,13 +467,13 @@ export function buildCatmullSpline(points, samples = 480) {
 
 // 荷花塘分布区域（全部精准落在真实 OSM 水域内！）
 export const LOTUS_ZONES = [
-  { x: -450, z: -180, r: 68 },  // 铁公祠小沧浪大片荷塘
-  { x: -320, z: 120, r: 62 },   // 南门与翠柳屏荷塘
-  { x: -160, z: -210, r: 68 },  // 北岸荷花荡
-  { x: 140, z: -200, r: 60 },   // 北极阁南荷塘
-  { x: 120, z: 100, r: 58 },    // 司家码头与秋柳园荷塘
-  { x: 370, z: -90, r: 56 },    // 超然楼西侧大片荷塘
-  { x: 650, z: -110, r: 64 },   // 小东湖荷花荡（超然楼东侧！）
+  { x: -460, z: -185, r: 62 },  // 铁公祠小沧浪大片荷塘
+  { x: -310, z: 105, r: 54 },   // 南门与翠柳屏南湾荷塘
+  { x: -160, z: -200, r: 58 },  // 北岸荷花荡
+  { x: 135, z: -195, r: 54 },   // 北极阁南荷塘
+  { x: 75, z: 95, r: 42 },      // 司家码头西侧荷塘（避开秋柳园陆地）
+  { x: 350, z: -105, r: 48 },   // 超然楼西侧荷塘
+  { x: 678, z: -115, r: 44 },   // 小东湖荷花荡（移至开阔东湖水域）
 ];
 
 // 游船码头（真实 OSM GPS 位置）
@@ -245,10 +482,10 @@ export const DOCKS = [
   { id: 'sijia_dock', name: '司家码头', x: 2, z: 142, boatX: 2, boatZ: 126 },
   { id: 'lixia_dock', name: '历下亭码头', x: -38, z: 14, boatX: -54, boatZ: 14 },
   { id: 'south_dock', name: '南门码头', x: -218, z: 168, boatX: -218, boatZ: 152 },
-  { id: 'north_dock', name: '北极阁码头', x: 180, z: -292, boatX: 180, boatZ: -274 },
-  { id: 'tiegong_dock', name: '铁公祠码头', x: -540, z: -262, boatX: -540, boatZ: -246 },
+  { id: 'north_dock', name: '北极阁码头', x: 176, z: -294, boatX: 176, boatZ: -276 },
+  { id: 'tiegong_dock', name: '铁公祠码头', x: -532, z: -261, boatX: -532, boatZ: -245 },
   { id: 'jiaxuan_dock', name: '稼轩祠码头', x: -478, z: 76, boatX: -478, boatZ: 60 },
-  { id: 'huxi_dock', name: '湖西码头', x: -790, z: -48, boatX: -772, boatZ: -48 },
+  { id: 'huxi_dock', name: '湖西码头', x: -788, z: -48, boatX: -772, boatZ: -48 },
   { id: 'playground_dock', name: '游乐园码头', x: -738, z: -205, boatX: -724, boatZ: -205 },
   { id: 'east_dock', name: '小东湖游船码头', x: 706, z: 25, boatX: 692, boatZ: 18 },
 ];
@@ -257,7 +494,7 @@ export const DOCKS = [
 export const LANDMARKS = [
   {
     id: 'chaoran', name: '超然楼', tag: '江北第一楼',
-    x: 503, z: -70, spawnX: 558, spawnZ: -70, spawnYaw: -Math.PI / 2,
+    x: 512, z: -70, spawnX: 558, spawnZ: -70, spawnYaw: -Math.PI / 2,
     poem: '高 51.7 米七层重檐歇山顶，西望老区主湖，东临鹊华路与小东湖，有“江北第一楼”之誉。',
     built: true,
   },
@@ -323,25 +560,25 @@ export const LANDMARKS = [
   },
   {
     id: 'ferris', name: '大明湖游乐园', tag: '多人欢乐乐园',
-    x: -757, z: -241, spawnX: -742, spawnZ: -241, spawnYaw: -Math.PI / 2,
+    x: -762, z: -243, spawnX: -747, spawnZ: -243, spawnYaw: -Math.PI / 2,
     poem: '西北岸集旋转摩天轮、梦幻旋转木马、彩虹三滑道滑滑梯、泉城飞龙过山车与明湖海盗船于一体的多人欢乐游乐园，紧邻游乐园码头与泉水叮铛车站。',
     built: true,
   },
   {
     id: 'yuhe', name: '湖畔雨荷', tag: '北岸花灯',
-    x: 32, z: -339, spawnX: 32, spawnZ: -322, spawnYaw: Math.PI,
+    x: 32, z: -336, spawnX: 32, spawnZ: -322, spawnYaw: Math.PI,
     poem: '北岸“湖畔雨荷”巨型古风花灯，毗邻明湖宝鼎与明湖楼，夜色亮灯尤为动人。',
     built: true,
   },
   {
     id: 'minghuju', name: '明湖居', tag: '老残游记戏楼',
-    x: 152, z: 155, spawnX: 150, spawnZ: 130, spawnYaw: 0,
+    x: 154, z: 156, spawnX: 150, spawnZ: 130, spawnYaw: 0,
     poem: '“恍如由傲来峰西面，攀登泰山的景象。”——刘鹗《老残游记》白妞说书经典名楼。',
     built: true,
   },
   {
     id: 'tiegongci', name: '铁公祠 · 小沧浪', tag: '荷柳水榭',
-    x: -529, z: -291, spawnX: -529, spawnZ: -261, spawnYaw: Math.PI,
+    x: -529, z: -291, spawnX: -540, spawnZ: -263, spawnYaw: Math.PI,
     poem: '“四面荷花三面柳，一城山色半城湖。”——位于大明湖西北岸的园林名胜。',
     built: true,
   },
@@ -365,13 +602,13 @@ export const LANDMARKS = [
   },
   {
     id: 'huibolou', name: '汇波楼', tag: '汇波晚照',
-    x: 390, z: -380, spawnX: 384, spawnZ: -348, spawnYaw: Math.PI,
+    x: 389, z: -383, spawnX: 389, spawnZ: -348, spawnYaw: Math.PI,
     poem: '位于东北角古城墙上，夕阳西照、波光潋滟，为济南八景“汇波晚照”所在。',
     built: true,
   },
   {
     id: 'eastgate', name: '大明湖东门', tag: '东北主入口',
-    x: 513, z: -380, spawnX: 528, spawnZ: -380, spawnYaw: -Math.PI / 2,
+    x: 519, z: -382, spawnX: 532, spawnZ: -382, spawnYaw: -Math.PI / 2,
     poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间小青瓦彩绘大门与绿球灌木迎客。',
     built: true,
   },
@@ -460,10 +697,14 @@ export function getBridgeHeight(x, z) {
     const ox = x - px;
     const oz = z - pz;
     if (ox * ox + oz * oz <= halfW * halfW) {
-      return 2.0 + Math.sin(clamped * Math.PI) * b.arch;
+      return bridgeDeckHeight(b, clamped);
     }
   }
   return null;
+}
+
+export function bridgeDeckHeight(bridge, t) {
+  return 2 + Math.sin(t * Math.PI) * bridge.arch;
 }
 
 // ====== 全湖 2m 精度双向水岸有符号距离场与全量程陆地离水距离表（4ms 预计算）======
@@ -636,6 +877,8 @@ export const SHORE_SDF_INFO = {
   minZ: WORLD.MIN_Z,
   maxZ: WORLD.MIN_Z + SDF_H * SDF_STEP,
 };
+
+export const SHORE_MASK_INFO = { data: GRID, w: W, h: H, minX: WORLD.MIN_X, minZ: WORLD.MIN_Z };
 
 // O(1) 双线性插值查询世界坐标处的有符号水深岸距（正值=水内离岸米数，负值=陆上离水米数）
 export function getWaterSignedDist(x, z) {

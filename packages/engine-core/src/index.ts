@@ -61,3 +61,15 @@ export * from './boardgames/engines/doudizhuEngine';
 export * from './boardgames/engines/mahjongEngine';
 export { disposeObject3D } from './threeDispose';
 export * from './boardgames/engines/billiardsEngine';
+export { SatelliteOverlay, type SatelliteOverlayMode } from './survey/satelliteOverlay';
+export { SurveyLandmarkLoader, type SurveyLandmarkLoadResult } from './survey/surveyLandmarks';
+export {
+  parseLandmarkManifest,
+  parseSatelliteConfig,
+  transformColliderBox,
+  type ResolvedSurveyLandmark,
+  type SatelliteConfig,
+  type SurveyColliderBox,
+  type SurveyLandmarkEntry,
+  type WorldAabb,
+} from './survey/surveyManifest';

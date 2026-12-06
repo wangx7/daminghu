@@ -67,11 +67,11 @@ export const GATES = [
     id: 'eastgate',
     name: '大明湖东门',
     tag: '鹊华路北广场',
-    x: 513,
-    z: -380,
+    x: 519,
+    z: -382,
     rotY: Math.PI / 2,
-    spawnX: 528,
-    spawnZ: -380,
+    spawnX: 532,
+    spawnZ: -382,
     spawnYaw: -Math.PI / 2,
     openingRadius: 20,
     style: 'east_painted_gate',
@@ -118,11 +118,11 @@ export const GATES = [
     id: 'southwestgate',
     name: '大明湖西南门',
     tag: '趵突泉北路口',
-    x: -858,
-    z: 212,
+    x: -866,
+    z: 216,
     rotY: -0.35,
-    spawnX: -867,
-    spawnZ: 238,
+    spawnX: -875,
+    spawnZ: 240,
     spawnYaw: Math.PI - 0.35,
     openingRadius: 30,
     style: 'swgate_complex',
@@ -763,7 +763,7 @@ function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes) {
   return g;
 }
 
-export function buildGates(solidMat, collider, snowMeshes) {
+export function buildGates(solidMat, collider, snowMeshes, replacedIds = null) {
   const group = new THREE.Group();
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -772,6 +772,7 @@ export function buildGates(solidMat, collider, snowMeshes) {
   });
 
   for (const gate of GATES) {
+    if (replacedIds && (replacedIds.has(gate.id) || replacedIds.has(gate.name))) continue;
     let mesh;
     if (gate.style === 'paifang_7') mesh = buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes);
     else if (gate.style === 'swgate_complex') mesh = buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes);

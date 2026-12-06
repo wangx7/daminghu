@@ -435,8 +435,8 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
     assert.equal(refs.playground.trampolines.length, 3);
 
     // 推进一帧确保所有运动体矩阵已更新
-    districts.update(0.016, 1.5, 0, new THREE.Vector3(-757, 2, -241));
-    living.update(0.016, 1.5, { pos: new THREE.Vector3(-757, 2, -241) }, true, 0);
+    districts.update(0.016, 1.5, 0, new THREE.Vector3(-762, 2, -243));
+    living.update(0.016, 1.5, { pos: new THREE.Vector3(-762, 2, -243) }, true, 0);
 
     // 校验叮铛车 8 座、画舫 10 座、旋转木马 12 座、过山车 12 座、海盗船 8 座全部互不重叠
     for (const rideId of ['dingdang_0', 'cruise_main', 'carousel_nw', 'coaster_nw', 'pirate_nw', 'swing_nw']) {
@@ -475,8 +475,8 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
     }
 
     // 摩天轮好友同舱优先：两人先后上摩天轮应进入同一底部吊篮的不同座位
-    const r1 = registry.assignRider('p1', 'ferris_nw', -757, 2, -241);
-    const r2 = registry.assignRider('p2', 'ferris_nw', -757, 2, -241);
+    const r1 = registry.assignRider('p1', 'ferris_nw', -762, 2, -243);
+    const r2 = registry.assignRider('p2', 'ferris_nw', -762, 2, -243);
     assert.equal(r1.ok, true);
     assert.equal(r2.ok, true);
     if (r1.ok && r2.ok) {

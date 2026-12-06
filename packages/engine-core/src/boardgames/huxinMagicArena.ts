@@ -17,7 +17,7 @@ import type {
 } from './tabletop3d/types';
 
 /** 湖心岛 · 湖心亭万象星核玉台世界坐标（一层全景大开间中心略偏东，坐西朝东直望大明湖与超然楼！） */
-export const HUXIN_ARENA_CENTER = { x: -237.4, y: 4.02, z: -70.0 };
+export const HUXIN_ARENA_CENTER = { x: -241.4, y: 4.02, z: -70.0 };
 export const HUXIN_ARENA_INTERACT_RADIUS = 8.8;
 export const TABLE_SURFACE_Y = 1.0;
 /** 结算展示为常驻模式（0 = 不自动踢回选局水晶，由玩家自主点「再来一局」或「换玩法」） */

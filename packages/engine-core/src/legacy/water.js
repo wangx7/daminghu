@@ -5,7 +5,7 @@
 // - 横向舒展波光亮带 + 浅滩阳光焦散光网（Caustics）+ 暖阳碎金闪烁
 // - 小木船吃水线翻滚白浪圈 + 双画舫宽阔 V 字尾浪 + 锦鲤跃水/喂鱼实时扩散水波纹阵列
 import * as THREE from 'three';
-import { SHORE_SDF_INFO, getWaterSignedDist } from './map_data.js';
+import { SHORE_MASK_INFO, SHORE_SDF_INFO, TERRAIN } from './map_data.js';
 
 const MAX_POSTS = 16;
 const MAX_RIPPLES = 8;
@@ -20,6 +20,10 @@ export function createLakeWater(scene) {
   shoreTex.wrapT = THREE.ClampToEdgeWrapping;
   shoreTex.flipY = false;
   shoreTex.needsUpdate = true;
+  const { data: terrainCells, w: maskW, h: maskH, minX: maskX, minZ: maskZ } = SHORE_MASK_INFO;
+  const shoreMask = new THREE.DataTexture(terrainCells, maskW, maskH, THREE.RedFormat);
+  shoreMask.minFilter = shoreMask.magFilter = THREE.NearestFilter;
+  shoreMask.needsUpdate = true;
 
   const postArr = Array.from({ length: MAX_POSTS }, () => new THREE.Vector2(99999, 99999));
   const rippleArr = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(99999, 99999, 99, 0));
@@ -33,7 +37,7 @@ export function createLakeWater(scene) {
     uSkyColor: { value: new THREE.Color(0xa6dcff) },
     uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3).normalize() },
     uSunColor: { value: new THREE.Color(0xfff6dc) },
-    uChaoranPos: { value: new THREE.Vector3(503, 25, -70) },
+    uChaoranPos: { value: new THREE.Vector3(512, 25, -70) },
     uChaoranGlow: { value: 0.0 },
     uBoatPos: { value: new THREE.Vector3(99999, 0, 99999) },
     uBoatDir: { value: new THREE.Vector2(0, 1) },
@@ -42,6 +46,8 @@ export function createLakeWater(scene) {
     uIceFactor: { value: 0.0 },
     uShoreTex: { value: shoreTex },
     uSdfBounds: { value: new THREE.Vector4(minX, minZ, maxX - minX, maxZ - minZ) },
+    uShoreMask: { value: shoreMask },
+    uMaskBounds: { value: new THREE.Vector4(maskX, maskZ, maskW, maskH) },
     uPosts: { value: postArr },
     uPostCount: { value: 0 },
     uRipples: { value: rippleArr },
@@ -84,6 +90,8 @@ export function createLakeWater(scene) {
       uniform float uIceFactor;
       uniform sampler2D uShoreTex;
       uniform vec4 uSdfBounds;
+      uniform sampler2D uShoreMask;
+      uniform vec4 uMaskBounds;
       uniform vec2 uPosts[${MAX_POSTS}];
       uniform int uPostCount;
       uniform vec4 uRipples[${MAX_RIPPLES}];
@@ -112,11 +120,13 @@ export function createLakeWater(scene) {
       void main() {
         vec2 xz = vWorldPos.xz;
 
-        // 1. 采样全湖双向水岸距离场（waterDist > 0 表示水内离岸米数，< 0 表示陆地内部）
+        // 岸线按 1m 地形表裁切；2m 距离场只负责泡沫与水色过渡。
+        vec2 maskUV = (xz - uMaskBounds.xy) / uMaskBounds.zw;
+        if (any(lessThan(maskUV, vec2(0.0))) || any(greaterThanEqual(maskUV, vec2(1.0)))) discard;
+        if (texture2D(uShoreMask, maskUV).r > 0.5 / 255.0) discard;
         vec2 sdfUv = (xz - uSdfBounds.xy) / uSdfBounds.zw;
         float sdfRaw = texture2D(uShoreTex, clamp(sdfUv, 0.0, 1.0)).r;
         float waterDist = (sdfRaw - 0.50196) * 63.75;
-        if (waterDist < -0.65) discard;
 
         vec3 toCam = cameraPosition - vWorldPos;
         float camDist = length(toCam);
@@ -310,25 +320,27 @@ export function createLakeWater(scene) {
 
   const geo = new THREE.PlaneGeometry(2100, 1000, 128, 72);
   geo.rotateX(-Math.PI / 2);
-  // 裁剪掉纯陆地深处（离最近水体 > 14m）的水面三角形，消除陆地片元 discard 对 Early-Z 的破坏并减半水面顶点！
+  // 仅保留覆盖实际水格的平面网格，窄水道同样有水面可渲染。
   const posAttr = geo.attributes.position;
   const srcIdx = geo.index.array;
   const keptIdx = [];
   const ox = 30;
   const oz = -50;
-  for (let i = 0; i < srcIdx.length; i += 3) {
-    const a = srcIdx[i], b = srcIdx[i + 1], c = srcIdx[i + 2];
-    const ax = posAttr.getX(a) + ox, az = posAttr.getZ(a) + oz;
-    const bx = posAttr.getX(b) + ox, bz = posAttr.getZ(b) + oz;
-    const cx = posAttr.getX(c) + ox, cz = posAttr.getZ(c) + oz;
-    const mx = (ax + bx + cx) / 3, mz = (az + bz + cz) / 3;
-    if (
-      getWaterSignedDist(ax, az) > -14 ||
-      getWaterSignedDist(bx, bz) > -14 ||
-      getWaterSignedDist(cx, cz) > -14 ||
-      getWaterSignedDist(mx, mz) > -14
-    ) {
-      keptIdx.push(a, b, c);
+  for (let i = 0; i < srcIdx.length; i += 6) {
+    const a = srcIdx[i], c = srcIdx[i + 4];
+    const ax = posAttr.getX(a) + ox - maskX, az = posAttr.getZ(a) + oz - maskZ;
+    const cx = posAttr.getX(c) + ox - maskX, cz = posAttr.getZ(c) + oz - maskZ;
+    const x0 = Math.max(0, Math.floor(Math.min(ax, cx)));
+    const x1 = Math.min(maskW, Math.ceil(Math.max(ax, cx)));
+    const z0 = Math.max(0, Math.floor(Math.min(az, cz)));
+    const z1 = Math.min(maskH, Math.ceil(Math.max(az, cz)));
+    cells: for (let z = z0; z < z1; z++) {
+      for (let x = x0; x < x1; x++) {
+        if (terrainCells[z * maskW + x] === TERRAIN.WATER) {
+          for (let j = i; j < i + 6; j++) keptIdx.push(srcIdx[j]);
+          break cells;
+        }
+      }
     }
   }
   geo.setIndex(new THREE.BufferAttribute(new Uint16Array(keptIdx), 1));

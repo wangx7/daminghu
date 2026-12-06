@@ -10,15 +10,17 @@ import { buildSprings } from '../springs.js';
 
 export const DISTRICT_ID = 'daming';
 
-export function mount({ scene, voxelMat, collider, snowMeshes }) {
+export function mount({ scene, voxelMat, collider, snowMeshes, replacedLandmarkIds }) {
   const districtGroup = new THREE.Group();
   districtGroup.name = 'district_daming';
   scene.add(districtGroup);
 
+  const replaced = replacedLandmarkIds ? new Set(replacedLandmarkIds) : null;
+
   collider.beginScope?.(DISTRICT_ID);
-  const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes);
-  const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes);
-  const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes);
+  const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
+  const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
+  const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes, replaced);
   const westNorth = buildWestNorthLandmarks(districtGroup, voxelMat, collider, snowMeshes);
   const wallsAndScenery = buildLakeWallsAndScenery(districtGroup, voxelMat, collider, snowMeshes);
   const springs = buildSprings(districtGroup, voxelMat, collider, snowMeshes);

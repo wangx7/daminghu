@@ -6,11 +6,12 @@
 import * as THREE from 'three';
 import { Vox } from './voxel/vox.js';
 import {
-  BRIDGES, CRUISE_MAIN_PATH, CRUISE_EAST_PATH, buildCatmullSpline, getWaterSignedDist, getWaterPushDir, sampleTerrain,
+  BRIDGES, CRUISE_MAIN_PATH, CRUISE_EAST_PATH, bridgeDeckHeight, buildCatmullSpline, getWaterSignedDist, getWaterPushDir, sampleTerrain,
 } from './map_data.js';
 import { buildSnowCap, createSignboard } from './collider.js';
 import { buildGates } from './gates.js';
 import { buildLixiaPavilionIsland } from './lixia_island.js';
+import { buildRoofTiles } from './roof_tiles.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -51,7 +52,26 @@ const CHAORAN_PLAQUES = [
 ];
 
 // ====== 1. 超然楼 4.0（1:1 复刻铜金瓦六重檐 + 东西抱厦 + 掐丝景泰蓝陡匾 + 东西双面抱柱名联零遮挡）======
-function buildChaoranPavilion(solidMat, collider, snowMeshes) {
+export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualAndCollider = false) {
+  if (skipVisualAndCollider) {
+    const group = new THREE.Group();
+    group.position.set(512, 3, -70);
+    const glowMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.35,
+      metalness: 0.1,
+      emissive: new THREE.Color(0xffb433),
+      emissiveIntensity: 0.08,
+    });
+    const light = {
+      position: new THREE.Vector3(512 + 34, 3 + 30, -70),
+      color: new THREE.Color(0xffb84d),
+      intensity: 0,
+      distance: 175,
+      decay: 1.35,
+    };
+    return { group, glowMat, light };
+  }
   const v = new Vox();
   const glow = new Vox();
 
@@ -173,6 +193,7 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
     { y0: 33, h: 6, rx: 8,  rz: 11, eave: 2, hasWaistEave: true },
     { y0: 39, h: 7, rx: 8,  rz: 10, eave: 0, hasWaistEave: false }, // 顶层 y=39..45 直承 y=46 大歇山顶，留出 2m 宽室外环绕观景廊！
   ];
+  const balconyRailY = new Set(upperFloors.map((floor) => floor.y0 + 1));
 
   for (let fi = 0; fi < upperFloors.length; fi++) {
     const f = upperFloors[fi];
@@ -295,6 +316,17 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
 
   const group = new THREE.Group();
   group.add(v.mesh(solidMat, 0.025, glow));
+  group.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 13 && (color === C.ROOF_GOLD || (color === C.ROOF_COPPER && !balconyRailY.has(y))),
+    (x, z, y) => {
+      // 抱厦正面向东西排瓦。主阁按四面坡向排瓦，顶层沿南北正脊分坡。
+      if (y < 16 && Math.abs(x) > 13 && Math.abs(z) <= 10.5) return false;
+      if (y >= 46) return Math.abs(z) > 8 && Math.abs(z) - 8 > Math.abs(x) * 0.52;
+      return Math.abs(z) > Math.abs(x) * 1.32;
+    },
+  ));
 
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -375,34 +407,37 @@ function buildChaoranPavilion(solidMat, collider, snowMeshes) {
 
   // 虚拟点光源描述：由 SkyAndLighting 全局 2 盏动态 PointLight 池统一接管，避免 6 盏常驻光源污染全部 PBR Shader
   const light = {
-    position: new THREE.Vector3(503 + 34, 3 + 30, -70),
+    position: new THREE.Vector3(512 + 34, 3 + 30, -70),
     color: new THREE.Color(0xffb84d),
     intensity: 0,
     distance: 175,
     decay: 1.35,
   };
 
-  group.position.set(503, 3, -70);
-  collider.registerVox(v, 503, 3, -70);
+  group.position.set(512, 3, -70);
+  collider.registerVox(v, 512, 3, -70);
   return { group, glowMat, light };
 }
 
 // ====== 2. 历下亭岛全岛实景园林群（已迁至精细建筑模块 lixia_island.js）======
-function buildLixiaPavilion(solidMat, collider, snowMeshes) {
-  return buildLixiaPavilionIsland(solidMat, collider, snowMeshes);
+function buildLixiaPavilion(solidMat, collider, snowMeshes, replacedIds = null) {
+  return buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replacedIds);
 }
 
 // ====== 3. 全部入口大门楼（已迁至数据驱动模块 js/gates.js，单点真值源）======
-function buildAllGates(solidMat, collider, snowMeshes) {
-  return buildGates(solidMat, collider, snowMeshes);
+function buildAllGates(solidMat, collider, snowMeshes, replacedIds = null) {
+  return buildGates(solidMat, collider, snowMeshes, replacedIds);
 }
 
 // ====== 4. 全部真实 OSM 园内桥梁（按 6 种大明湖真实桥型差异化建模：多孔石拱桥 / 平直石板桥 / 朱红木曲桥 / 遐园廊桥 / 双桥 / 单孔石拱桥）======
-function buildBridges(solidMat, collider, snowMeshes) {
+function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
   const group = new THREE.Group();
   for (const b of BRIDGES) {
+    if (replacedIds && (replacedIds.has(b.name) || replacedIds.has(`bridge:${b.name}`))) continue;
     const dx = b.x2 - b.x1, dz = b.z2 - b.z1;
-    const len = Math.ceil(Math.hypot(dx, dz));
+    const span = Math.hypot(dx, dz);
+    const len = Math.ceil(span);
+    const scaleX = span / len;
     const angle = Math.atan2(dz, dx);
     const v = new Vox();
     const rawStyle = b.style || 'arch';
@@ -443,24 +478,21 @@ function buildBridges(solidMat, collider, snowMeshes) {
     };
 
     const isJiuquBridge = style === 'zigzag_wood';
-    for (let i = 0; i <= len; i++) {
-      const t = i / (len || 1);
-      // 底层结构体素采用 floor 对齐，绝不刺穿顶面连续弧形桥面；顶面连续石板严格贴合 getBridgeHeight (2.0 + sin * arch)（0.00m 误差！）
-      const exactTop = 2.0 + Math.sin(t * Math.PI) * b.arch;
-      const y = Math.floor(exactTop - 1.0);
-      if (i < len) {
-        const tNext = (i + 1) / (len || 1);
-        const nextTop = 2.0 + Math.sin(tNext * Math.PI) * b.arch;
-        const deckHex = (isYuexiaWhiteBridge || isJiuquBridge) ? C.MARBLE : ((i & 1) ? C.STONE : C.STONE_D);
-        pushDeckQuad(i, exactTop + 0.02, i + 1, nextTop + 0.02, -halfW, halfW + 1, deckHex);
-      }
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const exactTop = bridgeDeckHeight(b, t);
+      const nextTop = bridgeDeckHeight(b, (i + 1) / len);
+      // 下坡段也按较低端处理，避免结构体素穿过连续桥面。
+      const y = Math.floor(Math.min(exactTop, nextTop) - 1);
+      const deckHex = (isYuexiaWhiteBridge || isJiuquBridge) ? C.MARBLE : ((i & 1) ? C.STONE : C.STONE_D);
+      pushDeckQuad(i, exactTop + 0.02, i + 1, nextTop + 0.02, -halfW, halfW + 1, deckHex);
 
       if (style === 'corridor') {
         v.box(i, y, -halfW, i, y, halfW, (x) => (x & 1) ? C.STONE : C.STONE_D);
         v.box(i, y - 1, -halfW, i, y - 1, halfW, C.STONE_D);
         v.set(i, y + 1, -halfW, C.RED_D).set(i, y + 1, halfW, C.RED_D);
         railOnly.set(i, y + 1, -halfW, 1).set(i, y + 1, halfW, 1);
-        if (i % 4 === 0 || i === len) {
+        if (i % 4 === 0 || i === len - 1) {
           v.box(i, y + 1, -halfW, i, y + 4, -halfW, C.RED);
           v.box(i, y + 1, halfW, i, y + 4, halfW, C.RED);
         }
@@ -500,7 +532,7 @@ function buildBridges(solidMat, collider, snowMeshes) {
           v.set(i, y + 1, -halfW, C.STONE).set(i, y + 1, halfW, C.STONE);
           railOnly.set(i, y + 1, -halfW, 1).set(i, y + 1, halfW, 1);
         }
-        if (raised && (i <= 1 || i >= len - 1)) {
+        if (raised && (i <= 1 || i >= len - 2)) {
           v.box(i, -2, -halfW, i, y - 1, halfW, C.STONE_D);
         }
         if (!raised && i > 3 && i < len - 3 && i % 10 === 0) {
@@ -546,7 +578,7 @@ function buildBridges(solidMat, collider, snowMeshes) {
         if (t < 0.22 || t > 0.78) {
           v.box(i, Math.max(0, y - 1), -halfW, i, y - 1, halfW, isYuexiaWhiteBridge ? C.STONE : C.STONE_D);
         }
-        if (i <= 1 || i >= len - 1) {
+        if (i <= 1 || i >= len - 2) {
           v.box(i, -2, -halfW, i, y - 1, halfW, C.STONE_D);
         }
         v.set(i, y + 1, -halfW, C.MARBLE).set(i, y + 1, halfW, C.MARBLE);
@@ -566,6 +598,7 @@ function buildBridges(solidMat, collider, snowMeshes) {
       dGeo.setAttribute('color', new THREE.Float32BufferAttribute(deckCol, 3));
       dGeo.setIndex(deckIdx);
       const dMesh = new THREE.Mesh(dGeo, solidMat);
+      dMesh.name = 'BridgeDeck';
       dMesh.receiveShadow = true;
       bg.add(dMesh);
     }
@@ -601,9 +634,11 @@ function buildBridges(solidMat, collider, snowMeshes) {
       bg.add(plaqueA, plaqueB);
     }
 
-    bg.position.set(b.x1, 0, b.z1);
+    // 体素桥面横向中心在局部 z=0.5；对齐定位线后再沿桥轴缩放到实际跨长。
+    bg.position.set(b.x1 + 0.5 * Math.sin(angle), 0, b.z1 - 0.5 * Math.cos(angle));
     bg.rotation.y = -angle;
-    if (collider) collider.registerVox(railOnly, b.x1, 0, b.z1, -angle);
+    bg.scale.x = scaleX;
+    if (collider) collider.registerVox(railOnly, bg.position.x, 0, bg.position.z, -angle, scaleX);
     group.add(bg);
   }
   return group;
@@ -791,17 +826,18 @@ function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85, rid
   return state;
 }
 
-export function buildAllLandmarks(scene, solidMat, collider, snowMeshes) {
-  const chaoran = buildChaoranPavilion(solidMat, collider, snowMeshes);
+export function buildAllLandmarks(scene, solidMat, collider, snowMeshes, replacedIds = null) {
+  const skipChaoran = !!(replacedIds && (replacedIds.has('chaoran_tower') || replacedIds.has('chaoran') || replacedIds.has('超然楼')));
+  const chaoran = buildChaoranPavilion(solidMat, collider, snowMeshes, skipChaoran);
   scene.add(chaoran.group);
 
-  const lixia = buildLixiaPavilion(solidMat, collider, snowMeshes);
+  const lixia = buildLixiaPavilion(solidMat, collider, snowMeshes, replacedIds);
   scene.add(lixia.group);
 
-  const gates = buildAllGates(solidMat, collider, snowMeshes);
+  const gates = buildAllGates(solidMat, collider, snowMeshes, replacedIds);
   scene.add(gates.group);
 
-  const bridges = buildBridges(solidMat, collider, snowMeshes);
+  const bridges = buildBridges(solidMat, collider, snowMeshes, replacedIds);
   scene.add(bridges);
 
   const mainSpline = buildCatmullSpline(CRUISE_MAIN_PATH, 560);
@@ -839,7 +875,10 @@ export function buildAllLandmarks(scene, solidMat, collider, snowMeshes) {
     updateSingleCruise(eastCruise, eastSpline, t * eastCruise.speed, t, 10.5);
 
     const lan = 0.25 + nightFactor * 1.6;
-    lixia.glowMat.emissiveIntensity = lan;
+    lixia.glowMat.emissiveIntensity = 0.10 + nightFactor * 1.55;
+    if (lixia.windowGlowMat) {
+      lixia.windowGlowMat.emissiveIntensity = nightFactor > 0.05 ? Math.pow(nightFactor, 1.35) * 0.95 : 0;
+    }
     gates.glowMat.emissiveIntensity = lan;
     cruise.glowMat.emissiveIntensity = lan * 1.1;
     eastCruise.glowMat.emissiveIntensity = lan * 1.1;

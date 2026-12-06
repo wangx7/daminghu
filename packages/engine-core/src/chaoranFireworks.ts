@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** 超然楼真实中心与最佳观礼广场坐标 */
-export const CHAORAN_FIREWORKS_CENTER = { x: 503, y: 54, z: -70 };
+export const CHAORAN_FIREWORKS_CENTER = { x: 512, y: 54, z: -70 };
 export const CHAORAN_FIREWORKS_VIEW = {
   x: 598,
   z: -70,

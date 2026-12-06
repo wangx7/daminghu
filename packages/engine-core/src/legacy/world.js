@@ -12,6 +12,8 @@ import {
 
 const ROAD_DARK_1 = linc(0x5d626b);
 const ROAD_DARK_2 = linc(0x545961);
+const LAKEBED_RENDER_DISTANCE = 18;
+const lakebedHeight = (waterDist) => waterDist < 3.2 ? -1 : -2;
 const CHUNK_AO = [0.45, 0.64, 0.83, 1.0];
 let _chunkPosBuf = new Float32Array(32768 * 3);
 let _chunkNorBuf = new Float32Array(32768 * 3);
@@ -120,10 +122,10 @@ const EXTRA_CLEAR_SPOTS = [
   [-508, -275, 13], [-545, -284, 12], [-496, -284, 12], [-344, 232, 12], [428, 137, 12], [-637, 171, 12], [-59, 344, 12],
   [373, -340, 14], [165, 212, 16], [310, 24, 20], [458, 94, 15], [398, -10, 18],
   [-320, 210, 16], [-400, 208, 16], [-368, 198, 28], [-404, 195, 14], [-842, 188, 15],
-  [43, -376, 40], [142, 7, 24], [337, 111, 24], [99, 196, 18], [88, 224, 16], [327, 76, 12],
+  [45, -379, 40], [142, 7, 24], [337, 111, 24], [99, 196, 18], [88, 224, 16], [327, 76, 12],
   [-454, 176, 30], [355, -331, 16], [331, -293, 16], [350, -301, 14], [-778, -280, 16],
-  [148, -336, 8], [175, -339, 8], [171, -334, 7], [503, -114, 22], [503, -32, 22],
-  [482, -327, 30], [566, 107, 20], [533, 110, 16], [-436, 155, 14], [-196, 260, 13], [-482, -280, 13],
+  [148, -336, 8], [175, -339, 8], [171, -334, 7], [513, -114, 22], [513, -32, 22],
+  [498, -327, 30], [566, 107, 20], [533, 110, 16], [-436, 155, 14], [-196, 260, 13], [-482, -280, 13],
   [582, -348, 20], [680, 92, 30], [766, -155, 30], [-105, 228, 26], [-116, -355, 26],
   [-520, -262, 14], [91, -380, 18], [225, -354, 16], [-571, -349, 16], [274, 18, 20],
   // 西北欢乐游乐园全设施净空区（防止随机公园长椅、石凳、翠竹穿插进滑滑梯/蹦床/海盗船/过山车！）
@@ -296,7 +298,7 @@ export class ChunkWorld {
     this._buildHeroInteractiveLotuses();
 
     // 构建全域空间分块远景地形底托（LOD）：
-    // 按 192m×192m 分块启用视锥剔除，且在详细 Chunk 已加载的区域自动隐藏对应底托，消除 13 万面常驻重叠 Overdraw！
+    // 按 192m×192m 合批并裁剪视锥，各 48m 区段在其详细 Chunk 加载后退出绘制。
     this._macroGrid = null;
     this.macroGroup = new THREE.Group();
     this.macroGroup.name = 'MacroTerrainLOD';
@@ -314,197 +316,202 @@ export class ChunkWorld {
   }
 
   _buildMacroTerrain() {
-    const STEP = 4;
-    const TILE_WORLD = WORLD.CHUNK_SIZE * 4; // 192m，与 4×4 个详细 Chunk 精准对齐
-    const TILE_CELLS = TILE_WORLD / STEP;    // 48 个 4m 格
-    const minX = WORLD.MIN_X;
-    const maxX = WORLD.MAX_X;
-    const minZ = WORLD.MIN_Z;
-    const maxZ = WORLD.MAX_Z;
-    const cols = Math.ceil((maxX - minX) / STEP);
-    const rows = Math.ceil((maxZ - minZ) / STEP);
-    const gW = cols + 1;
-    const gD = rows + 1;
+    const size = WORLD.CHUNK_SIZE;
+    const chunksPerTile = 4;
+    const minCX = Math.floor(WORLD.MIN_X / size);
+    const minCZ = Math.floor(WORLD.MIN_Z / size);
+    const maxCX = Math.ceil(WORLD.MAX_X / size);
+    const maxCZ = Math.ceil(WORLD.MAX_Z / size);
+    const minX = minCX * size - 1;
+    const minZ = minCZ * size - 1;
+    const width = (maxCX - minCX) * size + 2;
+    const depth = (maxCZ - minCZ) * size + 2;
 
     if (!this._macroGrid) {
-      const H = new Int16Array(gW * gD);
-      const T = new Uint8Array(gW * gD);
-      const WFlag = new Uint8Array(gW * gD);
-      for (let gz = 0; gz < gD; gz++) {
-        const wz = minZ + gz * STEP;
-        for (let gx = 0; gx < gW; gx++) {
-          const wx = minX + gx * STEP;
-          const res = sampleTerrain(wx, wz);
-          const idx = gz * gW + gx;
-          WFlag[idx] = res.isWater ? 1 : 0;
-          H[idx] = res.isWater ? -1 : res.height;
-          T[idx] = res.type;
+      const heights = new Int8Array(width * depth);
+      const types = new Uint8Array(width * depth);
+      const drawn = new Uint8Array(width * depth);
+      for (let z = 0; z < depth; z++) {
+        const wz = minZ + z;
+        for (let x = 0; x < width; x++) {
+          const wx = minX + x;
+          const i = z * width + x;
+          const terrain = sampleTerrain(wx, wz);
+          const waterDist = terrain.isWater ? getWaterSignedDist(wx, wz) : 0;
+          heights[i] = terrain.isWater ? lakebedHeight(waterDist) : terrain.height;
+          types[i] = terrain.type;
+          drawn[i] = wx >= WORLD.MIN_X && wx < WORLD.MAX_X && wz >= WORLD.MIN_Z && wz < WORLD.MAX_Z
+            && waterDist <= LAKEBED_RENDER_DISTANCE ? 1 : 0;
         }
       }
-      const cellH = new Int16Array(cols * rows);
-      const cellT = new Uint8Array(cols * rows);
-      for (let cz = 0; cz < rows; cz++) {
-        for (let cx = 0; cx < cols; cx++) {
-          const i00 = cz * gW + cx;
-          const i10 = i00 + 1;
-          const i01 = i00 + gW;
-          const i11 = i01 + 1;
-          const cIdx = cz * cols + cx;
-          if (WFlag[i00] || WFlag[i10] || WFlag[i01] || WFlag[i11]) {
-            cellH[cIdx] = -1;
-          } else {
-            cellH[cIdx] = Math.min(H[i00], H[i10], H[i01], H[i11]);
-            cellT[cIdx] = T[i00];
-          }
-        }
-      }
-      this._macroGrid = { STEP, minX, minZ, cols, rows, gW, gD, H, T, WFlag, cellH, cellT };
+      this._macroGrid = { heights, types, drawn };
     }
+    const { heights, types, drawn } = this._macroGrid;
+    const offset = (x, z) => (z - minZ) * width + x - minX;
 
-    // 清理旧分块网格
-    for (const tile of this.macroTiles) {
-      this.macroGroup.remove(tile.mesh);
-      tile.mesh.geometry.dispose();
+    for (const { mesh } of this.macroTiles) {
+      this.macroGroup.remove(mesh);
+      mesh.geometry.dispose();
     }
     this.macroTiles = [];
 
-    const { cellH, cellT } = this._macroGrid;
     const P = this.palette;
-    const roadDark1 = linc(0x5d626b);
-    const roadDark2 = linc(0x545961);
-
-    const pickTopColor = (wx, wz, type) => {
+    const pickTopColor = (wx, wz, h, type) => {
       const r = hash(wx, wz, 7);
+      if (type === TERRAIN.WATER) return h >= -1 && r < 0.48 ? P.pebble : P.mud;
       if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
-      if (type === TERRAIN.WALKWAY) return (((wx + wz) >> 2) & 1) === 0 ? P.path1 : P.path2;
+      if (type === TERRAIN.WALKWAY) return ((wx + wz) & 1) === 0 ? P.path1 : P.path2;
       if (type === TERRAIN.ROAD) {
         if (P.snow) return r < 0.5 ? P.path1 : P.path2;
-        return (((wx + wz) >> 2) & 1) === 0 ? roadDark1 : roadDark2;
+        return ((wx + wz) & 1) === 0 ? ROAD_DARK_1 : ROAD_DARK_2;
       }
-      if (type === TERRAIN.PLAZA) {
-        const tile = ((wx >> 2) + (wz >> 2)) & 1;
-        return tile === 0 ? P.plaza1 : P.plaza2;
-      }
+      if (type === TERRAIN.PLAZA) return (((wx >> 1) + (wz >> 1)) & 1) === 0 ? P.plaza1 : P.plaza2;
       return r < 0.35 ? P.grass1 : (r < 0.7 ? P.grass2 : P.grass3);
     };
 
-    const Y_BIAS = 0.18;
-    const tileCols = Math.ceil(cols / TILE_CELLS);
-    const tileRows = Math.ceil(rows / TILE_CELLS);
-
-    for (let tr = 0; tr < tileRows; tr++) {
-      const czStart = tr * TILE_CELLS;
-      const czEnd = Math.min(rows, czStart + TILE_CELLS);
-      for (let tc = 0; tc < tileCols; tc++) {
-        const cxStart = tc * TILE_CELLS;
-        const cxEnd = Math.min(cols, cxStart + TILE_CELLS);
-
-        const pos = [];
-        const nor = [];
-        const col = [];
-        const idx = [];
-        let vertCount = 0;
-
-        const pushQuad = (ax, ay, az, bx, by, bz, cxp, cyp, czp, dx, dy, dz, nx, ny, nz, c, sh) => {
-          const p = vertCount;
-          pos.push(ax, ay, az, bx, by, bz, cxp, cyp, czp, dx, dy, dz);
-          nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
-          const r = c[0] * sh, g = c[1] * sh, bl = c[2] * sh;
-          col.push(r, g, bl, r, g, bl, r, g, bl, r, g, bl);
-          idx.push(p, p + 1, p + 2, p, p + 2, p + 3);
-          vertCount += 4;
+    for (let firstCZ = minCZ; firstCZ < maxCZ; firstCZ += chunksPerTile) {
+      for (let firstCX = minCX; firstCX < maxCX; firstCX += chunksPerTile) {
+        const geometry = new Builder();
+        const ranges = [];
+        const pushQuad = (ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, color, shade) => {
+          const base = geometry.n;
+          geometry.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
+          for (let i = 0; i < 4; i++) {
+            geometry.nor.push(nx, ny, nz);
+            geometry.col.push(color[0] * shade, color[1] * shade, color[2] * shade);
+          }
+          geometry.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+          geometry.n += 4;
         };
 
-        for (let cz = czStart; cz < czEnd; cz++) {
-          const z0 = minZ + cz * STEP;
-          const z1 = z0 + STEP;
-          for (let cx = cxStart; cx < cxEnd; cx++) {
-            const cIdx = cz * cols + cx;
-            const h = cellH[cIdx];
-            if (h < 0) continue;
+        // 相邻格高度连续时，整段立面合成一个面；在分块边界也读同一张 1m 高程表。
+        const pushWall = (plane, start, span, h, neighbor, direction, alongX, sign, color, shade) => {
+          let run = 0;
+          while (run < span) {
+            const bottom = heights[neighbor + run * direction];
+            let end = run + 1;
+            while (end < span && heights[neighbor + end * direction] === bottom) end++;
+            if (bottom < h) {
+              const a = start + run;
+              const b = start + end;
+              if (alongX) {
+                const from = sign > 0 ? a : b;
+                const to = sign > 0 ? b : a;
+                pushQuad(from, bottom, plane, to, bottom, plane, to, h, plane, from, h, plane, 0, 0, sign, color, shade);
+              } else {
+                const from = sign > 0 ? b : a;
+                const to = sign > 0 ? a : b;
+                pushQuad(plane, bottom, from, plane, bottom, to, plane, h, to, plane, h, from, sign, 0, 0, color, shade);
+              }
+            }
+            run = end;
+          }
+        };
 
-            const x0 = minX + cx * STEP;
-            const x1 = x0 + STEP;
-            const yTop = h - Y_BIAS;
-            const type = cellT[cIdx];
-            const j = 0.96 + hash(x0 * 0.7, z0 * 0.9) * 0.08;
-            const tcCol = pickTopColor(x0, z0, type);
-            const sideCol = (type === TERRAIN.STONE_BANK || type === TERRAIN.PLAZA || type === TERRAIN.ROAD) ? P.bank : P.bankDark;
+        const pushPatch = (x, z, spanX, spanZ, i) => {
+          const h = heights[i];
+          const type = types[i];
+          const x1 = x + spanX;
+          const z1 = z + spanZ;
+          const shade = 0.96 + hash(x * 3.1, z * 5.3) * 0.08;
+          const top = pickTopColor(x, z, h, type);
+          const side = type === TERRAIN.WATER ? P.mud
+            : (type === TERRAIN.STONE_BANK || type === TERRAIN.PLAZA || type === TERRAIN.ROAD) ? P.bank : P.dirt;
 
-            pushQuad(x0, yTop, z0, x0, yTop, z1, x1, yTop, z1, x1, yTop, z0, 0, 1, 0, tcCol, j);
+          pushQuad(x, h, z, x, h, z1, x1, h, z1, x1, h, z, 0, 1, 0, top, shade);
+          pushWall(x, z, spanZ, h, i - 1, width, false, -1, side, 0.84 * shade);
+          pushWall(x1, z, spanZ, h, i + spanX, width, false, 1, side, 0.84 * shade);
+          pushWall(z, x, spanX, h, i - width, 1, true, -1, side, 0.78 * shade);
+          pushWall(z1, x, spanX, h, i + spanZ * width, 1, true, 1, side, 0.78 * shade);
+        };
 
-            const hW = cx > 0 ? cellH[cIdx - 1] : -1;
-            if (hW < h) {
-              const yBot = hW < 0 ? -0.6 : hW - Y_BIAS;
-              pushQuad(x0, yBot, z0, x0, yBot, z1, x0, yTop, z1, x0, yTop, z0, -1, 0, 0, sideCol, 0.84 * j);
+        const endCZ = Math.min(maxCZ, firstCZ + chunksPerTile);
+        const endCX = Math.min(maxCX, firstCX + chunksPerTile);
+        const used = new Uint8Array(size * size);
+        for (let cz = firstCZ; cz < endCZ; cz++) {
+          for (let cx = firstCX; cx < endCX; cx++) {
+            const firstIndex = geometry.idx.length;
+            const startX = cx * size;
+            const startZ = cz * size;
+            used.fill(0);
+
+            // 只合并同高度、同地表类型的格子。沿路面、浅滩和驳岸保留 1m 轮廓。
+            for (let z = 0; z < size; z++) {
+              for (let x = 0; x < size; x++) {
+                const origin = offset(startX + x, startZ + z);
+                if (used[z * size + x] || !drawn[origin]) continue;
+                const h = heights[origin];
+                const type = types[origin];
+                const limit = type === TERRAIN.WATER ? 12 : 8;
+                const matches = (dx, dz) => {
+                  const p = origin + dz * width + dx;
+                  return !used[(z + dz) * size + x + dx] && drawn[p] && heights[p] === h && types[p] === type;
+                };
+
+                let spanX = 1;
+                while (spanX < limit && x + spanX < size && matches(spanX, 0)) spanX++;
+
+                let spanZ = 1;
+                rows: while (spanZ < limit && z + spanZ < size) {
+                  for (let dx = 0; dx < spanX; dx++) {
+                    if (!matches(dx, spanZ)) break rows;
+                  }
+                  spanZ++;
+                }
+
+                for (let dz = 0; dz < spanZ; dz++) {
+                  const rowStart = (z + dz) * size + x;
+                  used.fill(1, rowStart, rowStart + spanX);
+                }
+                pushPatch(startX + x, startZ + z, spanX, spanZ, origin);
+              }
             }
-            const hE = cx + 1 < cols ? cellH[cIdx + 1] : -1;
-            if (hE < h) {
-              const yBot = hE < 0 ? -0.6 : hE - Y_BIAS;
-              pushQuad(x1, yBot, z1, x1, yBot, z0, x1, yTop, z0, x1, yTop, z1, 1, 0, 0, sideCol, 0.84 * j);
-            }
-            const hN = cz > 0 ? cellH[cIdx - cols] : -1;
-            if (hN < h) {
-              const yBot = hN < 0 ? -0.6 : hN - Y_BIAS;
-              pushQuad(x1, yBot, z0, x0, yBot, z0, x0, yTop, z0, x1, yTop, z0, 0, 0, -1, sideCol, 0.78 * j);
-            }
-            const hS = cz + 1 < rows ? cellH[cIdx + cols] : -1;
-            if (hS < h) {
-              const yBot = hS < 0 ? -0.6 : hS - Y_BIAS;
-              pushQuad(x0, yBot, z1, x1, yBot, z1, x1, yTop, z1, x0, yTop, z1, 0, 0, 1, sideCol, 0.78 * j);
-            }
+            if (geometry.idx.length > firstIndex) ranges.push({ key: `${cx},${cz}`, start: firstIndex, end: geometry.idx.length });
           }
         }
 
-        if (vertCount === 0) continue;
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-        geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        const IndexArr = vertCount <= 65535 ? Uint16Array : Uint32Array;
-        geo.setIndex(new THREE.BufferAttribute(new IndexArr(idx), 1));
-        geo.computeBoundingSphere();
-
+        if (!ranges.length) continue;
+        const geo = geometry.geometry();
+        const originalIndices = geo.index.array.slice();
+        geo.index.setUsage(THREE.DynamicDrawUsage);
         const mesh = new THREE.Mesh(geo, this.mat);
         mesh.receiveShadow = true;
         mesh.castShadow = false;
-        mesh.frustumCulled = true;
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrix();
         this.macroGroup.add(mesh);
-
-        const wx0 = minX + cxStart * STEP;
-        const wx1 = minX + cxEnd * STEP;
-        const wz0 = minZ + czStart * STEP;
-        const wz1 = minZ + czEnd * STEP;
-        const chunkX0 = Math.floor(wx0 / WORLD.CHUNK_SIZE);
-        const chunkX1 = Math.floor((wx1 - 0.01) / WORLD.CHUNK_SIZE);
-        const chunkZ0 = Math.floor(wz0 / WORLD.CHUNK_SIZE);
-        const chunkZ1 = Math.floor((wz1 - 0.01) / WORLD.CHUNK_SIZE);
-        const coveredKeys = [];
-        for (let czk = chunkZ0; czk <= chunkZ1; czk++) {
-          for (let cxk = chunkX0; cxk <= chunkX1; cxk++) {
-            coveredKeys.push(`${cxk},${czk}`);
-          }
-        }
-        this.macroTiles.push({ mesh, coveredKeys });
+        this.macroTiles.push({ mesh, originalIndices, ranges, loadedMask: 0 });
       }
     }
     this._syncMacroTileVisibility();
   }
 
   _syncMacroTileVisibility() {
-    for (let i = 0; i < this.macroTiles.length; i++) {
-      const tile = this.macroTiles[i];
-      let allCovered = true;
-      const keys = tile.coveredKeys;
-      for (let k = 0; k < keys.length; k++) {
-        if (!this.chunks.has(keys[k])) {
-          allCovered = false;
-          break;
-        }
+    for (const tile of this.macroTiles) {
+      let loadedMask = 0;
+      for (let i = 0; i < tile.ranges.length; i++) {
+        if (this.chunks.has(tile.ranges[i].key)) loadedMask |= 1 << i;
       }
-      tile.mesh.visible = !allCovered;
+      if (loadedMask === tile.loadedMask) continue;
+      tile.loadedMask = loadedMask;
+
+      // 192m 内仍是一个网格，只提交尚未加载详细地形的 48m 分块索引。
+      const geo = tile.mesh.geometry;
+      const indices = geo.index;
+      let count = 0;
+      for (let i = 0; i < tile.ranges.length; i++) {
+        if (loadedMask & (1 << i)) continue;
+        const { start, end } = tile.ranges[i];
+        indices.array.set(tile.originalIndices.subarray(start, end), count);
+        count += end - start;
+      }
+      geo.setDrawRange(0, count);
+      tile.mesh.visible = count > 0;
+      if (count > 0) {
+        indices.clearUpdateRanges();
+        indices.addUpdateRange(0, count);
+        indices.needsUpdate = true;
+      }
     }
   }
 
@@ -649,12 +656,12 @@ export class ChunkWorld {
     this.season = seasonKey;
     this.palette = SEASON_PALETTES[seasonKey];
     this._syncHeroLotusSeason(!!this.palette.showLotus);
-    this._buildMacroTerrain();
     for (const [, entry] of this.chunks) {
       this.group.remove(entry.group);
       entry.dispose();
     }
     this.chunks.clear();
+    this._buildMacroTerrain();
     this.lastCX = null;
     this.lastCZ = null;
     this._areaComplete = false;
@@ -775,7 +782,7 @@ export class ChunkWorld {
         if (res.isWater) {
           const wd = getWaterSignedDist(wx, wz);
           WD[idx] = wd;
-          H[idx] = wd < 3.2 ? -1 : -2;
+          H[idx] = lakebedHeight(wd);
         } else {
           WD[idx] = 0;
           H[idx] = res.height;
@@ -819,7 +826,7 @@ export class ChunkWorld {
         const h = H[idx];
         const type = T[idx];
         // 深水区（离岸超过 18m）水底被深蔚蓝水色柔和覆盖，跳过底面加速构建；近岸 18m 内完整渲染清澈浅滩水底！
-        if (type === TERRAIN.WATER && WD[idx] > 18) continue;
+        if (type === TERRAIN.WATER && WD[idx] > LAKEBED_RENDER_DISTANCE) continue;
 
         const top = pickColor(wx, h - 1, wz, h, type);
         const j = 0.96 + hash(wx * 3.1, wz * 5.3) * 0.08;

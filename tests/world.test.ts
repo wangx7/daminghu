@@ -12,7 +12,10 @@ import {
   ISLAND_POLYS,
   LANDMARKS,
   RING_ROAD,
+  SHORE_MASK_INFO,
   SHORE_SDF_INFO,
+  WORLD,
+  XIAODONGHU_BOARDWALKS,
   getBridgeHeight,
   getWaterSignedDist,
   sampleTerrain,
@@ -26,6 +29,7 @@ import { MinghuShow } from '../packages/engine-core/src/legacy/show.js';
 import { FortuneTellerNpc } from '../packages/engine-core/src/fortuneNpc.ts';
 import { bakeSnowCapBatches, bakeStaticBatches } from '../packages/engine-core/src/staticBatcher.ts';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
+import { LIXIA_COURTYARD_TRANSFORM } from '../packages/engine-core/src/legacy/lixia_island.js';
 import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
 import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
 import * as THREE from 'three';
@@ -81,7 +85,7 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
     const dx100 = tf.toX(100) - tf.toX(0);
     const dz100 = tf.toY(100) - tf.toY(0);
     assert.ok(Math.abs(dx100 - dz100) < 1e-9, `aspect mismatch on ${cw}x${ch}`);
-    assert.ok(Math.abs(tf.toWorldX(tf.toX(503)) - 503) < 1e-6);
+    assert.ok(Math.abs(tf.toWorldX(tf.toX(512)) - 512) < 1e-6);
     assert.ok(Math.abs(tf.toWorldZ(tf.toY(-70)) - -70) < 1e-6);
   }
 
@@ -98,6 +102,11 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
 
   // 3) 历下亭全岛高程一致性（北侧名士轩、西侧蔚蓝轩、西南御碑亭、东南寿星柳与西渡口无断层悬空）与 14 座湖心岛完整性
   assert.equal(ISLAND_POLYS.length, 14);
+  for (const [idx, poly] of (ISLAND_POLYS as number[][][]).entries()) {
+    const cx = poly.reduce((sum, p) => sum + p[0], 0) / poly.length;
+    const cz = poly.reduce((sum, p) => sum + p[1], 0) / poly.length;
+    assert.equal(sampleTerrain(cx, cz).isWater, false, `Calibrated island #${idx} centroid fell in water`);
+  }
   assert.equal(sampleTerrain(0, 0).height, 3);
   assert.equal(sampleTerrain(0, -28).height, 3);    // 北侧名士轩地基（纠偏后）
   assert.equal(sampleTerrain(-26, -14).height, 3);  // 西侧蔚蓝轩地基（纠偏后）
@@ -145,12 +154,48 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
     const snowMeshes: THREE.Object3D[] = [];
     buildAllLandmarks(scene, mat, collider, snowMeshes);
     buildFullLakeBuildings(scene, mat, collider, snowMeshes);
+    scene.updateMatrixWorld(true);
+
+    // 桥面两端与地图定位点重合，整条中心线与脚下碰撞标高一致。
+    const decks: THREE.Mesh[] = [];
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.name === 'BridgeDeck') decks.push(obj);
+    });
+    assert.equal(decks.length, BRIDGES.length);
+    for (const [i, b] of BRIDGES.entries()) {
+      const deck = decks[i];
+      const pos = deck.geometry.getAttribute('position');
+      const edgeCenter = (v: number) => new THREE.Vector3()
+        .fromBufferAttribute(pos, v)
+        .add(new THREE.Vector3().fromBufferAttribute(pos, v + 1))
+        .multiplyScalar(0.5)
+        .applyMatrix4(deck.matrixWorld);
+      const start = edgeCenter(0);
+      const end = edgeCenter(pos.count - 2);
+      assert.ok(Math.hypot(start.x - b.x1, start.z - b.z1) < 1e-5, `${b.name}: deck start misplaced`);
+      assert.ok(Math.hypot(end.x - b.x2, end.z - b.z2) < 1e-5, `${b.name}: deck end misplaced`);
+      for (let v = 0; v < pos.count; v += 4) {
+        const midpoint = edgeCenter(v).lerp(edgeCenter(v + 2), 0.5);
+        const h = getBridgeHeight(midpoint.x, midpoint.z);
+        assert.ok(h !== null && Math.abs(h - midpoint.y) <= 0.021, `${b.name}: deck and support separated`);
+      }
+    }
+
+    for (const [idx, [x1, z1, x2, z2]] of (XIAODONGHU_BOARDWALKS as Array<[number, number, number, number]>).entries()) {
+      assert.equal(sampleTerrain(x1, z1).isWater, false, `Boardwalk #${idx} start must rest on dry land`);
+      assert.equal(sampleTerrain(x2, z2).isWater, false, `Boardwalk #${idx} end must rest on dry land`);
+      assert.equal(
+        collider.isSolid((x1 + x2) * 0.5, 1.5, (z1 + z2) * 0.5),
+        true,
+        `Boardwalk #${idx} midpoint must have solid deck support`,
+      );
+    }
 
     // 超然楼电梯上下落点净空无碰撞且脚下有坚实楼板
-    assert.equal(collider.collidesBox(510.0, 43.02, -69.5, 0.42, 1.45), false, 'Chaoran top gallery collides');
-    assert.equal(collider.hasGroundSupport(510.0, 43.02, -69.5, 0.42), true, 'Chaoran top gallery lacks floor');
-    assert.equal(collider.collidesBox(518.5, 11.02, -69.5, 0.42, 1.45), false, 'Chaoran 1F porch collides');
-    assert.equal(collider.hasGroundSupport(518.5, 11.02, -69.5, 0.42), true, 'Chaoran 1F porch lacks floor');
+    assert.equal(collider.collidesBox(519.0, 43.02, -69.5, 0.42, 1.45), false, 'Chaoran top gallery collides');
+    assert.equal(collider.hasGroundSupport(519.0, 43.02, -69.5, 0.42), true, 'Chaoran top gallery lacks floor');
+    assert.equal(collider.collidesBox(527.5, 11.02, -69.5, 0.42, 1.45), false, 'Chaoran 1F porch collides');
+    assert.equal(collider.hasGroundSupport(527.5, 11.02, -69.5, 0.42), true, 'Chaoran 1F porch lacks floor');
 
     // 竹港清风旁的鹊华路平板桥必须保留桥下中央 4m 航道，避免水面可见但四人船被跨宽水下桥墩封死。
     const bambooBridge = BRIDGES.find((bridge) => bridge.name === '鹊华路');
@@ -173,30 +218,30 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
       }
     }
 
-    // 验证超然楼东广场打卡点 (558, 4.7, -69.5) 与西湖岸打卡点 (448, 4.7, -69.5) 仰视东/西三层主铜匾与抱柱联 100% 无屋檐/柱体遮挡！
+    // 验证超然楼东广场打卡点 (565, 4.7, -69.5) 与西湖岸打卡点 (457, 4.7, -69.5) 仰视东/西三层主铜匾与抱柱联 100% 无屋檐/柱体遮挡！
     const eastTargets = [
-      [503 + 10.6, 3 + 44.55, -69.5, '东面顶层「超然楼」主匾'],
-      [503 + 11.6, 3 + 25.15, -69.5, '东面中层「超然致远」铜匾'],
-      [503 + 17.6, 3 + 12.68, -69.5, '东面底层抱厦「超然楼」大匾'],
-      [503 + 17.35, 3 + 11.2, -72.5, '东面北柱上联「寄兴超然物外」首字'],
-      [503 + 17.35, 3 + 11.2, -66.5, '东面南柱下联「承天德化心中」首字'],
+      [512 + 10.6, 3 + 44.55, -69.5, '东面顶层「超然楼」主匾'],
+      [512 + 11.6, 3 + 25.15, -69.5, '东面中层「超然致远」铜匾'],
+      [512 + 17.6, 3 + 12.68, -69.5, '东面底层抱厦「超然楼」大匾'],
+      [512 + 17.35, 3 + 11.2, -72.5, '东面北柱上联「寄兴超然物外」首字'],
+      [512 + 17.35, 3 + 11.2, -66.5, '东面南柱下联「承天德化心中」首字'],
     ] as const;
     for (const [tx, ty, tz, label] of eastTargets) {
       assert.equal(collider.isSolid(tx, ty, tz), false, `${label} buried in solid voxel`);
-      const blocked = collider.raycastSolid(558, 4.7, -69.5, tx, ty, tz, 0.25);
+      const blocked = collider.raycastSolid(565, 4.7, -69.5, tx, ty, tz, 0.25);
       assert.equal(blocked, null, `Sightline from East Plaza to ${label} blocked at (${blocked?.x.toFixed(1)}, ${blocked?.y.toFixed(1)}, ${blocked?.z.toFixed(1)})`);
     }
 
     const westTargets = [
-      [503 - 9.6, 3 + 44.55, -69.5, '西面顶层「超然楼」主匾'],
-      [503 - 10.6, 3 + 25.15, -69.5, '西面中层「湖光山色」铜匾'],
-      [503 - 16.6, 3 + 12.68, -69.5, '西面底层抱厦「超然楼」大匾'],
-      [503 - 16.35, 3 + 11.2, -66.5, '西面南柱上联「四面荷花三面柳」首字'],
-      [503 - 16.35, 3 + 11.2, -72.5, '西面北柱下联「一城山色半城湖」首字'],
+      [512 - 9.6, 3 + 44.55, -69.5, '西面顶层「超然楼」主匾'],
+      [512 - 10.6, 3 + 25.15, -69.5, '西面中层「湖光山色」铜匾'],
+      [512 - 16.6, 3 + 12.68, -69.5, '西面底层抱厦「超然楼」大匾'],
+      [512 - 16.35, 3 + 11.2, -66.5, '西面南柱上联「四面荷花三面柳」首字'],
+      [512 - 16.35, 3 + 11.2, -72.5, '西面北柱下联「一城山色半城湖」首字'],
     ] as const;
     for (const [tx, ty, tz, label] of westTargets) {
       assert.equal(collider.isSolid(tx, ty, tz), false, `${label} buried in solid voxel`);
-      const blocked = collider.raycastSolid(448, 4.7, -69.5, tx, ty, tz, 0.25);
+      const blocked = collider.raycastSolid(457, 4.7, -69.5, tx, ty, tz, 0.25);
       assert.equal(blocked, null, `Sightline from West Shore to ${label} blocked at (${blocked?.x.toFixed(1)}, ${blocked?.y.toFixed(1)}, ${blocked?.z.toFixed(1)})`);
     }
   } finally {
@@ -206,20 +251,30 @@ test('1:1 map calibration: landmark dry-land spawns, 14 islands, Chaoran plaque 
 
 test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, water bridges, 200+ plaques', () => {
   // 1) WorldCollider 旋转体素逆变换必须与 Three.js Object3D.rotation.y 严格一致（杜绝 ±2*rotY 镜像错位）
-  for (const rotY of [0.58, -0.42, Math.PI / 2, -Math.PI / 2]) {
+  for (const [rotY, scaleX] of [[0.58, 1], [-0.42, 1], [Math.PI / 2, 0.8], [-Math.PI / 2, 1.1]]) {
     const col = new WorldCollider();
     const v = new Vox();
     v.set(5, 3, 12, 0xffffff);
-    col.registerVox(v, 100, 2, 200, rotY);
+    col.registerVox(v, 100, 2, 200, rotY, scaleX);
 
     const grp = new THREE.Group();
     grp.position.set(100, 2, 200);
     grp.rotation.y = rotY;
+    grp.scale.x = scaleX;
     grp.updateMatrixWorld(true);
     const hitWorld = new THREE.Vector3(5.5, 3.5, 12.5).applyMatrix4(grp.matrixWorld);
     const mirroredMiss = new THREE.Vector3(5.5, 3.5, -12.5).applyMatrix4(grp.matrixWorld);
     assert.equal(col.isSolid(hitWorld.x, hitWorld.y, hitWorld.z), true, `Rotated voxel missing at rotY=${rotY}`);
+    assert.equal(col.isSolidInStaticStructures(hitWorld.x, hitWorld.y, hitWorld.z), true);
     assert.equal(col.isSolid(mirroredMiss.x, mirroredMiss.y, mirroredMiss.z), false, `Mirrored ghost voxel at rotY=${rotY}`);
+
+    // OBB 旋转盒体变换与镜像剔除校验
+    col.addOrientedBoxVolume(2, 4, 8, 6, 7, 10, 100, 200, rotY);
+    const obbHit = new THREE.Vector3(4.0, 5.0, 9.0).applyMatrix4(grp.matrixWorld);
+    const obbMirror = new THREE.Vector3(4.0, 5.0, -9.0).applyMatrix4(grp.matrixWorld);
+    assert.equal(col.isSolid(obbHit.x, obbHit.y, obbHit.z), true, `Oriented box missing at rotY=${rotY}`);
+    assert.equal(col.isSolidInStaticStructures(obbHit.x, obbHit.y, obbHit.z), true);
+    assert.equal(col.isSolid(obbMirror.x, obbMirror.y, obbMirror.z), false, `Oriented box mirrored ghost at rotY=${rotY}`);
   }
 
   // 2) 全部可踩踏英雄荷叶与荷花宝座均位于真实水面，全部码头兼具陆岸通道与深水泊船位
@@ -363,12 +418,23 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     const bcMidZ = (beichi.z1 + beichi.z2) * 0.5;
     assert.equal(collider.isSolid(bcMidX, 0.5, bcMidZ), false, 'Single-arch 北池桥 must not spawn mid-channel pier');
 
-    //   - 历下亭正北中轴 (0, -16) 御碑亭迁离后畅通无阻，名士轩前设汉白玉踏步 (z=-23) 且南门敞开，西南御碑亭与南游廊屋檐留有净空 (z=16)
-    assert.equal(collider.isSolid(0.5, 4.5, -16), false, 'Lixia north central axis should be unobstructed');
-    assert.equal(collider.isSolid(0.5, 4.5, -2.05), false, 'Lixia pavilion interior should have no Qianlong stele obstruction');
-    assert.equal(collider.isSolid(0.5, 3.5, -22.5), true, 'Mingshixuan front marble step should exist at z=-23');
-    assert.equal(collider.isSolid(0.5, 5.5, -26), false, 'Mingshixuan south doorway should be open');
-    assert.equal(collider.isSolid(-12, 9.5, 16.2), false, 'Yubeiting roof and South Corridor roof must not overlap');
+    //   - 历下亭正北中轴御碑亭迁离后畅通无阻，名士轩前设汉白玉踏步且南门敞开，西南御碑亭与南游廊屋檐留有净空（随 LIXIA_COURTYARD_TRANSFORM 旋转）
+    const lxCos = Math.cos(LIXIA_COURTYARD_TRANSFORM.rotY);
+    const lxSin = Math.sin(LIXIA_COURTYARD_TRANSFORM.rotY);
+    const lixiaWorld = (lx: number, lz: number): [number, number] => [
+      LIXIA_COURTYARD_TRANSFORM.ox + lx * lxCos + lz * lxSin,
+      LIXIA_COURTYARD_TRANSFORM.oz - lx * lxSin + lz * lxCos,
+    ];
+    const [pAxisX, pAxisZ] = lixiaWorld(0.5, -16);
+    const [pPavX, pPavZ] = lixiaWorld(0.5, -2.05);
+    const [pStepX, pStepZ] = lixiaWorld(0.5, -22.5);
+    const [pDoorX, pDoorZ] = lixiaWorld(0.5, -26);
+    const [pEaveX, pEaveZ] = lixiaWorld(-12, 16.2);
+    assert.equal(collider.isSolid(pAxisX, 4.5, pAxisZ), false, 'Lixia north central axis should be unobstructed');
+    assert.equal(collider.isSolid(pPavX, 4.5, pPavZ), false, 'Lixia pavilion interior should have no Qianlong stele obstruction');
+    assert.equal(collider.isSolid(pStepX, 3.5, pStepZ), true, 'Mingshixuan front marble step should exist at z=-23');
+    assert.equal(collider.isSolid(pDoorX, 5.5, pDoorZ), false, 'Mingshixuan south doorway should be open');
+    assert.equal(collider.isSolid(pEaveX, 9.5, pEaveZ), false, 'Yubeiting roof and South Corridor roof must not overlap');
     assert.equal(collider.hasGroundSupport(-34, 3.05, -25, 0.42), true, 'Lixia northwest open plaza must have paved support');
     assert.equal(collider.isSolid(-34, 4.5, -25), false, 'Lixia northwest plaza must remain visually open and walkable');
     assert.equal(collider.hasGroundSupport(8, 3.05, 22, 0.42), true, 'Lixia broad south forecourt must have paved support');
@@ -713,6 +779,18 @@ test('rendering performance architecture: static batching, lazy snow, vegetation
     const shoreTexture = water.uniforms.uShoreTex.value as THREE.DataTexture;
     assert.equal(shoreTexture.format, THREE.RedFormat);
     assert.equal(shoreTexture.image.data, SHORE_SDF_INFO.data);
+    const shoreMask = water.uniforms.uShoreMask.value as THREE.DataTexture;
+    assert.equal(shoreMask.image.data, SHORE_MASK_INFO.data);
+    assert.equal(shoreMask.magFilter, THREE.NearestFilter);
+    // 北护城河的一处 1m 岸角曾被 2m 距离场误判成陆地。
+    const wx = -110.875, wz = -433.125;
+    assert.ok(getWaterSignedDist(wx, wz) < -0.65);
+    const gx = Math.floor(wx) - SHORE_MASK_INFO.minX;
+    const gz = Math.floor(wz) - SHORE_MASK_INFO.minZ;
+    assert.equal(SHORE_MASK_INFO.data[gz * SHORE_MASK_INFO.w + gx], 0);
+    water.mesh.updateMatrixWorld(true);
+    const probe = new THREE.Raycaster(new THREE.Vector3(wx, 10, wz), new THREE.Vector3(0, -1, 0));
+    assert.ok(probe.intersectObject(water.mesh).length > 0, 'Narrow water cell must retain a water face');
     water.update(1, null, [{ x: 4, z: 7, yaw: Math.PI / 2 }, { x: 21, z: 35, yaw: 0 }]);
     const [firstCruise, secondCruise] = water.uniforms.uCruises.value;
     assert.deepEqual([firstCruise.x, firstCruise.y], [4, 7]);
@@ -771,6 +849,72 @@ test('rendering performance architecture: static batching, lazy snow, vegetation
     living.update(0.016, 1.0, { pos: new THREE.Vector3(-217, 3, 298), speed: 0 }, true);
   } finally {
     (globalThis as any).document = prevDoc;
+  }
+});
+
+test('whole-lake far terrain matches shoreline heights and yields its own chunk to near terrain', () => {
+  const scene = new THREE.Scene();
+  const material = new THREE.MeshBasicMaterial();
+  const world = new ChunkWorld(scene, material);
+  const macro = scene.getObjectByName('MacroTerrainLOD')!;
+  const width = WORLD.MAX_X - WORLD.MIN_X;
+  const depth = WORLD.MAX_Z - WORLD.MIN_Z;
+  const noSurface = -127;
+  const cell = (x: number, z: number) => (z - WORLD.MIN_Z) * width + x - WORLD.MIN_X;
+
+  function readFarTops() {
+    const heights = new Int8Array(width * depth).fill(noSurface);
+    for (const mesh of macro.children as THREE.Mesh[]) {
+      if (!mesh.visible) continue;
+      const { index, drawRange, attributes: { position, normal } } = mesh.geometry;
+      const end = Math.min(index!.count, drawRange.start + drawRange.count);
+      for (let i = drawRange.start; i < end; i += 6) {
+        const first = index!.getX(i);
+        if (normal.getY(first) !== 1) continue;
+        const x0 = position.getX(first), x1 = position.getX(first + 2);
+        const z0 = position.getZ(first), z1 = position.getZ(first + 1);
+        const h = position.getY(first);
+        for (let z = z0; z < z1; z++) {
+          for (let x = x0; x < x1; x++) {
+            const at = cell(x, z);
+            if (heights[at] !== noSurface) assert.fail(`overlapping far terrain at ${x},${z}`);
+            heights[at] = h;
+          }
+        }
+      }
+    }
+    return heights;
+  }
+
+  try {
+    const before = readFarTops();
+    for (let z = WORLD.MIN_Z; z < WORLD.MAX_Z; z++) {
+      for (let x = WORLD.MIN_X; x < WORLD.MAX_X; x++) {
+        const terrain = sampleTerrain(x, z);
+        const distance = terrain.isWater ? getWaterSignedDist(x, z) : 0;
+        const expected = !terrain.isWater ? terrain.height : distance > 18 ? noSurface : distance < 3.2 ? -1 : -2;
+        if (before[cell(x, z)] !== expected) assert.fail(`far terrain elevation mismatch at ${x},${z}`);
+      }
+    }
+
+    world.primeAround(0.5, 0.5, 0);
+    const loaded = readFarTops();
+    const size = WORLD.CHUNK_SIZE;
+    for (let z = WORLD.MIN_Z; z < WORLD.MAX_Z; z++) {
+      for (let x = WORLD.MIN_X; x < WORLD.MAX_X; x++) {
+        const replaced = x >= 0 && x < size && z >= 0 && z < size;
+        const at = cell(x, z);
+        if (loaded[at] !== (replaced ? noSurface : before[at])) {
+          assert.fail(`far terrain did not switch by chunk at ${x},${z}`);
+        }
+      }
+    }
+
+    world.update(WORLD.MAX_X + 1000, WORLD.MAX_Z + 1000, 0);
+    assert.deepEqual(readFarTops(), before);
+  } finally {
+    world.dispose();
+    material.dispose();
   }
 });
 

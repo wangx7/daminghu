@@ -212,7 +212,7 @@ function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
   // 检查某世界点是否允许砌外围景墙（全部大门留口从 js/gates.js 自动派生，改一处全场生效！）
   const gateOpenings = [
     ...GATES.map((g) => [g.x, g.z, g.openingRadius || 20]),
-    [384, -380, 20], // 汇波楼本体（单独衔接）
+    [387, -383, 24], // 汇波楼本体（单独衔接）
   ];
   const canPlaceWall = (wx, wz) => {
     for (const [gx, gz, gr] of gateOpenings) {
@@ -318,8 +318,8 @@ function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
   const cwGlow = new Vox();
   const cwZ = -380;
   for (let wx = 208; wx <= 490; wx++) {
-    // 精准避开汇波楼本体与东侧登城石阶 (X[369..408])，无缝衔接古城墙！
-    if (wx >= 369 && wx <= 408) continue;
+    // 精准避开旋转校准后的汇波楼本体与东侧登城石阶 (X[366..416])，无缝衔接古城墙！
+    if (wx >= 366 && wx <= 416) continue;
     const t = sampleTerrain(wx, cwZ);
     if (t.isWater) continue;
     const isArchGate = Math.abs(wx - 272) <= 3 || Math.abs(wx - 442) <= 3 || nearRingRoad(wx, cwZ, 5.5);
@@ -676,7 +676,7 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
   const protectedSpots = [
     ...LANDMARKS.map((lm) => [lm.x, lm.z, lm.id === 'chaoran' ? 42 : 28]),
     [75, -322, 32],   // 明湖秀看台
-    [43, -376, 44],   // 济南天然奇石馆（新增）
+    [45, -379, 44],   // 济南天然奇石馆（新增）
     [142, 7, 26],     // 秋柳诗社（校准归位）
     [337, 111, 28],   // 水街（新增）
     [99, 196, 20],    // 司家院（校准后）
@@ -698,10 +698,10 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [766, -155, 32],  // 水云居（扩容）
     [-105, 228, 28],  // 枕湖楼（扩容）
     [-116, -355, 28], // 明湖楼（扩容）
-    [482, -327, 32],  // 平远楼（北移避让葭芦洲）
+    [498, -327, 32],  // 平远楼（北移避让葭芦洲）
     [350, -301, 16],  // 雨荷厅（避让生态鸟岛与南丰戏楼）
-    [503, -114, 20],  // 博艺堂（南连廊接超然楼北台基）
-    [503, -32, 20],   // 贺胜斋（南二层配殿）
+    [513, -114, 20],  // 博艺堂（南连廊接超然楼北台基）
+    [513, -32, 20],   // 贺胜斋（南二层配殿）
     [566, 107, 22],   // 烟雨堂（东移避让玉斌府）
     [373, -340, 16],  // 藕神祠
     [-369, 205, 62],  // 遐园全尺度大围合园区

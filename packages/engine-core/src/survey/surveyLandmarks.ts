@@ -1,0 +1,268 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import type { WorldCollider } from '../legacy/collider.js';
+import { disposeObject3D } from '../threeDispose';
+import {
+  parseLandmarkManifest,
+  transformColliderBox,
+  type ResolvedSurveyLandmark,
+} from './surveyManifest';
+
+const SURVEY_COLLIDER_SCOPE = 'survey_landmarks';
+const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
+
+type EmissiveControlKind = 'chaoran' | 'lixia_window' | 'generic';
+
+interface EmissiveControl {
+  kind: EmissiveControlKind;
+  mat: THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+  dayColor?: THREE.Color;
+}
+
+export interface SurveyLandmarkLoadResult {
+  loaded: string[];
+  failed: string[];
+  warnings: string[];
+  replacedIds: string[];
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  if (!baseUrl) return './';
+  return baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+}
+
+function joinAssetUrl(baseUrl: string, path: string): string {
+  if (/^(https?:)?\/\/|^data:|^blob:|^\//.test(path)) return path;
+  return `${baseUrl}${path.replace(/^\.\//, '')}`;
+}
+
+/**
+ * 实测 glTF/glb 地标加载器（支持 Meshopt 压缩）。
+ * 负责加载 landmarks.json 中启用的实测模型并向 WorldCollider 注册精确碰撞盒。
+ */
+export class SurveyLandmarkLoader {
+  public readonly group: THREE.Group;
+
+  private scene: THREE.Scene;
+  private collider: WorldCollider;
+  private assetBaseUrl: string;
+  private loader: GLTFLoader;
+  private textureLoader?: KTX2Loader;
+  private manifestFile: string;
+  private emissiveControls: EmissiveControl[] = [];
+  private lastNightFactor = 0;
+  private lastChaoranGlowVal = 0;
+  private disposed = false;
+
+  constructor(
+    scene: THREE.Scene,
+    collider: WorldCollider,
+    assetBaseUrl = './assets/survey/',
+    textureOptions?: { renderer: THREE.WebGLRenderer; jsUrl: string; wasmUrl: string },
+    manifestFile = 'landmarks.json',
+  ) {
+    this.scene = scene;
+    this.collider = collider;
+    this.assetBaseUrl = normalizeBaseUrl(assetBaseUrl);
+    this.manifestFile = manifestFile || 'landmarks.json';
+
+    this.group = new THREE.Group();
+    this.group.name = 'SurveyLandmarks';
+    this.scene.add(this.group);
+
+    this.loader = new GLTFLoader();
+    this.loader.setMeshoptDecoder(MeshoptDecoder);
+    if (textureOptions) {
+      const manager = new THREE.LoadingManager();
+      manager.setURLModifier((url) => {
+        if (url === 'basis_transcoder.js') return textureOptions.jsUrl;
+        if (url === 'basis_transcoder.wasm') return textureOptions.wasmUrl;
+        return url;
+      });
+      this.textureLoader = new KTX2Loader(manager).detectSupport(textureOptions.renderer);
+      this.loader.setKTX2Loader(this.textureLoader);
+    }
+  }
+
+  async loadAll(): Promise<SurveyLandmarkLoadResult> {
+    if (this.disposed) {
+      return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+    }
+
+    const manifestUrl = joinAssetUrl(this.assetBaseUrl, this.manifestFile);
+    let rawJson: unknown;
+    try {
+      const res = await fetch(manifestUrl, { cache: 'no-cache' });
+      if (!res.ok) {
+        if (res.status === 404) {
+          console.info(`[SurveyLandmarkLoader] 未检测到 ${manifestUrl}，跳过实测地标加载`);
+        } else {
+          console.warn(`[SurveyLandmarkLoader] 读取 ${manifestUrl} 失败: HTTP ${res.status}`);
+        }
+        return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+      }
+      rawJson = await res.json();
+    } catch (err) {
+      console.info(`[SurveyLandmarkLoader] 跳过实测地标加载 (${err instanceof Error ? err.message : String(err)})`);
+      return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+    }
+
+    if (this.disposed) {
+      return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+    }
+
+    const { landmarks, warnings } = parseLandmarkManifest(rawJson);
+    for (const w of warnings) {
+      console.warn(`[SurveyLandmarkLoader] ${w}`);
+    }
+
+    const loaded: string[] = [];
+    const failed: string[] = [];
+    const replacedSet = new Set<string>();
+    const mountedEntries: Array<{ entry: ResolvedSurveyLandmark; obj: THREE.Object3D }> = [];
+
+    for (const entry of landmarks) {
+      if (this.disposed) break;
+      const modelUrl = joinAssetUrl(this.assetBaseUrl, entry.model);
+      try {
+        const gltf = await this.loader.loadAsync(modelUrl);
+        if (this.disposed) {
+          disposeObject3D(gltf.scene, { disposeTextures: true });
+          break;
+        }
+        const obj = gltf.scene;
+        obj.name = `survey_${entry.id}`;
+        obj.position.set(entry.x, entry.y, entry.z);
+        obj.rotation.y = entry.rotationY;
+        obj.scale.setScalar(entry.scale);
+        obj.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = entry.castShadow;
+            mesh.receiveShadow = entry.receiveShadow;
+          }
+        });
+        this.registerEmissiveMaterials(entry, obj);
+        this.group.add(obj);
+        obj.updateMatrixWorld(true);
+        mountedEntries.push({ entry, obj });
+        loaded.push(entry.id);
+        if (entry.replaceProcedural !== false) {
+          replacedSet.add(entry.id);
+          if (entry.replaceId) {
+            replacedSet.add(entry.replaceId);
+          }
+        }
+      } catch (err) {
+        failed.push(entry.id);
+        console.warn(`[SurveyLandmarkLoader] 地标 "${entry.id}" (${modelUrl}) 加载失败:`, err);
+      }
+    }
+
+    if (!this.disposed && mountedEntries.length > 0) {
+      this.updateLighting(this.lastNightFactor, this.lastChaoranGlowVal);
+      this.collider.clearScope?.(SURVEY_COLLIDER_SCOPE);
+      this.collider.beginScope?.(SURVEY_COLLIDER_SCOPE);
+      try {
+        for (const { entry, obj } of mountedEntries) {
+          if (entry.colliders) {
+            for (const box of entry.colliders) {
+              const aabb = transformColliderBox(box, entry);
+              this.collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+            }
+          }
+          if (entry.autoCollider) {
+            const bounds = new THREE.Box3().setFromObject(obj);
+            if (!bounds.isEmpty()) {
+              this.collider.addBoxVolume(
+                bounds.min.x,
+                bounds.min.y,
+                bounds.min.z,
+                bounds.max.x,
+                bounds.max.y,
+                bounds.max.z,
+              );
+            }
+          }
+        }
+      } finally {
+        this.collider.endScope?.();
+      }
+    }
+
+    return { loaded, failed, warnings, replacedIds: Array.from(replacedSet) };
+  }
+
+  registerEmissiveMaterials(
+    entry: Pick<ResolvedSurveyLandmark, 'id' | 'replaceId'>,
+    obj: THREE.Object3D,
+  ): void {
+    const kind: EmissiveControlKind =
+      entry.id === 'chaoran_tower' || entry.replaceId === 'chaoran_tower'
+        ? 'chaoran'
+        : entry.id === 'lixia_pavilion' || entry.replaceId === 'lixia_pavilion'
+          ? 'lixia_window'
+          : 'generic';
+    const seen = new Set<THREE.Material>();
+    obj.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        if (seen.has(mat)) continue;
+        seen.add(mat);
+        if (
+          mat instanceof THREE.MeshStandardMaterial &&
+          !mat.map &&
+          mat.emissiveIntensity > 0 &&
+          mat.emissive.r > 0.5
+        ) {
+          this.emissiveControls.push({
+            kind,
+            mat,
+            baseColor: mat.color.clone(),
+            dayColor: kind === 'lixia_window' ? LIXIA_DAY_WINDOW_COLOR.clone() : undefined,
+          });
+        }
+      }
+    });
+  }
+
+  /**
+   * 按昼夜与超然楼亮灯进度同步实测 glTF 地标中无贴图暖光材质的自发光强度。
+   */
+  updateLighting(nightFactor: number, chaoranGlowVal = 0): void {
+    this.lastNightFactor = nightFactor;
+    this.lastChaoranGlowVal = chaoranGlowVal;
+    if (this.disposed || this.emissiveControls.length === 0) return;
+
+    const windowWeight = nightFactor > 0.05 ? Math.pow(nightFactor, 1.35) : 0;
+    const chaoranWeight = Math.max(0, chaoranGlowVal);
+
+    for (const ctrl of this.emissiveControls) {
+      if (ctrl.kind === 'chaoran') {
+        ctrl.mat.emissiveIntensity = 0.03 + chaoranWeight * 0.85;
+      } else if (ctrl.kind === 'lixia_window') {
+        ctrl.mat.emissiveIntensity = windowWeight * 1.1;
+        if (ctrl.dayColor) {
+          ctrl.mat.color.copy(ctrl.dayColor).lerp(ctrl.baseColor, windowWeight);
+        }
+      } else {
+        ctrl.mat.emissiveIntensity = windowWeight * 1.1;
+      }
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.emissiveControls = [];
+    this.textureLoader?.dispose();
+    this.collider.clearScope?.(SURVEY_COLLIDER_SCOPE);
+    disposeObject3D(this.group, { disposeTextures: true });
+    this.scene.remove(this.group);
+  }
+}

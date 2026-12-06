@@ -1,0 +1,29 @@
+{
+  "landmarks": [
+    {
+      "id": "lixia_pavilion",
+      "name": "历下亭（实测示例）",
+      "model": "models/lixia_pavilion.glb",
+      "lat": 36.67419,
+      "lng": 117.02029,
+      "y": 0.6,
+      "rotationYDeg": 0,
+      "scale": 1,
+      "colliders": [
+        {
+          "min": [-6.5, 0, -6.5],
+          "max": [6.5, 1.2, 6.5]
+        },
+        {
+          "min": [-4.5, 1.2, -4.5],
+          "max": [4.5, 9.5, 4.5]
+        }
+      ],
+      "autoCollider": false,
+      "castShadow": true,
+      "receiveShadow": true,
+      "replaceProcedural": true,
+      "enabled": false
+    }
+  ]
+}

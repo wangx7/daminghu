@@ -85,9 +85,9 @@ function placeVox(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes, minSno
   return grp;
 }
 
-// ====== 1. 旋转大摩天轮 2.0 (-757, 2, -241) · 12 吊篮 × 4 座 = 48 人同乘 ======
+// ====== 1. 旋转大摩天轮 2.0 (-762, 2, -243) · 12 吊篮 × 4 座 = 48 人同乘 ======
 function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
-  const OX = -757, OZ = -241;
+  const OX = -762, OZ = -243;
   const baseV = new Vox();
   const baseG = new Vox();
   // 宽阔木质登舱台与 A 字高大钢架底座（高 19 格，东侧留阶梯且严格避让出生点 -742！）
@@ -282,7 +282,7 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
           return `${cIdx}号舱 · ${sub}`;
         },
         getSpeed: () => 2.2,
-        getExitPos: () => ({ x: -741, y: 2.2, z: -241, yaw: -Math.PI / 2 }),
+        getExitPos: () => ({ x: -746, y: 2.2, z: -243, yaw: -Math.PI / 2 }),
       });
     },
     update(t, nightFactor) {

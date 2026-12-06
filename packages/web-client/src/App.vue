@@ -2,6 +2,8 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { WEAPON_CATALOG } from '@daminghu/shared';
+import basisTranscoderJsUrl from 'three/addons/libs/basis/basis_transcoder.js?url';
+import basisTranscoderWasmUrl from 'three/addons/libs/basis/basis_transcoder.wasm?url';
 import GameHud from './components/GameHud.vue';
 import { getP2PNetworkOptions } from './netConfig';
 import { useGameStore } from './stores/gameStore';
@@ -54,6 +56,13 @@ async function mountGame() {
   updateBootSplash(12, '正在铺展泉城画卷…');
 
   try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const rawLandmarksParam = searchParams.get('landmarks')?.trim();
+    const surveyManifestFile =
+      rawLandmarksParam && /^[a-zA-Z0-9_-]+$/.test(rawLandmarksParam)
+        ? `landmarks.${rawLandmarksParam}.json`
+        : undefined;
+
     const { DamingLakeGame: Game } = await import('@daminghu/engine-core');
     const instance = await Game.createAsync(
       stageRef.value,
@@ -99,6 +108,10 @@ async function mountGame() {
         initialVisitedIds: store.visitedLandmarks,
         initialQuality: readQuality(),
         network: getP2PNetworkOptions(),
+        surveyAssetBaseUrl: `${import.meta.env.BASE_URL}assets/survey/`,
+        surveyManifestFile,
+        surveyBasisTranscoder: { jsUrl: basisTranscoderJsUrl, wasmUrl: basisTranscoderWasmUrl },
+        surveyOverlayOnStart: searchParams.has('satellite'),
       },
       (progress) => {
         if (seq !== mountSeq) return;

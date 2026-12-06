@@ -104,6 +104,65 @@ export class WorldCollider {
     if (this._currentScope) this._scopes.get(this._currentScope)?.boxes.push(b);
   }
 
+  // 注册绕 Y 轴旋转的 OBB 碰撞盒（与 Three.js rotation.y = rotY 围绕 (ox, oz) 严格一致）
+  addOrientedBoxVolume(minX, minY, minZ, maxX, maxY, maxZ, ox = 0, oz = 0, rotY = 0) {
+    const lMinX = Math.min(minX, maxX);
+    const lMaxX = Math.max(minX, maxX);
+    const lMinY = Math.min(minY, maxY);
+    const lMaxY = Math.max(minY, maxY);
+    const lMinZ = Math.min(minZ, maxZ);
+    const lMaxZ = Math.max(minZ, maxZ);
+    if (rotY === 0) {
+      this.addBoxVolume(ox + lMinX, lMinY, oz + lMinZ, ox + lMaxX, lMaxY, oz + lMaxZ);
+      return;
+    }
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    let wMinX = Infinity, wMaxX = -Infinity, wMinZ = Infinity, wMaxZ = -Infinity;
+    for (const cx of [lMinX, lMaxX]) {
+      for (const cz of [lMinZ, lMaxZ]) {
+        const wx = ox + cx * cos + cz * sin;
+        const wz = oz - cx * sin + cz * cos;
+        if (wx < wMinX) wMinX = wx;
+        if (wx > wMaxX) wMaxX = wx;
+        if (wz < wMinZ) wMinZ = wz;
+        if (wz > wMaxZ) wMaxZ = wz;
+      }
+    }
+    const b = {
+      oriented: true,
+      minX: wMinX,
+      maxX: wMaxX,
+      minY: lMinY,
+      maxY: lMaxY,
+      minZ: wMinZ,
+      maxZ: wMaxZ,
+      lMinX,
+      lMaxX,
+      lMinZ,
+      lMaxZ,
+      ox,
+      oz,
+      cos,
+      sin,
+    };
+    this.boxes.push(b);
+    this._insertGrid(this.boxGrid, wMinX, wMaxX, wMinZ, wMaxZ, b);
+    if (this._currentScope) this._scopes.get(this._currentScope)?.boxes.push(b);
+  }
+
+  _pointInBox(b, wx, wy, wz) {
+    if (wx < b.minX || wx > b.maxX || wy < b.minY || wy > b.maxY || wz < b.minZ || wz > b.maxZ) {
+      return false;
+    }
+    if (!b.oriented) return true;
+    const dx = wx - b.ox;
+    const dz = wz - b.oz;
+    const lx = dx * b.cos - dz * b.sin;
+    const lz = dx * b.sin + dz * b.cos;
+    return lx >= b.lMinX && lx <= b.lMaxX && lz >= b.lMinZ && lz <= b.lMaxZ;
+  }
+
   // 注册 3D 可踩踏弹性荷叶 / 王莲平台
   addLotusPad(pad) {
     const prev = this.lotusPads.get(pad.id);
@@ -188,8 +247,8 @@ export class WorldCollider {
     return best;
   }
 
-  // 注册一个 Vox 建筑模型到全局碰撞表（支持任意局部坐标偏移与绕 Y 轴旋转）
-  registerVox(vox, ox, oy, oz, rotY = 0) {
+  // 注册 Vox 建筑，支持偏移、绕 Y 轴旋转和沿局部 X 轴缩放。
+  registerVox(vox, ox, oy, oz, rotY = 0, scaleX = 1) {
     let minX = Infinity, maxX = -Infinity;
     let minY = Infinity, maxY = -Infinity;
     let minZ = Infinity, maxZ = -Infinity;
@@ -202,7 +261,8 @@ export class WorldCollider {
       if (z > maxZ) maxZ = z;
     });
     if (minX === Infinity) return;
-    const rad = Math.hypot(Math.max(Math.abs(minX), Math.abs(maxX)) + 1, Math.max(Math.abs(minZ), Math.abs(maxZ)) + 1);
+    const rad = Math.hypot(Math.max(Math.abs(minX), Math.abs(maxX + 1)) * scaleX,
+      Math.max(Math.abs(minZ), Math.abs(maxZ + 1)));
     const vol = {
       vox,
       ox,
@@ -211,6 +271,7 @@ export class WorldCollider {
       rotY,
       cos: Math.cos(rotY),
       sin: Math.sin(rotY),
+      invScaleX: 1 / scaleX,
       minX: ox - rad,
       maxX: ox + rad,
       minY: oy + minY - 1,
@@ -255,12 +316,11 @@ export class WorldCollider {
       }
     }
 
-    // 2.4 实心 AABB 盒（O(1) 网格查询）
+    // 2.4 实心 AABB/OBB 盒（O(1) 网格查询）
     const bBucket = this.boxGrid.get(ck);
     if (bBucket) {
       for (let i = 0; i < bBucket.length; i++) {
-        const b = bBucket[i];
-        if (wx >= b.minX && wx <= b.maxX && wy >= b.minY && wy <= b.maxY && wz >= b.minZ && wz <= b.maxZ) {
+        if (this._pointInBox(bBucket[i], wx, wy, wz)) {
           return true;
         }
       }
@@ -287,7 +347,7 @@ export class WorldCollider {
           lx = rx;
           lz = rz;
         }
-        if (v.vox.has(Math.floor(lx), Math.floor(ly), Math.floor(lz))) return true;
+        if (v.vox.has(Math.floor(lx * v.invScaleX), Math.floor(ly), Math.floor(lz))) return true;
       }
     }
     return false;
@@ -341,8 +401,7 @@ export class WorldCollider {
     const bBucket = this.boxGrid.get(ck);
     if (bBucket) {
       for (let i = 0; i < bBucket.length; i++) {
-        const b = bBucket[i];
-        if (wx >= b.minX && wx <= b.maxX && wy >= b.minY && wy <= b.maxY && wz >= b.minZ && wz <= b.maxZ) {
+        if (this._pointInBox(bBucket[i], wx, wy, wz)) {
           return true;
         }
       }
@@ -361,7 +420,7 @@ export class WorldCollider {
           lx = rx;
           lz = rz;
         }
-        if (v.vox.has(Math.floor(lx), Math.floor(ly), Math.floor(lz))) return true;
+        if (v.vox.has(Math.floor(lx * v.invScaleX), Math.floor(ly), Math.floor(lz))) return true;
       }
     }
     return false;

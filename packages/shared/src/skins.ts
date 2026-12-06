@@ -142,11 +142,11 @@ export interface RooftopViewpoint {
 
 /** 精选绝佳楼顶/高台观景烟花机位（任意时刻一键登顶，支持全图任意地方放烟花看风景） */
 export const ROOFTOP_VIEWPOINTS: readonly RooftopViewpoint[] = [
-  { id: 'roof_chaoran', name: '超然楼高台', subtitle: '43m 俯瞰全湖与小东湖', x: 510, y: 43.05, z: -69.5, yaw: -Math.PI / 2 },
+  { id: 'roof_chaoran', name: '超然楼高台', subtitle: '43m 俯瞰全湖与小东湖', x: 519, y: 43.05, z: -69.5, yaw: -Math.PI / 2 },
   { id: 'roof_beijige', name: '北极阁高台', subtitle: '北岸制高点望历下亭', x: 130, y: 12.1, z: -351, yaw: 0 },
-  { id: 'roof_huibo', name: '汇波楼城头', subtitle: '汇波晚照与古城墙视角', x: 482, y: 16.5, z: -319, yaw: -0.4 },
-  { id: 'roof_huxin', name: '湖心岛 · 湖心亭', subtitle: '星核魔方棋牌 + 二层 360° 观景露台', x: -238, y: 2.2, z: -56, yaw: Math.PI },
-  { id: 'roof_huxin_top', name: '湖心亭二层露台', subtitle: '12m 湖心高台放烟花看全湖', x: -238, y: 12.1, z: -67.5, yaw: 0 },
+  { id: 'roof_huibo', name: '汇波楼城头', subtitle: '汇波晚照与古城墙视角', x: 498, y: 16.5, z: -319, yaw: -0.4 },
+  { id: 'roof_huxin', name: '湖心岛 · 湖心亭', subtitle: '星核魔方棋牌 + 二层 360° 观景露台', x: -242, y: 2.2, z: -56, yaw: Math.PI },
+  { id: 'roof_huxin_top', name: '湖心亭二层露台', subtitle: '12m 湖心高台放烟花看全湖', x: -242, y: 12.1, z: -67.5, yaw: 0 },
   { id: 'roof_lixia', name: '历下亭岛', subtitle: '四面荷花三面柳经典视角', x: -22, y: 3.1, z: 1, yaw: Math.PI / 2 },
 ] as const;
 export type BgmScene =

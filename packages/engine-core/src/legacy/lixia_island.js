@@ -26,29 +26,30 @@ const PAL = {
   SHRUB: 0x3b6e3c,
 
   // 屋顶青瓦、白灰脊、脊兽与宝顶
-  TILE_LIGHT: 0x43505e,
-  TILE_DARK: 0x323d49,
-  TILE_SOFFIT: 0x4d2a1e,
-  RIDGE_WHITE: 0xe9e5dc,
-  RIDGE_BEAST: 0x5b646d,
-  FINIAL_STONE: 0x6f7882,
-  FINIAL_GOLD: 0xd4a648,
+  TILE_LIGHT: 0x566069,
+  TILE_DARK: 0x414a52,
+  TILE_EAVE_EDGE: 0x3b4248,
+  TILE_SOFFIT: 0x6b3224,
+  RIDGE_WHITE: 0xebe6db,
+  RIDGE_BEAST: 0x697078,
+  FINIAL_STONE: 0x7b8288,
+  FINIAL_GOLD: 0xdca944,
 
   // 朱红木构、苏式彩画、雕花格扇与粉墙青砖
-  RED: 0x9f2620,
-  RED_D: 0x741b17,
-  SUZHOU_BLUE: 0x2b6680,
-  SUZHOU_GREEN: 0x2e7356,
-  RAIL_GREEN: 0x2a694e,
-  GOLD: 0xdca940,
-  WALL_WHITE: 0xeee9df,
-  BRICK_GREY: 0x777e86,
-  BRICK_DARK: 0x5d646c,
-  WOOD_DARK: 0x6b3c23,
-  WOOD_LATTICE: 0x7d492c,
-  WOOD_WARM: 0x8f5d3b,
-  GLASS_DARK: 0x3b4d5c,
-  SCREEN_PAPER: 0xbcb5a4,
+  RED: 0xb63228,
+  RED_D: 0x8a231c,
+  SUZHOU_BLUE: 0x265d78,
+  SUZHOU_GREEN: 0x2b7556,
+  RAIL_GREEN: 0x2a7052,
+  GOLD: 0xe4b44a,
+  WALL_WHITE: 0xf2ede2,
+  BRICK_GREY: 0x868887,
+  BRICK_DARK: 0x6b6e6d,
+  WOOD_DARK: 0x6e2b20,
+  WOOD_LATTICE: 0x8f2d22,
+  WOOD_WARM: 0x99613c,
+  GLASS_DARK: 0x2a353c,
+  SCREEN_PAPER: 0x343f46,
 
   // 青石台基、柱础、石桌石鼓凳、石碑与护栏
   STONE_LIGHT: 0xcfcac0,
@@ -77,9 +78,8 @@ class ArchMeshKit {
 
   _rgb(hex, shade = 1.0) {
     _tmpCol.set(hex);
-    const s = Math.max(0.35, Math.min(1.18, shade));
-    // 暗部微带天光冷蓝，与 Vox AO 色调统一
-    return [_tmpCol.r * s, _tmpCol.g * (s * 0.98 + 0.02), _tmpCol.b * (s * 0.92 + 0.08)];
+    const s = Math.max(0.38, Math.min(1.16, shade));
+    return [_tmpCol.r * s, _tmpCol.g * s, _tmpCol.b * s];
   }
 
   pushTri(ax, ay, az, bx, by, bz, cx, cy, cz, hex, shade = 1.0, expectN = null) {
@@ -284,8 +284,8 @@ class ArchMeshKit {
     glowKit.addCylinder(x, y + 0.02 * scale, z, r * 0.96, r * 0.96, h - 0.05 * scale, 6, PAL.LANTERN_RED, 0, 1.05);
   }
 
-  // 雕花格扇门窗壁面（下部青砖槛墙或暗红裙板 + 上部胡桃木格扇棂条 + 深色玻璃 + 夜景微暖内透光）
-  addLatticeWall(glowKit, x0, z0, x1, z1, yBase, height, opts = {}) {
+  // 雕花格扇门窗壁面（下部青砖槛墙或暗红裙板 + 上部朱栗木格扇棂条 + 暗青窗芯 + 夜景微暖内透光）
+  addLatticeWall(windowKit, x0, z0, x1, z1, yBase, height, opts = {}) {
     const {
       waistH = 1.05,
       waistColor = PAL.BRICK_GREY,
@@ -293,10 +293,10 @@ class ArchMeshKit {
       paneColor = PAL.SCREEN_PAPER,
       bays = 3,
       hasWarmGlow = true,
-      insetNormal = [0, 0], // 向室内微小偏移方向，用于放置暖光内窗
     } = opts;
     const len = Math.hypot(x1 - x0, z1 - z0);
     if (len < 0.3) return;
+    const rotY = -Math.atan2(z1 - z0, x1 - x0);
     // 下部青砖槛墙 / 实木裙板
     if (waistH > 0.05) {
       this.addSpanBox(x0, z0, x1, z1, yBase, waistH, 0.28, waistColor);
@@ -305,35 +305,42 @@ class ArchMeshKit {
     }
     const winY0 = yBase + waistH + (waistH > 0.05 ? 0.09 : 0);
     const winH = Math.max(0.4, height - (winY0 - yBase));
-    // 暖胡桃木窗框顶底横梁与内衬素雅浅色百叶/窗纸（置于 glowKit：白昼呈素雅窗纸、入夜透出暖金内灯！）
+    // 窗框顶底横梁与内衬暗青窗芯（白昼呈沉稳中式暗窗玻璃，入夜由 windowGlowMat 透出暖灯）
     this.addSpanBox(x0, z0, x1, z1, winY0, 0.11, 0.26, frameColor);
     this.addSpanBox(x0, z0, x1, z1, winY0 + winH - 0.13, 0.13, 0.26, frameColor);
-    if (hasWarmGlow && glowKit) {
-      glowKit.addSpanBox(x0, z0, x1, z1, winY0 + 0.08, winH - 0.18, 0.10, paneColor, 0.92);
+    if (hasWarmGlow && windowKit) {
+      windowKit.addSpanBox(x0, z0, x1, z1, winY0 + 0.08, winH - 0.18, 0.10, paneColor, 0.92);
     } else {
       this.addSpanBox(x0, z0, x1, z1, winY0 + 0.08, winH - 0.18, 0.10, paneColor, 0.96);
     }
 
-    // 纵向木格扇竖梃 + 横向棂条（厚度 0.20m 包覆窗纸两侧，白昼立体、入夜在暖窗前勾勒清晰剪影！）
+    // 纵向木格扇竖梃 + 细棂条（按墙体朝向 rotY 旋转，法向厚度 > 窗芯厚度 0.10m，确保南北向墙体清晰包覆）
     const cols = Math.max(2, bays * 2);
     for (let i = 0; i <= cols; i++) {
       const t = i / cols;
       const px = x0 + (x1 - x0) * t;
       const pz = z0 + (z1 - z0) * t;
       const thick = (i % 2 === 0) ? 0.15 : 0.085;
-      this.addBox(px, winY0, pz, thick, winH, thick + 0.08, frameColor);
+      this.addBox(px, winY0, pz, thick, winH, 0.22, frameColor, rotY);
+      if (i < cols) {
+        const tm = (i + 0.5) / cols;
+        const mx = x0 + (x1 - x0) * tm;
+        const mz = z0 + (z1 - z0) * tm;
+        this.addBox(mx, winY0, mz, 0.055, winH, 0.18, frameColor, rotY);
+      }
     }
-    // 三道横向格扇棂条（清晰展现传统中式花雕扇扉格栅层次）
-    this.addSpanBox(x0, z0, x1, z1, winY0 + winH * 0.26, 0.07, 0.20, frameColor);
-    this.addSpanBox(x0, z0, x1, z1, winY0 + winH * 0.54, 0.07, 0.20, frameColor);
-    this.addSpanBox(x0, z0, x1, z1, winY0 + winH * 0.80, 0.07, 0.20, frameColor);
+    // 四道横向格扇棂条（清晰展现传统中式花雕扇扉格栅层次）
+    this.addSpanBox(x0, z0, x1, z1, winY0 + winH * 0.20, 0.06, 0.19, frameColor);
+    this.addSpanBox(x0, z0, x1, z1, winY0 + winH * 0.44, 0.06, 0.19, frameColor);
+    this.addSpanBox(x0, z0, x1, z1, winY0 + winH * 0.68, 0.06, 0.19, frameColor);
+    this.addSpanBox(x0, z0, x1, z1, winY0 + winH * 0.86, 0.06, 0.19, frameColor);
   }
 
   // 精准正八角举折飞檐青瓦屋面（带筒瓦垄明暗、白灰垂脊、每脊 5 只脊兽 + 垂兽、暗红飞椽檐底 + 冬季积雪收集）
   addOctagonalCurvedRoof(snowRecords, cx, cz, yBase, yTop, rOuter, rInner, cornerLift = 0.58, withBeasts = true) {
     const sides = 8;
     const radialSteps = 6;
-    const angSteps = 6;
+    const angSteps = 12;
     const baseAngle = Math.PI / 8; // 使 8 条平边正对南北东西与四隅
 
     const evalPoint = (sideIdx, u, t) => {
@@ -367,17 +374,22 @@ class ArchMeshKit {
           const p10 = evalPoint(s, u1, t0);
           const p11 = evalPoint(s, u1, t1);
           const p01 = evalPoint(s, u0, t1);
-          // 筒瓦垄冷暖明暗交替（真实青瓦节奏）
-          const ribHex = (ai & 1) === 0 ? PAL.TILE_LIGHT : PAL.TILE_DARK;
-          const tileShade = sunFactor * (0.94 + 0.08 * t1);
-          this.pushQuad(p00, p10, p11, p01, ribHex, tileShade, upN);
+          // 相邻筒瓦在瓦沟相接；内圈逐渐收薄，给攒尖脊线留出净空。
+          const midU = (u0 + u1) * 0.5;
+          const crown0 = evalPoint(s, midU, t0);
+          const crown1 = evalPoint(s, midU, t1);
+          crown0[1] += 0.074 * (1 - 0.55 * t0);
+          crown1[1] += 0.074 * (1 - 0.55 * t1);
+          const tileShade = sunFactor * (0.92 + 0.09 * t1 + 0.10 * hash(s, ai, ri));
+          this.pushQuad(p00, crown0, crown1, p01, PAL.TILE_LIGHT, tileShade, upN);
+          this.pushQuad(crown0, p10, p11, crown1, PAL.TILE_DARK, tileShade, upN);
 
           // 檐口下缘厚边与暗红木飞椽底面（仰视零穿帮）
           if (ri === 0) {
             const drop = 0.20;
             const b00 = [p00[0], p00[1] - drop, p00[2]];
             const b10 = [p10[0], p10[1] - drop, p10[2]];
-            this.pushQuad(b00, b10, p10, p00, PAL.SUZHOU_BLUE, 0.95, [Math.cos(midA), -0.1, Math.sin(midA)]);
+            this.pushQuad(b00, b10, p10, p00, PAL.TILE_EAVE_EDGE, 0.95, [Math.cos(midA), -0.1, Math.sin(midA)]);
           }
           if (ri <= 2) {
             const drop = 0.18;
@@ -473,7 +485,7 @@ class ArchMeshKit {
             const p11 = evalPy(si, u1, t1), p01 = evalPy(si, u0, t1);
             this.pushQuad(p00, p10, p11, p01, (ui & 1) ? PAL.TILE_DARK : PAL.TILE_LIGHT, 0.94 + 0.08 * t1, upN);
             if (ri === 0) {
-              this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p10[0], p10[1] - 0.16, p10[2]], p10, p00, PAL.SUZHOU_BLUE, 0.92, [upN[0], -0.1, upN[2]]);
+              this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p10[0], p10[1] - 0.16, p10[2]], p10, p00, PAL.TILE_EAVE_EDGE, 0.92, [upN[0], -0.1, upN[2]]);
             }
             if (ri <= 1) {
               this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p01[0], p01[1] - 0.16, p01[2]], [p11[0], p11[1] - 0.16, p11[2]], [p10[0], p10[1] - 0.16, p10[2]], PAL.TILE_SOFFIT, 0.84, downN);
@@ -538,7 +550,7 @@ class ArchMeshKit {
           const ribHex = (ci & 1) === 0 ? PAL.TILE_LIGHT : PAL.TILE_DARK;
           this.pushQuad(p00, p10, p11, p01, ribHex, (sz > 0 ? 0.98 : 0.90) + 0.06 * t1, upN);
           if (ri === 0) {
-            this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p10[0], p10[1] - 0.16, p10[2]], p10, p00, PAL.SUZHOU_BLUE, 0.92, toN(0, -0.1, sz));
+            this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p10[0], p10[1] - 0.16, p10[2]], p10, p00, PAL.TILE_EAVE_EDGE, 0.92, toN(0, -0.1, sz));
           }
           if (ri <= 1) {
             this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p01[0], p01[1] - 0.16, p01[2]], [p11[0], p11[1] - 0.16, p11[2]], [p10[0], p10[1] - 0.16, p10[2]], PAL.TILE_SOFFIT, 0.84, downN);
@@ -576,7 +588,7 @@ class ArchMeshKit {
             const p11 = evalSide(u1, tt1), p01 = evalSide(u0, tt1);
             this.pushQuad(p00, p10, p11, p01, (ci & 1) ? PAL.TILE_DARK : PAL.TILE_LIGHT, 0.94 + 0.06 * tt1, upN);
             if (ri === 0) {
-              this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p10[0], p10[1] - 0.16, p10[2]], p10, p00, PAL.SUZHOU_BLUE, 0.92, toN(sx, -0.1, 0));
+              this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p10[0], p10[1] - 0.16, p10[2]], p10, p00, PAL.TILE_EAVE_EDGE, 0.92, toN(sx, -0.1, 0));
             }
             if (ri <= 1) {
               this.pushQuad([p00[0], p00[1] - 0.16, p00[2]], [p01[0], p01[1] - 0.16, p01[2]], [p11[0], p11[1] - 0.16, p11[2]], [p10[0], p10[1] - 0.16, p10[2]], PAL.TILE_SOFFIT, 0.84, downN);
@@ -642,7 +654,7 @@ class ArchMeshKit {
             const y1 = yBase + ridgeH * Math.pow(t1, 1.35) + cornerLift * Math.pow(1 - t1, 2.2) + 0.02;
             const b0 = toW(wallX, yFloor, z0), b1 = toW(wallX, yFloor, z1);
             const top0 = toW(wallX, y0, z0), top1 = toW(wallX, y1, z1);
-            this.pushQuad(b0, b1, top1, top0, PAL.BRICK_GREY, 0.94, toN(sx, 0, 0));
+            this.pushQuad(b0, b1, top1, top0, PAL.WALL_WHITE, 0.94, toN(sx, 0, 0));
             this.pushQuad(b1, b0, top0, top1, PAL.BRICK_DARK, 0.80, toN(-sx, 0, 0));
           }
           // 山面外缘斜脊白灰/红博风条
@@ -741,12 +753,181 @@ function addGlassCasedStele(kit, glassGroup, glassMat, cx, yBase, cz, height = 3
   glassGroup.add(glassMesh);
 }
 
-export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
-  const groundVox = new Vox();
+function addMainPavilion(kit, glowKit, snowRecords, group, addSolidBox, windowKit = glowKit) {
+  const cx = 0.5, cz = 0.5;
+  const baseAngle = Math.PI / 8; // 使南(+Z)、北(-Z)、东(+X)、西(-X)为平直开间
+
+  // 1A) 低矮优雅的正八角青石单级台基（高 0.46m，无多余外栏杆，八面通透！）
+  kit.addCylinder(cx, 0, cz, 7.65, 7.82, 0.22, 8, PAL.STONE_MID, baseAngle);
+  kit.addCylinder(cx, 0.22, cz, 7.32, 7.45, 0.24, 8, PAL.STONE_LIGHT, baseAngle);
+  // 亭内深色磨光青石地坪（与外廊浅青石形成精致色阶）
+  kit.addCylinder(cx, 0.455, cz, 4.42, 4.48, 0.04, 8, PAL.STONE_DARK, baseAngle);
+  // 四向宽敞单级入口青石踏步
+  kit.addBox(cx, 0, cz + 7.45, 3.8, 0.24, 0.85, PAL.STONE_LIGHT);
+  kit.addBox(cx, 0, cz - 7.45, 3.8, 0.24, 0.85, PAL.STONE_LIGHT);
+  kit.addBox(cx + 7.45, 0, cz, 0.85, 0.24, 3.8, PAL.STONE_LIGHT);
+  kit.addBox(cx - 7.45, 0, cz, 0.85, 0.24, 3.8, PAL.STONE_LIGHT);
+  // 台基碰撞（玩家直接平滑踏上 y = 3.46）
+  addSolidBox(cx - 5.4, 0, cz - 5.4, cx + 5.4, 0.46, cz + 5.4);
+  addSolidBox(cx - 7.1, 0, cz - 3.0, cx + 7.1, 0.46, cz + 3.0);
+  addSolidBox(cx - 3.0, 0, cz - 7.1, cx + 3.0, 0.46, cz + 7.1);
+
+  // 1B) 外圈 8 根朱红檐柱 + 内圈 8 根朱红金柱（实景正八角十六柱规制）
+  const rOut = 6.35, rIn = 4.05;
+  const outPts = [];
+  const inPts = [];
+  for (let i = 0; i < 8; i++) {
+    const a = baseAngle + i * (Math.PI / 4);
+    const ox = cx + Math.cos(a) * rOut, oz = cz + Math.sin(a) * rOut;
+    const ix = cx + Math.cos(a) * rIn, iz = cz + Math.sin(a) * rIn;
+    outPts.push([ox, oz]);
+    inPts.push([ix, iz]);
+    kit.addPillar(ox, 0.46, oz, 4.15, 0.24, true);
+    kit.addPillar(ix, 0.48, iz, 6.75, 0.23, true);
+    // 外圈柱实心碰撞（避开匾额与楹联安装面）
+    addSolidBox(ox - 0.24, 0.46, oz - 0.24, ox + 0.24, 4.6, oz + 0.24);
+    addSolidBox(ix - 0.22, 0.48, iz - 0.22, ix + 0.22, 7.2, iz + 0.22);
+  }
+
+  // 1C) 内圈柱间青绿红框雕花低坐栏（南北入口开间留空通畅，其余 6 面设坐栏，还原实景！）
+  // i=1 对应 +Z(南) 开间，i=5 对应 -Z(北) 开间，i=3 对应 -X(西) 开间，i=7 对应 +X(东) 开间
+  for (let i = 0; i < 8; i++) {
+    const p0 = inPts[i], p1 = inPts[(i + 1) % 8];
+    // 外圈檐柱苏式彩画额枋与斗拱
+    kit.addSuzhouBeam(outPts[i][0], outPts[i][1], outPts[(i + 1) % 8][0], outPts[(i + 1) % 8][1], 4.18, 0.64, 0.34, true);
+    // 檐角悬红宫灯
+    const cornerA = baseAngle + i * (Math.PI / 4);
+    kit.addPalaceLantern(glowKit, cx + Math.cos(cornerA) * (rOut + 0.85), 3.72, cz + Math.sin(cornerA) * (rOut + 0.85), 0.95);
+
+    // 内圈柱间低坐栏（南北西三向留出宽阔通道，其余五向设雕花坐栏）
+    if (i !== 1 && i !== 3 && i !== 5) {
+      kit.addWoodRailing(p0[0], p0[1], p1[0], p1[1], 0.48, 0.72, PAL.RAIL_GREEN, PAL.RED_D);
+    }
+    // 内圈连接下檐的穿插红枋
+    kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 4.55, 0.28, 0.22, PAL.RED_D);
+    // 内外柱之间的斜向穿插拉梁
+    kit.addSpanBox(outPts[i][0], outPts[i][1], inPts[i][0], inPts[i][1], 4.42, 0.24, 0.20, PAL.RED_D);
+  }
+
+  // 1D) 下层正八角举折飞檐青瓦屋面（y = 4.68..7.05）
+  kit.addOctagonalCurvedRoof(snowRecords, cx, cz, 4.68, 7.05, 8.35, 4.35, 0.62, true);
+  addSolidBox(cx - 5.2, 4.8, cz - 5.2, cx + 5.2, 7.0, cz + 5.2);
+
+  // 1E) 上层正八角明间亭身（青绿底鎏金框雕花窗罩 + 八根朱红角柱 + 第二重苏式彩画额枋，令“重檐”轮廓清朗挺拔！）
+  const rUpper = 4.18;
+  const upPts = [];
+  for (let i = 0; i < 8; i++) {
+    const a = baseAngle + i * (Math.PI / 4);
+    const ux = cx + Math.cos(a) * rUpper, uz = cz + Math.sin(a) * rUpper;
+    upPts.push([ux, uz]);
+    kit.addCylinder(ux, 6.85, uz, 0.20, 0.22, 1.75, 8, PAL.RED);
+  }
+  for (let i = 0; i < 8; i++) {
+    const p0 = upPts[i], p1 = upPts[(i + 1) % 8];
+    // 上层八角青绿鎏金花罩窗板 + 内透暖光芯（入夜亭身上层通透辉映，白昼青绿典雅！）
+    kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.02, 0.24, 0.24, PAL.SUZHOU_GREEN);
+    kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.80, 0.24, 0.24, PAL.SUZHOU_GREEN);
+    windowKit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.26, 0.54, 0.16, PAL.SCREEN_PAPER, 0.86);
+    kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.02, 0.09, 0.30, PAL.GOLD);
+    kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.95, 0.09, 0.30, PAL.GOLD);
+    // 窗格内鎏金直棂
+    const mullionRotY = -Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
+    for (const t of [0.25, 0.5, 0.75]) {
+      const mx = p0[0] + (p1[0] - p0[0]) * t, mz = p0[1] + (p1[1] - p0[1]) * t;
+      kit.addBox(mx, 7.08, mz, 0.09, 0.88, 0.28, PAL.GOLD, mullionRotY);
+    }
+    // 上层苏式彩画额枋与斗拱
+    kit.addSuzhouBeam(p0[0], p0[1], p1[0], p1[1], 8.05, 0.56, 0.30, true);
+  }
+
+  // 1F) 上层正八角举折攒尖顶（y = 8.48..11.85）+ 莲花座石质葫芦宝顶（y = 11.85..13.35）
+  kit.addOctagonalCurvedRoof(snowRecords, cx, cz, 8.48, 11.85, 5.95, 0.22, 0.56, true);
+  addSolidBox(cx - 3.6, 7.0, cz - 3.6, cx + 3.6, 11.8, cz + 3.6);
+  // 攒尖宝顶（实景青石/琉璃葫芦宝顶 + 金色宝颈束腰）
+  kit.addCylinder(cx, 11.78, cz, 0.42, 0.62, 0.26, 8, PAL.RIDGE_WHITE);
+  kit.addCylinder(cx, 12.04, cz, 0.34, 0.44, 0.36, 10, PAL.FINIAL_STONE);
+  kit.addCylinder(cx, 12.40, cz, 0.22, 0.32, 0.22, 10, PAL.FINIAL_GOLD);
+  kit.addCylinder(cx, 12.62, cz, 0.24, 0.22, 0.26, 10, PAL.FINIAL_STONE);
+  kit.addCylinder(cx, 12.88, cz, 0.04, 0.20, 0.44, 10, PAL.FINIAL_GOLD);
+  glowKit.addCylinder(cx, 13.28, cz, 0.06, 0.09, 0.14, 8, PAL.GLOW_GOLD);
+
+  // 1G) 亭内南半部：石桌茶具 + 三只深青石鼓凳（保留 E 键品茗坐席！）
+  kit.addCylinder(cx, 0.48, 1.15, 0.46, 0.56, 0.66, 8, PAL.STONE_DARK);
+  kit.addCylinder(cx, 1.14, 1.15, 0.88, 0.84, 0.14, 8, PAL.STONE_MID);
+  // 桌上紫砂茶壶与青瓷茶杯
+  kit.addCylinder(cx, 1.28, 1.15, 0.13, 0.17, 0.22, 8, PAL.WOOD_WARM);
+  kit.addCylinder(cx + 0.34, 1.28, 1.32, 0.06, 0.05, 0.09, 6, PAL.WALL_WHITE);
+  kit.addCylinder(cx - 0.32, 1.28, 1.25, 0.06, 0.05, 0.09, 6, PAL.WALL_WHITE);
+  // 三只石鼓凳（南凳位于 (0, 3.0) 与交互坐席精准对齐）
+  for (const [sx, sz] of [[0.0, 3.0], [-1.75, 1.35], [2.65, 1.35]]) {
+    kit.addCylinder(sx, 0.48, sz, 0.34, 0.30, 0.22, 8, PAL.STONE_DARK);
+    kit.addCylinder(sx, 0.70, sz, 0.31, 0.35, 0.26, 8, PAL.STONE_DARK);
+    kit.addCylinder(sx, 0.96, sz, 0.33, 0.33, 0.05, 8, PAL.STONE_MID);
+  }
+
+  // 1H) 历下亭正匾与名联：南檐乾隆御书红底金字「历下亭」、北檐「历亭千秋」、南前柱龚易图红底金字抱柱联
+  const signSouth = createSignboard({
+    title: '历下亭', width: 3.8, height: 1.38,
+    bgColor: '#8d1c18', borderColor: '#f0c24b', textColor: '#ffeb99', seal: '乾隆', tilt: 0.12,
+  });
+  signSouth.position.set(cx, 4.38, cz + 6.26);
+  group.add(signSouth);
+
+  const signNorth = createSignboard({
+    title: '历亭千秋', width: 3.6, height: 1.28,
+    bgColor: '#8d1c18', borderColor: '#f0c24b', textColor: '#ffeb99', seal: '', tilt: 0.12,
+  });
+  signNorth.position.set(cx, 4.38, cz - 6.26);
+  signNorth.rotation.y = Math.PI;
+  group.add(signNorth);
+
+  const pavCoupletR = createSignboard({
+    title: '李北海亦豪哉杯酒相邀', width: 0.56, height: 2.95, vertical: true,
+    bgColor: '#861915', borderColor: '#e8b948', textColor: '#ffe794',
+  });
+  pavCoupletR.position.set(cx + 2.45, 2.38, cz + 6.18);
+  const pavCoupletL = createSignboard({
+    title: '杜少陵已往矣湖山如昨', width: 0.56, height: 2.95, vertical: true,
+    bgColor: '#861915', borderColor: '#e8b948', textColor: '#ffe794',
+  });
+  pavCoupletL.position.set(cx - 2.45, 2.38, cz + 6.18);
+  group.add(pavCoupletR, pavCoupletL);
+}
+
+// 导出单体时复用游戏中的主亭网格、宫灯及自绘牌匾，不包含岛上庭院。
+export function buildLixiaPavilionModel(solidMat) {
+  const group = new THREE.Group();
   const kit = new ArchMeshKit();
   const glowKit = new ArchMeshKit();
+  const windowKit = new ArchMeshKit();
+  addMainPavilion(kit, glowKit, null, group, () => {});
+  const glowMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    emissive: 0xff9f38,
+    emissiveIntensity: 0.35,
+    roughness: 0.35,
+    metalness: 0.08,
+  });
+  group.add(new THREE.Mesh(kit.geometry(), solidMat), new THREE.Mesh(glowKit.geometry(), glowMat));
+  return group;
+}
+
+// 历下亭岛内建筑群随真实岛体自然偏转的统一平面变换（保持岛面铺装与寿星柳护栏处于世界坐标系）
+export const LIXIA_COURTYARD_TRANSFORM = { ox: -4.0, oz: 1.0, rotY: 0.22 };
+
+export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replacedIds = null) {
+  const skipMainPavilion = !!(replacedIds && (replacedIds.has('lixia_pavilion') || replacedIds.has('lixia') || replacedIds.has('历下亭')));
+  const groundVox = new Vox();
+  const groundKit = new ArchMeshKit();
+  const kit = new ArchMeshKit();
+  const glowKit = new ArchMeshKit();
+  const windowKit = new ArchMeshKit();
   const snowRecords = [];
+  const rootGroup = new THREE.Group();
   const group = new THREE.Group();
+  group.position.set(LIXIA_COURTYARD_TRANSFORM.ox, 0, LIXIA_COURTYARD_TRANSFORM.oz);
+  group.rotation.y = LIXIA_COURTYARD_TRANSFORM.rotY;
+  rootGroup.add(group);
   const glassGroup = new THREE.Group();
 
   const glassMat = new THREE.MeshStandardMaterial({
@@ -758,11 +939,20 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     depthWrite: false,
   });
 
-  // 碰撞辅助（本地 y 对应世界 y + 3.0）
-  const addSolidBox = (x0, y0, z0, x1, y1, z1) => {
+  // 碰撞辅助（本地 y 对应世界 y + 3.0：建筑庭院统一走 OBB 旋转体，寿星柳护栏保留世界坐标）
+  const addWorldSolidBox = (x0, y0, z0, x1, y1, z1) => {
     collider.addBoxVolume(
       Math.min(x0, x1), 3.0 + Math.min(y0, y1), Math.min(z0, z1),
       Math.max(x0, x1), 3.0 + Math.max(y0, y1), Math.max(z0, z1),
+    );
+  };
+  const addSolidBox = (x0, y0, z0, x1, y1, z1) => {
+    collider.addOrientedBoxVolume(
+      x0, 3.0 + y0, z0,
+      x1, 3.0 + y1, z1,
+      LIXIA_COURTYARD_TRANSFORM.ox,
+      LIXIA_COURTYARD_TRANSFORM.oz,
+      LIXIA_COURTYARD_TRANSFORM.rotY,
     );
   };
 
@@ -770,7 +960,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
   // 0. 全岛实景地面铺装：浅灰石板大广场 + 西北斜格淡粉红彩砖码头广场 + 庭院中轴粉红石带 + 树池
   // =========================================================================
   const perimeterTreeBeds = [
-    [-30, -10], // 西岸垂柳
+    [-36, -2],  // 西岸垂柳
     [-26, 16],  // 西南岸垂柳
     [18, -12],  // 东北岸垂柳
     [22, 10],   // 东岸垂柳
@@ -788,15 +978,15 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     return !t.isWater && t.height === 3;
   };
   const emitGroundSlab = (x, z, col) => {
-    // 顶部石板铺面（y = 0，随 group.position.y = 3.04 恰高于地形 3.0 顶面 0.04m）
+    // 顶部石板铺面（y = 0，随 rootGroup.position.y = 3.04 恰高于地形 3.0 顶面 0.04m）
     const j = 0.985 + (hash(x * 3.1, z * 5.3, 1) * 0.03);
-    kit.pushQuad([x, 0, z], [x, 0, z + 1], [x + 1, 0, z + 1], [x + 1, 0, z], col, j, [0, 1, 0]);
+    groundKit.pushQuad([x, 0, z], [x, 0, z + 1], [x + 1, 0, z + 1], [x + 1, 0, z], col, j, [0, 1, 0]);
     // 仅在临岸外沿增加 0.06m 矮花岗岩压顶边线（不伸入下方地形立面，0 Z-fighting！）
     const edgeDrop = -0.055;
-    if (!isIslandTop(x - 1, z)) kit.pushQuad([x, edgeDrop, z], [x, edgeDrop, z + 1], [x, 0, z + 1], [x, 0, z], PAL.STONE_MID, 0.88, [-1, 0, 0]);
-    if (!isIslandTop(x + 1, z)) kit.pushQuad([x + 1, edgeDrop, z + 1], [x + 1, edgeDrop, z], [x + 1, 0, z], [x + 1, 0, z + 1], PAL.STONE_MID, 0.94, [1, 0, 0]);
-    if (!isIslandTop(x, z - 1)) kit.pushQuad([x + 1, edgeDrop, z], [x, edgeDrop, z], [x, 0, z], [x + 1, 0, z], PAL.STONE_MID, 0.86, [0, 0, -1]);
-    if (!isIslandTop(x, z + 1)) kit.pushQuad([x, edgeDrop, z + 1], [x + 1, edgeDrop, z + 1], [x + 1, 0, z + 1], [x, 0, z + 1], PAL.STONE_MID, 0.92, [0, 0, 1]);
+    if (!isIslandTop(x - 1, z)) groundKit.pushQuad([x, edgeDrop, z], [x, edgeDrop, z + 1], [x, 0, z + 1], [x, 0, z], PAL.STONE_MID, 0.88, [-1, 0, 0]);
+    if (!isIslandTop(x + 1, z)) groundKit.pushQuad([x + 1, edgeDrop, z + 1], [x + 1, edgeDrop, z], [x + 1, 0, z], [x + 1, 0, z + 1], PAL.STONE_MID, 0.94, [1, 0, 0]);
+    if (!isIslandTop(x, z - 1)) groundKit.pushQuad([x + 1, edgeDrop, z], [x, edgeDrop, z], [x, 0, z], [x + 1, 0, z], PAL.STONE_MID, 0.86, [0, 0, -1]);
+    if (!isIslandTop(x, z + 1)) groundKit.pushQuad([x, edgeDrop, z + 1], [x + 1, edgeDrop, z + 1], [x + 1, 0, z + 1], [x, 0, z + 1], PAL.STONE_MID, 0.92, [0, 0, 1]);
   };
 
   for (let x = -48; x <= 26; x++) {
@@ -854,166 +1044,27 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
   for (const [tx, tz] of perimeterTreeBeds) {
     if (tx === 18 && tz === 15) continue; // 寿星柳用雕花青石栏杆单独护围
     const r = 1.95;
-    kit.addSpanBox(tx - r, tz - r, tx + r, tz - r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
-    kit.addSpanBox(tx + r, tz - r, tx + r, tz + r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
-    kit.addSpanBox(tx + r, tz + r, tx - r, tz + r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
-    kit.addSpanBox(tx - r, tz + r, tx - r, tz - r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
+    groundKit.addSpanBox(tx - r, tz - r, tx + r, tz - r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
+    groundKit.addSpanBox(tx + r, tz - r, tx + r, tz + r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
+    groundKit.addSpanBox(tx + r, tz + r, tx - r, tz + r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
+    groundKit.addSpanBox(tx - r, tz + r, tx - r, tz - r, 0, 0.24, 0.24, PAL.STONE_LIGHT);
   }
   for (const [tx, tz] of courtyardGrateTrees) {
     const r = 1.55;
     // 齐平石框 + 深木色漏空树篦子格栅
-    kit.addSpanBox(tx - r, tz - r, tx + r, tz - r, 0, 0.08, 0.18, PAL.STONE_MID);
-    kit.addSpanBox(tx + r, tz - r, tx + r, tz + r, 0, 0.08, 0.18, PAL.STONE_MID);
-    kit.addSpanBox(tx + r, tz + r, tx - r, tz + r, 0, 0.08, 0.18, PAL.STONE_MID);
-    kit.addSpanBox(tx - r, tz + r, tx - r, tz - r, 0, 0.08, 0.18, PAL.STONE_MID);
+    groundKit.addSpanBox(tx - r, tz - r, tx + r, tz - r, 0, 0.08, 0.18, PAL.STONE_MID);
+    groundKit.addSpanBox(tx + r, tz - r, tx + r, tz + r, 0, 0.08, 0.18, PAL.STONE_MID);
+    groundKit.addSpanBox(tx + r, tz + r, tx - r, tz + r, 0, 0.08, 0.18, PAL.STONE_MID);
+    groundKit.addSpanBox(tx - r, tz + r, tx - r, tz - r, 0, 0.08, 0.18, PAL.STONE_MID);
     for (let s = -1.2; s <= 1.21; s += 0.4) {
       if (Math.abs(s) < 0.35) continue;
-      kit.addBox(tx + s, 0.01, tz, 0.10, 0.05, r * 1.9, PAL.WOOD_DARK);
-      kit.addBox(tx, 0.01, tz + s, r * 1.9, 0.05, 0.10, PAL.WOOD_DARK);
+      groundKit.addBox(tx + s, 0.01, tz, 0.10, 0.05, r * 1.9, PAL.WOOD_DARK);
+      groundKit.addBox(tx, 0.01, tz + s, r * 1.9, 0.05, 0.10, PAL.WOOD_DARK);
     }
   }
 
-  // =========================================================================
-  // 1. 中心主角：历下亭（正八角双圈 16 柱重檐攒尖顶 + 低矮单级石台基无外栏 + 内圈坐栏）
-  // =========================================================================
-  {
-    const cx = 0.5, cz = 0.5;
-    const baseAngle = Math.PI / 8; // 使南(+Z)、北(-Z)、东(+X)、西(-X)为平直开间
-
-    // 1A) 低矮优雅的正八角青石单级台基（高 0.46m，无多余外栏杆，八面通透！）
-    kit.addCylinder(cx, 0, cz, 7.65, 7.82, 0.22, 8, PAL.STONE_MID, baseAngle);
-    kit.addCylinder(cx, 0.22, cz, 7.32, 7.45, 0.24, 8, PAL.STONE_LIGHT, baseAngle);
-    // 亭内深色磨光青石地坪（与外廊浅青石形成精致色阶）
-    kit.addCylinder(cx, 0.455, cz, 4.42, 4.48, 0.04, 8, PAL.STONE_DARK, baseAngle);
-    // 四向宽敞单级入口青石踏步
-    kit.addBox(cx, 0, cz + 7.45, 3.8, 0.24, 0.85, PAL.STONE_LIGHT);
-    kit.addBox(cx, 0, cz - 7.45, 3.8, 0.24, 0.85, PAL.STONE_LIGHT);
-    kit.addBox(cx + 7.45, 0, cz, 0.85, 0.24, 3.8, PAL.STONE_LIGHT);
-    kit.addBox(cx - 7.45, 0, cz, 0.85, 0.24, 3.8, PAL.STONE_LIGHT);
-    // 台基碰撞（玩家直接平滑踏上 y = 3.46）
-    addSolidBox(cx - 5.4, 0, cz - 5.4, cx + 5.4, 0.46, cz + 5.4);
-    addSolidBox(cx - 7.1, 0, cz - 3.0, cx + 7.1, 0.46, cz + 3.0);
-    addSolidBox(cx - 3.0, 0, cz - 7.1, cx + 3.0, 0.46, cz + 7.1);
-
-    // 1B) 外圈 8 根朱红檐柱 + 内圈 8 根朱红金柱（实景正八角十六柱规制）
-    const rOut = 6.35, rIn = 4.05;
-    const outPts = [];
-    const inPts = [];
-    for (let i = 0; i < 8; i++) {
-      const a = baseAngle + i * (Math.PI / 4);
-      const ox = cx + Math.cos(a) * rOut, oz = cz + Math.sin(a) * rOut;
-      const ix = cx + Math.cos(a) * rIn, iz = cz + Math.sin(a) * rIn;
-      outPts.push([ox, oz]);
-      inPts.push([ix, iz]);
-      kit.addPillar(ox, 0.46, oz, 4.15, 0.24, true);
-      kit.addPillar(ix, 0.48, iz, 6.75, 0.23, true);
-      // 外圈柱实心碰撞（避开匾额与楹联安装面）
-      addSolidBox(ox - 0.24, 0.46, oz - 0.24, ox + 0.24, 4.6, oz + 0.24);
-      addSolidBox(ix - 0.22, 0.48, iz - 0.22, ix + 0.22, 7.2, iz + 0.22);
-    }
-
-    // 1C) 内圈柱间青绿红框雕花低坐栏（南北入口开间留空通畅，其余 6 面设坐栏，还原实景！）
-    // i=1 对应 +Z(南) 开间，i=5 对应 -Z(北) 开间，i=3 对应 -X(西) 开间，i=7 对应 +X(东) 开间
-    for (let i = 0; i < 8; i++) {
-      const p0 = inPts[i], p1 = inPts[(i + 1) % 8];
-      // 外圈檐柱苏式彩画额枋与斗拱
-      kit.addSuzhouBeam(outPts[i][0], outPts[i][1], outPts[(i + 1) % 8][0], outPts[(i + 1) % 8][1], 4.18, 0.64, 0.34, true);
-      // 檐角悬红宫灯
-      const cornerA = baseAngle + i * (Math.PI / 4);
-      kit.addPalaceLantern(glowKit, cx + Math.cos(cornerA) * (rOut + 0.85), 3.72, cz + Math.sin(cornerA) * (rOut + 0.85), 0.95);
-
-      // 内圈柱间低坐栏（南北西三向留出宽阔通道，其余五向设雕花坐栏）
-      if (i !== 1 && i !== 3 && i !== 5) {
-        kit.addWoodRailing(p0[0], p0[1], p1[0], p1[1], 0.48, 0.72, PAL.RAIL_GREEN, PAL.RED_D);
-      }
-      // 内圈连接下檐的穿插红枋
-      kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 4.55, 0.28, 0.22, PAL.RED_D);
-      // 内外柱之间的斜向穿插拉梁
-      kit.addSpanBox(outPts[i][0], outPts[i][1], inPts[i][0], inPts[i][1], 4.42, 0.24, 0.20, PAL.RED_D);
-    }
-
-    // 1D) 下层正八角举折飞檐青瓦屋面（y = 4.68..7.05）
-    kit.addOctagonalCurvedRoof(snowRecords, cx, cz, 4.68, 7.05, 8.35, 4.35, 0.62, true);
-    addSolidBox(cx - 5.2, 4.8, cz - 5.2, cx + 5.2, 7.0, cz + 5.2);
-
-    // 1E) 上层正八角明间亭身（青绿底鎏金框雕花窗罩 + 八根朱红角柱 + 第二重苏式彩画额枋，令“重檐”轮廓清朗挺拔！）
-    const rUpper = 4.18;
-    const upPts = [];
-    for (let i = 0; i < 8; i++) {
-      const a = baseAngle + i * (Math.PI / 4);
-      const ux = cx + Math.cos(a) * rUpper, uz = cz + Math.sin(a) * rUpper;
-      upPts.push([ux, uz]);
-      kit.addCylinder(ux, 6.85, uz, 0.20, 0.22, 1.75, 8, PAL.RED);
-    }
-    for (let i = 0; i < 8; i++) {
-      const p0 = upPts[i], p1 = upPts[(i + 1) % 8];
-      // 上层八角青绿鎏金花罩窗板 + 内透暖光芯（入夜亭身上层通透辉映，白昼青绿典雅！）
-      kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.02, 0.24, 0.24, PAL.SUZHOU_GREEN);
-      kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.80, 0.24, 0.24, PAL.SUZHOU_GREEN);
-      glowKit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.26, 0.54, 0.16, PAL.SCREEN_PAPER, 0.86);
-      kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.02, 0.09, 0.30, PAL.GOLD);
-      kit.addSpanBox(p0[0], p0[1], p1[0], p1[1], 7.95, 0.09, 0.30, PAL.GOLD);
-      // 窗格内鎏金直棂
-      for (const t of [0.25, 0.5, 0.75]) {
-        const mx = p0[0] + (p1[0] - p0[0]) * t, mz = p0[1] + (p1[1] - p0[1]) * t;
-        kit.addBox(mx, 7.08, mz, 0.09, 0.88, 0.28, PAL.GOLD);
-      }
-      // 上层苏式彩画额枋与斗拱
-      kit.addSuzhouBeam(p0[0], p0[1], p1[0], p1[1], 8.05, 0.56, 0.30, true);
-    }
-
-    // 1F) 上层正八角举折攒尖顶（y = 8.48..11.85）+ 莲花座石质葫芦宝顶（y = 11.85..13.35）
-    kit.addOctagonalCurvedRoof(snowRecords, cx, cz, 8.48, 11.85, 5.95, 0.22, 0.56, true);
-    addSolidBox(cx - 3.6, 7.0, cz - 3.6, cx + 3.6, 11.8, cz + 3.6);
-    // 攒尖宝顶（实景青石/琉璃葫芦宝顶 + 金色宝颈束腰）
-    kit.addCylinder(cx, 11.78, cz, 0.42, 0.62, 0.26, 8, PAL.RIDGE_WHITE);
-    kit.addCylinder(cx, 12.04, cz, 0.34, 0.44, 0.36, 10, PAL.FINIAL_STONE);
-    kit.addCylinder(cx, 12.40, cz, 0.22, 0.32, 0.22, 10, PAL.FINIAL_GOLD);
-    kit.addCylinder(cx, 12.62, cz, 0.24, 0.22, 0.26, 10, PAL.FINIAL_STONE);
-    kit.addCylinder(cx, 12.88, cz, 0.04, 0.20, 0.44, 10, PAL.FINIAL_GOLD);
-    glowKit.addCylinder(cx, 13.28, cz, 0.06, 0.09, 0.14, 8, PAL.GLOW_GOLD);
-
-    // 1G) 亭内南半部：石桌茶具 + 三只深青石鼓凳（保留 E 键品茗坐席！）
-    kit.addCylinder(cx, 0.48, 1.15, 0.46, 0.56, 0.66, 8, PAL.STONE_DARK);
-    kit.addCylinder(cx, 1.14, 1.15, 0.88, 0.84, 0.14, 8, PAL.STONE_MID);
-    // 桌上紫砂茶壶与青瓷茶杯
-    kit.addCylinder(cx, 1.28, 1.15, 0.13, 0.17, 0.22, 8, PAL.WOOD_WARM);
-    kit.addCylinder(cx + 0.34, 1.28, 1.32, 0.06, 0.05, 0.09, 6, PAL.WALL_WHITE);
-    kit.addCylinder(cx - 0.32, 1.28, 1.25, 0.06, 0.05, 0.09, 6, PAL.WALL_WHITE);
-    // 三只石鼓凳（南凳位于 (0, 3.0) 与交互坐席精准对齐）
-    for (const [sx, sz] of [[0.0, 3.0], [-1.75, 1.35], [2.65, 1.35]]) {
-      kit.addCylinder(sx, 0.48, sz, 0.34, 0.30, 0.22, 8, PAL.STONE_DARK);
-      kit.addCylinder(sx, 0.70, sz, 0.31, 0.35, 0.26, 8, PAL.STONE_DARK);
-      kit.addCylinder(sx, 0.96, sz, 0.33, 0.33, 0.05, 8, PAL.STONE_MID);
-    }
-
-    // 1H) 历下亭正匾与名联：南檐乾隆御书红底金字「历下亭」、北檐「历亭千秋」、南前柱龚易图红底金字抱柱联
-    const signSouth = createSignboard({
-      title: '历下亭', width: 3.8, height: 1.38,
-      bgColor: '#8d1c18', borderColor: '#f0c24b', textColor: '#ffeb99', seal: '乾隆', tilt: 0.12,
-    });
-    signSouth.position.set(cx, 4.38, cz + 6.26);
-    group.add(signSouth);
-
-    const signNorth = createSignboard({
-      title: '历亭千秋', width: 3.6, height: 1.28,
-      bgColor: '#8d1c18', borderColor: '#f0c24b', textColor: '#ffeb99', seal: '', tilt: 0.12,
-    });
-    signNorth.position.set(cx, 4.38, cz - 6.26);
-    signNorth.rotation.y = Math.PI;
-    group.add(signNorth);
-
-    const pavCoupletR = createSignboard({
-      title: '李北海亦豪哉杯酒相邀', width: 0.56, height: 2.95, vertical: true,
-      bgColor: '#861915', borderColor: '#e8b948', textColor: '#ffe794',
-    });
-    pavCoupletR.position.set(cx + 2.45, 2.38, cz + 6.18);
-    const pavCoupletL = createSignboard({
-      title: '杜少陵已往矣湖山如昨', width: 0.56, height: 2.95, vertical: true,
-      bgColor: '#861915', borderColor: '#e8b948', textColor: '#ffe794',
-    });
-    pavCoupletL.position.set(cx - 2.45, 2.38, cz + 6.18);
-    group.add(pavCoupletR, pavCoupletL);
+  if (!skipMainPavilion) {
+    addMainPavilion(kit, glowKit, snowRecords, group, addSolidBox, windowKit);
   }
 
   // =========================================================================
@@ -1065,10 +1116,10 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     }
 
     // 南立面全高暗胡桃木花雕格扇门窗（z = -26.0，正中 x ∈ [-1.9, 2.9] 敞开大门让玩家步入瞻仰李邕/杜甫像！）
-    kit.addLatticeWall(glowKit, -9.3, -26.0, -2.0, -26.0, yPlinth, 4.05, {
+    kit.addLatticeWall(windowKit, -9.3, -26.0, -2.0, -26.0, yPlinth, 4.05, {
       waistH: 0.95, waistColor: PAL.WOOD_DARK, bays: 3, insetNormal: [0, -1],
     });
-    kit.addLatticeWall(glowKit, 3.0, -26.0, 10.3, -26.0, yPlinth, 4.05, {
+    kit.addLatticeWall(windowKit, 3.0, -26.0, 10.3, -26.0, yPlinth, 4.05, {
       waistH: 0.95, waistColor: PAL.WOOD_DARK, bays: 3, insetNormal: [0, -1],
     });
     // 敞开大门两侧红漆门框与门楣（z = -26.0, y = yPlinth + 3.45..4.10，门洞高 3.45m 畅通无阻！）
@@ -1090,7 +1141,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     kit.addBox(-12.0, 0, -29.3, 4.6, 0.55, 6.0, PAL.STONE_MID);
     kit.addBox(-14.1, 0.55, -29.3, 0.36, 3.2, 5.6, PAL.BRICK_GREY);
     kit.addBox(-12.0, 0.55, -32.0, 4.4, 3.2, 0.36, PAL.BRICK_GREY);
-    kit.addLatticeWall(glowKit, -14.0, -26.6, -9.8, -26.6, 0.55, 3.15, {
+    kit.addLatticeWall(windowKit, -14.0, -26.6, -9.8, -26.6, 0.55, 3.15, {
       waistH: 1.0, waistColor: PAL.BRICK_GREY, bays: 2, insetNormal: [0, -1],
     });
     kit.addRectCurvedRoof(snowRecords, -12.0, -29.3, 3.72, 2.75, 3.45, 1.75, {
@@ -1336,10 +1387,10 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     kit.addSuzhouBeam(cx - 3.55, cz + 3.85, cx + 3.55, cz + 3.85, yBase + 3.30, 0.54, 0.28, true);
 
     // 内殿墙体：青砖下槛墙 + 大面深框落地观湖玻窗（东西面通透明亮，南北青砖粉墙）
-    kit.addLatticeWall(glowKit, cx + 2.45, cz - 3.0, cx + 2.45, cz + 3.0, yBase, 3.75, {
+    kit.addLatticeWall(windowKit, cx + 2.45, cz - 3.0, cx + 2.45, cz + 3.0, yBase, 3.75, {
       waistH: 1.05, waistColor: PAL.BRICK_GREY, bays: 3, insetNormal: [-1, 0],
     });
-    kit.addLatticeWall(glowKit, cx - 2.45, cz - 3.0, cx - 2.45, cz + 3.0, yBase, 3.75, {
+    kit.addLatticeWall(windowKit, cx - 2.45, cz - 3.0, cx - 2.45, cz + 3.0, yBase, 3.75, {
       waistH: 1.05, waistColor: PAL.BRICK_GREY, bays: 3, insetNormal: [1, 0],
     });
     for (const wz of [cz - 3.0, cz + 3.0]) {
@@ -1426,7 +1477,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     kit.addSuzhouBeam(cx - 2.55, cz + 4.7, cx + 2.55, cz + 4.7, yBase + 3.12, 0.52, 0.26, false);
 
     // 东侧临湖落地观景窗 + 南北青砖山墙 + 西向半敞开美人靠
-    kit.addLatticeWall(glowKit, cx + 1.95, cz - 4.2, cx + 1.95, cz + 4.2, yBase, 3.55, {
+    kit.addLatticeWall(windowKit, cx + 1.95, cz - 4.2, cx + 1.95, cz + 4.2, yBase, 3.55, {
       waistH: 0.95, waistColor: PAL.BRICK_GREY, bays: 3, insetNormal: [-1, 0],
     });
     for (const wz of [cz - 4.2, cz + 4.2]) {
@@ -1475,7 +1526,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     for (const [px, pz] of [[cx - 2.6, cz - 1.8], [cx, cz - 1.8], [cx + 2.7, cz - 1.8], [cx + 2.7, cz + 1.8]]) {
       kit.addPillar(px, yBase, pz, 3.35, 0.18, true);
     }
-    kit.addLatticeWall(glowKit, cx - 2.4, cz - 1.5, cx + 2.4, cz - 1.5, yBase, 3.25, {
+    kit.addLatticeWall(windowKit, cx - 2.4, cz - 1.5, cx + 2.4, cz - 1.5, yBase, 3.25, {
       waistH: 0.92, waistColor: PAL.BRICK_GREY, bays: 2, insetNormal: [0, 1],
     });
     kit.addSuzhouBeam(cx - 2.6, cz - 1.8, cx + 2.7, cz - 1.8, yBase + 2.86, 0.48, 0.24, false);
@@ -1503,10 +1554,10 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
       const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
       fencePts.push([sx + Math.cos(a) * sr, sz + Math.sin(a) * sr]);
     }
-    addCarvedStoneBalustrade(kit, fencePts, 0, 0.90);
+    addCarvedStoneBalustrade(groundKit, fencePts, 0, 0.90);
     // 栏杆轻度周边围挡碰撞（中心树干 y=5.5 处完全净空，符合古树检测！）
-    addSolidBox(sx - sr - 0.15, 0, sz - sr - 0.15, sx + sr + 0.15, 0.95, sz - sr + 0.15);
-    addSolidBox(sx - sr - 0.15, 0, sz + sr - 0.15, sx + sr + 0.15, 0.95, sz + sr + 0.15);
+    addWorldSolidBox(sx - sr - 0.15, 0, sz - sr - 0.15, sx + sr + 0.15, 0.95, sz - sr + 0.15);
+    addWorldSolidBox(sx - sr - 0.15, 0, sz + sr - 0.15, sx + sr + 0.15, 0.95, sz + sr + 0.15);
 
     const shouxingSign = createSignboard({
       title: '寿星柳', subtitle: '古树 37010200556', width: 2.2, height: 0.95,
@@ -1514,7 +1565,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     });
     shouxingSign.position.set(sx - sr - 0.32, 1.38, sz);
     shouxingSign.rotation.y = -Math.PI / 2;
-    group.add(shouxingSign);
+    rootGroup.add(shouxingSign);
   }
 
   // 典雅庭院六角青石灯笼（点缀西渡口、南门前与名士轩前，白昼古朴、入夜生辉）
@@ -1532,6 +1583,11 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
   // =========================================================================
   // 9. 组装网格、惰性冬季屋面积雪层、碰撞注册与品茗坐席
   // =========================================================================
+  const groundMesh = new THREE.Mesh(groundKit.geometry(), solidMat);
+  groundMesh.castShadow = false;
+  groundMesh.receiveShadow = true;
+  rootGroup.add(groundMesh);
+
   const archMesh = new THREE.Mesh(kit.geometry(), solidMat);
   archMesh.castShadow = true;
   archMesh.receiveShadow = true;
@@ -1542,12 +1598,24 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
     roughness: 0.35,
     metalness: 0.08,
     emissive: new THREE.Color(0xff9f38),
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.10,
   });
   const glowMesh = new THREE.Mesh(glowKit.geometry(), glowMat);
   glowMesh.castShadow = false;
   glowMesh.receiveShadow = false;
   group.add(glowMesh);
+
+  const windowGlowMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.28,
+    metalness: 0.12,
+    emissive: new THREE.Color(0xffb44c),
+    emissiveIntensity: 0,
+  });
+  const windowMesh = new THREE.Mesh(windowKit.geometry(), windowGlowMat);
+  windowMesh.castShadow = false;
+  windowMesh.receiveShadow = true;
+  group.add(windowMesh);
 
   group.add(glassGroup);
 
@@ -1565,20 +1633,23 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes) {
   snowMeshes.push(snowMesh);
 
   // 视觉微抬 +0.04m 消除岛面铺装与 ISLAND 草地顶面 (y=3.0) 的共面深度闪烁
-  group.position.set(0, 3.04, 0);
+  rootGroup.position.set(0, 3.04, 0);
   collider.registerVox(groundVox, 0, 3, 0);
 
   // 保留历下亭内南侧石鼓凳 E 键品茗观湖交互点（精确贴合石鼓凳顶面，零卡模！）
-  collider.addSeat({
-    id: 'seat_lixia_pavilion',
-    type: 'stool',
-    label: '🍵 按 E 键在「历下亭」古石凳坐下品茗观湖',
-    x: 0,
-    y: 4.08,
-    z: 3.0,
-    yaw: 0,
-    interactRadius: 5.8,
-  });
+  if (!skipMainPavilion) {
+    const { ox, oz, rotY } = LIXIA_COURTYARD_TRANSFORM;
+    collider.addSeat({
+      id: 'seat_lixia_pavilion',
+      type: 'stool',
+      label: '🍵 按 E 键在「历下亭」古石凳坐下品茗观湖',
+      x: ox + 3.0 * Math.sin(rotY),
+      y: 4.08,
+      z: oz + 3.0 * Math.cos(rotY),
+      yaw: rotY,
+      interactRadius: 5.8,
+    });
+  }
 
-  return { group, glowMat };
+  return { group: rootGroup, glowMat, windowGlowMat };
 }
