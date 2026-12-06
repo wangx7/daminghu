@@ -11,6 +11,7 @@ import {
 } from './surveyManifest';
 
 const SURVEY_COLLIDER_SCOPE = 'survey_landmarks';
+const DEFAULT_LOAD_CONCURRENCY = 6;
 const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
 
 type EmissiveControlKind = 'chaoran' | 'lixia_window' | 'generic';
@@ -20,6 +21,22 @@ interface EmissiveControl {
   mat: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
   dayColor?: THREE.Color;
+}
+
+export interface SurveyLandmarkLoadProgress {
+  completed: number;
+  total: number;
+  loaded: number;
+  failed: number;
+  currentId: string;
+  currentName?: string;
+}
+
+export interface SurveyLandmarkLoadOptions {
+  /** 最大并发加载数（默认 6，自动钳位到 [1, 16]） */
+  concurrency?: number;
+  /** 每完成一个地标（成功或失败）时回调 */
+  onProgress?: (progress: SurveyLandmarkLoadProgress) => void;
 }
 
 export interface SurveyLandmarkLoadResult {
@@ -87,7 +104,7 @@ export class SurveyLandmarkLoader {
     }
   }
 
-  async loadAll(): Promise<SurveyLandmarkLoadResult> {
+  async loadAll(options: SurveyLandmarkLoadOptions = {}): Promise<SurveyLandmarkLoadResult> {
     if (this.disposed) {
       return { loaded: [], failed: [], warnings: [], replacedIds: [] };
     }
@@ -124,41 +141,96 @@ export class SurveyLandmarkLoader {
     const replacedSet = new Set<string>();
     const mountedEntries: Array<{ entry: ResolvedSurveyLandmark; obj: THREE.Object3D }> = [];
 
-    for (const entry of landmarks) {
-      if (this.disposed) break;
-      const modelUrl = joinAssetUrl(this.assetBaseUrl, entry.model);
-      try {
-        const gltf = await this.loader.loadAsync(modelUrl);
-        if (this.disposed) {
-          disposeObject3D(gltf.scene, { disposeTextures: true });
-          break;
-        }
-        const obj = gltf.scene;
-        obj.name = `survey_${entry.id}`;
-        obj.position.set(entry.x, entry.y, entry.z);
-        obj.rotation.y = entry.rotationY;
-        obj.scale.setScalar(entry.scale);
-        obj.traverse((child) => {
-          const mesh = child as THREE.Mesh;
-          if (mesh.isMesh) {
-            mesh.castShadow = entry.castShadow;
-            mesh.receiveShadow = entry.receiveShadow;
+    if (landmarks.length === 0) {
+      return { loaded, failed, warnings, replacedIds: [] };
+    }
+
+    const rawConcurrency = options.concurrency ?? DEFAULT_LOAD_CONCURRENCY;
+    const concurrency = Math.max(
+      1,
+      Math.min(16, Math.floor(Number.isFinite(rawConcurrency) ? rawConcurrency : DEFAULT_LOAD_CONCURRENCY)),
+    );
+    const workerCount = Math.min(concurrency, landmarks.length);
+    const results: Array<{ entry: ResolvedSurveyLandmark; obj?: THREE.Object3D; error?: unknown } | undefined> =
+      new Array(landmarks.length);
+    let nextIndex = 0;
+    let completed = 0;
+    let loadedCount = 0;
+    let failedCount = 0;
+
+    const runWorker = async () => {
+      while (!this.disposed) {
+        const idx = nextIndex++;
+        if (idx >= landmarks.length) break;
+        const entry = landmarks[idx];
+        const modelUrl = joinAssetUrl(this.assetBaseUrl, entry.model);
+        try {
+          const gltf = await this.loader.loadAsync(modelUrl);
+          if (this.disposed) {
+            disposeObject3D(gltf.scene, { disposeTextures: true });
+            break;
           }
-        });
-        this.registerEmissiveMaterials(entry, obj);
-        this.group.add(obj);
-        obj.updateMatrixWorld(true);
-        mountedEntries.push({ entry, obj });
-        loaded.push(entry.id);
-        if (entry.replaceProcedural !== false) {
-          replacedSet.add(entry.id);
-          if (entry.replaceId) {
-            replacedSet.add(entry.replaceId);
-          }
+          results[idx] = { entry, obj: gltf.scene };
+          loadedCount++;
+        } catch (err) {
+          if (this.disposed) break;
+          results[idx] = { entry, error: err };
+          failedCount++;
+          console.warn(`[SurveyLandmarkLoader] 地标 "${entry.id}" (${modelUrl}) 加载失败:`, err);
         }
-      } catch (err) {
+        completed++;
+        if (!this.disposed) {
+          options.onProgress?.({
+            completed,
+            total: landmarks.length,
+            loaded: loadedCount,
+            failed: failedCount,
+            currentId: entry.id,
+            currentName: entry.name,
+          });
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    if (this.disposed) {
+      for (const item of results) {
+        if (item?.obj) {
+          disposeObject3D(item.obj, { disposeTextures: true });
+        }
+      }
+      return { loaded: [], failed: [], warnings, replacedIds: [] };
+    }
+
+    for (const item of results) {
+      if (!item) continue;
+      const { entry, obj } = item;
+      if (!obj) {
         failed.push(entry.id);
-        console.warn(`[SurveyLandmarkLoader] 地标 "${entry.id}" (${modelUrl}) 加载失败:`, err);
+        continue;
+      }
+      obj.name = `survey_${entry.id}`;
+      obj.position.set(entry.x, entry.y, entry.z);
+      obj.rotation.y = entry.rotationY;
+      obj.scale.setScalar(entry.scale);
+      obj.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.castShadow = entry.castShadow;
+          mesh.receiveShadow = entry.receiveShadow;
+        }
+      });
+      this.registerEmissiveMaterials(entry, obj);
+      this.group.add(obj);
+      obj.updateMatrixWorld(true);
+      mountedEntries.push({ entry, obj });
+      loaded.push(entry.id);
+      if (entry.replaceProcedural !== false) {
+        replacedSet.add(entry.id);
+        if (entry.replaceId) {
+          replacedSet.add(entry.replaceId);
+        }
       }
     }
 

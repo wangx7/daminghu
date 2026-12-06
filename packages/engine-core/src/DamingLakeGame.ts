@@ -302,7 +302,7 @@ export class DamingLakeGame {
       onProgress?.({ percent: 16, label: '点燃光影画卷，铺展明湖碧波…' });
       await yieldToPaint();
       game.initStageRendererAndTerrain();
-      await game.initStageSurveyPreload(options);
+      await game.initStageSurveyPreload(options, onProgress);
 
       onProgress?.({ percent: 34, label: '筑起超然楼、历下亭与古城地标…' });
       await yieldToPaint();
@@ -400,7 +400,10 @@ export class DamingLakeGame {
     this.water = createLakeWater(this.scene);
   }
 
-  private async initStageSurveyPreload(options: DamingLakeGameOptions) {
+  private async initStageSurveyPreload(
+    options: DamingLakeGameOptions,
+    onProgress?: (progress: GameInitProgress) => void,
+  ) {
     this.satelliteOverlay = new SatelliteOverlay(this.scene, this.surveyAssetBaseUrl);
     const transcoder = options.surveyBasisTranscoder;
     this.surveyLandmarks = new SurveyLandmarkLoader(
@@ -410,7 +413,16 @@ export class DamingLakeGame {
       transcoder && { ...transcoder, renderer: this.renderer },
       this.surveyManifestFile,
     );
-    const res = await this.surveyLandmarks.loadAll();
+    const res = await this.surveyLandmarks.loadAll({
+      onProgress: (p) => {
+        const pct = p.total > 0 ? 18 + Math.round((p.completed / p.total) * 15) : 33;
+        const shortName = p.currentName ? p.currentName.replace(/（.*?）$/, '') : p.currentId;
+        onProgress?.({
+          percent: pct,
+          label: `正在加载实测地标 (${p.completed}/${p.total})：${shortName}…`,
+        });
+      },
+    });
     for (const id of res.replacedIds) {
       this.replacedLandmarkIds.add(id);
     }

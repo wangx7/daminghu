@@ -62,7 +62,12 @@ export * from './boardgames/engines/mahjongEngine';
 export { disposeObject3D } from './threeDispose';
 export * from './boardgames/engines/billiardsEngine';
 export { SatelliteOverlay, type SatelliteOverlayMode } from './survey/satelliteOverlay';
-export { SurveyLandmarkLoader, type SurveyLandmarkLoadResult } from './survey/surveyLandmarks';
+export {
+  SurveyLandmarkLoader,
+  type SurveyLandmarkLoadOptions,
+  type SurveyLandmarkLoadProgress,
+  type SurveyLandmarkLoadResult,
+} from './survey/surveyLandmarks';
 export {
   parseLandmarkManifest,
   parseSatelliteConfig,

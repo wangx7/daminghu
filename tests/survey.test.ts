@@ -598,3 +598,132 @@ test('SurveyLandmarkLoader.updateLighting: suppresses lixia daytime orange glow 
 
   loader.dispose();
 });
+
+test('SurveyLandmarkLoader.loadAll: enforces bounded concurrency, preserves manifest order, and emits progress', async () => {
+  const prevFetch = globalThis.fetch;
+  const manifest = {
+    landmarks: Array.from({ length: 8 }, (_, idx) => ({
+      id: `lm_${idx}`,
+      name: `地标${idx}`,
+      model: `models/lm_${idx}.glb`,
+      x: idx * 10,
+      z: -idx * 5,
+    })),
+  };
+
+  globalThis.fetch = (async () => ({
+    ok: true,
+    status: 200,
+    json: async () => manifest,
+  })) as unknown as typeof fetch;
+
+  const scene = new THREE.Scene();
+  const collider = new WorldCollider() as any;
+  const loader = new SurveyLandmarkLoader(scene, collider);
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const progressEvents: Array<{
+    completed: number;
+    total: number;
+    loaded: number;
+    failed: number;
+    currentId: string;
+  }> = [];
+
+  (loader as any).loader = {
+    loadAsync: async (url: string) => {
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      try {
+        const idx = Number(url.match(/lm_(\d+)\.glb/)?.[1] ?? 0);
+        // 刻意让编号靠后的地标更快返回，验证最终挂载顺序仍严格遵循 manifest 顺序
+        await new Promise((r) => setTimeout(r, (8 - idx) * 6));
+        if (idx === 3) {
+          throw new Error('mock network error');
+        }
+        const grp = new THREE.Group();
+        grp.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
+        return { scene: grp };
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+
+  try {
+    const res = await loader.loadAll({
+      concurrency: 3,
+      onProgress: (p) => progressEvents.push(p),
+    });
+
+    assert.equal(maxInFlight, 3, 'concurrency=3 should saturate up to 3 parallel workers');
+    assert.deepEqual(res.loaded, ['lm_0', 'lm_1', 'lm_2', 'lm_4', 'lm_5', 'lm_6', 'lm_7']);
+    assert.deepEqual(res.failed, ['lm_3']);
+    assert.deepEqual(res.replacedIds, ['lm_0', 'lm_1', 'lm_2', 'lm_4', 'lm_5', 'lm_6', 'lm_7']);
+    assert.equal(loader.group.children.length, 7);
+    assert.deepEqual(
+      loader.group.children.map((c) => c.name),
+      ['survey_lm_0', 'survey_lm_1', 'survey_lm_2', 'survey_lm_4', 'survey_lm_5', 'survey_lm_6', 'survey_lm_7'],
+    );
+    assert.equal(progressEvents.length, 8);
+    assert.deepEqual(
+      progressEvents.map((p) => p.completed),
+      [1, 2, 3, 4, 5, 6, 7, 8],
+    );
+    const last = progressEvents[progressEvents.length - 1];
+    assert.equal(last.total, 8);
+    assert.equal(last.loaded, 7);
+    assert.equal(last.failed, 1);
+  } finally {
+    globalThis.fetch = prevFetch;
+    loader.dispose();
+  }
+});
+
+test('SurveyLandmarkLoader.loadAll: mid-flight dispose cleans up already-loaded scenes and returns empty result', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      landmarks: [
+        { id: 'a', model: 'models/a.glb', x: 0, z: 0 },
+        { id: 'b', model: 'models/b.glb', x: 10, z: 0 },
+        { id: 'c', model: 'models/c.glb', x: 20, z: 0 },
+      ],
+    }),
+  })) as unknown as typeof fetch;
+
+  const scene = new THREE.Scene();
+  const collider = new WorldCollider() as any;
+  const loader = new SurveyLandmarkLoader(scene, collider);
+  let settledCount = 0;
+
+  (loader as any).loader = {
+    loadAsync: async (url: string) => {
+      const isFast = url.endsWith('a.glb');
+      await new Promise((r) => setTimeout(r, isFast ? 5 : 30));
+      settledCount++;
+      if (isFast) {
+        // 第一个完成稍后触发 dispose，覆盖已加载缓存清理与在途丢弃两条分支
+        setTimeout(() => loader.dispose(), 2);
+      }
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
+      return { scene: grp };
+    },
+  };
+
+  try {
+    const res = await loader.loadAll({ concurrency: 2 });
+    assert.deepEqual(res.loaded, []);
+    assert.deepEqual(res.failed, []);
+    assert.deepEqual(res.replacedIds, []);
+    assert.equal(loader.group.children.length, 0);
+    assert.ok(settledCount >= 1);
+  } finally {
+    globalThis.fetch = prevFetch;
+    loader.dispose();
+  }
+});
