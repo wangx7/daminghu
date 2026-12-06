@@ -316,7 +316,7 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 17);
+  assert.equal(landmarks.length, 28);
 
   withCanvasStub(() => {
     const scene = new THREE.Scene();
@@ -479,6 +479,64 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.collidesBox(...swg(0, 1.2, 0), 0.42, 1.45), false, 'Southwestgate concourse should be open');
     assert.equal(collider.isSolid(...swg(-14.0, 4.0, 0)), true, 'Southwestgate west visitor-center wing should be solid');
 
+    // 18) 大明湖东南门：中轴开阔通透、华表石柱与低景墙实心
+    assert.equal(collider.collidesBox(612.5, 3.1, 145.5, 0.42, 1.45), false, 'Southeastgate center axis should be open');
+    assert.equal(collider.isSolid(605.5, 5.0, 145.5), true, 'Southeastgate west pillar should be solid');
+    assert.equal(collider.isSolid(622.5, 4.0, 145.5), true, 'Southeastgate east low wall should be solid');
+
+    // 19) 老东门：90° 旋转 OBB 下中央拱门畅通、青砖城台实心
+    const oeg = lmWorld('oldeastgate');
+    assert.equal(collider.collidesBox(...oeg(0, 1.1, 0), 0.42, 1.45), false, 'Oldeastgate center arch should be open');
+    assert.equal(collider.isSolid(...oeg(-8.0, 4.0, 0)), true, 'Oldeastgate north brick pier should be solid');
+
+    // 20) 大明湖西门：-90° 旋转 OBB 下中门洞畅通、门侧粉墙实心
+    const wg = lmWorld('westgate');
+    assert.equal(collider.collidesBox(...wg(0, 1.1, 0), 0.42, 1.45), false, 'Westgate center doorway should be open');
+    assert.equal(collider.isSolid(...wg(-6.5, 4.0, 0)), true, 'Westgate side wall should be solid');
+
+    // 21) 众泉汇流 · 鹊华烟雨牌坊：明间与次间门洞畅通、四根冲天石柱实心
+    assert.equal(collider.collidesBox(612.5, 3.1, 94.5, 0.42, 1.45), false, 'Quehua paifang center arch should be open');
+    assert.equal(collider.collidesBox(607.5, 3.1, 94.5, 0.42, 1.45), false, 'Quehua paifang west side arch should be open');
+    assert.equal(collider.isSolid(609.5, 6.0, 94.5), true, 'Quehua paifang inner west pillar should be solid');
+
+    // 22) 司家码头牌楼：中门畅通、两侧朱红立柱实心
+    assert.equal(collider.collidesBox(2.5, 3.1, 152.5, 0.42, 1.45), false, 'Sijia paifang center arch should be open');
+    assert.equal(collider.isSolid(-2.5, 6.0, 152.5), true, 'Sijia paifang west pillar should be solid');
+
+    // 23) 水云居：-35.5° 旋转 OBB 下西向院门与主水榭中庭畅通、南北茶轩实心
+    const syj = lmWorld('shuiyunju');
+    assert.equal(collider.collidesBox(...syj(-20.0, 1.1, 0), 0.42, 1.45), false, 'Shuiyunju west gate should be open');
+    assert.equal(collider.collidesBox(...syj(0, 2.2, 0), 0.42, 1.45), false, 'Shuiyunju open pavilion floor should be walkable');
+    assert.equal(collider.isSolid(...syj(0, 5.0, -16.0)), true, 'Shuiyunju north tea wing should be solid');
+
+    // 24) 老舍纪念馆：南院门与院庭畅通、正殿实心
+    assert.equal(collider.collidesBox(235.5, 3.1, 153.5, 0.42, 1.45), false, 'Laoshe south gate should be open');
+    assert.equal(collider.collidesBox(235.5, 3.1, 149.0, 0.42, 1.45), false, 'Laoshe courtyard should be walkable');
+    assert.equal(collider.isSolid(235.5, 6.0, 140.0), true, 'Laoshe main hall should be solid');
+
+    // 25) 秋柳人家：西院门、一二进月亮门与二进穿堂过厅中轴均畅通、三进正房实心
+    assert.equal(collider.collidesBox(259.5, 3.1, 18.5, 0.42, 1.45), false, 'Qiuliu west gate should be open');
+    assert.equal(collider.collidesBox(268.5, 3.1, 18.5, 0.42, 1.45), false, 'Qiuliu partition moon gate should be open');
+    assert.equal(collider.collidesBox(274.0, 4.2, 18.5, 0.42, 1.45), false, 'Qiuliu through-hall center passage should be open');
+    assert.equal(collider.isSolid(284.0, 6.0, 18.5), true, 'Qiuliu third-courtyard main hall should be solid');
+
+    // 26) 鹊华居：西院门畅通、二层主楼实心
+    assert.equal(collider.collidesBox(660.5, 3.1, 92.5, 0.42, 1.45), false, 'Quehuaju west gate should be open');
+    assert.equal(collider.isSolid(680.5, 12.0, 92.5), true, 'Quehuaju 2F main hall should be solid');
+
+    // 27) 天心水面亭：外圈石台与亭心可站立且亭内畅通、亭柱实心
+    assert.equal(collider.hasGroundSupport(111.5, 3.05, -14.5, 0.42), true, 'Tianxin outer terrace should support standing');
+    assert.equal(collider.hasGroundSupport(117.5, 4.05, -14.5, 0.42), true, 'Tianxin inner platform should support standing');
+    assert.equal(collider.collidesBox(117.5, 4.2, -14.5, 0.42, 1.45), false, 'Tianxin interior should be walkable');
+    assert.equal(collider.isSolid(121.5, 6.0, -14.5), true, 'Tianxin east pillar should be solid');
+
+    // 28) 湖心亭（环波亭）：一层台基与全景开间畅通、二层观景露台可站立、西侧垂直飞行通道留空、角柱实心
+    assert.equal(collider.hasGroundSupport(-241.5, 4.05, -69.5, 0.42), true, 'Huanbo 1F platform should support standing');
+    assert.equal(collider.collidesBox(-241.5, 4.2, -69.5, 0.42, 1.45), false, 'Huanbo 1F panoramic arena should be open');
+    assert.equal(collider.hasGroundSupport(-236.5, 12.05, -69.5, 0.42), true, 'Huanbo 2F balcony should support standing');
+    assert.equal(collider.isSolid(-246.5, 11.5, -70.0), false, 'Huanbo 2F flight shaft opening must stay passable');
+    assert.equal(collider.isSolid(-235.5, 6.0, -63.5), true, 'Huanbo 1F corner pillar should be solid');
+
     voxelMat.dispose();
   });
 });
@@ -492,7 +550,7 @@ test('landmarks.json: default manifest parses cleanly and all referenced GLB ass
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 17);
+  assert.equal(landmarks.length, 28);
   assert.deepEqual(
     landmarks.map((lm) => lm.id),
     [
@@ -513,6 +571,17 @@ test('landmarks.json: default manifest parses cleanly and all referenced GLB ass
       'northgate',
       'eastgate',
       'southwestgate',
+      'southeastgate',
+      'oldeastgate',
+      'westgate',
+      'quehua_paifang',
+      'sijia_paifang',
+      'shuiyunju',
+      'laoshe',
+      'qiuliu',
+      'quehuaju',
+      'tianxin_pavilion',
+      'huanbo_pavilion',
     ],
   );
 

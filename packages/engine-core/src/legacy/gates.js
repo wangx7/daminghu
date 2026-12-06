@@ -373,7 +373,7 @@ function buildPaifang3(gate, solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 2B) 东南门开放式汉白玉华表石柱与低矮景墙广场入口（中轴留出 12m 开阔视野，零遮挡正框后方「众泉汇流」冲天大石牌坊、鹊华桥与超然楼！）
-function buildSePlazaGate(gate, solidMat, glowMat, collider, snowMeshes) {
+export function buildSePlazaGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
   // 青石铺装入口广场
   v.box(-14, 0, -4, 14, 0, 6, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
@@ -397,6 +397,12 @@ function buildSePlazaGate(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
+  g.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y === 4 && color === C.ROOF,
+    () => true,
+  ));
   // 左侧景墙外挂浅灰石刻风格「大明湖东南门」指引匾（南向迎客）
   const signL = createSignboard({ title: gate.sign, subtitle: '众泉汇流 · 超然楼', width: 4.4, height: 1.45, bgColor: '#1f2b38', textColor: '#f5d77f', seal: '' });
   signL.position.set(-10.0, 2.7, 1.18);
@@ -611,7 +617,7 @@ function buildGateHouse(gate, solidMat, glowMat, collider, snowMeshes, wide = fa
 }
 
 // 4) 青砖城台重檐城门楼（老东门）
-function buildCityGate(gate, solidMat, glowMat, collider, snowMeshes) {
+export function buildCityGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
   // 城门前后青石砖铺装广场
   v.box(-14, 0, -6, 14, 0, 8, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
@@ -634,6 +640,12 @@ function buildCityGate(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
+  g.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 12 && color === C.ROOF,
+    () => true,
+  ));
   const signF = createSignboard({ title: gate.sign, width: 6.2, height: 2.1, bgColor: '#2c2018' });
   signF.position.set(0.5, 9.6, 4.18);
   const signB = createSignboard({ title: gate.backSign || gate.sign, width: 6.2, height: 2.1, bgColor: '#2c2018' });
@@ -651,7 +663,7 @@ function buildCityGate(gate, solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 5) 粉墙黛瓦园林门（西门）
-function buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes) {
+export function buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
   // 门前青石砖铺装广场
   v.box(-11, 0, -5, 11, 0, 6, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
@@ -671,6 +683,12 @@ function buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
+  g.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 6 && color === C.ROOF,
+    () => true,
+  ));
   const signF = createSignboard({ title: gate.sign, width: 5.2, height: 1.75, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '' });
   signF.position.set(0.5, 6.75, 3.18);
   const signB = createSignboard({ title: gate.backSign || gate.sign, width: 5.2, height: 1.75, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '' });

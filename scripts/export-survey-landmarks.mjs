@@ -28,6 +28,9 @@ import {
   buildNorthCityArchGate,
   buildEastPaintedGate,
   buildSwGateComplex,
+  buildSePlazaGate,
+  buildCityGate,
+  buildGardenGate,
 } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/gates.js'))};
 import {
   makeGlowMat,
@@ -37,8 +40,14 @@ import {
   buildHuibolou,
   buildMingchangPavilion,
   buildOushenci,
+  buildQuehuaPaifang,
+  buildSijiaPaifang,
+  buildShuiyunju,
+  buildLaoshe,
+  buildQiuliu,
+  buildQuehuaju,
 } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_extra.js'))};
-import { buildClassicHall } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_full.js'))};
+import { buildClassicHall, buildScenicPavilion } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_full.js'))};
 
 const outDir = ${JSON.stringify(outDir)};
 const renderScript = ${JSON.stringify(resolve(rootDir, 'scripts/render-signboard.py'))};
@@ -281,6 +290,27 @@ async function main() {
   );
   await exportLandmark('southwestgate', (s, g, c, sn) =>
     buildSwGateComplex(GATES.find((x) => x.id === 'southwestgate'), s, g, c, sn),
+  );
+  await exportLandmark('southeastgate', (s, g, c, sn) =>
+    buildSePlazaGate(GATES.find((x) => x.id === 'southeastgate'), s, g, c, sn),
+  );
+  await exportLandmark('oldeastgate', (s, g, c, sn) =>
+    buildCityGate(GATES.find((x) => x.id === 'oldeastgate'), s, g, c, sn),
+  );
+  await exportLandmark('westgate', (s, g, c, sn) =>
+    buildGardenGate(GATES.find((x) => x.id === 'westgate'), s, g, c, sn),
+  );
+  await exportLandmark('quehua_paifang', (s, g, c, sn) => buildQuehuaPaifang(s, g, c, sn));
+  await exportLandmark('sijia_paifang', (s, g, c, sn) => buildSijiaPaifang(s, g, c, sn));
+  await exportLandmark('shuiyunju', (s, g, c, sn) => buildShuiyunju(s, g, c, sn));
+  await exportLandmark('laoshe', (s, g, c, sn) => buildLaoshe(s, g, c, sn));
+  await exportLandmark('qiuliu', (s, g, c, sn) => buildQiuliu(s, g, c, sn));
+  await exportLandmark('quehuaju', (s, g, c, sn) => buildQuehuaju(s, g, c, sn));
+  await exportLandmark('tianxin_pavilion', (s, g, c, sn) =>
+    buildScenicPavilion('天心水面亭', 117, -15, 'hex_curve', s, g, c, sn),
+  );
+  await exportLandmark('huanbo_pavilion', (s, g, c, sn) =>
+    buildScenicPavilion('湖心亭', -242, -70, 'grand_square', s, g, c, sn),
   );
 }
 

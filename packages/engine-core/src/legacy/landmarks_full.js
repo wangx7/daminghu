@@ -564,7 +564,7 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
 }
 
 // 6. 环湖 & 湖心名亭工厂（5 种实景差异化古亭形制：临水石台八角亭 / 四角重檐大方亭 / 临水歇山亭榭 / 六角曲亭 / 精巧四角攒尖亭）
-function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, snowMeshes) {
+export function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   let signY = 6.8, signZ = 4.4;
 
@@ -783,6 +783,21 @@ function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, sno
   }
 
   const grp = placeVox(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 7);
+  if (name === '天心水面亭') {
+    grp.add(buildRoofTiles(
+      v,
+      solidMat,
+      (color, y) => y >= 7 && color === C.ROOF,
+      (lx, lz) => Math.abs(lz - 0.5) >= Math.abs(lx - 0.5),
+    ));
+  } else if (style === 'grand_square') {
+    grp.add(buildRoofTiles(
+      v,
+      solidMat,
+      (color, y) => (y === 9 && color === C.ROOF) || (y >= 15 && (color === C.ROOF || color === C.ROOF_GREEN)),
+      (lx, lz) => Math.abs(lz - 0.5) >= Math.abs(lx - 0.5),
+    ));
+  }
   const seatBaseY = style === 'haoran_rockery' ? 7.85 : style === 'grand_square' ? 12.02 : 4.85;
   const seatOffZ = style === 'haoran_rockery' ? 1.5 : style === 'grand_square' ? 3.2 : 2.2;
   collider.addSeat({
