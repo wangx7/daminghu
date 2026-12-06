@@ -28,6 +28,9 @@ import {
   buildTiegongci,
   buildJiaxuan,
   buildNanfengciMain,
+  buildHuibolou,
+  buildMingchangPavilion,
+  buildOushenci,
 } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_extra.js'))};
 import { buildClassicHall } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_full.js'))};
 
@@ -252,6 +255,9 @@ async function main() {
     buildClassicHall('明湖居', 154, 156, Math.PI - 0.11, true, s, g, c, sn, 18, 16),
   );
   await exportLandmark('southgate', (s, g, c, sn) => buildPaifang7(southgateCfg, s, g, c, sn));
+  await exportLandmark('huibolou', (s, g, c, sn) => buildHuibolou(s, g, c, sn));
+  await exportLandmark('mingchang', (s, g, c, sn) => buildMingchangPavilion(s, g, c, sn));
+  await exportLandmark('oushenci', (s, g, c, sn) => buildOushenci(s, g, c, sn));
 }
 
 main().catch((err) => {

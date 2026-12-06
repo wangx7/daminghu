@@ -480,6 +480,12 @@ export function buildOushenci(solidMat, glowMat, collider, snowMeshes) {
   g.set(-4, 6, 3, C.LANTERN).set(4, 6, 3, C.LANTERN);
 
   const grp = finalizeBuilding(v, g, solidMat, glowMat, 373, 2, -340, collider, snowMeshes, 6);
+  grp.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 6 && (color === C.ROOF_GREEN || color === C.ROOF),
+    () => true,
+  ));
   const gateSign = createSignboard({ title: '藕神祠', width: 3.4, height: 1.15 });
   gateSign.position.set(0.5, 5.35, 8.18);
   const sign2 = createSignboard({ title: '藕神祠', subtitle: '李清照纪念祠', width: 3.8, height: 1.45 });
@@ -493,7 +499,7 @@ export function buildOushenci(solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 5. 汇波楼（城台水门 + 面阔七间上下回廊约 13.6m 高主楼 + 南面二层檐下黎雄才题「汇波楼」+ 西面二层檐下刘海粟题「汇波晚照」）
-function buildHuibolou(solidMat, glowMat, collider, snowMeshes) {
+export function buildHuibolou(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   // 青石城墙条石砌筑
   v.box(-15, 0, -8, 15, 8, 8, (x, y, z) => (y % 2 === 0 && ((x + z) & 3) === 0) ? C.BRICK_D : C.STONE_D);
@@ -538,6 +544,14 @@ function buildHuibolou(solidMat, glowMat, collider, snowMeshes) {
   grp.position.set(387, 2, -383);
   grp.rotation.y = -0.36;
   collider.registerVox(v, 387, 2, -383, -0.36);
+  grp.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 14 && color === C.ROOF_GREEN,
+    (x, z, y) => y >= 19
+      ? Math.abs(z - 0.5) + 4 >= Math.abs(x - 0.5)
+      : Math.abs(z - 0.5) * 12 >= Math.abs(x - 0.5) * 7,
+  ));
 
   // 南面二层檐下悬黎雄才题「汇波楼」匾，西面二层檐下悬刘海粟题「汇波晚照」匾！
   const signSouth = createSignboard({ title: '汇波楼', width: 5.0, height: 1.75, bgColor: '#1b1a18', tilt: 0.06 });
@@ -551,71 +565,76 @@ function buildHuibolou(solidMat, glowMat, collider, snowMeshes) {
   return grp;
 }
 
-// 6. 明昌钟亭（(355, -331)：四角重檐十字歇山顶 + 悬挂高 2.4m 口径 1.8m 金代圆铸铁钟，彻底告别旧版 5×5×4m 实心方块！）
-function buildMingchangBell(solidMat, glowMat, collider, snowMeshes) {
-  const pair = new THREE.Group();
-  {
-    const v = new Vox(), g = new Vox();
-    v.box(-7, 0, -7, 7, 1, 7, C.STONE);
-    // 八柱撑起四角重檐十字歇山亭，四面正中畅通可近观古钟
-    for (const [px, pz] of [[-6, -6], [6, -6], [-6, 6], [6, 6], [-3, -6], [3, -6], [-3, 6], [3, 6], [-6, -3], [-6, 3], [6, -3], [6, 3]]) {
-      v.box(px, 2, pz, px, 7, pz, C.RED);
-    }
-    // 亭内木质挂钟梁架
-    v.box(-3, 2, 0, -3, 6, 0, C.WOOD).box(3, 2, 0, 3, 6, 0, C.WOOD);
-    v.box(-3, 6, 0, 3, 6, 0, C.WOOD);
-
-    // 下层重檐裙顶
-    v.box(-8, 8, -8, 8, 8, 8, C.ROOF_GREEN);
-    v.box(-7, 9, -7, 7, 9, 7, C.ROOF);
-    // 上层「十字歇山顶」（东西与南北两条正脊十字相交，四面出歇山山花！）
-    v.box(-5, 10, -5, 5, 10, 5, C.RED_D);
-    for (let s = 0; s < 3; s++) {
-      const span = 6 - s;
-      v.box(-span, 11 + s, -3 + Math.floor(s * 0.5), span, 11 + s, 3 - Math.floor(s * 0.5), s === 0 ? C.ROOF_GREEN : C.ROOF);
-      v.box(-3 + Math.floor(s * 0.5), 11 + s, -span, 3 - Math.floor(s * 0.5), 11 + s, span, s === 0 ? C.ROOF_GREEN : C.ROOF);
-    }
-    // 十字交脊金瓦与宝顶
-    v.box(-4, 14, 0, 4, 14, 0, C.GOLD);
-    v.box(0, 14, -4, 0, 14, 4, C.GOLD);
-    v.set(0, 15, 0, C.GOLD);
-    g.set(-7, 7, 7, C.LANTERN).set(7, 7, 7, C.LANTERN);
-
-    const grp = finalizeBuilding(v, g, solidMat, glowMat, 355, 2, -331, collider, snowMeshes, 8);
-
-    // 真实比例金代明昌大铁钟（高 2.4m、口径 1.8m：蒲牢双龙钟纽 + 收腰钟肩 + 侈口八卦裙边，悬于 y=6 横梁下）
-    const bellMat = new THREE.MeshStandardMaterial({ color: 0x465247, roughness: 0.52, metalness: 0.42 });
-    const rimGoldMat = new THREE.MeshStandardMaterial({ color: 0xb59449, roughness: 0.45, metalness: 0.5 });
-    const bellUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.78, 1.45, 16), bellMat);
-    bellUpper.position.set(0.5, 4.72, 0.5);
-    const bellSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.92, 0.72, 16, 1, true), bellMat);
-    bellSkirt.position.set(0.5, 3.65, 0.5);
-    const bellWaistBand = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.05, 8, 20), rimGoldMat);
-    bellWaistBand.rotation.x = Math.PI / 2;
-    bellWaistBand.position.set(0.5, 4.35, 0.5);
-    const bellCrown = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.08, 8, 12), rimGoldMat);
-    bellCrown.position.set(0.5, 5.58, 0.5);
-    grp.add(bellUpper, bellSkirt, bellWaistBand, bellCrown);
-    collider.addBoxVolume(355 - 0.5, 4.8, -331 - 0.5, 355 + 1.5, 7.6, -331 + 1.5);
-
-    const sign = createSignboard({ title: '明昌钟亭', subtitle: '金代明昌铁钟', width: 4.6, height: 1.65 });
-    sign.position.set(0.5, 7.15, 7.18);
-    grp.add(sign);
-    pair.add(grp);
+// 6A. 明昌钟亭（(355, -331)：四角重檐十字歇山顶 + 悬挂高 2.4m 口径 1.8m 金代圆铸铁钟，彻底告别旧版 5×5×4m 实心方块！）
+export function buildMingchangPavilion(solidMat, glowMat, collider, snowMeshes) {
+  const v = new Vox(), g = new Vox();
+  v.box(-7, 0, -7, 7, 1, 7, C.STONE);
+  // 八柱撑起四角重檐十字歇山亭，四面正中畅通可近观古钟
+  for (const [px, pz] of [[-6, -6], [6, -6], [-6, 6], [6, 6], [-3, -6], [3, -6], [-3, 6], [3, 6], [-6, -3], [-6, 3], [6, -3], [6, 3]]) {
+    v.box(px, 2, pz, px, 7, pz, C.RED);
   }
-  // 南岸 (59, 206) 保留「明昌晨钟」历史景石碑
-  {
-    const v = new Vox();
-    v.box(-2, 0, -1, 2, 0, 1, C.STONE_D);
-    v.box(-1, 1, 0, 1, 4, 0, C.STONE);
-    v.box(-1, 5, 0, 1, 5, 0, C.ROOF);
-    const st = finalizeBuilding(v, new Vox(), solidMat, glowMat, 59, 2, 206, collider, snowMeshes, 5);
-    const sb = createSignboard({ title: '明昌晨钟', subtitle: '南岸古景碑', width: 3.4, height: 1.35, bgColor: '#2c2520' });
-    sb.position.set(0.5, 3.25, 1.16);
-    st.add(sb);
-    pair.add(st);
+  // 亭内木质挂钟梁架
+  v.box(-3, 2, 0, -3, 6, 0, C.WOOD).box(3, 2, 0, 3, 6, 0, C.WOOD);
+  v.box(-3, 6, 0, 3, 6, 0, C.WOOD);
+
+  // 下层重檐裙顶
+  v.box(-8, 8, -8, 8, 8, 8, C.ROOF_GREEN);
+  v.box(-7, 9, -7, 7, 9, 7, C.ROOF);
+  // 上层「十字歇山顶」（东西与南北两条正脊十字相交，四面出歇山山花！）
+  v.box(-5, 10, -5, 5, 10, 5, C.RED_D);
+  for (let s = 0; s < 3; s++) {
+    const span = 6 - s;
+    v.box(-span, 11 + s, -3 + Math.floor(s * 0.5), span, 11 + s, 3 - Math.floor(s * 0.5), s === 0 ? C.ROOF_GREEN : C.ROOF);
+    v.box(-3 + Math.floor(s * 0.5), 11 + s, -span, 3 - Math.floor(s * 0.5), 11 + s, span, s === 0 ? C.ROOF_GREEN : C.ROOF);
   }
-  return pair;
+  // 十字交脊金瓦与宝顶
+  v.box(-4, 14, 0, 4, 14, 0, C.GOLD);
+  v.box(0, 14, -4, 0, 14, 4, C.GOLD);
+  v.set(0, 15, 0, C.GOLD);
+  g.set(-7, 7, 7, C.LANTERN).set(7, 7, 7, C.LANTERN);
+
+  const grp = finalizeBuilding(v, g, solidMat, glowMat, 355, 2, -331, collider, snowMeshes, 8);
+  grp.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 8 && (color === C.ROOF_GREEN || color === C.ROOF),
+    (x, z, y) => y >= 11
+      ? Math.abs(z - 0.5) <= Math.abs(x - 0.5)
+      : Math.abs(z - 0.5) >= Math.abs(x - 0.5),
+  ));
+
+  // 真实比例金代明昌大铁钟（高 2.4m、口径 1.8m：蒲牢双龙钟纽 + 收腰钟肩 + 侈口八卦裙边，悬于 y=6 横梁下）
+  const bellMat = new THREE.MeshStandardMaterial({ color: 0x465247, roughness: 0.52, metalness: 0.42 });
+  const rimGoldMat = new THREE.MeshStandardMaterial({ color: 0xb59449, roughness: 0.45, metalness: 0.5 });
+  const bellUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.78, 1.45, 16), bellMat);
+  bellUpper.position.set(0.5, 4.72, 0.5);
+  const bellSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.92, 0.72, 16, 1, true), bellMat);
+  bellSkirt.position.set(0.5, 3.65, 0.5);
+  const bellWaistBand = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.05, 8, 20), rimGoldMat);
+  bellWaistBand.rotation.x = Math.PI / 2;
+  bellWaistBand.position.set(0.5, 4.35, 0.5);
+  const bellCrown = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.08, 8, 12), rimGoldMat);
+  bellCrown.position.set(0.5, 5.58, 0.5);
+  grp.add(bellUpper, bellSkirt, bellWaistBand, bellCrown);
+  collider.addBoxVolume(355 - 0.5, 4.8, -331 - 0.5, 355 + 1.5, 7.6, -331 + 1.5);
+
+  const sign = createSignboard({ title: '明昌钟亭', subtitle: '金代明昌铁钟', width: 4.6, height: 1.65 });
+  sign.position.set(0.5, 7.15, 7.18);
+  grp.add(sign);
+  return grp;
+}
+
+// 6B. 南岸 (59, 206) 「明昌晨钟」历史景石碑
+export function buildMingchangStele(solidMat, glowMat, collider, snowMeshes) {
+  const v = new Vox();
+  v.box(-2, 0, -1, 2, 0, 1, C.STONE_D);
+  v.box(-1, 1, 0, 1, 4, 0, C.STONE);
+  v.box(-1, 5, 0, 1, 5, 0, C.ROOF);
+  const st = finalizeBuilding(v, new Vox(), solidMat, glowMat, 59, 2, 206, collider, snowMeshes, 5);
+  const sb = createSignboard({ title: '明昌晨钟', subtitle: '南岸古景碑', width: 3.4, height: 1.35, bgColor: '#2c2520' });
+  sb.position.set(0.5, 3.25, 1.16);
+  st.add(sb);
+  return st;
 }
 
 // 7. 遐园（“济南第一庭院”：按 OSM 126×123m 真实园区全尺度粉墙黛瓦围合 + 折线围合东西长廊 + 园内两层「奎虚书藏」+ 太湖石假山！）
@@ -1056,7 +1075,8 @@ export function buildExtraLandmarks(scene, solidMat, collider, snowMeshes, repla
   if (!has('nanfengci', '南丰祠')) scene.add(buildNanfengciMain(solidMat, glowMat, collider, snowMeshes));
   if (!has('oushenci', '藕神祠')) scene.add(buildOushenci(solidMat, glowMat, collider, snowMeshes));
   if (!has('huibolou', '汇波楼')) scene.add(buildHuibolou(solidMat, glowMat, collider, snowMeshes));
-  if (!has('mingchang', '明昌钟亭')) scene.add(buildMingchangBell(solidMat, glowMat, collider, snowMeshes));
+  if (!has('mingchang', '明昌钟亭')) scene.add(buildMingchangPavilion(solidMat, glowMat, collider, snowMeshes));
+  if (!has('mingchang_stele', '明昌晨钟')) scene.add(buildMingchangStele(solidMat, glowMat, collider, snowMeshes));
   if (!has('xiayuan', '遐园')) scene.add(buildXiayuan(solidMat, glowMat, collider, snowMeshes));
   scene.add(buildEastExpansion(solidMat, glowMat, collider, snowMeshes, replacedIds));
   const updateBirds = buildBirds(scene);

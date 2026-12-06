@@ -649,9 +649,10 @@ function buildTwoGroupSignBox(width, height, depth, tilt, uvRect = null, edgeHex
   const colArr = new Float32Array(vCount * 3);
   for (let i = 0; i < vCount; i++) {
     const o = i * 3;
-    colArr[o] = _signEdgeCol.r;
-    colArr[o + 1] = _signEdgeCol.g;
-    colArr[o + 2] = _signEdgeCol.b;
+    const isFrontFace = i >= 16 && i < 20;
+    colArr[o] = isFrontFace ? 1 : _signEdgeCol.r;
+    colArr[o + 1] = isFrontFace ? 1 : _signEdgeCol.g;
+    colArr[o + 2] = isFrontFace ? 1 : _signEdgeCol.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
   if (uvRect) {
