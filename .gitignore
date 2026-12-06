@@ -10,3 +10,5 @@ coverage/
 .idea/
 .vscode/
 target/
+playwright-report/
+test-results/

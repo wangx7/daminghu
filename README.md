@@ -11,6 +11,7 @@
 │   ├── engine-core/   # Three.js 3D 引擎内核（地形建筑、载具、弹道碰撞、P2P 房间、国风 BGM）
 │   └── web-client/    # Vue 3 + Pinia + Vite Web 端与移动端 HUD（支持 PWA）
 ├── tests/             # 按领域拆分的单元测试（shared / combat / multiplayer / world / social / boardgames / survey / storage / gameStore / architecture）
+├── e2e/               # Playwright 端到端冒烟测试（进场加载、大厅/舆图弹窗、魔方棋牌）
 ├── scripts/           # 轻量测试运行脚本
 ├── docs/              # 架构路线图、工程现状与技术债、棋牌模块结构、实景校准截图
 └── .github/workflows/ # GitHub Pages 自动构建、PR 校验与部署
@@ -38,6 +39,9 @@ pnpm check
 
 # 运行单元测试
 pnpm test
+
+# 运行 Playwright 端到端冒烟测试
+pnpm test:e2e
 
 # 构建生产包（输出至 packages/web-client/dist）
 pnpm build

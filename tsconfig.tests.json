@@ -17,6 +17,8 @@
   "include": [
     "tests/**/*.ts",
     "tests/**/*.d.ts",
+    "e2e/**/*.ts",
+    "playwright.config.ts",
     "packages/engine-core/src/legacy.d.ts"
   ]
 }
