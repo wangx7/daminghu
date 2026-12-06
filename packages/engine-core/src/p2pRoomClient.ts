@@ -1,8 +1,24 @@
 import type Peer from 'peerjs';
 import type { DataConnection, PeerOptions } from 'peerjs';
 import {
+  BOT_NAMES_BLUE,
+  BOT_NAMES_RED,
+  BOT_SKINS,
   DEFAULT_ROOM_CONFIG,
+  PEER_PREFIX,
+  ROOM_CODE_ALPHABET,
+  VALID_BOARD_GAMES,
+  VALID_TEAMS,
+  VALID_VEHICLES,
   WEAPON_MAP,
+  buildMatchResultSummary,
+  compute3DRayHit,
+  generateRoomCode,
+  getMaxSeatsForBoardGame,
+  getVehicleCnName,
+  getVehicleMaxHp,
+  getVehicleMaxPassengers,
+  maskTableStateForSeat,
   type BoatStyle,
   type BoardGameKind,
   type ChatBubbleEvent,
@@ -28,350 +44,35 @@ import {
   type WeaponId,
   type WorldRidesSyncState,
 } from '@daminghu/shared';
-import {
-  computeSplashFalloff,
-  resolveBallisticSegment,
-  traceAuthoritativeBallistic,
-  type BallisticTarget,
-} from './combatBallistics';
+import { traceAuthoritativeBallistic, type BallisticTarget } from './combatBallistics';
 import type { WorldCollider } from './legacy/collider.js';
 import { sampleTerrain, WORLD } from './legacy/map_data.js';
+import { collectHostBallisticTargets, stepHostBots, stepHostProjectiles, type HostCombatContext } from './net/hostCombat';
+import { getSafeSpawnPoint } from './net/hostSpawn';
+import {
+  CHAT_MIN_INTERVAL_MS,
+  DEFAULT_ICE_SERVERS,
+  GUEST_INACTIVITY_TIMEOUT_MS,
+  MAX_SIGNAL_RECONNECT_ATTEMPTS,
+  P2P_CONNECT_TIMEOUT_MS,
+  RECOVERABLE_PEER_ERRORS,
+  SIGNAL_TIMEOUT_MS,
+  SNAPSHOT_BACKPRESSURE_BYTES,
+  SYNC_INTERVAL,
+  VEHICLE_REPAIR_COOLDOWN_MS,
+  type HostEntity,
+  type HostProjectile,
+  type LocalPlayerNetState,
+  type P2PRoomCallbacks,
+  type PassengerSyncInfo,
+  type RideSyncInfo,
+} from './net/p2pTypes';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { computeVehicleSeatOffset } from './remotePlayerManager';
 import { createEmptySeatPose, rideKindToVehicleMode, type PublicRideRegistry } from './rides/rideRegistry';
 
-export interface LocalPlayerNetState {
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  vehicle: VehicleMode;
-  boatStyle?: BoatStyle;
-  skinId: SkinId;
-  weaponId: EquippedWeaponId;
-  lastWeaponId?: WeaponId;
-  fireworkId?: EquippedFireworkId;
-  sitting?: boolean;
-  emote?: EmoteId | null;
-}
-
-export interface PassengerSyncInfo {
-  driverId: string | null;
-  seatIndex: number;
-  driverVehicle: VehicleMode | null;
-  autoParachute: boolean;
-  ejectReason?: string;
-}
-
-export interface RideSyncInfo {
-  rideId: string | null;
-  seatIndex: number;
-  reason?: string;
-}
-
-export interface P2PRoomCallbacks {
-  onRoomUpdate?: (snapshot: RoomSnapshot) => void;
-  onWorldSnapshot?: (entities: NetEntitySnapshot[], localPlayerId: string) => void;
-  onWorldRidesSync?: (state: WorldRidesSyncState) => void;
-  onRideSync?: (info: RideSyncInfo) => void;
-  onRideEvent?: (evt: { rideId: string; action: 'launch' | 'bell'; actorName?: string }) => void;
-  onProjectileFx?: (shooterId: string, x: number, y: number, z: number, yaw: number, weaponId: WeaponId, pitch?: number) => void;
-  onLocalRespawn?: (x: number, z: number, yaw: number) => void;
-  onPassengerSync?: (info: PassengerSyncInfo) => void;
-  onForceExitVehicle?: (autoParachute: boolean, reason: string) => void;
-  onKillFeed?: (item: KillFeedItem) => void;
-  onChatBubble?: (event: ChatBubbleEvent) => void;
-  onFireworkCast?: (
-    casterId: string,
-    tool: FireworkToolId,
-    x: number,
-    y: number,
-    z: number,
-    dx: number,
-    dy: number,
-    dz: number,
-    seed: number,
-  ) => void;
-  onIslandThemeSync?: (theme: BoardGameKind | null, actorName?: string) => void;
-  onTableStateSync?: (payload: {
-    game: BoardGameKind | null;
-    seats: HuxinTableSeatOccupant[];
-    state: unknown;
-    actorId?: string;
-  }) => void;
-  onTableLaunchFromGuest?: (game: BoardGameKind, actorName: string) => void;
-  onTableMoveFromGuest?: (playerId: string, seat: number, move: unknown) => void;
-  onMatchEnd?: (result: MatchResultSummary) => void;
-  onNotice?: (title: string, body: string) => void;
-  onLocalHit?: (damage: number, eliminated: boolean, kind: 'player' | 'vehicle') => void;
-  onLocalDamaged?: (damage: number, remainingHp: number) => void;
-}
-
-/**
- * 3D 射线到目标点的精确命中判定（支持高空防空对射，不再受限于水平 dy <= 5.0）
- */
-export function compute3DRayHit(
-  originX: number,
-  originY: number,
-  originZ: number,
-  dirX: number,
-  dirY: number,
-  dirZ: number,
-  maxRange: number,
-  targetX: number,
-  targetY: number,
-  targetZ: number,
-  hitRadius: number,
-): { hit: boolean; proj: number; perpDist: number } {
-  const dx = targetX - originX;
-  const dy = targetY - originY;
-  const dz = targetZ - originZ;
-  const proj = dx * dirX + dy * dirY + dz * dirZ;
-  if (proj < 0 || proj > maxRange) {
-    return { hit: false, proj, perpDist: Infinity };
-  }
-  const distSq = dx * dx + dy * dy + dz * dz;
-  const perpSq = Math.max(0, distSq - proj * proj);
-  return {
-    hit: perpSq <= hitRadius * hitRadius,
-    proj,
-    perpDist: Math.sqrt(perpSq),
-  };
-}
-
-function getVehicleMaxHp(v: VehicleMode): number {
-  if (v === 'car') return 180;
-  if (v === 'heli') return 140;
-  if (v === 'boat') return 120;
-  return 0;
-}
-
-function getVehicleMaxPassengers(v: VehicleMode): number {
-  if (v === 'heli' || v === 'boat') return 3;
-  if (v === 'car') return 1;
-  return 0;
-}
-
-function getVehicleCnName(v: VehicleMode): string {
-  if (v === 'car') return '敞篷跑车';
-  if (v === 'heli') return '体素直升机';
-  if (v === 'boat') return '四人游湖船';
-  return '载具';
-}
-
-interface HostEntity extends NetEntitySnapshot {
-  isHost: boolean;
-  respawnTimer: number;
-  respawnAt: number;
-  lastFireAt: number;
-  lastSeenAt: number;
-  lastChatAt: number;
-  vehicleDamagedRatio: number;
-  vehicleDamagedAt: number;
-  botHomeX: number;
-  botHomeZ: number;
-  botPhase: number;
-  botFireCd: number;
-}
-
-interface HostProjectile {
-  shooterId: string;
-  weaponId: WeaponId;
-  originX: number;
-  originY: number;
-  originZ: number;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-}
-
-const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const PEER_PREFIX = 'daminghu-p2p-';
-const SYNC_INTERVAL = 0.05; // 20Hz
-const SNAPSHOT_BACKPRESSURE_BYTES = 16384;
-const BOT_NAMES_RED = ['超然小侠', '明湖赤羽', '鹊华红枫', '历下炎阳', '泉城烈风'];
-const BOT_NAMES_BLUE = ['荷风青岚', '汇波沧澜', '碧水游侠', '雪梅清影', '明湖青松'];
-const BOT_SKINS: SkinId[] = ['spring_willow', 'summer_lotus', 'autumn_maple', 'winter_snow'];
-
-const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.miwifi.com:3478' },
-  { urls: 'stun:stun.qq.com:3478' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:stun.chat.bilibili.com:3478' },
-  { urls: 'stun:openrelay.metered.ca:80' },
-  // 公共免费 TURN 兜底（OpenRelay），显著提升手机 4G/5G 对称 NAT 穿透率；可通过 networkOptions.iceServers 覆盖为私有 TURN
-  {
-    urls: 'turn:openrelay.metered.ca:80',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turn:openrelay.metered.ca:443',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-];
-
-const SIGNAL_TIMEOUT_MS = 15000;
-const P2P_CONNECT_TIMEOUT_MS = 22000;
-const MAX_SIGNAL_RECONNECT_ATTEMPTS = 6;
-const RECOVERABLE_PEER_ERRORS = new Set(['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected']);
-
-function generateRoomCode(): string {
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
-  }
-  return out;
-}
-
-const VALID_TEAMS = new Set<TeamId>(['red', 'blue', 'none']);
-const VALID_VEHICLES = new Set<VehicleMode>([
-  'foot',
-  'car',
-  'heli',
-  'parachute',
-  'boat',
-  'bus',
-  'ferris',
-  'cruise',
-  'swim',
-  'carousel',
-  'coaster',
-  'slide',
-  'pirate',
-  'swing',
-]);
-const GUEST_INACTIVITY_TIMEOUT_MS = 25000;
-const CHAT_MIN_INTERVAL_MS = 800;
-const VEHICLE_REPAIR_COOLDOWN_MS = 15000;
-const VALID_BOARD_GAMES = new Set<BoardGameKind>(['jungle', 'xiangqi', 'gomoku', 'checkers', 'doudizhu', 'mahjong']);
-
-function getMaxSeatsForBoardGame(game: BoardGameKind | null): number {
-  if (!game) return 6;
-  if (game === 'jungle' || game === 'xiangqi' || game === 'gomoku') return 2;
-  if (game === 'doudizhu') return 3;
-  if (game === 'mahjong') return 4;
-  return 6;
-}
-
-/**
- * 为指定接收方座位脱敏棋牌快照，杜绝跨网偷窥暗牌/盲牌：
- * - 狮虎兽（暗棋）：未翻开盲牌脱敏花色与阶位，仅保留占位
- * - 斗地主：对局未结束时隐藏非本人手牌具体点数，仅保留张数
- * - 麻将：对局未结束时隐藏非本人手牌与牌墙具体牌面，仅保留张数
- */
-export function maskTableStateForSeat(game: BoardGameKind | null, rawState: unknown, recipientSeat: number): unknown {
-  if (!game || !rawState || typeof rawState !== 'object') return rawState;
-  const s = rawState as Record<string, any>;
-
-  if (game === 'jungle' && Array.isArray(s.board) && !s.winner) {
-    return {
-      ...s,
-      board: s.board.map((row: any[]) =>
-        row.map((cell) =>
-          cell && !cell.revealed ? { id: cell.id, side: 'red', rank: 1, revealed: false } : cell,
-        ),
-      ),
-    };
-  }
-
-  if (game === 'doudizhu' && s.phase !== 'ended' && Array.isArray(s.hands)) {
-    return {
-      ...s,
-      kitty:
-        s.phase === 'bidding' && Array.isArray(s.kitty)
-          ? s.kitty.map((_: unknown, idx: number) => ({ id: -200 - idx, rank: 3, suit: '♠', label: '?', isRed: false }))
-          : s.kitty,
-      hands: s.hands.map((hand: any[], seatIdx: number) =>
-        seatIdx === recipientSeat
-          ? hand
-          : hand.map((_: unknown, i: number) => ({
-              id: -1000 - seatIdx * 30 - i,
-              rank: 3,
-              suit: '♠',
-              label: '?',
-              isRed: false,
-            })),
-      ),
-    };
-  }
-
-  if (game === 'mahjong' && s.phase !== 'ended' && Array.isArray(s.hands)) {
-    return {
-      ...s,
-      wall: Array.isArray(s.wall) ? new Array(s.wall.length).fill(0) : [],
-      pendingClaims: (s.claimSeat ?? 0) === recipientSeat ? s.pendingClaims : [],
-      hands: s.hands.map((hand: number[], seatIdx: number) =>
-        seatIdx === recipientSeat ? hand : new Array(hand.length).fill(0),
-      ),
-    };
-  }
-
-  return rawState;
-}
-
-function getSafeSpawnPoint(
-  team: TeamId,
-  slotIdx: number,
-  collider?: WorldCollider | null,
-  arenaCenter?: { x: number; z: number } | null,
-  avoidPoints?: ReadonlyArray<{ x: number; z: number }>,
-): { x: number; y: number; z: number; yaw: number } {
-  let base: { x: number; z: number; yaw: number };
-  if (arenaCenter && (Math.abs(arenaCenter.x) > 1 || Math.abs(arenaCenter.z) > 1)) {
-    const teamOffsetZ = team === 'red' ? 18 : team === 'blue' ? -18 : 0;
-    base = {
-      x: Math.max(WORLD.MIN_X + 24, Math.min(WORLD.MAX_X - 24, arenaCenter.x)),
-      z: Math.max(WORLD.MIN_Z + 24, Math.min(WORLD.MAX_Z - 24, arenaCenter.z + teamOffsetZ)),
-      yaw: team === 'blue' ? 0 : Math.PI,
-    };
-  } else {
-    // 大明湖正南门广场（红队）、南岸北广场（蓝队）与正南门内空旷广场（自由，避开南门牌坊 z=294！）
-    base =
-      team === 'red'
-        ? { x: -217, z: 298, yaw: Math.PI }
-        : team === 'blue'
-          ? { x: -217, z: 248, yaw: 0 }
-          : { x: -217, z: 264, yaw: Math.PI };
-  }
-
-  const isTooClose = (cx: number, cz: number) => {
-    if (!avoidPoints) return false;
-    for (let i = 0; i < avoidPoints.length; i++) {
-      if (Math.hypot(cx - avoidPoints[i].x, cz - avoidPoints[i].z) < 2.1) return true;
-    }
-    return false;
-  };
-
-  const angle = (slotIdx / 8) * Math.PI * 2;
-  const radius = 5 + (slotIdx % 3) * 4;
-  for (let r = radius; r <= 42; r += 3) {
-    for (let k = 0; k < 8; k++) {
-      const a = angle + (k * Math.PI) / 4;
-      const nx = base.x + Math.cos(a) * r;
-      const nz = base.z + Math.sin(a) * r;
-      if (nx <= WORLD.MIN_X + 12 || nx >= WORLD.MAX_X - 12 || nz <= WORLD.MIN_Z + 12 || nz >= WORLD.MAX_Z - 12) continue;
-      if (isTooClose(nx, nz)) continue;
-      const terr = sampleTerrain(nx, nz);
-      if (!terr.isWater && (!collider || !collider.collidesBox(nx, terr.height + 0.05, nz, 0.55, 1.8))) {
-        return { x: nx, y: Math.max(2, terr.height), z: nz, yaw: base.yaw };
-      }
-    }
-  }
-  const fallbackBase = { x: -217, z: team === 'blue' ? 248 : 264, yaw: base.yaw };
-  const baseTerr = sampleTerrain(fallbackBase.x, fallbackBase.z);
-  return { ...fallbackBase, y: Math.max(2, baseTerr?.height ?? 2) };
-}
+export { compute3DRayHit, maskTableStateForSeat };
+export type { LocalPlayerNetState, P2PRoomCallbacks, PassengerSyncInfo, RideSyncInfo };
 
 let peerCtorPromise: Promise<typeof Peer> | null = null;
 function loadPeerCtor(): Promise<typeof Peer> {
@@ -2283,107 +1984,30 @@ export class P2PRoomClient {
     }
   }
 
+  private getHostCombatContext(): HostCombatContext {
+    return {
+      phase: this.phase,
+      config: this.config,
+      hostEntities: this.hostEntities,
+      hostProjectiles: this.hostProjectiles,
+      collider: this.collider,
+      applyHit: (shooter, target, weaponId, baseDamage) =>
+        this.applyAuthoritativeHitToTarget(shooter, target, weaponId, baseDamage),
+      fireFromBot: (shooterId, x, y, z, yaw, weaponId, pitch) =>
+        this.processAuthoritativeFire(shooterId, x, y, z, yaw, weaponId, pitch),
+    };
+  }
+
   private collectHostBallisticTargets(
     shooterId: string,
     shooterTeam: TeamId,
     weapon: (typeof WEAPON_MAP)[WeaponId],
   ): BallisticTarget[] {
-    const isFormalCombat = this.phase === 'playing' && this.config.mode !== 'coop_roam';
-    const shooter = this.hostEntities.get(shooterId);
-    const lagCompSec = shooter && !shooter.isHost && !shooter.isBot ? 0.048 : 0;
-    const baseHitRadius = Math.max(1.55, 1.38 + weapon.projectileRadius);
-    const targets: BallisticTarget[] = [];
-    for (const target of this.hostEntities.values()) {
-      if (target.id === shooterId || !target.alive) continue;
-      if (!isFormalCombat && target.weaponId === null) continue;
-      if (isFormalCombat && this.config.mode === 'team' && target.team === shooterTeam) continue;
-      const vx = target.vx ?? 0;
-      const vy = target.vy ?? 0;
-      const vz = target.vz ?? 0;
-      const speed = Math.hypot(vx, vz);
-      const tx = target.x - vx * lagCompSec;
-      const ty = target.y - vy * lagCompSec;
-      const tz = target.z - vz * lagCompSec;
-      const motionPad = lagCompSec > 0 ? Math.min(0.55, speed * 0.045) : 0;
-      targets.push({
-        id: target.id,
-        x: tx,
-        y: ty + 1.25,
-        z: tz,
-        capsuleBottomY: ty + 0.3,
-        capsuleTopY: ty + (target.vehicle === 'heli' ? 2.85 : 2.35),
-        hitRadius: (target.vehicle === 'heli' ? 4.2 : baseHitRadius) + motionPad,
-        splashX: tx,
-        splashY: ty,
-        splashZ: tz,
-      });
-    }
-    return targets;
+    return collectHostBallisticTargets(this.getHostCombatContext(), shooterId, shooterTeam, weapon);
   }
 
   private updateHostProjectiles(dt: number) {
-    if (this.hostProjectiles.length === 0) return;
-    for (let i = this.hostProjectiles.length - 1; i >= 0; i--) {
-      const p = this.hostProjectiles[i];
-      const shooter = this.hostEntities.get(p.shooterId);
-      const weapon = WEAPON_MAP[p.weaponId] || WEAPON_MAP.lotus_mortar;
-      p.life -= dt;
-
-      const prevX = p.x;
-      const prevY = p.y;
-      const prevZ = p.z;
-      p.vy -= weapon.gravity * dt;
-      const nextX = prevX + p.vx * dt;
-      const nextY = prevY + p.vy * dt;
-      const nextZ = prevZ + p.vz * dt;
-      const groundY = Math.max(0.4, sampleTerrain(nextX, nextZ)?.height ?? 1.2);
-
-      const targets = shooter ? this.collectHostBallisticTargets(p.shooterId, shooter.team, weapon) : [];
-      const seg = resolveBallisticSegment(prevX, prevY, prevZ, nextX, nextY, nextZ, targets, this.collider, groundY);
-      const outOfRange = Math.hypot(nextX - p.originX, nextY - p.originY, nextZ - p.originZ) > weapon.maxRange;
-
-      if (seg.hitType !== 'none' || outOfRange || p.life <= 0) {
-        if (shooter) {
-          if (weapon.splashRadius > 0) {
-            for (const tgt of targets) {
-              const tx = tgt.splashX ?? tgt.x;
-              const ty = tgt.splashY ?? tgt.y;
-              const tz = tgt.splashZ ?? tgt.z;
-              const dist = Math.hypot(tx - seg.impactX, ty - seg.impactY, tz - seg.impactZ);
-              if (tgt.id === seg.targetId || dist <= weapon.splashRadius) {
-                if (tgt.id !== seg.targetId && this.collider && dist > 0.8) {
-                  const wallBlocked = this.collider.raycastSolid(
-                    seg.impactX,
-                    seg.impactY + 0.35,
-                    seg.impactZ,
-                    tx,
-                    ty + 1.1,
-                    tz,
-                    0.5,
-                  );
-                  if (wallBlocked) continue;
-                }
-                const falloff = tgt.id === seg.targetId ? 1 : computeSplashFalloff(dist, weapon.splashRadius);
-                const entity = this.hostEntities.get(tgt.id);
-                if (entity?.alive) {
-                  this.applyAuthoritativeHitToTarget(shooter, entity, p.weaponId, Math.round(weapon.damage * falloff));
-                }
-              }
-            }
-          } else if (seg.targetId) {
-            const entity = this.hostEntities.get(seg.targetId);
-            if (entity?.alive) {
-              this.applyAuthoritativeHitToTarget(shooter, entity, p.weaponId, weapon.damage);
-            }
-          }
-        }
-        this.hostProjectiles.splice(i, 1);
-      } else {
-        p.x = nextX;
-        p.y = nextY;
-        p.z = nextZ;
-      }
-    }
+    stepHostProjectiles(this.getHostCombatContext(), dt);
   }
 
   private applyAuthoritativeHitToTarget(shooter: HostEntity, target: HostEntity, weaponId: WeaponId, baseDamage: number) {
@@ -2529,77 +2153,7 @@ export class P2PRoomClient {
   }
 
   private updateHostBots(dt: number) {
-    if (this.phase !== 'playing' || this.config.mode === 'coop_roam') return;
-
-    const all = Array.from(this.hostEntities.values());
-    for (const bot of all) {
-      if (!bot.isBot || !bot.alive) continue;
-      bot.botPhase += dt;
-
-      // 寻找最近敌对目标
-      let nearest: HostEntity | null = null;
-      let bestDist = Infinity;
-      for (const cand of all) {
-        if (cand.id === bot.id || !cand.alive) continue;
-        if (this.config.mode === 'team' && cand.team === bot.team) continue;
-        const d = Math.hypot(cand.x - bot.x, cand.z - bot.z);
-        if (d < bestDist) {
-          bestDist = d;
-          nearest = cand;
-        }
-      }
-
-      const canBotStand = (cx: number, cz: number) => {
-        const terr = sampleTerrain(cx, cz);
-        if (terr?.isWater) return false;
-        const gy = Math.max(1.2, terr.height);
-        if (this.collider && this.collider.collidesBox(cx, gy + 0.05, cz, 0.52, 1.75)) return false;
-        for (const other of all) {
-          if (other.id === bot.id || !other.alive) continue;
-          if (Math.abs(other.y - gy) < 2.35 && Math.hypot(cx - other.x, cz - other.z) < 1.95) return false;
-        }
-        return true;
-      };
-
-      if (nearest && bestDist < 85) {
-        const dx = nearest.x - bot.x;
-        const dz = nearest.z - bot.z;
-        bot.yaw = Math.atan2(dx, dz);
-        if (bestDist > 16) {
-          const stepX = Math.sin(bot.yaw) * 6.2 * dt;
-          const stepZ = Math.cos(bot.yaw) * 6.2 * dt;
-          if (canBotStand(bot.x + stepX, bot.z)) bot.x += stepX;
-          if (canBotStand(bot.x, bot.z + stepZ)) bot.z += stepZ;
-        }
-        bot.botFireCd -= dt;
-        if (bot.botFireCd <= 0 && bestDist < 55) {
-          const blocked = this.collider?.raycastSolid(
-            bot.x,
-            bot.y + 1.35,
-            bot.z,
-            nearest.x,
-            nearest.y + 1.35,
-            nearest.z,
-            0.7,
-          );
-          if (!blocked) {
-            bot.botFireCd = 1.6 + Math.random() * 1.1;
-            const spreadYaw = bot.yaw + (Math.random() - 0.5) * 0.22;
-            const aimPitch = Math.atan2(nearest.y - bot.y, Math.max(1, bestDist));
-            this.processAuthoritativeFire(bot.id, bot.x, bot.y, bot.z, spreadYaw, bot.weaponId || 'spring_blaster', aimPitch);
-          }
-        }
-      } else {
-        const tx = bot.botHomeX + Math.cos(bot.botPhase * 0.7) * 9;
-        const tz = bot.botHomeZ + Math.sin(bot.botPhase * 0.7) * 9;
-        const stepX = (tx - bot.x) * Math.min(1, dt * 3);
-        const stepZ = (tz - bot.z) * Math.min(1, dt * 3);
-        bot.yaw = Math.atan2(tx - bot.x, tz - bot.z);
-        if (canBotStand(bot.x + stepX, bot.z)) bot.x += stepX;
-        if (canBotStand(bot.x, bot.z + stepZ)) bot.z += stepZ;
-      }
-      bot.y = Math.max(1.2, sampleTerrain(bot.x, bot.z)?.height ?? 2);
-    }
+    stepHostBots(this.getHostCombatContext(), dt);
   }
 
   private finishMatch() {
@@ -2608,32 +2162,13 @@ export class P2PRoomClient {
     this.hostProjectiles = [];
     this.matchEndAt = 0;
 
-    const rankings = Array.from(this.hostEntities.values())
-      .map((e) => ({
-        id: e.id,
-        name: e.name,
-        isBot: e.isBot,
-        team: e.team,
-        kills: e.kills,
-        deaths: e.deaths,
-      }))
-      .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-
-    let winnerTeam: TeamId | 'draw' = 'draw';
-    if (this.config.mode === 'team') {
-      winnerTeam = this.redScore > this.blueScore ? 'red' : this.blueScore > this.redScore ? 'blue' : 'draw';
-    } else if (rankings.length > 0) {
-      winnerTeam = 'none';
-    }
-
-    const result: MatchResultSummary = {
+    const result = buildMatchResultSummary({
       mode: this.config.mode,
-      winnerTeam,
       redScore: this.redScore,
       blueScore: this.blueScore,
-      mvpName: rankings[0]?.name || this.localPlayerName,
-      rankings,
-    };
+      entities: Array.from(this.hostEntities.values()),
+      fallbackMvpName: this.localPlayerName,
+    });
 
     this.broadcastRoomSync();
     this.broadcastToGuests({ type: 'match_end', result });
