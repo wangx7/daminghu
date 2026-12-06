@@ -1,0 +1,285 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+const rootDir = resolve(import.meta.dirname, '..');
+const webRequire = createRequire(resolve(rootDir, 'packages/web-client/package.json'));
+const engineRequire = createRequire(resolve(rootDir, 'packages/engine-core/package.json'));
+const viteRequire = createRequire(webRequire.resolve('vite'));
+const esbuild = viteRequire('esbuild');
+
+const outDir = resolve(rootDir, 'packages/web-client/public/assets/survey/models/original');
+mkdirSync(outDir, { recursive: true });
+
+const workDir = mkdtempSync(join(tmpdir(), 'daminghu-glb-export-'));
+
+const runnerSource = `
+import { execFileSync } from 'node:child_process';
+import { statSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import * as THREE from 'three';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { WorldCollider } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/collider.js'))};
+import { GATES, buildPaifang7 } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/gates.js'))};
+import {
+  makeGlowMat,
+  buildTiegongci,
+  buildJiaxuan,
+  buildNanfengciMain,
+} from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_extra.js'))};
+import { buildClassicHall } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_full.js'))};
+
+const outDir = ${JSON.stringify(outDir)};
+const renderScript = ${JSON.stringify(resolve(rootDir, 'scripts/render-signboard.py'))};
+const quantizeScript = ${JSON.stringify(resolve(rootDir, 'scripts/quantize-glb.py'))};
+
+class FakeCanvas {
+  constructor(width = 256, height = 256) {
+    this.width = width;
+    this.height = height;
+    this.__pngBuffer = null;
+  }
+  getContext() {
+    const self = this;
+    const noop = () => {};
+    return {
+      scale: noop,
+      translate: noop,
+      rotate: noop,
+      save: noop,
+      restore: noop,
+      clearRect: noop,
+      roundRect: noop,
+      fillRect: noop,
+      strokeRect: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      quadraticCurveTo: noop,
+      bezierCurveTo: noop,
+      arc: noop,
+      ellipse: noop,
+      fill: noop,
+      stroke: noop,
+      fillText: noop,
+      strokeText: noop,
+      rect: noop,
+      clip: noop,
+      setTransform: noop,
+      createLinearGradient: () => ({ addColorStop: noop }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      measureText: () => ({ width: 40 }),
+      drawImage(src) {
+        if (src && src.__pngBuffer) {
+          self.__pngBuffer = src.__pngBuffer;
+        }
+      },
+    };
+  }
+  toBlob(cb, mimeType = 'image/png') {
+    const buf = this.__pngBuffer || Buffer.alloc(0);
+    cb(new Blob([buf], { type: mimeType }));
+  }
+}
+
+class NodeFileReader {
+  readAsArrayBuffer(blob) {
+    blob.arrayBuffer().then((ab) => {
+      this.result = ab;
+      if (typeof this.onloadend === 'function') this.onloadend();
+    });
+  }
+}
+
+globalThis.OffscreenCanvas = FakeCanvas;
+globalThis.FileReader = NodeFileReader;
+globalThis.document = {
+  createElement(tag) {
+    if (tag === 'canvas') return new FakeCanvas();
+    return {};
+  },
+};
+
+function readPngDimensions(pngBuf) {
+  // PNG IHDR sits at bytes 16..24 (big-endian width, height)
+  return {
+    width: pngBuf.readUInt32BE(16),
+    height: pngBuf.readUInt32BE(20),
+  };
+}
+
+function renderSignboards(specs) {
+  if (specs.length === 0) return [];
+  const raw = execFileSync('python3', [renderScript], {
+    input: JSON.stringify(specs.map((s) => ({ ...s, flipY: true }))),
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return JSON.parse(raw.toString('utf8')).map((b64) => Buffer.from(b64, 'base64'));
+}
+
+function compactVertexColors(root) {
+  root.traverse((obj) => {
+    const mesh = obj;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    if (mesh.userData && mesh.userData.signboardSpec) return;
+    const col = mesh.geometry.getAttribute('color');
+    if (!col || !(col.array instanceof Float32Array) || col.itemSize !== 3) return;
+    const count = col.count;
+    const rgba = new Uint8Array(count * 4);
+    const src = col.array;
+    for (let i = 0; i < count; i++) {
+      const s = i * 3;
+      const d = i * 4;
+      rgba[d] = Math.max(0, Math.min(255, Math.round(src[s] * 255)));
+      rgba[d + 1] = Math.max(0, Math.min(255, Math.round(src[s + 1] * 255)));
+      rgba[d + 2] = Math.max(0, Math.min(255, Math.round(src[s + 2] * 255)));
+      rgba[d + 3] = 255;
+    }
+    mesh.geometry.setAttribute('color', new THREE.BufferAttribute(rgba, 4, true));
+  });
+}
+
+function countTriangles(root) {
+  let tris = 0;
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    const g = obj.geometry;
+    if (g.index) tris += g.index.count / 3;
+    else if (g.attributes.position) tris += g.attributes.position.count / 3;
+  });
+  return Math.round(tris);
+}
+
+async function exportLandmark(id, buildFn) {
+  const solidMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.78,
+    metalness: 0.05,
+  });
+  const glowMat = makeGlowMat();
+  const collider = new WorldCollider();
+  const snowMeshes = [];
+
+  const grp = buildFn(solidMat, glowMat, collider, snowMeshes);
+  const srcPos = grp.position.clone();
+  const srcRotY = grp.rotation.y;
+
+  // Remove lazy winter snow shells (empty placeholder geometries at build time)
+  for (const snow of snowMeshes) {
+    if (snow.parent) snow.parent.remove(snow);
+  }
+
+  // Re-center group so local (0, 0, 0) corresponds to original (0.5, 0, 0.5)
+  grp.position.set(0, 0, 0);
+  grp.rotation.set(0, 0, 0);
+  grp.scale.set(1, 1, 1);
+  for (const child of grp.children) {
+    child.position.x -= 0.5;
+    child.position.z -= 0.5;
+  }
+
+  // Render high-res Chinese calligraphy signboard textures
+  const signMeshes = [];
+  const specs = [];
+  grp.traverse((obj) => {
+    if (obj.isMesh && obj.userData && obj.userData.signboardSpec) {
+      signMeshes.push(obj);
+      specs.push(obj.userData.signboardSpec);
+    }
+  });
+  const pngBuffers = renderSignboards(specs);
+  for (let i = 0; i < signMeshes.length; i++) {
+    const mesh = signMeshes[i];
+    const pngBuf = pngBuffers[i];
+    const dims = readPngDimensions(pngBuf);
+    const canvasImg = new FakeCanvas(dims.width, dims.height);
+    canvasImg.__pngBuffer = pngBuf;
+    const tex = new THREE.Texture(canvasImg);
+    tex.flipY = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const faceMat = mats[1];
+    if (faceMat) {
+      faceMat.map = tex;
+      if (faceMat.emissiveMap) faceMat.emissiveMap = tex;
+      faceMat.needsUpdate = true;
+    }
+  }
+
+  compactVertexColors(grp);
+  grp.updateMatrixWorld(true);
+
+  const exporter = new GLTFExporter();
+  const glbArrayBuffer = await exporter.parseAsync(grp, { binary: true });
+  const glbBuf = Buffer.from(glbArrayBuffer);
+  const outPath = resolve(outDir, id + '.glb');
+  writeFileSync(outPath, glbBuf);
+  execFileSync('python3', [quantizeScript, outPath], { stdio: 'inherit' });
+  const finalBytes = statSync(outPath).size;
+
+  const box = new THREE.Box3().setFromObject(grp);
+  const cos = Math.cos(srcRotY);
+  const sin = Math.sin(srcRotY);
+  const worldX = Number((srcPos.x + 0.5 * cos + 0.5 * sin).toFixed(4));
+  const worldZ = Number((srcPos.z - 0.5 * sin + 0.5 * cos).toFixed(4));
+  const rotDeg = Number(((srcRotY * 180) / Math.PI).toFixed(4));
+
+  console.log(JSON.stringify({
+    id,
+    bytes: finalBytes,
+    kb: Number((finalBytes / 1024).toFixed(1)),
+    triangles: countTriangles(grp),
+    signboards: signMeshes.length,
+    worldPos: { x: worldX, y: srcPos.y, z: worldZ, rotationYDeg: rotDeg },
+    localBounds: {
+      min: box.min.toArray().map((n) => Number(n.toFixed(3))),
+      max: box.max.toArray().map((n) => Number(n.toFixed(3))),
+    },
+  }));
+}
+
+async function main() {
+  const southgateCfg = GATES.find((g) => g.id === 'southgate');
+  await exportLandmark('tiegongci', (s, g, c, sn) => buildTiegongci(s, g, c, sn));
+  await exportLandmark('jiaxuan', (s, g, c, sn) => buildJiaxuan(s, g, c, sn));
+  await exportLandmark('nanfengci', (s, g, c, sn) => buildNanfengciMain(s, g, c, sn));
+  await exportLandmark('minghuju', (s, g, c, sn) =>
+    buildClassicHall('明湖居', 154, 156, Math.PI - 0.11, true, s, g, c, sn, 18, 16),
+  );
+  await exportLandmark('southgate', (s, g, c, sn) => buildPaifang7(southgateCfg, s, g, c, sn));
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`;
+
+const runnerTs = join(workDir, 'runner.mjs');
+const bundled = join(workDir, 'runner.bundle.mjs');
+writeFileSync(runnerTs, runnerSource);
+
+try {
+  await esbuild.build({
+    entryPoints: [runnerTs],
+    outfile: bundled,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node20',
+    external: ['node:*'],
+    alias: {
+      '@daminghu/shared': resolve(rootDir, 'packages/shared/src/index.ts'),
+      'three/examples/jsm': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
+      three: engineRequire.resolve('three'),
+    },
+  });
+  execFileSync(process.execPath, [bundled], { stdio: 'inherit', cwd: rootDir });
+} finally {
+  rmSync(workDir, { recursive: true, force: true });
+}

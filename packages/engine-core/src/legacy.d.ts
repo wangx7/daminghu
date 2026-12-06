@@ -12,6 +12,17 @@ declare module './legacy/collider.js' {
     endScope(): void;
     clearScope(scopeId: string): void;
     addBoxVolume(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): void;
+    addOrientedBoxVolume?(
+      minX: number,
+      minY: number,
+      minZ: number,
+      maxX: number,
+      maxY: number,
+      maxZ: number,
+      ox?: number,
+      oz?: number,
+      rotY?: number,
+    ): void;
     addPropColumn(ix: number, y0: number, y1: number, iz: number): void;
     removePropColumn(ix: number, iz: number): void;
     isSolid(wx: number, wy: number, wz: number, ignoreProps?: boolean): boolean;

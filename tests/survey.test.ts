@@ -314,7 +314,7 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 3);
+  assert.equal(landmarks.length, 8);
 
   withCanvasStub(() => {
     const scene = new THREE.Scene();
@@ -335,8 +335,23 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     collider.beginScope('survey_landmarks');
     for (const lm of landmarks) {
       for (const box of lm.colliders ?? []) {
-        const aabb = transformColliderBox(box, lm);
-        collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+        if (lm.rotationY !== 0 && typeof collider.addOrientedBoxVolume === 'function') {
+          const s = lm.scale;
+          collider.addOrientedBoxVolume(
+            box.min[0] * s,
+            box.min[1] * s + lm.y,
+            box.min[2] * s,
+            box.max[0] * s,
+            box.max[1] * s + lm.y,
+            box.max[2] * s,
+            lm.x,
+            lm.z,
+            lm.rotationY,
+          );
+        } else {
+          const aabb = transformColliderBox(box, lm);
+          collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+        }
       }
     }
     collider.endScope();
@@ -358,6 +373,46 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.collidesBox(161.0, 11.0, -349.0, 0.42, 1.45), false, 'Beijige south doorway should be open');
     assert.equal(collider.isSolid(161.0, 12.0, -363.0), true, 'Beijige north rear wall should be solid');
 
+    // 4) 铁公祠：南门与西廊圆洞门畅通，小沧浪台基可站立且亭内畅通，正殿实心
+    assert.equal(collider.collidesBox(-528.5, 3.1, -283.5, 0.42, 1.45), false, 'Tiegongci south gate should be open');
+    assert.equal(collider.collidesBox(-547.5, 3.1, -282.5, 0.42, 1.45), false, 'Tiegongci west moon gate arch should be open');
+    assert.equal(collider.hasGroundSupport(-528.5, 4.05, -277.5, 0.42), true, 'Xiaocanglang platform should support standing');
+    assert.equal(collider.collidesBox(-528.5, 4.2, -277.5, 0.42, 1.45), false, 'Xiaocanglang interior should be walkable');
+    assert.equal(collider.isSolid(-528.5, 6.0, -294.5), true, 'Tiegongci main hall should be solid');
+
+    // 5) 稼轩祠：北大门与纪念正厅北门畅通，三进临湖楼实心
+    assert.equal(collider.collidesBox(-524.5, 3.1, 86.5, 0.42, 1.45), false, 'Jiaxuan north gate should be open');
+    assert.equal(collider.collidesBox(-524.5, 4.2, 100.5, 0.42, 1.45), false, 'Jiaxuan memorial hall doorway should be open');
+    assert.equal(collider.isSolid(-524.5, 8.0, 116.5), true, 'Jiaxuan Hall 3 should be solid');
+
+    // 6) 南丰祠：南门与正殿门畅通，东厢房实心，且独立藕神祠保留完好
+    assert.equal(collider.collidesBox(317.5, 3.1, -300.5, 0.42, 1.45), false, 'Nanfengci south gate should be open');
+    assert.equal(collider.collidesBox(317.5, 4.2, -315.5, 0.42, 1.45), false, 'Nanfengci main hall doorway should be open');
+    assert.equal(collider.isSolid(332.5, 6.0, -313.5), true, 'Nanfengci east wing should be solid');
+    assert.equal(collider.isSolid(373.5, 5.5, -342.5), true, 'Oushenci must remain intact when nanfengci is replaced');
+
+    // 7) 明湖居：旋转 OBB 下正门畅通、室内与戏台可站立、木梯可攀登、后墙实心
+    const mhj = landmarks.find((lm) => lm.id === 'minghuju')!;
+    const cosM = Math.cos(mhj.rotationY);
+    const sinM = Math.sin(mhj.rotationY);
+    const mhjWorld = (lx: number, ly: number, lz: number): [number, number, number] => [
+      mhj.x + lx * cosM + lz * sinM,
+      ly + mhj.y,
+      mhj.z - lx * sinM + lz * cosM,
+    ];
+    assert.equal(collider.collidesBox(...mhjWorld(0, 2.2, 14), 0.42, 1.45), false, 'Minghuju front doorway should be open');
+    assert.equal(collider.hasGroundSupport(...mhjWorld(0, 2.05, 0), 0.42), true, 'Minghuju floor should support standing');
+    assert.equal(collider.hasGroundSupport(...mhjWorld(0, 4.05, -10), 0.42), true, 'Minghuju stage should support standing');
+    assert.equal(collider.hasGroundSupport(...mhjWorld(-14.5, 5.05, 9.0), 0.35), true, 'Minghuju stair should support climbing');
+    assert.equal(collider.isSolid(...mhjWorld(0, 4.0, -14)), true, 'Minghuju rear wall should be solid');
+
+    // 8) 南门牌坊：中门与次门通道畅通，主柱与《大眀湖》古碑实心
+    assert.equal(collider.collidesBox(-216.5, 3.1, 278.5, 0.42, 1.45), false, 'Southgate center arch should be open');
+    assert.equal(collider.collidesBox(-221.0, 3.1, 278.5, 0.42, 1.45), false, 'Southgate side arch should be open');
+    assert.equal(collider.isSolid(-219.5, 5.0, 278.5), true, 'Southgate west inner pillar should be solid');
+    assert.equal(collider.isSolid(-213.5, 5.0, 278.5), true, 'Southgate east inner pillar should be solid');
+    assert.equal(collider.isSolid(-229.5, 5.0, 281.5), true, 'Southgate west stele should be solid');
+
     voxelMat.dispose();
   });
 });
@@ -371,15 +426,22 @@ test('landmarks.json: default manifest parses cleanly and all referenced GLB ass
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 3);
+  assert.equal(landmarks.length, 8);
   assert.deepEqual(
     landmarks.map((lm) => lm.id),
-    ['lixia_pavilion', 'chaoran_tower', 'beijige'],
+    ['lixia_pavilion', 'chaoran_tower', 'beijige', 'tiegongci', 'jiaxuan', 'nanfengci', 'minghuju', 'southgate'],
   );
 
   for (const lm of landmarks) {
     const modelPath = resolve(surveyDir, lm.model);
     assert.equal(existsSync(modelPath), true, `referenced model must exist: ${lm.model}`);
+    const bin = readFileSync(modelPath);
+    assert.ok(bin.byteLength <= 2 * 1024 * 1024, `${lm.model} must stay <= 2 MiB (got ${bin.byteLength})`);
+    assert.equal(bin.readUInt32LE(0), 0x46546c67, `${lm.model} must start with glTF magic`);
+    assert.equal(bin.readUInt32LE(4), 2, `${lm.model} must be glTF version 2`);
+    const jsonChunkLen = bin.readUInt32LE(12);
+    const gltfJson = JSON.parse(bin.subarray(20, 20 + jsonChunkLen).toString('utf8'));
+    assert.ok(Array.isArray(gltfJson.images) && gltfJson.images.length >= 1, `${lm.model} must embed at least 1 image`);
   }
 });
 

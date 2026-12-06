@@ -995,5 +995,18 @@ export function createSignboard({
   }
 
   const geo = buildTwoGroupSignBox(width, height, isCloisonne ? 0.32 : 0.26, tilt, uvRect, edgeHex);
-  return new THREE.Mesh(geo, [edgeMat, faceMat]);
+  const mesh = new THREE.Mesh(geo, [edgeMat, faceMat]);
+  mesh.userData.signboardSpec = {
+    title,
+    subtitle,
+    width,
+    height,
+    bgColor,
+    borderColor,
+    textColor,
+    vertical,
+    seal,
+    craft,
+  };
+  return mesh;
 }

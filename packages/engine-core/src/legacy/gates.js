@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Vox } from './voxel/vox.js';
 import { buildSnowCap, createSignboard } from './collider.js';
+import { buildRoofTiles } from './roof_tiles.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -249,7 +250,7 @@ function addGuardianLions(group, gate, solidMat, collider, spreadX, frontZ, face
 }
 
 // 1) 正南门黄色琉璃瓦五间六柱七楼大牌坊（1:1 复刻南门实景：六根朱红主柱 + 六对前后斜撑红戗柱 + 高大抱鼓石 + 青绿彩绘斗拱 + 黄琉璃三阶七楼 + 左侧大眀湖古碑，开阔通透直望湖面！）
-function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
+export function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
   // 开阔青石牌坊台基铺地
   v.box(-12, 0, -3, 12, 0, 3, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
@@ -306,6 +307,12 @@ function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
+  g.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 7 && (color === C.GLAZE_Y || color === C.GLAZE_YD),
+    () => true,
+  ));
   // 实景南门牌坊为红底金字「大明湖」，外贴于明间额枋前外侧，仰视 0 遮挡！
   const signSouth = createSignboard({ title: gate.sign, width: 4.8, height: 1.5, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
   signSouth.position.set(0.5, 8.2, 1.38);

@@ -170,8 +170,23 @@ export class SurveyLandmarkLoader {
         for (const { entry, obj } of mountedEntries) {
           if (entry.colliders) {
             for (const box of entry.colliders) {
-              const aabb = transformColliderBox(box, entry);
-              this.collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+              if (entry.rotationY !== 0 && typeof this.collider.addOrientedBoxVolume === 'function') {
+                const s = entry.scale;
+                this.collider.addOrientedBoxVolume(
+                  box.min[0] * s,
+                  box.min[1] * s + entry.y,
+                  box.min[2] * s,
+                  box.max[0] * s,
+                  box.max[1] * s + entry.y,
+                  box.max[2] * s,
+                  entry.x,
+                  entry.z,
+                  entry.rotationY,
+                );
+              } else {
+                const aabb = transformColliderBox(box, entry);
+                this.collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+              }
             }
           }
           if (entry.autoCollider) {

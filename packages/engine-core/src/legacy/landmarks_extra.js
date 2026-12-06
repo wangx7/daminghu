@@ -26,7 +26,7 @@ const C = {
   BAMBOO: 0x4ca64c,
 };
 
-function makeGlowMat() {
+export function makeGlowMat() {
   return new THREE.MeshStandardMaterial({
     vertexColors: true,
     emissive: new THREE.Color(0xff9933),
@@ -206,7 +206,7 @@ export function buildBeijige(solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 2. 铁公祠 & 小沧浪 & 得月亭（实景纠偏：小沧浪卷棚顶、得月亭移至小沧浪东侧改为八角重檐攒尖顶、名联归位西廊圆洞门、湖山一览楼升二层！）
-function buildTiegongci(solidMat, glowMat, collider, snowMeshes) {
+export function buildTiegongci(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   // 院落围墙（南向临湖敞开，西侧留圆洞门通道）
   addCourtyard(v, g, -26, -13, 25, 7, 'south');
@@ -294,6 +294,17 @@ function buildTiegongci(solidMat, glowMat, collider, snowMeshes) {
   g.set(-6, 6, 18, C.LANTERN).set(6, 6, 18, C.LANTERN).set(18, 6, 2, C.LANTERN);
 
   const grp = finalizeBuilding(v, g, solidMat, glowMat, -529, 2, -291, collider, snowMeshes, 6);
+  grp.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 6 && (color === C.ROOF || color === C.ROOF_GREEN),
+    (x, z) => {
+      if (x > 14.5 && z > 8.5) return Math.abs(z - 15.5) > Math.abs(x - 21.5);
+      if (x < -17.5 && z > 1.5 && z < 12.5) return false;
+      if (x >= 9 && x <= 13.5 && z >= 2 && z <= 11.5) return false;
+      return true;
+    },
+  ));
   const sign = createSignboard({ title: '铁公祠', width: 4.8, height: 1.8 });
   sign.position.set(0.5, 6.9, 2.18);
 
@@ -325,7 +336,7 @@ function buildTiegongci(solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 3. 稼轩祠（三进轴线实景升级：一进北门影壁竹庭 -> 二进卷棚顶正厅（敞门见辛弃疾彩塑+两侧回廊书作碑刻）-> 三进两层临湖楼阁！）
-function buildJiaxuan(solidMat, glowMat, collider, snowMeshes) {
+export function buildJiaxuan(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   addCourtyard(v, g, -20, -20, 20, 16, 'north');
   // 一进院内孤峰太湖石假山与翠竹
@@ -380,6 +391,12 @@ function buildJiaxuan(solidMat, glowMat, collider, snowMeshes) {
   g.set(-9, 7, 5, C.LANTERN).set(9, 7, 5, C.LANTERN);
 
   const grp = finalizeBuilding(v, g, solidMat, glowMat, -525, 2, 106, collider, snowMeshes, 7);
+  grp.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 6 && color === C.ROOF,
+    (x, z) => !((x <= -13 || x >= 12) && z >= -10 && z <= 6),
+  ));
   // 按实拍 01_jiaxuanci_gate：主匾「辛稼轩纪念祠」高悬于北大门门额上方，二进正厅悬「稼轩祠」与名联
   const gateSign = createSignboard({ title: '辛稼轩纪念祠', width: 6.8, height: 1.9, bgColor: '#1b1a18' });
   gateSign.position.set(0.5, 6.4, -21.2);
@@ -395,85 +412,84 @@ function buildJiaxuan(solidMat, glowMat, collider, snowMeshes) {
   return grp;
 }
 
-// 4. 南丰祠 (317, -316，按 OSM 44×40m 格局扩容带东西配殿) & 独立藕神祠 (370, -342)
-function buildNanfengci(solidMat, glowMat, collider, snowMeshes) {
-  const pair = new THREE.Group();
-
-  // 4A) 南丰祠（曾巩祠，正殿敞门可见曾巩彩塑像）
-  {
-    const v = new Vox(), g = new Vox();
-    addCourtyard(v, g, -19, -16, 19, 15, 'south');
-    v.box(-12, 0, -11, 12, 1, 2, C.STONE);
-    for (let x = -10; x <= 10; x++) {
-      for (let z = -9; z <= 0; z++) {
-        const onWall = Math.abs(x) === 10 || z === -9 || z === 0;
-        if (!onWall) continue;
-        if (z === 0 && Math.abs(x) <= 2) {
-          v.set(x, 7, z, C.RED);
-          continue;
-        }
-        for (let y = 2; y <= 7; y++) v.set(x, y, z, (Math.abs(x) === 10 || z === 0) ? C.RED : C.WALL_W);
+// 4A. 南丰祠 (317, -316，曾巩祠，按 OSM 44×40m 格局扩容带东西配殿)
+export function buildNanfengciMain(solidMat, glowMat, collider, snowMeshes) {
+  const v = new Vox(), g = new Vox();
+  addCourtyard(v, g, -19, -16, 19, 15, 'south');
+  v.box(-12, 0, -11, 12, 1, 2, C.STONE);
+  for (let x = -10; x <= 10; x++) {
+    for (let z = -9; z <= 0; z++) {
+      const onWall = Math.abs(x) === 10 || z === -9 || z === 0;
+      if (!onWall) continue;
+      if (z === 0 && Math.abs(x) <= 2) {
+        v.set(x, 7, z, C.RED);
+        continue;
       }
+      for (let y = 2; y <= 7; y++) v.set(x, y, z, (Math.abs(x) === 10 || z === 0) ? C.RED : C.WALL_W);
     }
-    // 殿内北宋文豪曾巩塑像意象
-    v.box(-1, 2, -6, 1, 2, -5, C.MARBLE);
-    v.box(0, 3, -6, 0, 5, -6, C.BRONZE).set(0, 6, -6, C.GOLD);
-    for (let s = 0; s < 4; s++) v.box(-12 + s, 8 + s, -11 + s, 12 - s, 8 + s, 2 - s, C.ROOF);
-    // 东西厢房
-    for (const sx of [-1, 1]) {
-      const x0 = sx < 0 ? -17 : 12, x1 = sx < 0 ? -12 : 17;
-      v.box(x0, 0, -4, x1, 1, 9, C.STONE);
-      v.box(x0 + 1, 2, -3, x1 - 1, 5, 8, C.WALL_W);
-      for (let s = 0; s < 3; s++) v.box(x0 + s, 6 + s, -4 + s, x1 - s, 6 + s, 9 - s, C.ROOF);
-    }
-    g.set(-10, 7, 1, C.LANTERN).set(10, 7, 1, C.LANTERN);
-
-    const grp = finalizeBuilding(v, g, solidMat, glowMat, 317, 2, -316, collider, snowMeshes, 6);
-    const sign1 = createSignboard({ title: '南丰祠', width: 4.5, height: 1.75 });
-    sign1.position.set(0.5, 6.9, 1.18);
-    const gateSign = createSignboard({ title: '南丰祠', width: 3.8, height: 1.15 });
-    gateSign.position.set(0.5, 5.35, 16.18);
-    grp.add(sign1, gateSign);
-    pair.add(grp);
   }
+  // 殿内北宋文豪曾巩塑像意象
+  v.box(-1, 2, -6, 1, 2, -5, C.MARBLE);
+  v.box(0, 3, -6, 0, 5, -6, C.BRONZE).set(0, 6, -6, C.GOLD);
+  for (let s = 0; s < 4; s++) v.box(-12 + s, 8 + s, -11 + s, 12 - s, 8 + s, 2 - s, C.ROOF);
+  // 东西厢房
+  for (const sx of [-1, 1]) {
+    const x0 = sx < 0 ? -17 : 12, x1 = sx < 0 ? -12 : 17;
+    v.box(x0, 0, -4, x1, 1, 9, C.STONE);
+    v.box(x0 + 1, 2, -3, x1 - 1, 5, 8, C.WALL_W);
+    for (let s = 0; s < 3; s++) v.box(x0 + s, 6 + s, -4 + s, x1 - s, 6 + s, 9 - s, C.ROOF);
+  }
+  g.set(-10, 7, 1, C.LANTERN).set(10, 7, 1, C.LANTERN);
 
-  // 4B) 藕神祠（李清照纪念祠，(373, -340)：与西侧明昌钟亭东檐留足净距零穿插，粉墙黛瓦独立精巧小院 + 约 40㎡ 祀堂 + 徐北文撰楹联 + 祠内藕神塑像意象）
-  {
-    const v = new Vox(), g = new Vox();
-    addCourtyard(v, g, -7, -6, 7, 7, 'south');
-    v.box(-5, 0, -4, 5, 1, 2, C.MARBLE);
-    for (let x = -4; x <= 4; x++) {
-      for (let z = -3; z <= 1; z++) {
-        const onWall = Math.abs(x) === 4 || z === -3 || z === 1;
-        if (!onWall) continue;
-        if (z === 1 && Math.abs(x) <= 1) {
-          v.set(x, 6, z, C.RED);
-          continue;
-        }
-        for (let y = 2; y <= 6; y++) v.set(x, y, z, (Math.abs(x) === 4 || z === 1) && y === 6 ? C.RED : C.WALL_W);
+  const grp = finalizeBuilding(v, g, solidMat, glowMat, 317, 2, -316, collider, snowMeshes, 6);
+  grp.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 6 && color === C.ROOF,
+    (x, z) => !((x <= -11.5 || x >= 12) && z >= -4 && z <= 10),
+  ));
+  const sign1 = createSignboard({ title: '南丰祠', width: 4.5, height: 1.75 });
+  sign1.position.set(0.5, 6.9, 1.18);
+  const gateSign = createSignboard({ title: '南丰祠', width: 3.8, height: 1.15 });
+  gateSign.position.set(0.5, 5.35, 16.18);
+  grp.add(sign1, gateSign);
+  return grp;
+}
+
+// 4B. 藕神祠（李清照纪念祠，(373, -340)：与西侧明昌钟亭东檐留足净距零穿插，粉墙黛瓦独立精巧小院 + 约 40㎡ 祀堂 + 徐北文撰楹联 + 祠内藕神塑像意象）
+export function buildOushenci(solidMat, glowMat, collider, snowMeshes) {
+  const v = new Vox(), g = new Vox();
+  addCourtyard(v, g, -7, -6, 7, 7, 'south');
+  v.box(-5, 0, -4, 5, 1, 2, C.MARBLE);
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -3; z <= 1; z++) {
+      const onWall = Math.abs(x) === 4 || z === -3 || z === 1;
+      if (!onWall) continue;
+      if (z === 1 && Math.abs(x) <= 1) {
+        v.set(x, 6, z, C.RED);
+        continue;
       }
+      for (let y = 2; y <= 6; y++) v.set(x, y, z, (Math.abs(x) === 4 || z === 1) && y === 6 ? C.RED : C.WALL_W);
     }
-    for (const [px, pz] of [[-4, 2], [4, 2], [-2, 2], [2, 2]]) v.box(px, 2, pz, px, 6, pz, C.RED);
-    // 祠内宋装藕神彩塑意象
-    v.box(0, 2, -2, 0, 4, -2, 0xf2c6d4).set(0, 5, -2, C.GOLD);
-    for (let s = 0; s < 3; s++) v.box(-5 + s, 7 + s, -4 + s, 5 - s, 7 + s, 3 - s, C.ROOF_GREEN);
-    v.box(-2, 10, -1, 2, 10, -1, C.GOLD);
-    g.set(-4, 6, 3, C.LANTERN).set(4, 6, 3, C.LANTERN);
-
-    const grp = finalizeBuilding(v, g, solidMat, glowMat, 373, 2, -340, collider, snowMeshes, 6);
-    const gateSign = createSignboard({ title: '藕神祠', width: 3.4, height: 1.15 });
-    gateSign.position.set(0.5, 5.35, 8.18);
-    const sign2 = createSignboard({ title: '藕神祠', subtitle: '李清照纪念祠', width: 3.8, height: 1.45 });
-    sign2.position.set(0.5, 6.0, 3.18);
-    const oushenU = createSignboard({ title: '是耶非耶水中仙子荷花影', width: 0.78, height: 4.0, vertical: true });
-    oushenU.position.set(2.5, 4.0, 3.16);
-    const oushenL = createSignboard({ title: '归去来兮宋代词宗才女魂', width: 0.78, height: 4.0, vertical: true });
-    oushenL.position.set(-1.5, 4.0, 3.16);
-    grp.add(gateSign, sign2, oushenU, oushenL);
-    pair.add(grp);
   }
+  for (const [px, pz] of [[-4, 2], [4, 2], [-2, 2], [2, 2]]) v.box(px, 2, pz, px, 6, pz, C.RED);
+  // 祠内宋装藕神彩塑意象
+  v.box(0, 2, -2, 0, 4, -2, 0xf2c6d4).set(0, 5, -2, C.GOLD);
+  for (let s = 0; s < 3; s++) v.box(-5 + s, 7 + s, -4 + s, 5 - s, 7 + s, 3 - s, C.ROOF_GREEN);
+  v.box(-2, 10, -1, 2, 10, -1, C.GOLD);
+  g.set(-4, 6, 3, C.LANTERN).set(4, 6, 3, C.LANTERN);
 
-  return pair;
+  const grp = finalizeBuilding(v, g, solidMat, glowMat, 373, 2, -340, collider, snowMeshes, 6);
+  const gateSign = createSignboard({ title: '藕神祠', width: 3.4, height: 1.15 });
+  gateSign.position.set(0.5, 5.35, 8.18);
+  const sign2 = createSignboard({ title: '藕神祠', subtitle: '李清照纪念祠', width: 3.8, height: 1.45 });
+  sign2.position.set(0.5, 6.0, 3.18);
+  const oushenU = createSignboard({ title: '是耶非耶水中仙子荷花影', width: 0.78, height: 4.0, vertical: true });
+  oushenU.position.set(2.5, 4.0, 3.16);
+  const oushenL = createSignboard({ title: '归去来兮宋代词宗才女魂', width: 0.78, height: 4.0, vertical: true });
+  oushenL.position.set(-1.5, 4.0, 3.16);
+  grp.add(gateSign, sign2, oushenU, oushenL);
+  return grp;
 }
 
 // 5. 汇波楼（城台水门 + 面阔七间上下回廊约 13.6m 高主楼 + 南面二层檐下黎雄才题「汇波楼」+ 西面二层檐下刘海粟题「汇波晚照」）
@@ -1037,7 +1053,8 @@ export function buildExtraLandmarks(scene, solidMat, collider, snowMeshes, repla
   if (!has('beijige', '北极阁')) scene.add(buildBeijige(solidMat, glowMat, collider, snowMeshes));
   if (!has('tiegongci', '铁公祠')) scene.add(buildTiegongci(solidMat, glowMat, collider, snowMeshes));
   if (!has('jiaxuan', '稼轩祠')) scene.add(buildJiaxuan(solidMat, glowMat, collider, snowMeshes));
-  if (!has('nanfengci', '南丰祠')) scene.add(buildNanfengci(solidMat, glowMat, collider, snowMeshes));
+  if (!has('nanfengci', '南丰祠')) scene.add(buildNanfengciMain(solidMat, glowMat, collider, snowMeshes));
+  if (!has('oushenci', '藕神祠')) scene.add(buildOushenci(solidMat, glowMat, collider, snowMeshes));
   if (!has('huibolou', '汇波楼')) scene.add(buildHuibolou(solidMat, glowMat, collider, snowMeshes));
   if (!has('mingchang', '明昌钟亭')) scene.add(buildMingchangBell(solidMat, glowMat, collider, snowMeshes));
   if (!has('xiayuan', '遐园')) scene.add(buildXiayuan(solidMat, glowMat, collider, snowMeshes));

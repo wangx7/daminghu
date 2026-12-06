@@ -9,6 +9,7 @@ import { Vox, charMaterial } from './voxel/vox.js';
 import { buildSnowCap, createSignboard } from './collider.js';
 import { sampleTerrain, DOCKS, XIAODONGHU_BOARDWALKS } from './map_data.js';
 import { buildNorthwestPlayground } from './playground.js';
+import { buildRoofTiles } from './roof_tiles.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -348,7 +349,7 @@ function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 5. 古风名楼工厂（支持按 OSM 真实轮廓长宽 rx/rz + 明湖居敞厅两层古戏楼 / 枕湖楼白墙黛瓦 / 明湖楼重檐歇山差异化生成）
-function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, collider, snowMeshes, rxOverride, rzOverride) {
+export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, collider, snowMeshes, rxOverride, rzOverride) {
   const v = new Vox(), g = new Vox();
   const rx = rxOverride ?? (twoStory ? 10 : 8);
   const rz = rzOverride ?? (twoStory ? 6 : 5);
@@ -442,6 +443,16 @@ function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, collide
     const ridgeX = Math.max(1, ux - steps);
     v.box(-ridgeX, 14 + steps, 0, ridgeX, 14 + steps, 0, C.GOLD);
     const grpM = placeVox(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 8, rotY);
+    grpM.add(buildRoofTiles(
+      v,
+      solidMat,
+      (color, y) => y >= 8 && color === C.ROOF,
+      (lx, lz, ly) => {
+        if (lz >= rz + 1) return true;
+        if (ly >= 14) return Math.abs(lz - 0.5) + 1 >= Math.abs(lx - 0.5);
+        return Math.abs(lz - 0.5) * rx >= Math.abs(lx - 0.5) * rz;
+      },
+    ));
     const signM = createSignboard({ title: name, subtitle: '老残游记 · 曲艺古戏楼', width: 5.4, height: 1.85 });
     signM.position.set(0.5, 11.85, rz + 4.18);
     grpM.add(signM);
