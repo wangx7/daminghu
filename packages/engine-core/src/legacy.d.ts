@@ -70,7 +70,8 @@ declare module './legacy/world.js' {
   export class ChunkWorld {
     viewRadius: number;
     palette: SeasonPalette;
-    constructor(scene: THREE.Scene, mat: THREE.Material, collider?: WorldCollider | null);
+    season: string;
+    constructor(scene: THREE.Scene, mat: THREE.Material, collider?: WorldCollider | null, initialSeason?: string);
     setSeason(seasonKey: string, px: number, pz: number): void;
     update(px: number, pz: number, maxBuildPerFrame?: number, budgetMs?: number): void;
     primeAround(px: number, pz: number, radius?: number): void;
@@ -97,7 +98,7 @@ declare module './legacy/vegetation.js' {
   export const ANCIENT_TREES: AncientTreeRecord[];
 
   export class VegetationSystem {
-    constructor(scene: THREE.Scene, collider?: WorldCollider | null);
+    constructor(scene: THREE.Scene, collider?: WorldCollider | null, initialSeason?: string);
     setSeason(seasonKey: string): void;
     setQuality(level: 'low' | 'medium' | 'high'): void;
     update(elapsed: number, camera?: THREE.Camera | null, focusPos?: THREE.Vector3 | null): void;
@@ -128,17 +129,21 @@ declare module './legacy/water.js' {
 declare module './legacy/sky.js' {
   import type * as THREE from 'three';
 
+  export function detectCurrentTimePeriod(date?: Date): string;
+
   export class SkyAndLighting {
     mode: string;
     nightFactor: number;
     chaoranLit: boolean;
+    chaoranGlowVal: number;
     constructor(
       scene: THREE.Scene,
       renderer: THREE.WebGLRenderer,
       camera: THREE.Camera,
       waterUniforms: Record<string, { value: any }>,
       chaoran: unknown,
-      initialQuality?: 'low' | 'medium' | 'high',
+      initialQuality?: 'low' | 'medium' | 'high' | 'ultra',
+      initialMode?: string | null,
     );
     resize(w: number, h: number): void;
     getModeName(): string;

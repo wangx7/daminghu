@@ -5,6 +5,7 @@ import type { RoomMode, TeamId, TeamSize } from '@daminghu/shared';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore } from '../stores/gameStore';
 import HudIcon from './HudIcon.vue';
+import PlayerAvatar from './PlayerAvatar.vue';
 
 const props = defineProps<{
   game: DamingLakeGame | null;
@@ -62,6 +63,27 @@ watch(
     if (code) joinCodeInput.value = code;
   },
 );
+
+watch(
+  () => store.playerNickname,
+  (name) => {
+    if (name !== nicknameInput.value) nicknameInput.value = name;
+  },
+);
+
+function saveNicknameInline() {
+  const clean = nicknameInput.value.trim();
+  if (clean && clean !== store.playerNickname) {
+    store.setPlayerNickname(clean);
+  } else {
+    nicknameInput.value = store.playerNickname;
+  }
+}
+
+function openProfileTab() {
+  saveNicknameInline();
+  store.garageTab = 'profile';
+}
 
 function clearRoomQueryParam() {
   try {
@@ -158,14 +180,30 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="mp-field">
-        <label>召唤师昵称</label>
-        <input
-          v-model="nicknameInput"
-          class="mp-input"
-          type="text"
-          maxlength="12"
-          placeholder="输入昵称（如：明湖剑仙）"
-        />
+        <div class="mp-profile-row-head">
+          <label>召唤师昵称</label>
+          <button type="button" class="unequip-btn" @click="openProfileTab">
+            <HudIcon name="user" size="xs" />
+            <span>编辑头像 / 称号</span>
+          </button>
+        </div>
+        <div class="mp-nick-with-avatar">
+          <PlayerAvatar
+            :nickname="nicknameInput || store.playerNickname"
+            :preset="store.playerAvatarPreset"
+            :custom-data-url="store.playerCustomAvatar"
+            size="sm"
+          />
+          <input
+            v-model="nicknameInput"
+            class="mp-input"
+            type="text"
+            maxlength="12"
+            placeholder="输入昵称（如：明湖剑仙）"
+            @blur="saveNicknameInline"
+            @keydown.enter="saveNicknameInline"
+          />
+        </div>
       </div>
 
       <div class="mp-entry-grid">
@@ -333,6 +371,13 @@ onBeforeUnmount(() => {
           <div v-for="m in redMembers" :key="m.id" class="mp-member-row red">
             <div class="mp-member-left">
               <span class="mp-team-dot red" />
+              <PlayerAvatar
+                v-if="m.id === store.room.localPlayerId"
+                :nickname="m.name"
+                :preset="store.playerAvatarPreset"
+                :custom-data-url="store.playerCustomAvatar"
+                size="xs"
+              />
               <strong>{{ m.name }}</strong>
               <span v-if="m.isHost" class="skin-pill">房主</span>
               <span v-if="m.id === store.room.localPlayerId" class="skin-pill">我</span>
@@ -364,6 +409,13 @@ onBeforeUnmount(() => {
           <div v-for="m in blueMembers" :key="m.id" class="mp-member-row blue">
             <div class="mp-member-left">
               <span class="mp-team-dot blue" />
+              <PlayerAvatar
+                v-if="m.id === store.room.localPlayerId"
+                :nickname="m.name"
+                :preset="store.playerAvatarPreset"
+                :custom-data-url="store.playerCustomAvatar"
+                size="xs"
+              />
               <strong>{{ m.name }}</strong>
               <span v-if="m.isHost" class="skin-pill">房主</span>
               <span v-if="m.id === store.room.localPlayerId" class="skin-pill">我</span>
@@ -396,6 +448,13 @@ onBeforeUnmount(() => {
           >
             <div class="mp-member-left">
               <span class="mp-team-dot" :class="m.team" />
+              <PlayerAvatar
+                v-if="m.id === store.room.localPlayerId"
+                :nickname="m.name"
+                :preset="store.playerAvatarPreset"
+                :custom-data-url="store.playerCustomAvatar"
+                size="xs"
+              />
               <strong>{{ m.name }}</strong>
               <span v-if="m.isHost" class="skin-pill">房主</span>
               <span v-if="m.id === store.room.localPlayerId" class="skin-pill">我</span>

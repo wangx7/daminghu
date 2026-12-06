@@ -14,6 +14,7 @@ import { buildRoofTiles } from './roof_tiles.js';
 const C = {
   STONE: 0xd8d2c5,
   STONE_D: 0xb5aea0,
+  ROCK: 0x8d9296,
   MARBLE: 0xedeae2,
   BRICK: 0x6e737b,
   RED: 0xa82a24,
@@ -57,7 +58,7 @@ function placeVox(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes, minSno
 // 1. 西北角游乐园已独立模块化迁至 ./playground.js（摩天轮2.0 + 旋转木马2.0 + 过山车 + 滑滑梯 + 海盗船 + 秋千蹦床）
 
 // 2. 大明湖海底世界 (-675, 2, -285，按 OSM 37×34m 真实体量升级)
-function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
+export function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   v.box(-17, 0, -14, 17, 1, 14, C.STONE);
   v.box(-15, 2, -12, 15, 8, 12, C.WALL_W);
@@ -76,7 +77,7 @@ function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
 
 // 3. 北岸精雕「夏雨荷像 · 湖畔雨荷」主题网红打卡广场 (32, 2, -339)
 // 参照「团团」圆角体素审美（superellipsoid 平滑 Q 版圆脸 + 暖桃杏肤色 + 萌系小巧笑眼 + 月白青绿国风襦裙 + 盛放粉莲座，零重面闪烁！）
-function buildHupanYuhe(solidMat, collider, snowMeshes) {
+export function buildHupanYuhe(solidMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   // 16×16 汉白玉雕栏荷花景观池与打卡台
   v.box(-8, 0, -8, 8, 1, 8, C.MARBLE);
@@ -336,7 +337,7 @@ function buildHupanYuhe(solidMat, collider, snowMeshes) {
 }
 
 // 4. 明湖宝鼎 (-58, 6, -368) —— 矗立于北渚台三层汉白玉石坛中央！
-function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
+export function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   v.box(-5, 0, -5, 5, 1, 5, C.MARBLE);
   // 青铜三足巨鼎
@@ -345,7 +346,11 @@ function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
   v.box(-2, 8, -2, 2, 8, 2, C.GOLD);
   v.box(-4, 7, 0, -4, 9, 0, C.BRONZE).box(4, 7, 0, 4, 9, 0, C.BRONZE); // 双鼎耳
   g.set(0, 8, 0, C.GLOW_WARM);
-  return placeVox(v, g, solidMat, glowMat, -58, 6, -368, collider, snowMeshes, 7, 0, true);
+  const grp = placeVox(v, g, solidMat, glowMat, -58, 6, -368, collider, snowMeshes, 7, 0, true);
+  const sign = createSignboard({ title: '明湖宝鼎', subtitle: '北渚台石坛', width: 3.6, height: 1.35, bgColor: '#2c2218' });
+  sign.position.set(0.5, 1.25, 6.18);
+  grp.add(sign);
+  return grp;
 }
 
 // 5. 古风名楼工厂（支持按 OSM 真实轮廓长宽 rx/rz + 明湖居敞厅两层古戏楼 / 枕湖楼白墙黛瓦 / 明湖楼重檐歇山差异化生成）
@@ -642,33 +647,94 @@ export function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collid
     v.set(0, 11, 0, C.STONE);
     signY = 5.2; signZ = 4.18;
   } else if (style === 'haoran_rockery') {
-    // 遐园东北角假山之巅六角青瓦攒尖亭（浩然亭实景：高耸太湖石假山收束至 r=6.4 避让东长廊，带登山石磴道与山巅六角亭！）
-    for (let px = -6; px <= 6; px++) for (let pz = -6; pz <= 6; pz++) {
-      const d = Math.hypot(px, pz);
-      if (d <= 6.4) {
-        const rh = Math.max(1, Math.min(4, Math.round(5.4 - d * 0.65)));
-        v.box(px, 0, pz, px, rh, pz, ((px + pz) & 1) ? C.BRICK : C.STONE_D);
+    // 遐园东北角假山之巅六角青瓦攒尖亭（浩然亭实景：对照 04/05 实景！自然浅灰太湖石叠山 + 六角青砖石沿台基 + 挺拔六红柱 + 蓝绿彩画额枋 + 舒展六角灰瓦攒尖顶与石葫芦宝顶！）
+    for (let px = -5; px <= 5; px++) for (let pz = -5; pz <= 5; pz++) {
+      const d = Math.hypot(px * 0.92, pz * 1.05);
+      const crag = ((px * 7 + pz * 13) & 3) === 0 ? 0.65 : 0;
+      if (d <= 5.2 + crag) {
+        const rh = Math.max(0, Math.min(2, Math.round(3.2 - d * 0.52 + crag)));
+        if (rh > 0) {
+          const rCol = ((px + pz) % 3 === 0) ? C.STONE : (((px + pz) & 1) ? C.STONE_D : C.ROCK);
+          v.box(px, 0, pz, px, rh, pz, rCol);
+        }
       }
     }
-    // 南侧登山石阶（从地面 z=6 拾级登上 y=4 山顶平台，止于 z=158 与东长廊 z>=160 留出 2m 净距！）
+    // 南侧登山石磴道（从地面 z=5 拾级登上 y=3 六角台基）
     for (let st = 0; st < 3; st++) {
-      v.box(-1, 0, 4 + st, 1, 3 - st, 4 + st, C.STONE);
+      v.box(-1, 0, 3 + st, 1, 2 - st, 3 + st, C.STONE);
     }
-    for (let px = -4; px <= 4; px++) for (let pz = -4; pz <= 4; pz++) {
-      if (Math.abs(px) * 0.85 + Math.abs(pz) <= 5.0) v.set(px, 4, pz, C.MARBLE);
-    }
-    for (const [px, pz] of [[4, 0], [-4, 0], [2, 3], [-2, 3], [2, -3], [-2, -3]]) {
-      v.box(px, 5, pz, px, 9, pz, C.RED);
-    }
-    for (let s = 0; s < 4; s++) {
-      const r = 5 - s;
-      for (let px = -r; px <= r; px++) for (let pz = -r; pz <= r; pz++) {
-        if (Math.abs(px) * 0.85 + Math.abs(pz) <= r * 1.25) v.set(px, 10 + s, pz, C.ROOF);
+    // 六角规整青砖台基 + 浅白石压顶（y=2..3，精准对照 05_浩然亭_假山基座仰视.jpg！）
+    for (let px = -3; px <= 3; px++) for (let pz = -3; pz <= 3; pz++) {
+      if (Math.abs(px) * 0.85 + Math.abs(pz) <= 3.9) {
+        v.set(px, 2, pz, C.BRICK);
+        v.set(px, 3, pz, C.STONE);
       }
     }
-    v.set(0, 14, 0, C.GOLD);
-    g.set(-3, 9, 3, C.LANTERN).set(3, 9, 3, C.LANTERN);
-    signY = 9.15; signZ = 4.18;
+    v.set(0, 4, 0, C.STONE); // 亭心石桌
+    // 六根挺拔朱红圆柱（y=4..7，高 4m）+ 柱间浅石美人靠(y=4)
+    for (const [px, pz] of [[3, 0], [-3, 0], [2, 2], [-2, 2], [2, -2], [-2, -2]]) {
+      v.box(px, 4, pz, px, 7, pz, C.RED);
+    }
+    for (const [bx, bz] of [[3, -1], [3, 1], [-3, -1], [-3, 1], [-1, -2], [0, -2], [1, -2]]) {
+      v.set(bx, 4, bz, C.MARBLE);
+    }
+    // 檐下蓝绿彩画额枋与倒挂楣子（y=8，对照 04_浩然亭_六角单檐正面.jpg）
+    for (let px = -3; px <= 3; px++) for (let pz = -3; pz <= 3; pz++) {
+      const ad = Math.abs(px) * 0.85 + Math.abs(pz);
+      if (ad >= 2.4 && ad <= 3.9) v.set(px, 8, pz, ((px + pz) & 1) ? C.BLUE : C.ROOF_GREEN);
+    }
+    // 舒展六角灰瓦攒尖顶（y=9..11）+ 翼角微翘 + 石质葫芦宝顶(y=12)
+    for (let s = 0; s < 3; s++) {
+      const r = 4 - s;
+      for (let px = -r; px <= r; px++) for (let pz = -r; pz <= r; pz++) {
+        if (Math.abs(px) * 0.85 + Math.abs(pz) <= r * 1.25) v.set(px, 9 + s, pz, C.ROOF);
+      }
+    }
+    // 六角翼角轻翘
+    for (const [ex, ez] of [[4, 0], [-4, 0], [3, 3], [-3, 3], [3, -3], [-3, -3]]) {
+      v.set(ex, 10, ez, C.ROOF);
+    }
+    v.set(0, 12, 0, C.STONE);
+    g.set(-2, 7, 2, C.LANTERN).set(2, 7, 2, C.LANTERN);
+    signY = 7.95; signZ = 3.18;
+  } else if (style === 'cangbi_square') {
+    // 遐园南部假山朝爽台「苍碧亭」（严格对照 06_苍碧亭_朝爽台冬季.jpg & 14_荷塘北望假山与亭.jpg：
+    // 浅灰太湖石假山 + 厚实方形朝爽台石基 + 四根挺拔石方柱配朱红楹联板 + 宽檐方形灰瓦攒尖顶！）
+    for (let px = -5; px <= 5; px++) for (let pz = -5; pz <= 5; pz++) {
+      const d = Math.hypot(px, pz);
+      if (d <= 5.2) {
+        const rh = Math.max(0, Math.min(2, Math.round(3.5 - d * 0.55)));
+        if (rh > 0) {
+          const rCol = ((px + pz) % 3 === 0) ? C.STONE : (((px + pz) & 1) ? C.STONE_D : C.ROCK);
+          v.box(px, 0, pz, px, rh, pz, rCol);
+        }
+      }
+    }
+    // 北侧登山石磴道（从荷塘南岸拾级登朝爽台）
+    for (let st = 0; st < 3; st++) {
+      v.box(-1, 0, -5 + st, 1, st, -5 + st, C.STONE);
+    }
+    // 厚实方形朝爽台石台基（[-3..3]×[-3..3], y=2..3）+ 镂空石栏(y=4) + 亭心石桌
+    v.box(-3, 2, -3, 3, 2, 3, C.STONE_D);
+    v.box(-3, 3, -3, 3, 3, 3, C.STONE);
+    v.set(0, 4, 0, C.MARBLE);
+    for (const [rx, rz] of [[-2, -1], [-2, 1], [2, -1], [2, 1], [-1, 2], [1, 2]]) {
+      v.set(rx, 4, rz, C.MARBLE);
+    }
+    // 四根挺拔浅灰石质方亭柱（y=4..7）+ 北侧两柱面朱红楹联木板意象（06_苍碧亭 实景！）
+    for (const [px, pz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) {
+      v.box(px, 4, pz, px, 7, pz, C.STONE);
+    }
+    v.box(-2, 5, -2, -2, 6, -2, C.RED).box(2, 5, -2, 2, 6, -2, C.RED);
+    // 宽檐方形灰瓦攒尖单檐顶（檐口 y=8，宝顶 y=11）+ 四角轻翘
+    v.box(-4, 8, -4, 4, 8, 4, C.ROOF);
+    v.box(-3, 9, -3, 3, 9, 3, C.ROOF);
+    v.box(-2, 10, -2, 2, 10, 2, C.ROOF);
+    v.box(-1, 11, -1, 1, 11, 1, C.ROOF);
+    for (const [ex, ez] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) v.set(ex, 9, ez, C.ROOF);
+    v.set(0, 12, 0, C.STONE);
+    g.set(0, 7, -2, C.LANTERN);
+    signY = 7.35; signZ = -3.18;
   } else if (style === 'juanpeng_xie') {
     // 临水卷棚顶水榭（水香亭实景：圆润双脊卷棚青瓦顶，无尖耸正脊）
     v.box(-5, 0, -4, 5, 1, 4, C.STONE);
@@ -798,8 +864,8 @@ export function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collid
       (lx, lz) => Math.abs(lz - 0.5) >= Math.abs(lx - 0.5),
     ));
   }
-  const seatBaseY = style === 'haoran_rockery' ? 7.85 : style === 'grand_square' ? 12.02 : 4.85;
-  const seatOffZ = style === 'haoran_rockery' ? 1.5 : style === 'grand_square' ? 3.2 : 2.2;
+  const seatBaseY = style === 'haoran_rockery' ? 6.55 : style === 'cangbi_square' ? 6.55 : style === 'grand_square' ? 12.02 : 4.85;
+  const seatOffZ = style === 'haoran_rockery' ? 1.2 : style === 'cangbi_square' ? -1.2 : style === 'grand_square' ? 3.2 : 2.2;
   collider.addSeat({
     id: `seat_pav_${name}`,
     type: 'stool',
@@ -812,6 +878,7 @@ export function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collid
   });
   const sign = createSignboard({ title: name, width: 3.6, height: 1.35 });
   sign.position.set(0.5, signY, signZ);
+  if (signZ < 0) sign.rotation.y = Math.PI;
   grp.add(sign);
   if (style === 'grand_square') {
     const signBack = createSignboard({ title: '环波亭', subtitle: '宋环波亭旧址', width: 3.6, height: 1.35 });
@@ -1749,7 +1816,7 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, re
     ['一竿亭',      516, -203, 'bamboo_pav'],
     ['玉涵亭',     -619,  142, 'square'],
     ['悠然亭',      364,  147, 'xieshan_pav'],
-    ['苍碧亭',     -344,  232, 'hex_curve'],
+    ['苍碧亭',     -344,  232, 'cangbi_square'],
     ['灰山亭',      428,  137, 'stone_hex_double'],
     ['闹春亭',     -637,  171, 'square'],
     ['问山亭',      -59,  344, 'water_xie'],

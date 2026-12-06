@@ -78,7 +78,9 @@ export type HudIconName =
   | 'coin'
   | 'brush'
   | 'palm'
-  | 'lock';
+  | 'lock'
+  | 'user'
+  | 'upload';
 
 export const FIREWORK_ICON_MAP: Record<FireworkToolId, HudIconName> = {
   gatling: 'firework',

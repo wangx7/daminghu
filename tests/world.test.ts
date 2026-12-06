@@ -20,8 +20,16 @@ import {
   getWaterSignedDist,
   sampleTerrain,
 } from '../packages/engine-core/src/legacy/map_data.js';
-import { ChunkWorld, HERO_LOTUS_SPOTS } from '../packages/engine-core/src/legacy/world.js';
+import { ChunkWorld, HERO_LOTUS_SPOTS, SEASON_PALETTES } from '../packages/engine-core/src/legacy/world.js';
 import { ANCIENT_TREES, VegetationSystem } from '../packages/engine-core/src/legacy/vegetation.js';
+import { SeasonWeather, detectCurrentSeason as detectLegacySeason } from '../packages/engine-core/src/legacy/seasons.js';
+import { TIME_PRESETS, detectCurrentTimePeriod as detectLegacyTimePeriod } from '../packages/engine-core/src/legacy/sky.js';
+import {
+  SEASON_LABELS,
+  TIME_PERIOD_LABELS,
+  detectCurrentSeason,
+  detectCurrentTimePeriod,
+} from '../packages/shared/src/index.ts';
 import { createLakeWater } from '../packages/engine-core/src/legacy/water.js';
 import { LivingWorld } from '../packages/engine-core/src/legacy/living.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
@@ -443,12 +451,13 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     //   - 明昌钟亭东檐 (x<=364) 与藕神祠西院墙 (x>=366) 留有退让净空，消除穿插闪烁
     assert.equal(collider.isSolid(365.2, 8.5, -335), false, 'Mingchang Bell eave and Oushenci west wall must have clearance');
 
-    //   - 奎虚书藏 (-454, 2, 176) 呈真实「山」字形平面（东向中翼外墙 x=10 与南北双翼外墙 x=8 为实，双翼间凹院为空）
-    assert.equal(collider.isSolid(-454 + 10.5, 5.5, 176 + 2.5), true, 'Kuixu central east wing solid');
-    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 - 15.5), true, 'Kuixu north east wing solid');
-    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 + 15.5), true, 'Kuixu south east wing solid');
-    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 - 7.5), false, 'Kuixu north courtyard recess open');
-    assert.equal(collider.isSolid(-454 + 8.5, 5.5, 176 + 8.5), false, 'Kuixu south courtyard recess open');
+    //   - 奎虚书藏 (-444, 2, 173) 呈真实坐西朝东「山」字形平面（东侧五段前脸外墙 x=-425 与西侧三翼外墙为实，西侧翼间深凹院为空）
+    assert.equal(collider.isSolid(-444 + 19.5, 6.5, 173 + 2.5), true, 'Kuixu east 5-section front wall solid');
+    assert.equal(collider.isSolid(-444 - 21.5, 6.5, 173 + 2.5), true, 'Kuixu central west stack wing wall solid');
+    assert.equal(collider.isSolid(-444 - 8.5, 6.5, 173 - 17.5), true, 'Kuixu north west wing wall solid');
+    assert.equal(collider.isSolid(-444 - 6.5, 6.5, 173 + 17.5), true, 'Kuixu south west wing wall solid');
+    assert.equal(collider.isSolid(-452.5, 6.5, 163.5), false, 'Kuixu west-north courtyard recess open');
+    assert.equal(collider.isSolid(-452.5, 6.5, 182.5), false, 'Kuixu west-south courtyard recess open');
 
     //   - 关键修订牌匾与名胜题刻均已真实渲染挂载（竖排石碑逐字 fillText，合并无分隔符复核）
     const joinedText = renderedTexts.join('');
@@ -931,4 +940,59 @@ test('Vox excludeVox eliminates coplanar Z-fighting between solid and glow meshe
   assert.equal(gFull.index!.count - gDedup.index!.count, 12);
   // 原始 solid 数据表必须完整保留以供碰撞检测使用
   assert.equal(solid.has(1, 1, 0), true);
+});
+
+test('ChunkWorld, VegetationSystem and SeasonWeather initialize directly with real-time or explicit season', () => {
+  // legacy 与 shared 的默认季节/时辰判定及文案保持完全一致
+  for (let m = 0; m < 12; m++) {
+    const d = new Date(2026, m, 6, 18, 33);
+    assert.equal(detectLegacySeason(d), detectCurrentSeason(d));
+  }
+  for (let h = 0; h < 24; h++) {
+    const d = new Date(2026, 11, 6, h, 15);
+    assert.equal(detectLegacyTimePeriod(d), detectCurrentTimePeriod(d));
+  }
+  for (const [key, label] of Object.entries(SEASON_LABELS)) {
+    assert.equal((SEASON_PALETTES as Record<string, { name: string }>)[key]?.name, label);
+  }
+  for (const [key, label] of Object.entries(TIME_PERIOD_LABELS)) {
+    assert.equal((TIME_PRESETS as Record<string, { name: string }>)[key]?.name, label);
+  }
+
+  // 冬季初始化：地形与天气直接进入冬季，且不展示/不注册荷花踏板与荷花坐席
+  const winterScene = new THREE.Scene();
+  const winterMat = new THREE.MeshBasicMaterial();
+  const winterCollider = new WorldCollider();
+  const winterWorld = new ChunkWorld(winterScene, winterMat, winterCollider, 'winter');
+  const winterWeather = new SeasonWeather(winterScene, 'winter');
+  try {
+    assert.equal(winterWorld.season, 'winter');
+    assert.equal(winterWorld.palette.name, '大明雪韵');
+    assert.equal((winterWorld as any).heroLotusGroup.visible, false);
+    assert.equal((winterCollider as any).lotusPads.size, 0);
+    assert.equal(winterWeather.season, 'winter');
+
+    // 无参构造默认跟随当前现实季节
+    const defaultWeather = new SeasonWeather(winterScene);
+    assert.equal(defaultWeather.season, detectCurrentSeason());
+    defaultWeather.dispose();
+  } finally {
+    winterWorld.dispose();
+    winterWeather.dispose();
+    winterMat.dispose();
+  }
+
+  // 夏季初始化：展示并注册全部荷花踏板
+  const summerScene = new THREE.Scene();
+  const summerMat = new THREE.MeshBasicMaterial();
+  const summerCollider = new WorldCollider();
+  const summerWorld = new ChunkWorld(summerScene, summerMat, summerCollider, 'summer');
+  try {
+    assert.equal(summerWorld.season, 'summer');
+    assert.equal((summerWorld as any).heroLotusGroup.visible, true);
+    assert.equal((summerCollider as any).lotusPads.size, HERO_LOTUS_SPOTS.length);
+  } finally {
+    summerWorld.dispose();
+    summerMat.dispose();
+  }
 });

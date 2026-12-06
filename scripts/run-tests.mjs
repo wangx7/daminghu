@@ -40,6 +40,7 @@ try {
       alias: {
         '@daminghu/shared': resolve(rootDir, 'packages/shared/src/index.ts'),
         '@daminghu/engine-core': resolve(rootDir, 'packages/engine-core/src/index.ts'),
+        'three/addons': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
         'three/examples/jsm': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
         three: engineRequire.resolve('three'),
       },

@@ -1,14 +1,26 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef, watch } from 'vue';
-import { STORAGE_KEYS, readStorage, writeJson, writeStorage } from '../utils/storage';
+import { STORAGE_KEYS, writeJson, writeStorage } from '../utils/storage';
 import {
   loadDivinationHistory,
   loadGamePreferences,
   loadGameUnlocks,
+  loadPlayerProfile,
 } from '../utils/gameProgress';
 import type { TabletopHudSnapshot } from '@daminghu/engine-core';
 import {
   DEFAULT_ROOM_CONFIG,
+  SEASON_LABELS,
+  TIME_PERIOD_LABELS,
+  detectCurrentSeason,
+  detectCurrentTimePeriod,
+  getSkinForSeason,
+  isValidAvatarPreset,
+  isValidCustomAvatarDataUrl,
+  sanitizeNickname,
+  sanitizeProfileBio,
+  sanitizeProfileTitle,
+  type AvatarPresetId,
   type ChatBubbleEvent,
   type DivinationResult,
   type HitFeedbackEvent,
@@ -16,13 +28,14 @@ import {
   type KillFeedItem,
   type LandmarkSummary,
   type MatchResultSummary,
+  type PlayerProfile,
   type QuizCategory,
   type RoomSnapshot,
   type SkinId,
   type WeaponId,
 } from '@daminghu/shared';
 
-export type GarageTab = 'skins' | 'weapons' | 'actions' | 'modes' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
+export type GarageTab = 'profile' | 'skins' | 'weapons' | 'actions' | 'modes' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
 
 export interface ActiveQuizRequest {
   title: string;
@@ -37,7 +50,10 @@ const DIVINATION_STORAGE_KEY = STORAGE_KEYS.divination;
 const PREFS_STORAGE_KEY = STORAGE_KEYS.prefs;
 
 export const useGameStore = defineStore('game', () => {
-  const saved = loadGameUnlocks();
+  const initialSeason = detectCurrentSeason();
+  const initialSkinId = getSkinForSeason(initialSeason);
+  const initialTimePeriod = detectCurrentTimePeriod();
+  const saved = loadGameUnlocks(initialSkinId);
   const savedPrefs = loadGamePreferences();
 
   const hud = shallowRef<HudSnapshot>({
@@ -71,18 +87,18 @@ export const useGameStore = defineStore('game', () => {
     actionCanAct: false,
     hp: 100,
     maxHp: 100,
-    skinId: 'summer_lotus',
+    skinId: initialSkinId,
     weaponId: null, // 默认空手、无武器、无对战
     fireworkId: null,
     sittingAnywhere: false,
     activeEmote: null,
-    isNightView: false,
+    isNightView: initialTimePeriod === 'night' || initialTimePeriod === 'sunset',
     weaponCooldownRatio: 0,
     aimTarget: null,
-    season: 'summer',
-    seasonLabel: '荷风盛夏',
-    timeLabel: '辰巳 · 清晨',
-    chaoranLit: false,
+    season: initialSeason,
+    seasonLabel: SEASON_LABELS[initialSeason],
+    timeLabel: TIME_PERIOD_LABELS[initialTimePeriod],
+    chaoranLit: initialTimePeriod === 'night',
     minghuShowActive: false,
     directorActive: false,
     bgmScene: 'day',
@@ -137,9 +153,13 @@ export const useGameStore = defineStore('game', () => {
   const chatOpen = ref(false);
   const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
 
-  // WebRTC P2P 多人联机状态
-  const savedNick = readStorage(STORAGE_KEYS.nickname) || '';
-  const playerNickname = ref(savedNick || `团团${Math.floor(100 + Math.random() * 900)}`);
+  // 玩家个人名帖（昵称 / 头像 / 称号 / 签名）与 WebRTC P2P 多人联机状态
+  const savedProfile = loadPlayerProfile();
+  const playerNickname = ref(savedProfile.nickname);
+  const playerAvatarPreset = ref<AvatarPresetId>(savedProfile.avatarPreset);
+  const playerCustomAvatar = ref<string | null>(savedProfile.customAvatarDataUrl);
+  const playerTitle = ref(savedProfile.title);
+  const playerBio = ref(savedProfile.bio);
   const pendingInviteCode = ref('');
   const chatBubbles = ref<ChatBubbleEvent[]>([]);
   const matchResult = ref<MatchResultSummary | null>(null);
@@ -158,11 +178,66 @@ export const useGameStore = defineStore('game', () => {
     errorMessage: '',
   });
 
+  function persistProfile() {
+    const snapshot: PlayerProfile = {
+      nickname: playerNickname.value,
+      avatarPreset: playerAvatarPreset.value,
+      customAvatarDataUrl: playerCustomAvatar.value,
+      title: playerTitle.value,
+      bio: playerBio.value,
+    };
+    writeJson(STORAGE_KEYS.profile, snapshot);
+    writeStorage(STORAGE_KEYS.nickname, snapshot.nickname);
+  }
+
   function setPlayerNickname(name: string) {
-    const clean = name.trim().slice(0, 12);
+    const clean = sanitizeNickname(name);
     if (!clean) return;
     playerNickname.value = clean;
-    writeStorage(STORAGE_KEYS.nickname, clean);
+    room.value.localPlayerName = clean;
+    persistProfile();
+  }
+
+  function updatePlayerProfile(patch: Partial<PlayerProfile>) {
+    let changed = false;
+    if (patch.nickname !== undefined) {
+      const clean = sanitizeNickname(patch.nickname);
+      if (clean) {
+        playerNickname.value = clean;
+        room.value.localPlayerName = clean;
+        changed = true;
+      }
+    }
+    if (patch.avatarPreset !== undefined && isValidAvatarPreset(patch.avatarPreset)) {
+      playerAvatarPreset.value = patch.avatarPreset;
+      changed = true;
+    }
+    if (patch.customAvatarDataUrl !== undefined) {
+      if (patch.customAvatarDataUrl === null) {
+        playerCustomAvatar.value = null;
+        changed = true;
+      } else if (isValidCustomAvatarDataUrl(patch.customAvatarDataUrl)) {
+        playerCustomAvatar.value = patch.customAvatarDataUrl;
+        changed = true;
+      }
+    }
+    if (patch.title !== undefined) {
+      playerTitle.value = sanitizeProfileTitle(patch.title);
+      changed = true;
+    }
+    if (patch.bio !== undefined) {
+      playerBio.value = sanitizeProfileBio(patch.bio);
+      changed = true;
+    }
+    if (changed) {
+      persistProfile();
+    }
+  }
+
+  function resetCustomAvatar() {
+    if (playerCustomAvatar.value === null) return;
+    playerCustomAvatar.value = null;
+    persistProfile();
   }
 
   function updateRoom(snap: RoomSnapshot) {
@@ -301,6 +376,10 @@ export const useGameStore = defineStore('game', () => {
     chatOpen,
     divinationHistory,
     playerNickname,
+    playerAvatarPreset,
+    playerCustomAvatar,
+    playerTitle,
+    playerBio,
     pendingInviteCode,
     chatBubbles,
     matchResult,
@@ -319,6 +398,8 @@ export const useGameStore = defineStore('game', () => {
     recordDivination,
     persistUnlocks,
     setPlayerNickname,
+    updatePlayerProfile,
+    resetCustomAvatar,
     updateRoom,
     pushChatBubble,
     setMatchResult,

@@ -6,8 +6,15 @@ import {
   FIREWORK_TOOL_MAP,
   PLAYER_ACTION_MAP,
   ROOFTOP_VIEWPOINTS,
+  SEASON_LABELS,
+  SEASON_ORDER,
   SKIN_MAP,
+  TIME_PERIOD_LABELS,
   WEAPON_MAP,
+  detectCurrentSeason,
+  detectCurrentTimePeriod,
+  detectDefaultSkinId,
+  getSkinForSeason,
   localToWgs84,
   type AimTargetInfo,
   type BgmScene,
@@ -33,6 +40,7 @@ import {
   type SeasonKey,
   type SkinId,
   type TeamId,
+  type TimePeriodKey,
   type VehicleMode,
   type WeaponId,
   type WorldRidesSyncState,
@@ -91,6 +99,7 @@ export interface GameCallbacks {
   onMatchEnd?: (result: MatchResultSummary) => void;
   onOpenDivination?: () => void;
   onOpenMagicArena?: () => void;
+  onPostcardCaptured?: (postcard: { dataUrl: string; filename: string }) => void;
   onTabletopHudChange?: (snapshot: TabletopHudSnapshot) => void;
   onIslandThemeChanged?: (theme: BoardGameKind | null) => void;
 }
@@ -104,6 +113,9 @@ export interface DamingLakeGameOptions {
   platform?: PlatformAdapter;
   network?: P2PNetworkOptions;
   initialQuality?: GraphicsQuality;
+  initialSeason?: SeasonKey;
+  initialSkinId?: SkinId;
+  initialTimePeriod?: TimePeriodKey;
   playerName?: string;
   initialVisitedIds?: string[];
   /** 实测卫星图与 glTF 地标资源目录（默认 ./assets/survey/） */
@@ -120,7 +132,7 @@ export interface DamingLakeGameOptions {
   deferInit?: boolean;
 }
 
-const SEASONS: SeasonKey[] = ['spring', 'summer', 'autumn', 'winter'];
+const SEASONS: readonly SeasonKey[] = SEASON_ORDER;
 
 function yieldToPaint(): Promise<void> {
   return new Promise((resolve) => {
@@ -189,8 +201,9 @@ export class DamingLakeGame {
 
   private keys: Record<string, boolean> = {};
   private virtualInput = { moveX: 0, moveZ: 0 };
-  private seasonIdx = 1; // summer
-  private skinId: SkinId = 'summer_lotus';
+  private seasonIdx = SEASONS.indexOf(detectCurrentSeason());
+  private initialTimePeriod: TimePeriodKey | null = null;
+  private skinId: SkinId = detectDefaultSkinId();
   private quality: GraphicsQuality = 'high';
   private effectiveQuality: GraphicsQuality = 'high';
   private dynamicDprScale = 1.0;
@@ -308,6 +321,13 @@ export class DamingLakeGame {
     this.quality =
       options.initialQuality ??
       (this.platform.detectRecommendedQuality?.() ?? (this.platform.isMobileViewport() ? 'medium' : 'high'));
+    const initialSeason =
+      options.initialSeason && SEASONS.includes(options.initialSeason)
+        ? options.initialSeason
+        : detectCurrentSeason();
+    this.seasonIdx = SEASONS.indexOf(initialSeason);
+    this.skinId = options.initialSkinId ?? getSkinForSeason(initialSeason);
+    this.initialTimePeriod = options.initialTimePeriod ?? null;
     this.lastInteractionAt = this.platform.now();
     if (options.initialVisitedIds?.length) {
       for (const id of options.initialVisitedIds) {
@@ -356,8 +376,10 @@ export class DamingLakeGame {
     this.voxelMat = voxelMat;
 
     this.collider = new WorldCollider();
-    this.world = new ChunkWorld(this.scene, voxelMat, this.collider);
+    const initialSeason = SEASONS[this.seasonIdx];
+    this.world = new ChunkWorld(this.scene, voxelMat, this.collider, initialSeason);
     this.water = createLakeWater(this.scene);
+    this.water.uniforms.uIceFactor.value = initialSeason === 'winter' ? 0.88 : 0.0;
   }
 
   private async initStageSurveyPreload(
@@ -434,7 +456,7 @@ export class DamingLakeGame {
     this.sound = new SoundEngine();
     this.bgm = new GuofengBgmEngine(this.platform);
     this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider);
-    this.vegetation = new VegetationSystem(this.scene, this.collider);
+    this.vegetation = new VegetationSystem(this.scene, this.collider, SEASONS[this.seasonIdx]);
   }
 
   private initStagePlayerAndSystems(options: DamingLakeGameOptions) {
@@ -460,9 +482,10 @@ export class DamingLakeGame {
       this.water.uniforms,
       this.coreRefs.chaoran,
       this.quality,
+      this.initialTimePeriod,
     );
     this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
-    this.weather = new SeasonWeather(this.scene);
+    this.weather = new SeasonWeather(this.scene, SEASONS[this.seasonIdx]);
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound, this.platform);
     this.handheldFireworks = new HandheldFireworksSystem(this.scene, this.chaoranFireworks);
     this.huxinArena = new HuxinMagicArena(this.scene, this.sound, this.collider);
@@ -746,6 +769,7 @@ export class DamingLakeGame {
 
   private initStageFinalize(options: DamingLakeGameOptions) {
     this.applyQualitySettings(this.quality);
+    this.applySeasonSnowAndIce(SEASONS[this.seasonIdx]);
     // 远景由 MacroTerrainLOD 无缝兜底，首屏仅同步构建脚下 3×3 核心区块，外圈由主循环平滑流式补齐，显著降低开屏阻塞！
     this.world.primeAround(this.player.pos.x, this.player.pos.z, 1);
     refreshSignboardsOnFontsReady();
@@ -1817,6 +1841,19 @@ export class DamingLakeGame {
     this.emitHud();
   }
 
+  private applySeasonSnowAndIce(season: SeasonKey) {
+    const isWinter = season === 'winter';
+    this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
+    if (isWinter) {
+      ensureSnowMeshesBuilt(this.snowMeshes);
+      if (!this.snowCapsBatched && this.coreRefs?.districtGroup) {
+        this.snowCapsBatched = true;
+        bakeSnowCapBatches(this.coreRefs.districtGroup, this.snowMeshes, 256);
+      }
+    }
+    for (const sm of this.snowMeshes) sm.visible = isWinter;
+  }
+
   setSeason(season: SeasonKey): SeasonKey {
     const idx = SEASONS.indexOf(season);
     if (idx < 0) return SEASONS[this.seasonIdx];
@@ -1830,16 +1867,7 @@ export class DamingLakeGame {
     this.world.setSeason(season, this.player.pos.x, this.player.pos.z);
     this.vegetation.setSeason(season);
     this.weather.setSeason(season);
-    const isWinter = season === 'winter';
-    this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
-    if (isWinter) {
-      ensureSnowMeshesBuilt(this.snowMeshes);
-      if (!this.snowCapsBatched && this.coreRefs?.districtGroup) {
-        this.snowCapsBatched = true;
-        bakeSnowCapBatches(this.coreRefs.districtGroup, this.snowMeshes, 256);
-      }
-    }
-    for (const sm of this.snowMeshes) sm.visible = isWinter;
+    this.applySeasonSnowAndIce(season);
     this.sky.invalidateShadow();
     if (this.renderPaused) this.renderSingleFrame();
     this.emitHud();
@@ -2560,10 +2588,15 @@ export class DamingLakeGame {
     const tag = target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
     if (!e.repeat && e.code === 'KeyP' && !this.inputBlocked) {
-      void this.toggleSatelliteOverlay();
+      if (this.surveyOverlayOnStart && e.shiftKey) {
+        void this.toggleSatelliteOverlay();
+      } else if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const card = this.capturePostcardImage();
+        this.callbacks.onPostcardCaptured?.(card);
+      }
       return;
     }
-    if (!e.repeat && e.code === 'KeyO' && !this.inputBlocked) {
+    if (!e.repeat && e.code === 'KeyO' && !this.inputBlocked && this.surveyOverlayOnStart) {
       this.sampleSurveyPoint();
       return;
     }
@@ -2990,8 +3023,8 @@ export class DamingLakeGame {
       weaponCooldownRatio: this.combat.getCooldownRatio(),
       aimTarget,
       season: seasonKey,
-      seasonLabel: palette?.name || '荷风盛夏',
-      timeLabel: this.sky.getModeName?.() || '辰巳 · 清晨',
+      seasonLabel: palette?.name || SEASON_LABELS[seasonKey],
+      timeLabel: this.sky.getModeName?.() || TIME_PERIOD_LABELS[detectCurrentTimePeriod()],
       chaoranLit: !!this.sky.chaoranLit,
       minghuShowActive: !!this.minghuShow.active,
       chaoranFireworksActive: this.chaoranFireworks.active,
@@ -3368,7 +3401,7 @@ export class DamingLakeGame {
     if (mode === 'off') {
       this.callbacks.onNotice?.('卫星底图', '卫星底图：已关闭');
     } else if (mode === 'xray') {
-      this.callbacks.onNotice?.('卫星底图', '卫星底图：透视对齐模式（按 O 采点复制坐标，再按 P 切换）');
+      this.callbacks.onNotice?.('卫星底图', '卫星底图：透视对齐模式（按 O 采点复制坐标，按 Shift+P 切换）');
     } else if (mode === 'ground') {
       this.callbacks.onNotice?.('卫星底图', '卫星底图：水面贴地模式');
     } else {

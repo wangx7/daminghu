@@ -228,7 +228,7 @@ function buildYuanyangAndHuxiDock(solidMat, glowMat, collider, snowMeshes) {
   return root;
 }
 
-// 4. 西区 · 扇面亭 (-436, 155)（移回遐园与奎虚书藏北侧临湖陆地，紧邻扇面泉，彻底告别旧版 (-418,108) 深水悬空 2m！）
+// 4. 西区 · 扇面亭 (-435, 209)（校准移至奎虚书藏南翼以南、扇面泉西侧绿地，避开实测奎虚书藏北翼！）
 function buildShanmianPavilion(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   // 扇形石台与扇形屋顶
@@ -242,7 +242,7 @@ function buildShanmianPavilion(solidMat, glowMat, collider, snowMeshes) {
     v.box(px, 2, pz, px, 6, pz, C.RED);
   }
   g.set(0, 6, 0, C.LANTERN);
-  const grp = place(v, g, solidMat, glowMat, -436, 2, 155, collider, snowMeshes, 7, 0.15);
+  const grp = place(v, g, solidMat, glowMat, -435, 2, 209, collider, snowMeshes, 7, 0.15);
   const sign = createSignboard({ title: '扇面亭', width: 3.6, height: 1.35, bgColor: '#162d54' });
   sign.position.set(0.5, 6.05, -3.18);
   sign.rotation.y = Math.PI;
@@ -276,23 +276,7 @@ function buildWestRockWalls(solidMat, glowMat, collider, snowMeshes) {
     root.add(wg);
   }
 
-  // B) 遐园碑廊石壁 (-404, 195)（退让西长廊 z=181 与扇面泉 (-413,201)，零穿模！）
-  {
-    const v = new Vox(), g = new Vox();
-    v.box(-1, 0, -9, 1, 1, 9, C.STONE_D);
-    v.box(0, 2, -9, 0, 6, 9, (x, y, z) => (z % 4 === 0) ? C.WALL_W : C.ROCK_D);
-    v.box(-2, 7, -10, 2, 7, 10, C.ROOF);
-    for (let z = -8; z <= 8; z += 4) {
-      v.box(2, 1, z, 2, 6, z, C.RED);
-      if (z % 8 === 0) g.set(1, 6, z, C.LANTERN);
-    }
-    const bg = place(v, g, solidMat, glowMat, -404, 2, 195, collider, snowMeshes, 7);
-    const sign = createSignboard({ title: '遐园碑廊', subtitle: '历代名士石刻', width: 4.2, height: 1.5, bgColor: '#2b2b2b' });
-    sign.position.set(1.18, 5.4, 0.5);
-    sign.rotation.y = Math.PI / 2;
-    bg.add(sign);
-    root.add(bg);
-  }
+  // B) 原独立「遐园碑廊石壁 (-407, 152)」已移除：实景历代碑刻嵌于遐园西长廊「金丝榭」白墙内壁，消除北缘冗余双碑廊冲突。
   return root;
 }
 

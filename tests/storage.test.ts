@@ -90,8 +90,14 @@ test('game progress: sanitizes persisted preferences, unlocks and divination his
     antiAddictionEnabled: true,
     antiAddictionMinutes: 15,
   });
-  assert.deepEqual(loadGameUnlocks(), {
+  assert.deepEqual(loadGameUnlocks('summer_lotus'), {
     skins: ['summer_lotus', 'winter_snow'],
+    weapons: ['spring_blaster'],
+    solved: 3,
+    visitedIds: ['chaoranlou'],
+  });
+  assert.deepEqual(loadGameUnlocks('winter_snow'), {
+    skins: ['winter_snow'],
     weapons: ['spring_blaster'],
     solved: 3,
     visitedIds: ['chaoranlou'],

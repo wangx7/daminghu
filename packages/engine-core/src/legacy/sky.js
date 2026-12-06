@@ -73,8 +73,8 @@ export const TIME_PRESETS = {
   },
 };
 
-export function detectCurrentTimePeriod() {
-  const h = new Date().getHours() + new Date().getMinutes() / 60;
+export function detectCurrentTimePeriod(date = new Date()) {
+  const h = date.getHours() + date.getMinutes() / 60;
   if (h >= 5.5 && h < 7.5) return 'dawn';
   if (h >= 7.5 && h < 11.0) return 'morning';
   if (h >= 11.0 && h < 14.5) return 'noon';
@@ -88,7 +88,16 @@ const _CHAORAN_DAY_COLOR = new THREE.Color(0x9a7c4c);
 const _CHAORAN_LIT_COLOR = new THREE.Color(0xffffff);
 
 export class SkyAndLighting {
-  constructor(scene, renderer, camera, waterUniforms, chaoran, initialQuality = 'high') {
+  /**
+   * @param {THREE.Scene} scene
+   * @param {THREE.WebGLRenderer} renderer
+   * @param {THREE.Camera} camera
+   * @param {any} waterUniforms
+   * @param {any} chaoran
+   * @param {string} [initialQuality]
+   * @param {string | null} [initialMode]
+   */
+  constructor(scene, renderer, camera, waterUniforms, chaoran, initialQuality = 'high', initialMode = null) {
     this.scene = scene;
     this.waterUniforms = waterUniforms;
     this.chaoran = chaoran;
@@ -241,16 +250,16 @@ export class SkyAndLighting {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
 
+    this.mode = initialMode && TIME_PRESETS[initialMode] ? initialMode : detectCurrentTimePeriod();
+    this.nightFactor = 0;
+    this.chaoranLit = this.mode === 'night';
+    this.chaoranGlowVal = this.chaoranLit ? 1.0 : 0.0;
+
     const isWebGL2 = !!renderer.capabilities?.isWebGL2;
     const maxHwSamples = renderer.capabilities?.maxSamples ?? 2;
     const wantSamples = !isWebGL2 || initialQuality === 'low' ? 0 : (initialQuality === 'high' || initialQuality === 'ultra' ? 4 : 2);
     this._rtSamples = Math.min(maxHwSamples, wantSamples);
     this._buildComposer(this._rtSamples);
-
-    this.mode = detectCurrentTimePeriod();
-    this.nightFactor = 0;
-    this.chaoranLit = this.mode === 'night';
-    this.chaoranGlowVal = this.chaoranLit ? 1.0 : 0.0;
 
     this.setMode(this.mode);
   }

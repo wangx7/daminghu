@@ -99,6 +99,10 @@ async function mountGame() {
           store.magicArenaOpen = true;
           store.tabletopHud = game.value?.getTabletopHudSnapshot() ?? null;
         },
+        onPostcardCaptured: (card) => {
+          store.garageOpen = false;
+          store.postcard = card;
+        },
         onTabletopHudChange: (snap) => {
           store.tabletopHud = snap;
         },

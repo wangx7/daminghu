@@ -14,6 +14,7 @@ import {
 } from './map_data.js';
 import { GATES } from './gates.js';
 import { ISLAND_WILLOW_SPOTS } from './landmarks_full.js';
+import { detectCurrentSeason } from './seasons.js';
 
 // 官方挂牌登记古树名木单源表（参照济南市大明湖景区古树名木档案与保护名录）
 export const ANCIENT_TREES = [
@@ -36,6 +37,17 @@ export const ANCIENT_TREES = [
   { id: 'JX-G1', name: '稼轩祠西古银杏', species: 'ginkgo', x: -541, z: 100, height: 13.5, yaw: 0.6 },
   { id: 'JX-G2', name: '稼轩祠东古银杏', species: 'ginkgo', x: -509, z: 100, height: 13.8, yaw: 2.4 },
   { id: 'XY-C1', name: '遐园古桧柏', species: 'conifer', x: -344, z: 178, height: 11.2, yaw: 1.1 },
+  // 遐园实景定景古树群（对照 01/02/13/14/15 实景照：读书堂树池双法桐、东门斜柳、荷塘垂柳、抱璧堂前白杨、玉带河岸柳、浩然亭侧松）
+  { id: 'XY-P1', name: '遐园树池西法桐', species: 'broadleaf', x: -374, z: 204, height: 15.0, yaw: 0.4 },
+  { id: 'XY-P2', name: '遐园树池东法桐', species: 'broadleaf', x: -362, z: 204, height: 13.8, yaw: 1.9 },
+  { id: 'XY-W1', name: '遐园东门古柳', species: 'willow', x: -309, z: 199, height: 10.5, yaw: 1.35 },
+  { id: 'XY-W2', name: '遐园荷塘东北垂柳', species: 'willow', x: -347, z: 213, height: 9.5, yaw: 3.1 },
+  { id: 'XY-W3', name: '遐园荷塘西北垂柳', species: 'willow', x: -376, z: 214, height: 9.8, yaw: 2.7 },
+  { id: 'XY-W4', name: '遐园荷塘南岸垂柳', species: 'willow', x: -355, z: 234, height: 9.2, yaw: 0.1 },
+  { id: 'XY-W5', name: '遐园金丝榭岸柳', species: 'willow', x: -392, z: 185, height: 8.8, yaw: 1.55 },
+  { id: 'XY-B1', name: '抱璧堂东侧高杨', species: 'broadleaf', x: -358, z: 160, height: 13.5, yaw: 0.8 },
+  { id: 'XY-B2', name: '抱璧堂西侧高杨', species: 'broadleaf', x: -380, z: 160, height: 12.8, yaw: 2.3 },
+  { id: 'XY-C2', name: '浩然亭侧古松', species: 'conifer', x: -319, z: 159, height: 10.5, yaw: 0.5 },
 ];
 
 // 历下亭岛其余 5 株临水古柳（与寿星柳及 ISLAND_WILLOW_SPOTS 37 株合共全湖 43 株岛柳）
@@ -58,7 +70,7 @@ const STATIC_CLEAR_SPOTS = [
   [73, 285, 16],    // 江西会馆
   [533, 110, 16],   // 玉斌府
   [327, 76, 12],    // 二郎庙
-  [-454, 176, 28],  // 奎虚书藏
+  [-444, 173, 32],  // 奎虚书藏（卫星正射校准）
   [355, -331, 15],  // 明昌钟亭
   [-778, -280, 16], // 旋转木马
   [-738, -308, 20], // 过山车站台与起步段
@@ -94,7 +106,7 @@ const STATIC_CLEAR_SPOTS = [
   [-798, -62, 14],  // 鸳鸯亭
   [-790, -48, 15],  // 湖西码头
   [-605, 118, 16],  // 王尽美旧居
-  [-436, 155, 13],  // 扇面亭
+  [-435, 209, 12],  // 扇面亭（奎虚书藏南侧）
   [130, -376, 17],  // 临时指挥部旧址
   [130, -351, 11],  // 月下亭
   [-842, 188, 14],  // 毛泽东词碑影壁
@@ -119,8 +131,11 @@ const STATIC_CLEAR_SPOTS = [
   [428, 137, 11],   // 灰山亭
   [-637, 171, 11],  // 闹春亭
   [-59, 344, 11],   // 问山亭
-  [-368, 198, 22],  // 遐园核心院落
-  [-404, 195, 12],  // 遐园碑廊
+  [-369, 192, 15],  // 遐园读书堂遗址核心庭院广场（收窄净空让周边树冠与树池法桐自然成荫）
+  [-406, 190, 14],  // 尼山书院（东南红砖配楼）
+  [-369, 154, 13],  // 国学讲堂（抱璧堂，校准 19×9m）
+  [-389, 233, 13],  // 明漪舫（东西横置金丝榭南端）
+  [-388, 174, 8],   // 玉佩桥
   [-508, -275, 12], // 小沧浪
   [-545, -284, 11], // 得月亭
   [-496, -284, 11], // 铁公祠东门
@@ -1236,7 +1251,13 @@ function uploadRange(attr, count) {
 }
 
 export class VegetationSystem {
-  constructor(scene, collider) {
+  /**
+   * @param {THREE.Scene} scene
+   * @param {any} [collider]
+   * @param {string} [initialSeason]
+   */
+  constructor(scene, collider = null, initialSeason = detectCurrentSeason()) {
+    const resolvedSeason = SEASON_SPECIES_STYLE[initialSeason] ? initialSeason : detectCurrentSeason();
     this.scene = scene;
     this.collider = collider;
     this.group = new THREE.Group();
@@ -1244,7 +1265,7 @@ export class VegetationSystem {
     scene.add(this.group);
 
     this.uTime = { value: 0 };
-    this.season = 'summer';
+    this.season = resolvedSeason;
     this.quality = 'high';
     this.placements = [];
     this.ancientCount = 0;
@@ -1268,7 +1289,7 @@ export class VegetationSystem {
     this._speciesRgb = {};
 
     this._buildAll();
-    this.setSeason('summer');
+    this.setSeason(resolvedSeason);
   }
 
   _isBlocked(wx, wz, allowIsland = false, checkRoad = true) {
@@ -1438,6 +1459,9 @@ export class VegetationSystem {
       } else if (at.species === 'ginkgo') {
         protoKey = 'broadleaf';
         speciesKey = 'ginkgo';
+      } else if (at.species === 'willow') {
+        protoKey = hash(at.x, at.z, 7) < 0.5 ? 'willow0' : 'willow1';
+        speciesKey = 'willow';
       }
       if (addInstance(protoKey, speciesKey, at.x, baseY, at.z, at.height, at.yaw, 'ancient', 0)) {
         this.ancientCount++;

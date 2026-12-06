@@ -327,5 +327,13 @@ withDefaults(
       <rect x="5" y="11" width="14" height="10" rx="2" />
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
     </template>
+    <template v-else-if="name === 'user'">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+    </template>
+    <path
+      v-else-if="name === 'upload'"
+      d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 15V4m-4.5 4.5L12 4l4.5 4.5"
+    />
   </svg>
 </template>

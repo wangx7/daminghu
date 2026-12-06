@@ -39,6 +39,9 @@ import {
   buildNanfengciMain,
   buildHuibolou,
   buildMingchangPavilion,
+  buildMingchangStele,
+  buildXiayuan,
+  buildKuixu,
   buildOushenci,
   buildQuehuaPaifang,
   buildSijiaPaifang,
@@ -47,7 +50,13 @@ import {
   buildQiuliu,
   buildQuehuaju,
 } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_extra.js'))};
-import { buildClassicHall, buildScenicPavilion } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_full.js'))};
+import {
+  buildClassicHall,
+  buildScenicPavilion,
+  buildOceanWorld,
+  buildHupanYuhe,
+  buildMinghuDing,
+} from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks_full.js'))};
 
 const outDir = ${JSON.stringify(outDir)};
 const renderScript = ${JSON.stringify(resolve(rootDir, 'scripts/render-signboard.py'))};
@@ -171,7 +180,10 @@ function countTriangles(root) {
   return Math.round(tris);
 }
 
+const requestedIds = new Set(process.argv.slice(2).filter(Boolean));
+
 async function exportLandmark(id, buildFn) {
+  if (requestedIds.size > 0 && !requestedIds.has(id)) return;
   const solidMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.78,
@@ -312,6 +324,12 @@ async function main() {
   await exportLandmark('huanbo_pavilion', (s, g, c, sn) =>
     buildScenicPavilion('湖心亭', -242, -70, 'grand_square', s, g, c, sn),
   );
+  await exportLandmark('mingchang_stele', (s, g, c, sn) => buildMingchangStele(s, g, c, sn));
+  await exportLandmark('xiayuan', (s, g, c, sn) => buildXiayuan(s, g, c, sn));
+  await exportLandmark('kuixu', (s, g, c, sn) => buildKuixu(s, g, c, sn));
+  await exportLandmark('ocean_world', (s, g, c, sn) => buildOceanWorld(s, g, c, sn));
+  await exportLandmark('yuhe', (s, _g, c, sn) => buildHupanYuhe(s, c, sn).group);
+  await exportLandmark('minghu_ding', (s, g, c, sn) => buildMinghuDing(s, g, c, sn));
 }
 
 main().catch((err) => {
@@ -339,7 +357,7 @@ try {
       three: engineRequire.resolve('three'),
     },
   });
-  execFileSync(process.execPath, [bundled], { stdio: 'inherit', cwd: rootDir });
+  execFileSync(process.execPath, [bundled, ...process.argv.slice(2)], { stdio: 'inherit', cwd: rootDir });
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

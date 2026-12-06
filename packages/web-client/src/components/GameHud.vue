@@ -10,6 +10,7 @@ import {
   SKIN_MAP,
   WEAPON_CATALOG,
   WEAPON_MAP,
+  detectDefaultSkinId,
   type BgmScene,
   type EquippedFireworkId,
   type EquippedWeaponId,
@@ -26,6 +27,7 @@ import { useGameStore, type GarageTab } from '../stores/gameStore';
 import { useMinimap } from '../composables/useMinimap';
 import MobileControls from './MobileControls.vue';
 import HudIcon from './HudIcon.vue';
+import PlayerAvatar from './PlayerAvatar.vue';
 import {
   FIREWORK_ICON_MAP,
   PLAYER_ACTION_ICON_MAP,
@@ -38,6 +40,7 @@ const Showcase3D = defineAsyncComponent(() => import('./Showcase3D.vue'));
 const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
 const DivinationModal = defineAsyncComponent(() => import('./DivinationModal.vue'));
 const MultiplayerPanel = defineAsyncComponent(() => import('./MultiplayerPanel.vue'));
+const ProfilePanel = defineAsyncComponent(() => import('./ProfilePanel.vue'));
 const MatchResultModal = defineAsyncComponent(() => import('./MatchResultModal.vue'));
 const TabletopOverlayHud = defineAsyncComponent(() => import('./boardgames/TabletopOverlayHud.vue'));
 
@@ -183,8 +186,16 @@ function togglePerfOverlay() {
 }
 
 // 左侧王者荣耀 3D 英雄展台预览状态
+const defaultSeasonSkinId = detectDefaultSkinId();
 const previewSkinId = ref<SkinId>(store.hud.skinId);
 const previewWeaponId = ref<EquippedWeaponId>(store.hud.weaponId);
+
+watch(
+  () => store.hud.skinId,
+  (id) => {
+    if (!store.garageOpen) previewSkinId.value = id;
+  },
+);
 
 const currentSkin = computed(() => SKIN_MAP[store.hud.skinId]);
 const previewSkin = computed(() => SKIN_MAP[previewSkinId.value]);
@@ -585,14 +596,17 @@ function downloadPostcard() {
 
     <!-- 左上角：王者荣耀召唤师铭牌 + 生命条 + 一键多玩法秒切条 -->
     <div class="hud-tl-stack">
-      <div class="hud-tl interactive" @click="openGarage('skins')">
-        <div class="avatar-seal">
-          <span>{{ store.playerNickname.slice(0, 1) || '团' }}</span>
-        </div>
+      <div class="hud-tl interactive" title="点击编辑个人名帖与头像" @click="openGarage('profile')">
+        <PlayerAvatar
+          :nickname="store.playerNickname"
+          :preset="store.playerAvatarPreset"
+          :custom-data-url="store.playerCustomAvatar"
+          size="md"
+        />
         <div class="player-meta">
           <div class="player-name-row">
             <span class="player-nick">{{ store.playerNickname }}</span>
-            <span class="skin-pill">{{ equippedWeapon ? equippedWeapon.name.slice(0, 4) : currentSkin.name }}</span>
+            <span class="skin-pill">{{ store.playerTitle || (equippedWeapon ? equippedWeapon.name.slice(0, 4) : currentSkin.name) }}</span>
           </div>
           <div class="tl-hp-row">
             <div class="tl-hp-track" :class="{ low: store.hud.hp <= 35 }">
@@ -990,7 +1004,11 @@ function downloadPostcard() {
         <div class="garage-left">
           <div class="garage-brand">
             <span class="brand-tag"><HudIcon name="emblem" size="xs" /> 万象天工 · 英雄备战台</span>
-            <template v-if="store.garageTab === 'weapons'">
+            <template v-if="store.garageTab === 'profile'">
+              <h3>{{ store.playerNickname }}</h3>
+              <p>{{ store.playerTitle ? `江湖称号：${store.playerTitle} · 华服：${previewSkin.name}` : `当前华服：${previewSkin.name}` }}</p>
+            </template>
+            <template v-else-if="store.garageTab === 'weapons'">
               <h3>{{ previewWeapon ? previewWeapon.name : '空手漫游姿态' }}</h3>
               <p>{{ previewWeapon ? `${previewWeapon.role} · 华服：${previewSkin.name}` : `穿戴：${previewSkin.name} · 闲庭信步` }}</p>
             </template>
@@ -1035,6 +1053,10 @@ function downloadPostcard() {
         <div class="garage-right">
           <div class="garage-tabs-bar">
             <div class="garage-tabs" role="tablist">
+              <button :class="{ active: store.garageTab === 'profile' }" @click="store.garageTab = 'profile'">
+                <HudIcon name="user" size="sm" />
+                <span>个人名帖</span>
+              </button>
               <button :class="{ active: store.garageTab === 'modes' }" @click="store.garageTab = 'modes'">
                 <HudIcon name="swords" size="sm" />
                 <span>万象玩法</span>
@@ -1072,8 +1094,13 @@ function downloadPostcard() {
             </button>
           </div>
 
+          <!-- Tab 0: 个人名帖（昵称 / 称号 / 头像定制） -->
+          <div v-if="store.garageTab === 'profile'" class="garage-body">
+            <ProfilePanel />
+          </div>
+
           <!-- Tab 1: 万象玩法（王者荣耀风格海报卡片 + 跨场景秒传） -->
-          <div v-if="store.garageTab === 'modes'" class="garage-body">
+          <div v-else-if="store.garageTab === 'modes'" class="garage-body">
             <div class="section-label">核心竞技与探索模式（全地图/游乐场内皆可就地开战，自动收烟花切主武器）</div>
             <div class="hok-mode-grid">
               <div
@@ -1267,7 +1294,7 @@ function downloadPostcard() {
                 @click="previewSkinId = skin.id"
               >
                 <div class="skin-swatch" :style="{ background: skin.previewGradient }">
-                  <span class="swatch-badge">{{ skin.tag }}</span>
+                  <span class="swatch-badge">{{ skin.id === defaultSeasonSkinId ? '当季免费' : skin.tag }}</span>
                   <span class="swatch-status">{{ store.unlockedSkins.includes(skin.id) ? '已拥有' : '免费解锁' }}</span>
                 </div>
                 <strong>{{ skin.name }}</strong>
@@ -1517,7 +1544,7 @@ function downloadPostcard() {
                 </div>
                 <ul class="guide-list">
                   <li><b>手机端</b>：左下角灵动星轨摇杆走位，右下角<b>普攻大圆盘按住拖动即可边瞄准边连发</b>；扇形三技能键支持<b>一键拔枪、切枪、烟花秒切战斗、场景互动</b>。</li>
-                  <li><b>电脑端</b>：<kbd>W A S D</kbd> 移动，<kbd>Space</kbd> 三段轻功跳，装备武器后<b>左键开火</b>，<kbd>1/2/3</kbd> 秒切兵器，<kbd>0</kbd> 收枪，<kbd>B</kbd> 切烟花。</li>
+                  <li><b>电脑端</b>：<kbd>W A S D</kbd> 移动，<kbd>Space</kbd> 三段轻功跳，装备武器后<b>左键开火</b>，<kbd>1/2/3</kbd> 秒切兵器，<kbd>0</kbd> 收枪，<kbd>B</kbd> 切烟花，<kbd>P</kbd> 拍明信片。</li>
                 </ul>
               </div>
 

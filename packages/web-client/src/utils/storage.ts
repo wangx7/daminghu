@@ -7,6 +7,7 @@ export const STORAGE_KEYS = {
   divination: 'daminghu_divination_v1',
   prefs: 'daminghu_prefs_v1',
   nickname: 'daminghu_nickname_v1',
+  profile: 'daminghu_profile_v1',
   boardScore: 'daminghu_board_score_v1',
   bgmVolume: 'daminghu.bgmVol',
   aimSensitivity: 'daminghu.aimSensitivity',

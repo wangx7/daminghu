@@ -316,7 +316,7 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 28);
+  assert.equal(landmarks.length, 34);
 
   withCanvasStub(() => {
     const scene = new THREE.Scene();
@@ -537,6 +537,40 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.isSolid(-246.5, 11.5, -70.0), false, 'Huanbo 2F flight shaft opening must stay passable');
     assert.equal(collider.isSolid(-235.5, 6.0, -63.5), true, 'Huanbo 1F corner pillar should be solid');
 
+    // 29) 明昌晨钟古碑：底座可站立、碑体实心
+    assert.equal(collider.hasGroundSupport(59.5, 3.05, 207.5, 0.42), true, 'Mingchang stele base should support standing');
+    assert.equal(collider.isSolid(59.5, 5.0, 206.5), true, 'Mingchang stele body should be solid');
+
+    // 30) 遐园（民国 1:500 蓝图 + 冬季无叶正射校准）：东正门/博艺月洞门/省图廊门畅通、东西向明漪舫可步入、玉佩桥与抱璧堂中轴石桥可站立
+    assert.equal(collider.collidesBox(-313.0, 3.1, 194.5, 0.42, 1.45), false, 'Xiayuan east gate doorway should be open');
+    assert.equal(collider.collidesBox(-397.5, 3.1, 190.5, 0.42, 1.45), false, 'Xiayuan Jinsixie Boyi moon gate passage should be open');
+    assert.equal(collider.collidesBox(-418.0, 3.1, 166.5, 0.42, 1.45), false, 'Xiayuan Shandong Library east-facing corridor gate should be open');
+    assert.equal(collider.collidesBox(-407.5, 3.1, 174.5, 0.42, 1.45), false, 'Xiayuan Nishan north connector archway should be open');
+    assert.equal(collider.collidesBox(-388.5, 4.1, 233.5, 0.42, 1.45), false, 'Xiayuan east-west Mingyi Boat interior should be walkable');
+    assert.equal(collider.hasGroundSupport(-387.5, 6.05, 174.5, 0.42), true, 'Xiayuan Yupei Bridge arch crest should support standing');
+    assert.equal(collider.hasGroundSupport(-369.0, 5.05, 166.5, 0.42), true, 'Xiayuan Baobi Hall central axis bridge should support standing');
+    assert.equal(collider.hasGroundSupport(-369.0, 3.05, 159.5, 0.42), true, 'Xiayuan Baobi Hall front steps should support standing');
+    assert.equal(collider.isSolid(-324.5, 5.0, 194.5), true, 'Xiayuan east-gate Taihu rockery should be solid');
+    assert.equal(collider.isSolid(-369.0, 5.5, 153.5), true, 'Xiayuan Baobi Hall (Guoxue Jiangtang) should be solid');
+    assert.equal(collider.isSolid(-406.0, 7.0, 190.0), true, 'Xiayuan Nishan Academy red-brick hall should be solid');
+
+    // 31) 奎虚书藏（实测校准复原）：东门石阶可站立、五段红砖前脸与西三翼实心、西凹院畅通
+    assert.equal(collider.hasGroundSupport(-422.5, 3.05, 173.5, 0.42), true, 'Kuixu east portico steps should support standing');
+    assert.equal(collider.isSolid(-430.0, 8.0, 173.5), true, 'Kuixu east 5-section front spine should be solid');
+    assert.equal(collider.isSolid(-456.0, 8.0, 173.5), true, 'Kuixu central west wing should be solid');
+    assert.equal(collider.isSolid(-452.0, 8.0, 163.5), false, 'Kuixu west courtyard recess should be open');
+
+    // 32) 济南海底世界：场馆主体实心
+    assert.equal(collider.isSolid(-674.5, 6.0, -284.5), true, 'Ocean World main hall should be solid');
+
+    // 33) 湖畔雨荷：汉白玉池台可站立、雕像花灯主体实心防穿模
+    assert.equal(collider.hasGroundSupport(32.5, 4.05, -329.0, 0.42), true, 'Yuhe marble terrace should support standing');
+    assert.equal(collider.isSolid(32.5, 8.0, -335.5), true, 'Yuhe statue body should be solid');
+
+    // 34) 明湖宝鼎：石坛外缘可站立、青铜巨鼎主体实心
+    assert.equal(collider.hasGroundSupport(-53.0, 8.05, -367.5, 0.42), true, 'Minghu Ding marble altar should support standing');
+    assert.equal(collider.isSolid(-57.5, 11.0, -367.5), true, 'Minghu Ding cauldron body should be solid');
+
     voxelMat.dispose();
   });
 });
@@ -550,7 +584,7 @@ test('landmarks.json: default manifest parses cleanly and all referenced GLB ass
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 28);
+  assert.equal(landmarks.length, 34);
   assert.deepEqual(
     landmarks.map((lm) => lm.id),
     [
@@ -582,6 +616,12 @@ test('landmarks.json: default manifest parses cleanly and all referenced GLB ass
       'quehuaju',
       'tianxin_pavilion',
       'huanbo_pavilion',
+      'mingchang_stele',
+      'xiayuan',
+      'kuixu',
+      'ocean_world',
+      'yuhe',
+      'minghu_ding',
     ],
   );
 

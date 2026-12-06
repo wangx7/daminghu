@@ -1,4 +1,6 @@
 export * from './skins';
+export * from './environment';
+export * from './profile';
 export * from './weapons';
 export * from './types';
 export * from './quiz';

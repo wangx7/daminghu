@@ -9,6 +9,7 @@ import { lotusPad, lotusFlower } from './voxel/props.js';
 import {
   WORLD, TERRAIN, sampleTerrain, LOTUS_ZONES, DOCKS, LANDMARKS, getWaterSignedDist, getWaterPushDir,
 } from './map_data.js';
+import { detectCurrentSeason } from './seasons.js';
 
 const ROAD_DARK_1 = linc(0x5d626b);
 const ROAD_DARK_2 = linc(0x545961);
@@ -123,7 +124,7 @@ const EXTRA_CLEAR_SPOTS = [
   [373, -340, 14], [165, 212, 16], [310, 24, 20], [458, 94, 15], [398, -10, 18],
   [-320, 210, 16], [-400, 208, 16], [-368, 198, 28], [-404, 195, 14], [-842, 188, 15],
   [45, -379, 40], [142, 7, 24], [337, 111, 24], [99, 196, 18], [88, 224, 16], [327, 76, 12],
-  [-454, 176, 30], [355, -331, 16], [331, -293, 16], [350, -301, 14], [-778, -280, 16],
+  [-444, 173, 30], [355, -331, 16], [331, -293, 16], [350, -301, 14], [-778, -280, 16],
   [148, -336, 8], [175, -339, 8], [171, -334, 7], [513, -114, 22], [513, -32, 22],
   [498, -327, 30], [566, 107, 20], [533, 110, 16], [-436, 155, 14], [-196, 260, 13], [-482, -280, 13],
   [582, -348, 20], [680, 92, 30], [766, -155, 30], [-105, 228, 26], [-116, -355, 26],
@@ -250,8 +251,10 @@ export class ChunkWorld {
    * @param {THREE.Scene} scene
    * @param {THREE.Material} mat
    * @param {any} [collider]
+   * @param {string} [initialSeason]
    */
-  constructor(scene, mat, collider = null) {
+  constructor(scene, mat, collider = null, initialSeason = detectCurrentSeason()) {
+    const resolvedSeason = SEASON_PALETTES[initialSeason] ? initialSeason : detectCurrentSeason();
     this.scene = scene;
     this.mat = mat;
     this.collider = collider;
@@ -259,7 +262,7 @@ export class ChunkWorld {
     this.group = new THREE.Group();
     this.group.matrixAutoUpdate = false;
     scene.add(this.group);
-    this.palette = SEASON_PALETTES.summer;
+    this.palette = SEASON_PALETTES[resolvedSeason];
 
     this.lampMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -278,7 +281,7 @@ export class ChunkWorld {
     this.viewRadius = 5;
     this.lastCX = null;
     this.lastCZ = null;
-    this.season = 'summer';
+    this.season = resolvedSeason;
 
     // 注册全湖木栈道码头的永久 3D 支撑碰撞盒（按岸线泊船朝向自适应长轴，湖西专用石木码头由西区模块独立注册）
     if (this.collider) {
@@ -612,7 +615,7 @@ export class ChunkWorld {
       this.heroLotuses.push(padEntry);
     });
 
-    this._syncHeroLotusSeason(true);
+    this._syncHeroLotusSeason(!!this.palette.showLotus);
   }
 
   _syncHeroLotusSeason(enabled) {

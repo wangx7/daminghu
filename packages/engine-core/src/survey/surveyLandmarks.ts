@@ -14,7 +14,7 @@ const SURVEY_COLLIDER_SCOPE = 'survey_landmarks';
 const DEFAULT_LOAD_CONCURRENCY = 6;
 const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
 
-type EmissiveControlKind = 'chaoran' | 'lixia_window' | 'generic';
+type EmissiveControlKind = 'chaoran' | 'lixia_window' | 'yuhe' | 'generic';
 
 interface EmissiveControl {
   kind: EmissiveControlKind;
@@ -292,7 +292,9 @@ export class SurveyLandmarkLoader {
         ? 'chaoran'
         : entry.id === 'lixia_pavilion' || entry.replaceId === 'lixia_pavilion'
           ? 'lixia_window'
-          : 'generic';
+          : entry.id === 'yuhe' || entry.replaceId === 'yuhe'
+            ? 'yuhe'
+            : 'generic';
     const seen = new Set<THREE.Material>();
     obj.traverse((child) => {
       const mesh = child as THREE.Mesh;
@@ -337,6 +339,8 @@ export class SurveyLandmarkLoader {
         if (ctrl.dayColor) {
           ctrl.mat.color.copy(ctrl.dayColor).lerp(ctrl.baseColor, windowWeight);
         }
+      } else if (ctrl.kind === 'yuhe') {
+        ctrl.mat.emissiveIntensity = 0.14 + Math.max(0, nightFactor) * 0.88;
       } else {
         ctrl.mat.emissiveIntensity = windowWeight * 1.1;
       }

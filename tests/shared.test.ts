@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AVATAR_PRESETS,
+  AVATAR_PRESET_MAP,
   FIREWORK_TOOLS,
   HEXAGRAMS_64,
   PLAYER_ACTIONS,
   PLAYER_ACTION_MAP,
+  PLAYER_TITLE_PRESETS,
+  SEASON_LABELS,
+  SEASON_ORDER,
   SEASON_SKINS,
   SKIN_MAP,
+  TIME_PERIOD_LABELS,
+  TIME_PERIOD_ORDER,
   WEAPON_CATALOG,
   WEAPON_MAP,
   answerFollowUpQuestion,
@@ -15,10 +22,20 @@ import {
   castLiuYao,
   castMeiHua,
   castXiaoLiuRen,
+  detectCurrentSeason,
+  detectCurrentTimePeriod,
+  detectDefaultSkinId,
   detectTopicFromQuestion,
   evaluateTiYong,
   getHexagramByTrigrams,
+  getSkinForSeason,
+  isValidAvatarPreset,
+  isValidCustomAvatarDataUrl,
   pickQuizQuestion,
+  pickRandomNickname,
+  sanitizeNickname,
+  sanitizeProfileBio,
+  sanitizeProfileTitle,
   textToDivinationNumbers,
 } from '../packages/shared/src/index.ts';
 
@@ -163,4 +180,74 @@ test('divination & quiz fixes: moving-line topicAdvice consistency, BaZi date cl
   const exclude = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'];
   const picked = pickQuizQuestion('poetry', exclude);
   assert.equal(picked.id, 'p12');
+});
+
+test('environment defaults: detectCurrentSeason and detectCurrentTimePeriod follow real calendar and clock', () => {
+  assert.deepEqual(SEASON_ORDER, ['spring', 'summer', 'autumn', 'winter']);
+  for (const s of SEASON_ORDER) {
+    assert.ok(SEASON_LABELS[s].length > 0);
+  }
+  assert.deepEqual(TIME_PERIOD_ORDER, ['dawn', 'morning', 'noon', 'afternoon', 'sunset', 'night']);
+  for (const tp of TIME_PERIOD_ORDER) {
+    assert.ok(TIME_PERIOD_LABELS[tp].length > 0);
+  }
+
+  // 全年 12 个月按北半球气象四季映射：3-5 春、6-8 夏、9-11 秋、12-2 冬
+  const expectedByMonth = [
+    'winter', 'winter',
+    'spring', 'spring', 'spring',
+    'summer', 'summer', 'summer',
+    'autumn', 'autumn', 'autumn',
+    'winter',
+  ] as const;
+  for (let m = 0; m < 12; m++) {
+    assert.equal(
+      detectCurrentSeason(new Date(2026, m, 15, 12, 0)),
+      expectedByMonth[m],
+      `Month ${m + 1} should map to ${expectedByMonth[m]}`,
+    );
+  }
+
+  // 6 大时辰边界核验
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 6, 0)), 'dawn');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 9, 0)), 'morning');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 12, 30)), 'noon');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 15, 30)), 'afternoon');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 18, 33)), 'sunset');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 21, 0)), 'night');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 3, 0)), 'night');
+
+  // 四季默认华服映射
+  assert.equal(getSkinForSeason('spring'), 'spring_willow');
+  assert.equal(getSkinForSeason('summer'), 'summer_lotus');
+  assert.equal(getSkinForSeason('autumn'), 'autumn_maple');
+  assert.equal(getSkinForSeason('winter'), 'winter_snow');
+  assert.equal(detectDefaultSkinId(new Date(2026, 3, 15)), 'spring_willow');
+  assert.equal(detectDefaultSkinId(new Date(2026, 6, 15)), 'summer_lotus');
+  assert.equal(detectDefaultSkinId(new Date(2026, 9, 15)), 'autumn_maple');
+  assert.equal(detectDefaultSkinId(new Date(2026, 11, 6)), 'winter_snow');
+});
+
+test('player profile: presets, sanitizers and avatar validation', () => {
+  assert.equal(AVATAR_PRESETS.length, 8);
+  for (const preset of AVATAR_PRESETS) {
+    assert.equal(AVATAR_PRESET_MAP[preset.id]?.name, preset.name);
+    assert.equal(isValidAvatarPreset(preset.id), true);
+  }
+  assert.equal(isValidAvatarPreset('unknown_preset'), false);
+  assert.ok(PLAYER_TITLE_PRESETS.length >= 6);
+
+  assert.equal(sanitizeNickname('  明湖剑仙  '), '明湖剑仙');
+  assert.equal(sanitizeNickname('一二三四五六七八九十一二三四'), '一二三四五六七八九十一二');
+  assert.equal(sanitizeProfileTitle('  超然赏灯客超长  '), '超然赏灯客超长');
+  assert.equal(sanitizeProfileTitle('一二三四五六七八九'), '一二三四五六七八');
+  assert.equal(sanitizeProfileBio('第一行\n第二行'), '第一行 第二行');
+
+  assert.equal(isValidCustomAvatarDataUrl('data:image/jpeg;base64,AAAA'), true);
+  assert.equal(isValidCustomAvatarDataUrl('data:image/svg+xml;base64,AAAA'), false);
+  assert.equal(isValidCustomAvatarDataUrl('https://example.com/a.png'), false);
+
+  const rolled = pickRandomNickname('明湖剑仙');
+  assert.notEqual(rolled, '明湖剑仙');
+  assert.ok(rolled.length >= 2 && rolled.length <= 12);
 });

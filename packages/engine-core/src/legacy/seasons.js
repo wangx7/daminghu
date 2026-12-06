@@ -2,13 +2,25 @@
 // 春：粉色花瓣与轻舞柳絮 | 夏：夜色流萤 | 秋：金黄银杏与红枫落叶 | 冬：漫天体素飘雪
 import { Bits, hash } from './voxel/vox.js';
 
+export function detectCurrentSeason(date = new Date()) {
+  const month = date.getMonth() + 1;
+  if (month >= 3 && month <= 5) return 'spring';
+  if (month >= 6 && month <= 8) return 'summer';
+  if (month >= 9 && month <= 11) return 'autumn';
+  return 'winter';
+}
+
 export class SeasonWeather {
-  constructor(scene) {
+  /**
+   * @param {any} scene
+   * @param {string} [initialSeason]
+   */
+  constructor(scene, initialSeason = detectCurrentSeason()) {
     this.scene = scene;
     this.count = 420;
     this.bits = new Bits(this.count);
     scene.add(this.bits.mesh);
-    this.season = 'summer';
+    this.season = initialSeason || detectCurrentSeason();
 
     // 预生成粒子局部种子偏移（始终跟随团团周边 75m×36m 空间循环）
     this.particles = [];

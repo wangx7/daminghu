@@ -1,12 +1,20 @@
 import {
   SEASON_SKINS,
   WEAPON_CATALOG,
+  detectDefaultSkinId,
+  isValidAvatarPreset,
+  isValidCustomAvatarDataUrl,
+  sanitizeNickname,
+  sanitizeProfileBio,
+  sanitizeProfileTitle,
+  type AvatarPresetId,
   type DivinationResult,
+  type PlayerProfile,
   type QuizCategory,
   type SkinId,
   type WeaponId,
 } from '@daminghu/shared';
-import { STORAGE_KEYS, readJson } from './storage';
+import { STORAGE_KEYS, readJson, readStorage } from './storage';
 
 export interface SavedGamePreferences {
   quizCategory: QuizCategory;
@@ -64,10 +72,33 @@ export function loadDivinationHistory(): DivinationResult[] {
     .slice(0, 12);
 }
 
-export function loadGameUnlocks(): SavedGameUnlocks {
+export function loadPlayerProfile(): PlayerProfile {
+  const parsed = readJson(STORAGE_KEYS.profile);
+  const legacyNick = sanitizeNickname(readStorage(STORAGE_KEYS.nickname) || '');
+  const profileNick =
+    parsed && typeof parsed.nickname === 'string' ? sanitizeNickname(parsed.nickname) : '';
+  const avatarPreset: AvatarPresetId =
+    parsed && isValidAvatarPreset(parsed.avatarPreset) ? parsed.avatarPreset : 'initial';
+  const customAvatarDataUrl =
+    parsed && isValidCustomAvatarDataUrl(parsed.customAvatarDataUrl)
+      ? parsed.customAvatarDataUrl
+      : null;
+  const title = parsed && typeof parsed.title === 'string' ? sanitizeProfileTitle(parsed.title) : '';
+  const bio = parsed && typeof parsed.bio === 'string' ? sanitizeProfileBio(parsed.bio) : '';
+
+  return {
+    nickname: profileNick || legacyNick || `团团${Math.floor(100 + Math.random() * 900)}`,
+    avatarPreset,
+    customAvatarDataUrl,
+    title,
+    bio,
+  };
+}
+
+export function loadGameUnlocks(defaultSkinId: SkinId = detectDefaultSkinId()): SavedGameUnlocks {
   const parsed = readJson(STORAGE_KEYS.unlocks);
   if (!parsed) {
-    return { skins: ['summer_lotus'], weapons: [], solved: 0, visitedIds: [] };
+    return { skins: [defaultSkinId], weapons: [], solved: 0, visitedIds: [] };
   }
 
   const skins: SkinId[] = Array.isArray(parsed.skins)
@@ -79,8 +110,8 @@ export function loadGameUnlocks(): SavedGameUnlocks {
           ),
         ),
       )
-    : ['summer_lotus'];
-  if (!skins.includes('summer_lotus')) skins.unshift('summer_lotus');
+    : [defaultSkinId];
+  if (!skins.includes(defaultSkinId)) skins.unshift(defaultSkinId);
 
   return {
     skins,

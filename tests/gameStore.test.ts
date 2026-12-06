@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
-import { DEFAULT_ROOM_CONFIG, type DivinationResult, type HudSnapshot, type RoomSnapshot } from '@daminghu/shared';
+import {
+  DEFAULT_ROOM_CONFIG,
+  detectDefaultSkinId,
+  type DivinationResult,
+  type HudSnapshot,
+  type RoomSnapshot,
+} from '@daminghu/shared';
 import { useGameStore } from '../packages/web-client/src/stores/gameStore.ts';
 import { STORAGE_KEYS } from '../packages/web-client/src/utils/storage.ts';
 
@@ -120,8 +126,12 @@ test('gameStore: hydrates persisted unlocks, prefs, divination history, and nick
     },
     () => {
       const store = useGameStore();
+      const defaultSkin = detectDefaultSkinId();
+      const expectedSkins = ['summer_lotus', 'winter_snow'];
+      if (!expectedSkins.includes(defaultSkin)) expectedSkins.unshift(defaultSkin);
       assert.equal(store.playerNickname, '明湖小侠');
-      assert.deepEqual(store.unlockedSkins, ['summer_lotus', 'winter_snow']);
+      assert.equal(store.hud.skinId, defaultSkin);
+      assert.deepEqual(store.unlockedSkins, expectedSkins);
       assert.deepEqual(store.unlockedWeapons, ['spring_blaster']);
       assert.equal(store.totalQuizSolved, 5);
       assert.deepEqual(store.visitedLandmarks, ['chaoran', 'lixia']);
@@ -256,4 +266,55 @@ test('gameStore: updateHud visited sync, divination cap, transient feeds, and re
       antiAddictionMinutes: 60,
     });
   });
+});
+
+test('gameStore: hydrates and persists full player profile (nickname, preset/custom avatar, title, bio)', async () => {
+  const validImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  await withFakeStoreEnv(
+    {
+      [STORAGE_KEYS.profile]: JSON.stringify({
+        nickname: '超然赏灯人',
+        avatarPreset: 'chaoran_gold',
+        customAvatarDataUrl: validImg,
+        title: '鹊华剑仙',
+        bio: '漫步明湖赏晚照',
+      }),
+    },
+    ({ storeData }) => {
+      const store = useGameStore();
+      assert.equal(store.playerNickname, '超然赏灯人');
+      assert.equal(store.playerAvatarPreset, 'chaoran_gold');
+      assert.equal(store.playerCustomAvatar, validImg);
+      assert.equal(store.playerTitle, '鹊华剑仙');
+      assert.equal(store.playerBio, '漫步明湖赏晚照');
+
+      // 拒绝非法头像 DataURL，同时正常持久化合法字段
+      store.updatePlayerProfile({
+        nickname: ' 汇波墨客 ',
+        avatarPreset: 'koi_jade',
+        customAvatarDataUrl: 'javascript:alert(1)',
+        title: '明湖游侠',
+        bio: '四面荷花三面柳\n一城山色半城湖',
+      });
+      assert.equal(store.playerNickname, '汇波墨客');
+      assert.equal(store.room.localPlayerName, '汇波墨客');
+      assert.equal(store.playerAvatarPreset, 'koi_jade');
+      assert.equal(store.playerCustomAvatar, validImg);
+      assert.equal(store.playerTitle, '明湖游侠');
+      assert.equal(store.playerBio, '四面荷花三面柳 一城山色半城湖');
+
+      // 移除自定义头像并验证同步写入 STORAGE_KEYS.profile 与 legacy nickname
+      store.resetCustomAvatar();
+      assert.equal(store.playerCustomAvatar, null);
+      assert.equal(storeData.get(STORAGE_KEYS.nickname), '汇波墨客');
+      assert.deepEqual(JSON.parse(storeData.get(STORAGE_KEYS.profile)!), {
+        nickname: '汇波墨客',
+        avatarPreset: 'koi_jade',
+        customAvatarDataUrl: null,
+        title: '明湖游侠',
+        bio: '四面荷花三面柳 一城山色半城湖',
+      });
+    },
+  );
 });
