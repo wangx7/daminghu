@@ -174,7 +174,7 @@ export const useGameStore = defineStore('game', () => {
 
   function pushChatBubble(evt: ChatBubbleEvent) {
     chatBubbles.value = [evt, ...chatBubbles.value].slice(0, 4);
-    window.setTimeout(() => {
+    globalThis.setTimeout(() => {
       chatBubbles.value = chatBubbles.value.filter((c) => c.id !== evt.id);
     }, 4600);
   }
@@ -183,14 +183,14 @@ export const useGameStore = defineStore('game', () => {
     matchResult.value = result;
   }
 
-  let noticeTimer: number | null = null;
-  let hitTimer: number | null = null;
-  let hurtTimer: number | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let hitTimer: ReturnType<typeof setTimeout> | null = null;
+  let hurtTimer: ReturnType<typeof setTimeout> | null = null;
 
   function triggerHitFeedback(evt: HitFeedbackEvent) {
     hitFeedback.value = evt;
-    if (hitTimer !== null) window.clearTimeout(hitTimer);
-    hitTimer = window.setTimeout(() => {
+    if (hitTimer !== null) globalThis.clearTimeout(hitTimer);
+    hitTimer = globalThis.setTimeout(() => {
       hitTimer = null;
       hitFeedback.value = null;
     }, evt.eliminated ? 380 : 240);
@@ -198,8 +198,8 @@ export const useGameStore = defineStore('game', () => {
 
   function triggerPlayerHurt() {
     playerHurtFlash.value = true;
-    if (hurtTimer !== null) window.clearTimeout(hurtTimer);
-    hurtTimer = window.setTimeout(() => {
+    if (hurtTimer !== null) globalThis.clearTimeout(hurtTimer);
+    hurtTimer = globalThis.setTimeout(() => {
       hurtTimer = null;
       playerHurtFlash.value = false;
     }, 320);
@@ -262,8 +262,8 @@ export const useGameStore = defineStore('game', () => {
 
   function showNotice(title: string, body: string) {
     notice.value = { title, body };
-    if (noticeTimer !== null) window.clearTimeout(noticeTimer);
-    noticeTimer = window.setTimeout(() => {
+    if (noticeTimer !== null) globalThis.clearTimeout(noticeTimer);
+    noticeTimer = globalThis.setTimeout(() => {
       noticeTimer = null;
       notice.value = null;
     }, 3200);
@@ -271,7 +271,7 @@ export const useGameStore = defineStore('game', () => {
 
   function pushKillFeed(item: KillFeedItem) {
     killFeed.value = [item, ...killFeed.value].slice(0, 3);
-    window.setTimeout(() => {
+    globalThis.setTimeout(() => {
       killFeed.value = killFeed.value.filter((k) => k.id !== item.id);
     }, 4200);
   }

@@ -8,6 +8,9 @@
     "baseUrl": ".",
     "paths": {
       "@daminghu/shared": ["./packages/shared/src/index.ts"],
+      "@daminghu/engine-core": ["./packages/engine-core/src/index.ts"],
+      "vue": ["./packages/web-client/node_modules/vue"],
+      "pinia": ["./packages/web-client/node_modules/pinia"],
       "three": ["./packages/engine-core/node_modules/@types/three"]
     }
   },

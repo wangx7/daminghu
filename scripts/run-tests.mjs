@@ -36,8 +36,10 @@ try {
       format: 'esm',
       target: 'node20',
       external: ['node:*'],
+      nodePaths: [resolve(rootDir, 'packages/web-client/node_modules')],
       alias: {
         '@daminghu/shared': resolve(rootDir, 'packages/shared/src/index.ts'),
+        '@daminghu/engine-core': resolve(rootDir, 'packages/engine-core/src/index.ts'),
         'three/examples/jsm': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
         three: engineRequire.resolve('three'),
       },
