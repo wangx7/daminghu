@@ -4,7 +4,9 @@
  */
 export interface PlatformAdapter {
   createCanvas(width: number, height: number): HTMLCanvasElement;
+  createCanvasOrNull?(width: number, height: number): HTMLCanvasElement | null;
   createAudioContext(): AudioContext | null;
+  createAudioElement?(src: string): HTMLAudioElement | null;
   now(): number;
   setTimeout(fn: () => void, ms: number): number;
   clearTimeout(id: number): void;
@@ -15,7 +17,17 @@ export interface PlatformAdapter {
   isHidden(): boolean;
   onVisibilityChange(cb: (hidden: boolean) => void): () => void;
   getDevicePixelRatio(): number;
+  getViewportSize?(): { width: number; height: number };
   isMobileViewport(): boolean;
+  isCoarsePointer?(): boolean;
+  addWindowEventListener?<K extends keyof WindowEventMap>(
+    type: K,
+    listener: (ev: WindowEventMap[K]) => void,
+    options?: AddEventListenerOptions | boolean,
+  ): () => void;
+  isPointerLocked?(element: Element): boolean;
+  requestPointerLock?(element: Element): void;
+  exitPointerLock?(): void;
   detectRecommendedQuality?(): 'low' | 'medium' | 'high' | 'ultra';
   vibrate?(pattern: number | number[]): void;
 }
@@ -23,6 +35,13 @@ export interface PlatformAdapter {
 export function createBrowserPlatformAdapter(): PlatformAdapter {
   return {
     createCanvas(width: number, height: number): HTMLCanvasElement {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      return canvas;
+    },
+    createCanvasOrNull(width: number, height: number): HTMLCanvasElement | null {
+      if (typeof document === 'undefined') return null;
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
@@ -39,6 +58,10 @@ export function createBrowserPlatformAdapter(): PlatformAdapter {
       } catch {
         return null;
       }
+    },
+    createAudioElement(src: string): HTMLAudioElement | null {
+      if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+      return new Audio(src);
     },
     now(): number {
       return typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -73,12 +96,53 @@ export function createBrowserPlatformAdapter(): PlatformAdapter {
     getDevicePixelRatio(): number {
       return typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     },
+    getViewportSize(): { width: number; height: number } {
+      if (typeof window === 'undefined') return { width: 1280, height: 720 };
+      return {
+        width: window.innerWidth || 1280,
+        height: window.innerHeight || 720,
+      };
+    },
     isMobileViewport(): boolean {
       if (typeof window === 'undefined') return false;
       return (
         window.innerWidth <= 960 ||
         (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
       );
+    },
+    isCoarsePointer(): boolean {
+      if (typeof window === 'undefined') return false;
+      return Boolean(window.matchMedia?.('(pointer: coarse)').matches) || window.innerWidth <= 900;
+    },
+    addWindowEventListener<K extends keyof WindowEventMap>(
+      type: K,
+      listener: (ev: WindowEventMap[K]) => void,
+      options?: AddEventListenerOptions | boolean,
+    ): () => void {
+      if (typeof window === 'undefined') return () => {};
+      window.addEventListener(type, listener, options);
+      return () => window.removeEventListener(type, listener, options);
+    },
+    isPointerLocked(element: Element): boolean {
+      return typeof document !== 'undefined' && document.pointerLockElement === element;
+    },
+    requestPointerLock(element: Element): void {
+      try {
+        const res = (element as HTMLElement & { requestPointerLock?: () => Promise<void> | void }).requestPointerLock?.();
+        if (res && typeof (res as Promise<void>).catch === 'function') {
+          (res as Promise<void>).catch(() => {});
+        }
+      } catch {
+        // Ignore when pointer lock is unavailable.
+      }
+    },
+    exitPointerLock(): void {
+      if (typeof document === 'undefined') return;
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
     },
     detectRecommendedQuality(): 'low' | 'medium' | 'high' | 'ultra' {
       if (typeof window === 'undefined') return 'high';
@@ -113,4 +177,32 @@ export function createBrowserPlatformAdapter(): PlatformAdapter {
       }
     },
   };
+}
+
+let defaultPlatformAdapter: PlatformAdapter | null = null;
+
+export function getDefaultPlatformAdapter(): PlatformAdapter {
+  if (!defaultPlatformAdapter) {
+    defaultPlatformAdapter = createBrowserPlatformAdapter();
+  }
+  return defaultPlatformAdapter;
+}
+
+export function setDefaultPlatformAdapter(adapter: PlatformAdapter): void {
+  defaultPlatformAdapter = adapter;
+}
+
+export function createPlatformCanvas(
+  width: number,
+  height: number,
+  platform: PlatformAdapter = getDefaultPlatformAdapter(),
+): HTMLCanvasElement | null {
+  if (typeof platform.createCanvasOrNull === 'function') {
+    return platform.createCanvasOrNull(width, height);
+  }
+  try {
+    return platform.createCanvas(width, height);
+  } catch {
+    return null;
+  }
 }

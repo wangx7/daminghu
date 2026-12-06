@@ -1,3 +1,5 @@
+import { getDefaultPlatformAdapter, type PlatformAdapter } from './platformAdapter';
+
 export type DaoistAudioMode = 'neural_voice' | 'guqin_only' | 'muted';
 
 export type DaoistVoiceClipId =
@@ -28,12 +30,17 @@ export type DaoistVoiceClipId =
  * 3. muted：完全静音
  */
 export class DaoistVoiceEngine {
+  private platform: PlatformAdapter;
   private mode: DaoistAudioMode = 'neural_voice';
   private globalMuted = false;
   private audioCtx: AudioContext | null = null;
   private ownsCtx = false;
   private activeAudio: HTMLAudioElement | null = null;
   private audioCache = new Map<DaoistVoiceClipId, HTMLAudioElement>();
+
+  constructor(platform: PlatformAdapter = getDefaultPlatformAdapter()) {
+    this.platform = platform;
+  }
 
   /** 复用主引擎共享 AudioContext，避免多实例与移动端后台音频冲突 */
   unlock(sharedCtx?: AudioContext | null) {
@@ -55,13 +62,10 @@ export class DaoistVoiceEngine {
   }
 
   private ensureAudioCtx(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
     if (!this.audioCtx) {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return null;
-      this.audioCtx = new AC();
+      const ctx = this.platform.createAudioContext();
+      if (!ctx) return null;
+      this.audioCtx = ctx;
       this.ownsCtx = true;
     }
     if (this.audioCtx.state === 'suspended') {
@@ -92,12 +96,13 @@ export class DaoistVoiceEngine {
   }
 
   private playNeuralClip(clipId: DaoistVoiceClipId) {
-    if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
     this.stopVoice();
 
     let el = this.audioCache.get(clipId);
     if (!el) {
-      el = new Audio(`./assets/voice/${clipId}.mp3`);
+      const created = this.platform.createAudioElement?.(`./assets/voice/${clipId}.mp3`) ?? null;
+      if (!created) return;
+      el = created;
       el.preload = 'auto';
       el.volume = 0.92;
       this.audioCache.set(clipId, el);

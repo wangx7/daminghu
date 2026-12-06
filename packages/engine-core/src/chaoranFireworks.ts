@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getDefaultPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 
 /** 超然楼真实中心与最佳观礼广场坐标 */
 export const CHAORAN_FIREWORKS_CENTER = { x: 512, y: 54, z: -70 };
@@ -343,12 +344,17 @@ export class ChaoranFireworksShow {
   private lastCrackleAudioAt = 0;
   private _tmpColorA = new THREE.Color();
   private _tmpColorB = new THREE.Color();
-  private viewportHeight = typeof window !== 'undefined' ? window.innerHeight || 720 : 720;
-  private viewportPixelRatio = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+  private platform: PlatformAdapter;
+  private viewportHeight = 720;
+  private viewportPixelRatio = 1;
 
-  constructor(scene: THREE.Scene, sound: any = null) {
+  constructor(scene: THREE.Scene, sound: any = null, platform: PlatformAdapter = getDefaultPlatformAdapter()) {
     this.scene = scene;
     this.sound = sound;
+    this.platform = platform;
+    const vp = platform.getViewportSize?.();
+    if (vp) this.viewportHeight = vp.height || 720;
+    this.viewportPixelRatio = Math.min(platform.getDevicePixelRatio() || 1, 2);
 
     this.group = new THREE.Group();
     this.group.visible = false;
@@ -1208,13 +1214,10 @@ export class ChaoranFireworksShow {
       this.sound.unlock?.();
       return { ctx: this.sound.ctx, dest: this.sound.master };
     }
-    if (typeof window === 'undefined') return null;
     if (!this.audioCtx) {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return null;
-      this.audioCtx = new AC();
+      const ctx = this.platform.createAudioContext();
+      if (!ctx) return null;
+      this.audioCtx = ctx;
     }
     if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
     return { ctx: this.audioCtx, dest: this.audioCtx.destination };

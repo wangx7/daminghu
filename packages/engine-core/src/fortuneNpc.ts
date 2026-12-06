@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Vox } from './legacy/voxel/vox.js';
 import { sampleTerrain } from './legacy/map_data.js';
 import type { WorldCollider } from './legacy/collider.js';
+import { createPlatformCanvas, getDefaultPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { disposeObject3D } from './threeDispose';
 
 /** 北极阁南侧长石阶东旁平地（传送北极阁 161, -328 抬头右前方即见） */
@@ -11,11 +12,11 @@ export const FORTUNE_NPC_POS = {
   baseYaw: -0.45,
 };
 
-function createBannerTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+function createBannerTexture(platform: PlatformAdapter): THREE.CanvasTexture | null {
+  const canvas = createPlatformCanvas(256, 512, platform);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
 
   // 宣纸微黄布幡底色
   ctx.fillStyle = '#f6ecd7';
@@ -83,11 +84,15 @@ function createBannerTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createNameplateSprite(): THREE.Sprite {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
+function createNameplateSprite(platform: PlatformAdapter): THREE.Sprite {
+  const canvas = createPlatformCanvas(512, 128, platform);
+  const ctx = canvas?.getContext('2d') ?? null;
+  if (!canvas || !ctx) {
+    const fallbackMat = new THREE.SpriteMaterial({ transparent: true, opacity: 0, depthTest: false });
+    const fallbackSprite = new THREE.Sprite(fallbackMat);
+    fallbackSprite.scale.set(4.8, 1.2, 1);
+    return fallbackSprite;
+  }
 
   ctx.clearRect(0, 0, 512, 128);
   ctx.fillStyle = 'rgba(20, 28, 38, 0.82)';
@@ -333,7 +338,7 @@ function buildDaoistMaster(solidMat: THREE.Material): {
   return { group, whisk, baguaDisc: baguaGroup, ribbons, auraMotes };
 }
 
-function buildDivinationStall(solidMat: THREE.Material): {
+function buildDivinationStall(solidMat: THREE.Material, platform: PlatformAdapter): {
   stallGroup: THREE.Group;
   bannerMesh: THREE.Mesh;
   lanternMat: THREE.MeshStandardMaterial;
@@ -385,10 +390,10 @@ function buildDivinationStall(solidMat: THREE.Material): {
   stallGroup.add(tableMesh);
 
   // 飘动布幡
-  const bannerTex = createBannerTexture();
+  const bannerTex = createBannerTexture(platform);
   const bannerGeo = new THREE.PlaneGeometry(1.15, 2.3);
   const bannerMat = new THREE.MeshStandardMaterial({
-    map: bannerTex,
+    ...(bannerTex ? { map: bannerTex } : { color: 0xf6ecd7 }),
     roughness: 0.85,
     side: THREE.DoubleSide,
   });
@@ -447,7 +452,12 @@ export class FortuneTellerNpc {
   private currentYaw = 0;
   private castPulse = 0;
 
-  constructor(scene: THREE.Scene, solidMat: THREE.Material, collider: WorldCollider) {
+  constructor(
+    scene: THREE.Scene,
+    solidMat: THREE.Material,
+    collider: WorldCollider,
+    platform: PlatformAdapter = getDefaultPlatformAdapter(),
+  ) {
     this.x = FORTUNE_NPC_POS.x;
     this.z = FORTUNE_NPC_POS.z;
     const terrain = sampleTerrain(this.x, this.z);
@@ -457,7 +467,7 @@ export class FortuneTellerNpc {
     this.root.position.set(this.x, this.y, this.z);
     this.root.rotation.y = FORTUNE_NPC_POS.baseYaw;
 
-    const { stallGroup, bannerMesh, lanternMat, lanternLight } = buildDivinationStall(solidMat);
+    const { stallGroup, bannerMesh, lanternMat, lanternLight } = buildDivinationStall(solidMat, platform);
     this.bannerMesh = bannerMesh;
     this.lanternMat = lanternMat;
     this.lanternLight = lanternLight;
@@ -472,7 +482,7 @@ export class FortuneTellerNpc {
     this.auraMotes = auraMotes;
     this.root.add(masterGroup);
 
-    this.nameplate = createNameplateSprite();
+    this.nameplate = createNameplateSprite(platform);
     this.nameplate.position.set(0, 4.75, -0.5);
     this.root.add(this.nameplate);
 

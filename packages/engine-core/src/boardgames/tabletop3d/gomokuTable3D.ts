@@ -18,6 +18,7 @@ import {
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import { getGomokuBoardTexture } from './tileTextures';
+import { getDefaultPlatformAdapter } from '../../platformAdapter';
 import { disposeObject3D } from '../../threeDispose';
 import type {
   ITabletop3DGame,
@@ -164,9 +165,7 @@ export class GomokuTable3D implements ITabletop3DGame {
   constructor(callbacks: TabletopCallbacks) {
     this.callbacks = callbacks;
     this.root.name = 'table3d_gomoku';
-    this.confirmMode =
-      typeof window !== 'undefined' &&
-      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 900);
+    this.confirmMode = Boolean(getDefaultPlatformAdapter().isCoarsePointer?.());
 
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x3f2412, roughness: 0.45, metalness: 0.12 });
     const frame = new THREE.Mesh(new THREE.BoxGeometry(BOARD_SIZE + 0.16, 0.09, BOARD_SIZE + 0.16), frameMat);

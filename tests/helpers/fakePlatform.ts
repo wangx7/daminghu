@@ -15,6 +15,14 @@ export function createFakePlatform(startMs = 10000): { platform: PlatformAdapter
     isHidden: () => false,
     onVisibilityChange: () => () => {},
     createAudioContext: () => null,
+    createAudioElement: () => null,
+    createCanvasOrNull: () => null,
+    getViewportSize: () => ({ width: 1280, height: 720 }),
+    isCoarsePointer: () => false,
+    addWindowEventListener: () => () => {},
+    isPointerLocked: () => false,
+    requestPointerLock: () => {},
+    exitPointerLock: () => {},
     createCanvas: () => {
       throw new Error('not needed in headless test');
     },

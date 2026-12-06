@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createPlatformCanvas } from './platformAdapter';
 
 interface BubbleEntry {
   text: string;
@@ -22,10 +23,8 @@ export class OverheadChatBubble {
   private baseY = 2.95;
 
   constructor() {
-    if (typeof document !== 'undefined') {
-      const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 192;
+    const canvas = createPlatformCanvas(512, 192);
+    if (canvas) {
       const ctx = canvas.getContext('2d');
       if (ctx) {
         this.canvas = canvas;

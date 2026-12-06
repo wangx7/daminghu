@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BoardGameKind } from '@daminghu/shared';
+import { createPlatformCanvas } from '../platformAdapter';
 import { JUNGLE_NAMES, type JungleRank } from './engines/jungleEngine';
 import {
   getJungleMysteryBackTexture,
@@ -42,10 +43,8 @@ function makeHoloTextPlane(
   subtitle = '',
 ): THREE.Sprite {
   let tex: THREE.CanvasTexture | null = null;
-  if (typeof document !== 'undefined') {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = Math.max(192, Math.round((512 * height) / Math.max(0.5, width)));
+  const canvas = createPlatformCanvas(512, Math.max(192, Math.round((512 * height) / Math.max(0.5, width))));
+  if (canvas) {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);

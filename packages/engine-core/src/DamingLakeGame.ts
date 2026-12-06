@@ -232,12 +232,8 @@ export class DamingLakeGame {
     this.mouseAutoFire = true;
     this.fireWeapon();
     const canvas = this.renderer.domElement;
-    if (document.pointerLockElement !== canvas) {
-      try {
-        canvas.requestPointerLock?.()?.catch(() => {});
-      } catch {
-        // Continue with drag-to-look when pointer lock is unavailable.
-      }
+    if (!this.platform.isPointerLocked?.(canvas)) {
+      this.platform.requestPointerLock?.(canvas);
     }
   };
   private boundMouseUp = (e: MouseEvent) => {
@@ -287,6 +283,7 @@ export class DamingLakeGame {
   private boundContextMenu!: (e: MouseEvent) => void;
   private boundBlur!: () => void;
   private boundUnlockAudio!: () => void;
+  private windowEventDisposers: Array<() => void> = [];
 
   /**
    * 分阶段异步初始化入口：在各重型场景构建步骤之间让出主线程，避免启动黑屏卡死并实时驱动进度动画
@@ -454,9 +451,9 @@ export class DamingLakeGame {
   private initStageWorldEntities() {
     const voxelMat = this.voxelMat;
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
-    this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider);
-    this.daoistVoice = new DaoistVoiceEngine();
-    this.dingdangAudio = new DingdangAudioEngine();
+    this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider, this.platform);
+    this.daoistVoice = new DaoistVoiceEngine(this.platform);
+    this.dingdangAudio = new DingdangAudioEngine(this.platform);
     this.rideRegistry = new PublicRideRegistry();
     this.coreRefs.playground?.registerRides?.(this.rideRegistry);
     for (const c of this.coreRefs.cruises || []) {
@@ -503,7 +500,7 @@ export class DamingLakeGame {
     );
     this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
     this.weather = new SeasonWeather(this.scene);
-    this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound);
+    this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound, this.platform);
     this.handheldFireworks = new HandheldFireworksSystem(this.scene, this.chaoranFireworks);
     this.huxinArena = new HuxinMagicArena(this.scene, this.sound, this.collider);
     this.huxinArena.onHudUpdated = (snap) => {
@@ -821,16 +818,24 @@ export class DamingLakeGame {
       this.daoistVoice.unlock(sharedCtx);
       this.dingdangAudio.unlock(sharedCtx);
     };
-    window.addEventListener('pointerdown', this.boundUnlockAudio, { once: true });
-    window.addEventListener('keydown', this.boundUnlockAudio, { once: true });
+    const listenWindow = <K extends keyof WindowEventMap>(
+      type: K,
+      listener: (ev: WindowEventMap[K]) => void,
+      opts?: AddEventListenerOptions | boolean,
+    ) => {
+      const unbind = this.platform.addWindowEventListener?.(type, listener, opts);
+      if (unbind) this.windowEventDisposers.push(unbind);
+    };
+    listenWindow('pointerdown', this.boundUnlockAudio, { once: true });
+    listenWindow('keydown', this.boundUnlockAudio, { once: true });
 
     // 键盘事件
     this.boundKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
     this.boundKeyUp = (e: KeyboardEvent) => {
       this.keys[e.code] = false;
     };
-    window.addEventListener('keydown', this.boundKeyDown);
-    window.addEventListener('keyup', this.boundKeyUp);
+    listenWindow('keydown', this.boundKeyDown);
+    listenWindow('keyup', this.boundKeyUp);
 
     // 鼠标视角控制（持枪左键按下即开火/连发+指针锁定跟枪，空手游览拖拽视角）+ 手机多点触控与捏合缩放
     const canvas = this.renderer.domElement;
@@ -949,8 +954,7 @@ export class DamingLakeGame {
       if (
         e.pointerType !== 'touch' &&
         this.combat.weaponId !== null &&
-        typeof document !== 'undefined' &&
-        document.pointerLockElement === canvas
+        this.platform.isPointerLocked?.(canvas)
       ) {
         if (e.movementX !== 0 || e.movementY !== 0) {
           this.rotateCamera(e.movementX, e.movementY);
@@ -1032,16 +1036,16 @@ export class DamingLakeGame {
     };
     canvas.addEventListener('pointerdown', this.boundPointerDown);
     canvas.addEventListener('mousedown', this.boundMouseDown);
-    window.addEventListener('mouseup', this.boundMouseUp);
+    listenWindow('mouseup', this.boundMouseUp);
     canvas.addEventListener('contextmenu', this.boundContextMenu);
-    window.addEventListener('pointermove', this.boundPointerMove);
-    window.addEventListener('pointerup', this.boundPointerUp);
-    window.addEventListener('pointercancel', this.boundPointerUp);
-    window.addEventListener('blur', this.boundBlur);
+    listenWindow('pointermove', this.boundPointerMove);
+    listenWindow('pointerup', this.boundPointerUp);
+    listenWindow('pointercancel', this.boundPointerUp);
+    listenWindow('blur', this.boundBlur);
     canvas.addEventListener('wheel', this.boundWheel, { passive: true });
 
     this.boundResize = () => this.resize();
-    window.addEventListener('resize', this.boundResize);
+    listenWindow('resize', this.boundResize);
     this.player.updateCamera(this.camera, 0.5);
     this.updateStaticBatchCulling(this.player.pos, true);
     this.vegetation.update(0, this.camera, this.player.pos);
@@ -1064,8 +1068,9 @@ export class DamingLakeGame {
   }
 
   resize() {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const vp = this.platform.getViewportSize?.();
+    const w = this.container.clientWidth || vp?.width || 1280;
+    const h = this.container.clientHeight || vp?.height || 720;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -1249,12 +1254,8 @@ export class DamingLakeGame {
   }
 
   private releasePointerLock() {
-    if (typeof document !== 'undefined' && document.pointerLockElement === this.renderer.domElement) {
-      try {
-        document.exitPointerLock?.();
-      } catch {
-        // ignore
-      }
+    if (this.platform.isPointerLocked?.(this.renderer.domElement)) {
+      this.platform.exitPointerLock?.();
     }
   }
 
@@ -2998,7 +2999,7 @@ export class DamingLakeGame {
   setDialogueCamera(active: boolean) {
     this.dialogueActive = active;
     if (active) {
-      document.exitPointerLock?.();
+      this.platform.exitPointerLock?.();
       this.daoistVoice.playDaoistBell();
     }
   }
@@ -3515,7 +3516,7 @@ export class DamingLakeGame {
 
       if (!this.localRideId && !this.room.currentPassengerOf) {
         if (this.huxinArena.stage !== 'idle') {
-          const vh = this.container.clientHeight || window.innerHeight || 900;
+          const vh = this.container.clientHeight || this.platform.getViewportSize?.().height || 900;
           this.huxinArena.updateTabletopCamera(this.camera, dt, this.camera.aspect, vh);
           if (this.player.tuanMesh) {
             this.player.tuanMesh.visible = !this.huxinArena.shouldHideLocalAvatarBody();
@@ -3634,16 +3635,10 @@ export class DamingLakeGame {
     this.platform.cancelAnimationFrame(this.rafId);
     this.releasePointerLock();
     this.director.stopTour();
-    window.removeEventListener('pointerdown', this.boundUnlockAudio);
-    window.removeEventListener('keydown', this.boundUnlockAudio);
-    window.removeEventListener('keydown', this.boundKeyDown);
-    window.removeEventListener('keyup', this.boundKeyUp);
-    window.removeEventListener('resize', this.boundResize);
-    window.removeEventListener('pointermove', this.boundPointerMove);
-    window.removeEventListener('pointerup', this.boundPointerUp);
-    window.removeEventListener('pointercancel', this.boundPointerUp);
-    window.removeEventListener('blur', this.boundBlur);
-    window.removeEventListener('mouseup', this.boundMouseUp);
+    for (const unbind of this.windowEventDisposers) {
+      unbind();
+    }
+    this.windowEventDisposers = [];
     this.renderer.domElement.removeEventListener('mousedown', this.boundMouseDown);
     this.renderer.domElement.removeEventListener('pointerdown', this.boundPointerDown);
     this.renderer.domElement.removeEventListener('contextmenu', this.boundContextMenu);

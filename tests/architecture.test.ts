@@ -26,21 +26,9 @@ function rel(file: string): string {
 
 const BROWSER_GLOBALS = /\b(window|document|localStorage|sessionStorage)\b/;
 
-// 存量直接依赖 DOM/BOM 的 engine-core 文件（迁移至 PlatformAdapter 前的冻结白名单）。
-// 禁止新增条目；迁移完成的文件应从此处删除。
+// 存量直接依赖 DOM/BOM 的 engine-core 文件（已全部迁至 PlatformAdapter，仅保留适配器实现本身）。
 const LEGACY_DOM_ALLOWLIST = new Set([
-  'packages/engine-core/src/DamingLakeGame.ts',
-  'packages/engine-core/src/chaoranFireworks.ts',
-  'packages/engine-core/src/daoistVoice.ts',
-  'packages/engine-core/src/dingdangAudio.ts',
-  'packages/engine-core/src/fortuneNpc.ts',
-  'packages/engine-core/src/minimapRenderer.ts',
-  'packages/engine-core/src/overheadChatBubble.ts',
   'packages/engine-core/src/platformAdapter.ts',
-  'packages/engine-core/src/boardgames/huxinMagicCube.ts',
-  'packages/engine-core/src/boardgames/huxinThemes.ts',
-  'packages/engine-core/src/boardgames/tabletop3d/gomokuTable3D.ts',
-  'packages/engine-core/src/boardgames/tabletop3d/tileTextures.ts',
 ]);
 
 test('architecture: shared package stays platform-free and independent of other packages', () => {

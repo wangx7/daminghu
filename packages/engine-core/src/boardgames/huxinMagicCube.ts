@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
+import { createPlatformCanvas } from '../platformAdapter';
 
 interface GemVisual {
   kind: BoardGameKind;
@@ -11,11 +12,9 @@ interface GemVisual {
 }
 
 function makeGemLabelTexture(kind: BoardGameKind): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
   const meta = BOARD_GAME_MAP[kind];
-  const canvas = document.createElement('canvas');
-  canvas.width = 320;
-  canvas.height = 128;
+  const canvas = createPlatformCanvas(320, 128);
+  if (!canvas) return null;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const hex = `#${meta.sweepColor.toString(16).padStart(6, '0')}`;

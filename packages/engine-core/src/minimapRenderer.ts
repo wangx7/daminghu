@@ -1,5 +1,6 @@
 import type { MinimapTargetDot } from '@daminghu/shared';
 import { FORTUNE_NPC_POS } from './fortuneNpc';
+import { createPlatformCanvas, getDefaultPlatformAdapter } from './platformAdapter';
 import {
   BRIDGES,
   ISLAND_POLYS,
@@ -311,7 +312,7 @@ export function renderDamingMinimap(
   if (!ctx) return;
 
   // 自适应 Retina 高分屏 DPR（优先读 ResizeObserver 缓存，避免 15Hz 强制同步布局回流）
-  const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2.5) : 1;
+  const dpr = Math.min(getDefaultPlatformAdapter().getDevicePixelRatio() || 1, 2.5);
   if (CANVAS_RESIZE_OBS && typeof Element !== 'undefined' && canvas instanceof Element && !CANVAS_OBSERVED.has(canvas)) {
     CANVAS_OBSERVED.add(canvas);
     CANVAS_RESIZE_OBS.observe(canvas);
@@ -351,19 +352,20 @@ export function renderDamingMinimap(
   const { toX, toY } = getMinimapTransform(w, h);
 
   // 优先命中静态离屏底图缓存，大幅削减实时重绘 CPU 开销
-  if (typeof document !== 'undefined' && canvas.width > 0 && canvas.height > 0) {
+  if (canvas.width > 0 && canvas.height > 0) {
     const cacheKey = `${canvas.width}x${canvas.height}_${effectiveDpr.toFixed(2)}_${isDetailed ? 1 : 0}`;
     let cached = BASEMAP_CACHE.get(cacheKey);
     if (!cached) {
       if (BASEMAP_CACHE.size >= 4) BASEMAP_CACHE.clear();
-      cached = document.createElement('canvas');
-      cached.width = canvas.width;
-      cached.height = canvas.height;
-      const bctx = cached.getContext('2d');
-      if (bctx) {
-        bctx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
-        drawStaticBasemap(bctx, w, h, isDetailed, toX, toY);
-        BASEMAP_CACHE.set(cacheKey, cached);
+      const created = createPlatformCanvas(canvas.width, canvas.height);
+      if (created) {
+        const bctx = created.getContext('2d');
+        if (bctx) {
+          bctx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
+          drawStaticBasemap(bctx, w, h, isDetailed, toX, toY);
+          BASEMAP_CACHE.set(cacheKey, created);
+          cached = created;
+        }
       }
     }
     if (cached) {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CHECKERS_CORNER_META, CHECKERS_HOLES } from '../engines/checkersEngine';
 import type { DdzCard, PokerSuit } from '../engines/doudizhuEngine';
 import { MJ_TILE_META } from '../engines/mahjongEngine';
+import { createPlatformCanvas } from '../../platformAdapter';
 import type { TabletopSettlementSummary } from './types';
 
 /**
@@ -18,11 +19,9 @@ function getOrCreateTexture(
 ): THREE.CanvasTexture | null {
   const cached = textureCache.get(key);
   if (cached) return cached;
-  if (typeof document === 'undefined') return null;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  const canvas = createPlatformCanvas(width, height);
+  if (!canvas) return null;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
@@ -101,10 +100,8 @@ function stampPixelCalligraphy(
   shadowColor: string,
   highlightColor?: string,
 ) {
-  if (typeof document === 'undefined') return;
-  const tmp = document.createElement('canvas');
-  tmp.width = gw;
-  tmp.height = gh;
+  const tmp = createPlatformCanvas(gw, gh);
+  if (!tmp) return;
   const tctx = tmp.getContext('2d');
   if (!tctx) return;
   tctx.clearRect(0, 0, gw, gh);
@@ -2114,10 +2111,8 @@ export function createSettlementPlaqueTexture(
   s: TabletopSettlementSummary,
   accent: string,
 ): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 640;
+  const canvas = createPlatformCanvas(1024, 640);
+  if (!canvas) return null;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 

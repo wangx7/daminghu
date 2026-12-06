@@ -1,4 +1,5 @@
 import type { GuofengBgmEngine } from './bgmEngine';
+import { getDefaultPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 
 export interface AudibleBusPoint {
   x: number;
@@ -18,6 +19,7 @@ const CAROUSEL_MELODY = [
  * 3. 游乐园设施专属趣味音效（旋转木马八音盒、过山车爬坡咔哒声、滑滑梯冲刺音效、蹦床弹跳声）
  */
 export class DingdangAudioEngine {
+  private platform: PlatformAdapter;
   private ctx: AudioContext | null = null;
   private globalMuted = false;
   private voiceEnabled = true;
@@ -29,6 +31,10 @@ export class DingdangAudioEngine {
   private carouselAcc = 0;
   private carouselStep = 0;
   private coasterClackAcc = 0;
+
+  constructor(platform: PlatformAdapter = getDefaultPlatformAdapter()) {
+    this.platform = platform;
+  }
 
   unlock(sharedCtx?: AudioContext | null) {
     if (sharedCtx && !this.ctx) {
@@ -59,9 +65,9 @@ export class DingdangAudioEngine {
   }
 
   private ensureAudioEl(): HTMLAudioElement | null {
-    if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
     if (!this.jingleAudio) {
-      const el = new Audio('./assets/voice/quanshui_dingdang.mp3');
+      const el = this.platform.createAudioElement?.('./assets/voice/quanshui_dingdang.mp3') ?? null;
+      if (!el) return null;
       el.preload = 'auto';
       el.addEventListener('ended', () => {
         this.jinglePlaying = false;
