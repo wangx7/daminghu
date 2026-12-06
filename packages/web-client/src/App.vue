@@ -128,6 +128,8 @@ async function mountGame() {
     }
     store.landmarks = instance.getLandmarks();
     game.value = instance;
+    // 开发期巡检钩子：供 tools/capture-xiayuan.mjs 等脚本按实景机位截图比对
+    if (import.meta.env.DEV) (window as unknown as { __dmhGame?: unknown }).__dmhGame = instance;
     initState.value = 'ready';
     dismissBootSplash();
 

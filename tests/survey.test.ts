@@ -543,6 +543,11 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
 
     // 30) 遐园（民国 1:500 蓝图 + 冬季无叶正射校准）：东正门/博艺月洞门/省图廊门畅通、东西向明漪舫可步入、玉佩桥与抱璧堂中轴石桥可站立
     assert.equal(collider.collidesBox(-313.0, 3.1, 194.5, 0.42, 1.45), false, 'Xiayuan east gate doorway should be open');
+    assert.equal(collider.collidesBox(-344.5, 3.1, 149.0, 0.42, 1.45), false, 'Xiayuan north gate doorway should be open');
+    assert.equal(collider.collidesBox(-313.0, 3.1, 172.0, 0.42, 1.45), false, 'Xiayuan east lakeside open corridor should be walkable');
+    assert.equal(collider.collidesBox(-317.5, 3.1, 152.5, 0.42, 1.45), false, 'Xiayuan NE corridor to Haoran Pavilion should be walkable');
+    assert.equal(collider.isSolid(-405.0, 3.5, 149.0), true, 'Xiayuan NW perimeter wall should be sealed');
+    assert.equal(collider.isSolid(-311.5, 3.5, 172.0), false, 'Xiayuan east corridor lakeside edge must have no solid wall blocking Daming Lake');
     assert.equal(collider.collidesBox(-397.5, 3.1, 190.5, 0.42, 1.45), false, 'Xiayuan Jinsixie Boyi moon gate passage should be open');
     assert.equal(collider.collidesBox(-418.0, 3.1, 166.5, 0.42, 1.45), false, 'Xiayuan Shandong Library east-facing corridor gate should be open');
     assert.equal(collider.collidesBox(-407.5, 3.1, 174.5, 0.42, 1.45), false, 'Xiayuan Nishan north connector archway should be open');

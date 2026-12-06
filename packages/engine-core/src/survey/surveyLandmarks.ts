@@ -70,6 +70,8 @@ export class SurveyLandmarkLoader {
   private textureLoader?: KTX2Loader;
   private manifestFile: string;
   private emissiveControls: EmissiveControl[] = [];
+  private snowCapMeshes: THREE.Object3D[] = [];
+  private isWinter = false;
   private lastNightFactor = 0;
   private lastChaoranGlowVal = 0;
   private disposed = false;
@@ -219,6 +221,10 @@ export class SurveyLandmarkLoader {
         if (mesh.isMesh) {
           mesh.castShadow = entry.castShadow;
           mesh.receiveShadow = entry.receiveShadow;
+          if (mesh.name.startsWith('snow-cap') || child.parent?.name.startsWith('snow-cap')) {
+            mesh.visible = this.isWinter;
+            this.snowCapMeshes.push(mesh);
+          }
         }
       });
       this.registerEmissiveMaterials(entry, obj);
@@ -347,10 +353,22 @@ export class SurveyLandmarkLoader {
     }
   }
 
+  /**
+   * 按季节同步控制实测 GLB 地标内嵌冬雪帽网格（snow-cap*）的显隐。
+   */
+  setWinter(isWinter: boolean): void {
+    this.isWinter = isWinter;
+    if (this.disposed) return;
+    for (const sm of this.snowCapMeshes) {
+      sm.visible = isWinter;
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.emissiveControls = [];
+    this.snowCapMeshes = [];
     this.textureLoader?.dispose();
     this.collider.clearScope?.(SURVEY_COLLIDER_SCOPE);
     disposeObject3D(this.group, { disposeTextures: true });

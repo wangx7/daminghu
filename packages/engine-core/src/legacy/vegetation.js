@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { Vox, hash } from './voxel/vox.js';
 import {
-  WORLD, TERRAIN, LANDMARKS, DOCKS,
+  WORLD, TERRAIN, LANDMARKS, DOCKS, OUXIANG_XIE_POSITION,
   sampleTerrain, getBridgeHeight, getWaterPushDir,
 } from './map_data.js';
 import { GATES } from './gates.js';
@@ -40,14 +40,14 @@ export const ANCIENT_TREES = [
   // 遐园实景定景古树群（对照 01/02/13/14/15 实景照：读书堂树池双法桐、东门斜柳、荷塘垂柳、抱璧堂前白杨、玉带河岸柳、浩然亭侧松）
   { id: 'XY-P1', name: '遐园树池西法桐', species: 'broadleaf', x: -374, z: 204, height: 15.0, yaw: 0.4 },
   { id: 'XY-P2', name: '遐园树池东法桐', species: 'broadleaf', x: -362, z: 204, height: 13.8, yaw: 1.9 },
-  { id: 'XY-W1', name: '遐园东门古柳', species: 'willow', x: -309, z: 199, height: 10.5, yaw: 1.35 },
+  { id: 'XY-W1', name: '遐园东门古柳', species: 'willow', x: -309.5, z: 199.5, height: 9.4, yaw: 1.35 },
   { id: 'XY-W2', name: '遐园荷塘东北垂柳', species: 'willow', x: -347, z: 213, height: 9.5, yaw: 3.1 },
   { id: 'XY-W3', name: '遐园荷塘西北垂柳', species: 'willow', x: -376, z: 214, height: 9.8, yaw: 2.7 },
   { id: 'XY-W4', name: '遐园荷塘南岸垂柳', species: 'willow', x: -355, z: 234, height: 9.2, yaw: 0.1 },
   { id: 'XY-W5', name: '遐园金丝榭岸柳', species: 'willow', x: -392, z: 185, height: 8.8, yaw: 1.55 },
-  { id: 'XY-B1', name: '抱璧堂东侧高杨', species: 'broadleaf', x: -358, z: 160, height: 13.5, yaw: 0.8 },
-  { id: 'XY-B2', name: '抱璧堂西侧高杨', species: 'broadleaf', x: -380, z: 160, height: 12.8, yaw: 2.3 },
-  { id: 'XY-C2', name: '浩然亭侧古松', species: 'conifer', x: -319, z: 159, height: 10.5, yaw: 0.5 },
+  { id: 'XY-B1', name: '抱璧堂东侧高杨', species: 'broadleaf', x: -356.5, z: 158, height: 13.5, yaw: 0.8 },
+  { id: 'XY-B2', name: '抱璧堂西侧高杨', species: 'broadleaf', x: -381.5, z: 158, height: 12.8, yaw: 2.3 },
+  { id: 'XY-C2', name: '浩然亭侧古松', species: 'conifer', x: -327, z: 161, height: 10.2, yaw: 0.5 },
 ];
 
 // 历下亭岛其余 5 株临水古柳（与寿星柳及 ISLAND_WILLOW_SPOTS 37 株合共全湖 43 株岛柳）
@@ -101,7 +101,7 @@ const STATIC_CLEAR_SPOTS = [
   [458, 94, 15],    // 朗园
   [398, -10, 18],   // 花笑廊
   [-572, 197, 16],  // 晏公庙
-  [-772, 174, 22],  // 藕香榭
+  [...OUXIANG_XIE_POSITION, 22], // 藕香榭
   [-845, 108, 16],  // 龙泉池
   [-798, -62, 14],  // 鸳鸯亭
   [-790, -48, 15],  // 湖西码头
@@ -121,6 +121,11 @@ const STATIC_CLEAR_SPOTS = [
   [-482, -280, 12], // 沧浪茶肆
   [117, -15, 11],   // 天心水面亭
   [-324, 152, 12],  // 浩然亭
+  [-317, 153, 8],   // 遐东东北临湖折廊（亭前拐角）
+  [-313, 172, 10],  // 遐东临湖敞廊北段
+  [-313, 214, 10],  // 遐东临湖敞廊南段
+  [-344.5, 149, 8], // 遐园北门
+  [-407, 152, 9],   // 西北闭环园墙内草坪
   [-522, 52, 11],   // 九曲亭
   [399, 144, 11],   // 百花亭
   [311, -38, 11],   // 水香亭
@@ -133,7 +138,9 @@ const STATIC_CLEAR_SPOTS = [
   [-59, 344, 11],   // 问山亭
   [-369, 192, 15],  // 遐园读书堂遗址核心庭院广场（收窄净空让周边树冠与树池法桐自然成荫）
   [-406, 190, 14],  // 尼山书院（东南红砖配楼）
-  [-369, 154, 13],  // 国学讲堂（抱璧堂，校准 19×9m）
+  [-369, 158, 12],  // 国学讲堂（抱璧堂，校准 19×9m + 前阶通透视角）
+  [-358, 223, 13],  // 遐园荷塘主景视野
+  [-324, 152, 9],   // 浩然亭假山与登山石阶
   [-389, 233, 13],  // 明漪舫（东西横置金丝榭南端）
   [-388, 174, 8],   // 玉佩桥
   [-508, -275, 12], // 小沧浪
@@ -981,10 +988,15 @@ function buildBroadleafProto(style = 'dome') {
           const h = hash(dx * 2 + y, dz * 3, 55);
           if (d > r * 0.78 && h < 0.28) continue;
           leaf.set(dx, y, dz, d > r * 0.68 ? LEAF_HI : (h < 0.5 ? LEAF_MID : LEAF_LO));
-          if (d > r * 0.6 && y % 4 === 0) snow.set(dx, y + 1, dz, SNOW_HI);
         }
       }
     }
+    // 水杉冬季仅在主干与短横枝实木上方点缀少量贴枝雪粒，绝不在隐形树叶上悬空挂雪！
+    for (let y = 10; y <= 26; y += 4) {
+      wood.set(1, y, 0, BARK_MID).set(-1, y + 1, 0, BARK_MID);
+      snow.set(1, y + 1, 0, SNOW_HI).set(-1, y + 2, 0, SNOW_HI);
+    }
+    snow.set(0, trunkH + 1, 0, SNOW_HI);
     leaf.set(0, 29, 0, LEAF_HI);
     return {
       woodGeo: scaleAndFinalizeGeo(wood, S, 0.025),
@@ -1044,7 +1056,6 @@ function buildBroadleafProto(style = 'dome') {
           if (d > 0.86 && h < 0.30) continue;
           const col = dy > 1 ? LEAF_HI : (dy >= -1 ? LEAF_MID : LEAF_LO);
           leaf.set(lx + dx, ly + dy, lz + dz, col);
-          if (dy >= ry - 1 && h > 0.62) snow.set(lx + dx, ly + dy + 1, lz + dz, SNOW_MID);
         }
       }
     }

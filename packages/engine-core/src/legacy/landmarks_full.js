@@ -6,10 +6,11 @@
 // 5. 环湖 & 湖心十大名亭（天心水面亭、环波亭、浩然亭、九曲亭、百花亭、月下亭、水香亭、一竿亭、玉涵亭、悠然亭）
 import * as THREE from 'three';
 import { Vox, charMaterial } from './voxel/vox.js';
-import { buildSnowCap, createSignboard } from './collider.js';
+import { buildSnowCap, createLazySnowMesh, createSignboard } from './collider.js';
 import { sampleTerrain, DOCKS, XIAODONGHU_BOARDWALKS } from './map_data.js';
 import { buildNorthwestPlayground } from './playground.js';
 import { buildRoofTiles } from './roof_tiles.js';
+import { FineVox, registerBox } from './fine_vox.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -647,94 +648,167 @@ export function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collid
     v.set(0, 11, 0, C.STONE);
     signY = 5.2; signZ = 4.18;
   } else if (style === 'haoran_rockery') {
-    // 遐园东北角假山之巅六角青瓦攒尖亭（浩然亭实景：对照 04/05 实景！自然浅灰太湖石叠山 + 六角青砖石沿台基 + 挺拔六红柱 + 蓝绿彩画额枋 + 舒展六角灰瓦攒尖顶与石葫芦宝顶！）
-    for (let px = -5; px <= 5; px++) for (let pz = -5; pz <= 5; pz++) {
-      const d = Math.hypot(px * 0.92, pz * 1.05);
-      const crag = ((px * 7 + pz * 13) & 3) === 0 ? 0.65 : 0;
-      if (d <= 5.2 + crag) {
-        const rh = Math.max(0, Math.min(2, Math.round(3.2 - d * 0.52 + crag)));
-        if (rh > 0) {
-          const rCol = ((px + pz) % 3 === 0) ? C.STONE : (((px + pz) & 1) ? C.STONE_D : C.ROCK);
-          v.box(px, 0, pz, px, rh, pz, rCol);
-        }
+    // 遐园东北角假山之巅「浩然亭」（0.25m 精细体素重制，山麓严格退让北园墙 X=-330.2 以外！）
+    const b = new FineVox(0.25);
+    const g = new FineVox(0.25);
+    const TAIHU = [0xc9c2b6, 0xb2aba0, 0x938d83];
+    b.taihuRockery([
+      { x: 0.2, y0: -1.5, z: 0, rx: 3.3, rz: 3.4, h: 4.1 },
+      { x: -1.6, y0: -1.5, z: -1.6, rx: 1.8, rz: 1.8, h: 3.4 },
+      { x: 2.3, y0: -1.5, z: -1.5, rx: 1.9, rz: 1.8, h: 3.3 },
+      { x: -1.6, y0: -1.5, z: 1.7, rx: 1.8, rz: 1.9, h: 3.1 },
+      { x: 2.4, y0: -1.5, z: 1.8, rx: 1.9, rz: 1.8, h: 3.0 },
+      { x: 0.2, y0: -1.5, z: -2.6, rx: 1.9, rz: 1.6, h: 3.2 },
+    ], TAIHU, 41);
+    for (let st = 0; st < 6; st++) {
+      const sz = 2.45 + st * 0.48;
+      const sy = 3.0 - st * 0.48;
+      b.mBox(-1.05, -0.5, sz, 1.05, sy, sz + 0.52, st === 0 ? C.MARBLE : C.STONE);
+      registerBox(collider, x, 2, z, -1.05, -0.5, sz, 1.05, sy, sz + 0.52);
+    }
+    // 东侧衔接东北临湖敞廊拐弯石台阶（世界 X=-322.0..-319.75, Z=151.65..153.75）
+    for (let st = 0; st < 5; st++) {
+      const sx = 2.0 + st * 0.45;
+      const sy = 2.95 - st * 0.52;
+      b.mBox(sx, -0.5, -0.35, sx + 0.50, sy, 1.75, st === 0 ? C.MARBLE : C.STONE);
+      registerBox(collider, x, 2, z, sx, -0.5, -0.35, sx + 0.50, sy, 1.75);
+    }
+    b.mCylinder(0, 1.8, 0, 3.05, 3.05, 1.15, C.BRICK, 6);
+    b.mCylinder(0, 2.95, 0, 3.12, 3.12, 0.18, C.MARBLE, 6);
+    registerBox(collider, x, 2, z, -2.8, 0, -2.8, 2.8, 3.12, 2.8);
+    b.mCylinder(0, 3.13, 0, 0.22, 0.22, 0.55, C.STONE_D, 8);
+    b.mCylinder(0, 3.68, 0, 0.58, 0.58, 0.14, C.MARBLE, 8);
+
+    const R = 2.42;
+    const cols = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const px = Math.cos(a) * R, pz = Math.sin(a) * R;
+      cols.push([px, pz]);
+      b.mCylinder(px, 3.13, pz, 0.22, 0.18, 0.18, C.MARBLE, 10);
+      b.mCylinder(px, 3.31, pz, 0.15, 0.14, 3.15, C.RED, 12);
+      registerBox(collider, x, 2, z, px - 0.16, 3.12, pz - 0.16, px + 0.16, 6.5, pz + 0.16);
+    }
+    for (let i = 0; i < 6; i++) {
+      const p0 = cols[i], p1 = cols[(i + 1) % 6];
+      const mz = (p0[1] + p1[1]) * 0.5;
+      b.mBeam([p0[0], 6.28, p0[1]], [p1[0], 6.28, p1[1]], 0.16, 0x1e5494);
+      b.mBeam([p0[0], 5.95, p0[1]], [p1[0], 5.95, p1[1]], 0.09, 0x9b7e48);
+      if (mz < 1.8 && i !== 0) {
+        b.mBeam([p0[0], 3.56, p0[1]], [p1[0], 3.56, p1[1]], 0.18, C.STONE);
+        b.mBeam([p0[0] * 1.04, 3.96, p0[1] * 1.04], [p1[0] * 1.04, 3.96, p1[1] * 1.04], 0.08, C.MARBLE);
       }
     }
-    // 南侧登山石磴道（从地面 z=5 拾级登上 y=3 六角台基）
-    for (let st = 0; st < 3; st++) {
-      v.box(-1, 0, 3 + st, 1, 2 - st, 3 + st, C.STONE);
+
+    b.polygonRoof({
+      cx: 0, cz: 0, eaveY: 6.50, apexY: 9.10, rEave: 3.35, sides: 6, rotOffset: 0,
+      tileA: C.ROOF, tileB: 0x2c333b, ridgeHex: 0xc9c3b6, finialHex: 0xdfd8ca, upturn: 0.34,
+    });
+    registerBox(collider, x, 2, z, -3.2, 6.45, -3.2, 3.2, 9.8, 3.2);
+
+    const grp = new THREE.Group();
+    const sm = b.mesh(solidMat, 0.015, null, 'haoran-solid');
+    if (sm) grp.add(sm);
+    const gm = g.mesh(glowMat, 0.0, null, 'haoran-glow');
+    if (gm) grp.add(gm);
+    if (snowMeshes) {
+      const snMesh = createLazySnowMesh(() => b.buildSnowVox(2.2, (hex) => (
+        hex === C.ROOF || hex === 0x2c333b || hex === 0xc9c3b6 || TAIHU.includes(hex)
+      )).geometry(0.012, b));
+      grp.add(snMesh);
+      snowMeshes.push(snMesh);
     }
-    // 六角规整青砖台基 + 浅白石压顶（y=2..3，精准对照 05_浩然亭_假山基座仰视.jpg！）
-    for (let px = -3; px <= 3; px++) for (let pz = -3; pz <= 3; pz++) {
-      if (Math.abs(px) * 0.85 + Math.abs(pz) <= 3.9) {
-        v.set(px, 2, pz, C.BRICK);
-        v.set(px, 3, pz, C.STONE);
-      }
-    }
-    v.set(0, 4, 0, C.STONE); // 亭心石桌
-    // 六根挺拔朱红圆柱（y=4..7，高 4m）+ 柱间浅石美人靠(y=4)
-    for (const [px, pz] of [[3, 0], [-3, 0], [2, 2], [-2, 2], [2, -2], [-2, -2]]) {
-      v.box(px, 4, pz, px, 7, pz, C.RED);
-    }
-    for (const [bx, bz] of [[3, -1], [3, 1], [-3, -1], [-3, 1], [-1, -2], [0, -2], [1, -2]]) {
-      v.set(bx, 4, bz, C.MARBLE);
-    }
-    // 檐下蓝绿彩画额枋与倒挂楣子（y=8，对照 04_浩然亭_六角单檐正面.jpg）
-    for (let px = -3; px <= 3; px++) for (let pz = -3; pz <= 3; pz++) {
-      const ad = Math.abs(px) * 0.85 + Math.abs(pz);
-      if (ad >= 2.4 && ad <= 3.9) v.set(px, 8, pz, ((px + pz) & 1) ? C.BLUE : C.ROOF_GREEN);
-    }
-    // 舒展六角灰瓦攒尖顶（y=9..11）+ 翼角微翘 + 石质葫芦宝顶(y=12)
-    for (let s = 0; s < 3; s++) {
-      const r = 4 - s;
-      for (let px = -r; px <= r; px++) for (let pz = -r; pz <= r; pz++) {
-        if (Math.abs(px) * 0.85 + Math.abs(pz) <= r * 1.25) v.set(px, 9 + s, pz, C.ROOF);
-      }
-    }
-    // 六角翼角轻翘
-    for (const [ex, ez] of [[4, 0], [-4, 0], [3, 3], [-3, 3], [3, -3], [-3, -3]]) {
-      v.set(ex, 10, ez, C.ROOF);
-    }
-    v.set(0, 12, 0, C.STONE);
-    g.set(-2, 7, 2, C.LANTERN).set(2, 7, 2, C.LANTERN);
-    signY = 7.95; signZ = 3.18;
+    grp.position.set(x, 2, z);
+
+    collider.addSeat({
+      id: `seat_pav_${name}`,
+      type: 'stool',
+      label: `🍵 按 E 键在「${name}」亭内石凳坐下赏景`,
+      x, y: 5.55, z: z - 1.5, yaw: 0, interactRadius: 5.5,
+    });
+    const sign = createSignboard({
+      title: '浩然亭', width: 2.05, height: 0.65,
+      bgColor: '#1d2733', borderColor: '#d9b552', textColor: '#f5d873', seal: '',
+    });
+    sign.position.set(0.0, 6.26, 2.28);
+    grp.add(sign);
+    return grp;
   } else if (style === 'cangbi_square') {
-    // 遐园南部假山朝爽台「苍碧亭」（严格对照 06_苍碧亭_朝爽台冬季.jpg & 14_荷塘北望假山与亭.jpg：
-    // 浅灰太湖石假山 + 厚实方形朝爽台石基 + 四根挺拔石方柱配朱红楹联板 + 宽檐方形灰瓦攒尖顶！）
-    for (let px = -5; px <= 5; px++) for (let pz = -5; pz <= 5; pz++) {
-      const d = Math.hypot(px, pz);
-      if (d <= 5.2) {
-        const rh = Math.max(0, Math.min(2, Math.round(3.5 - d * 0.55)));
-        if (rh > 0) {
-          const rCol = ((px + pz) % 3 === 0) ? C.STONE : (((px + pz) & 1) ? C.STONE_D : C.ROCK);
-          v.box(px, 0, pz, px, rh, pz, rCol);
-        }
-      }
+    // 遐园南部假山朝爽台「苍碧亭」（0.25m 精细体素重制：太湖石叠山 + 厚实青石台 + 镂空石栏 + 4石柱 + 攒尖瓦顶）
+    const b = new FineVox(0.25);
+    const g = new FineVox(0.25);
+    const TAIHU = [0xc9c2b6, 0xb2aba0, 0x938d83];
+    b.taihuRockery([
+      { x: 0, y0: -1.5, z: 0, rx: 3.7, rz: 3.7, h: 3.6 },
+      { x: -2.4, y0: -1.5, z: 2.1, rx: 2.1, rz: 2.0, h: 3.1 },
+      { x: 2.5, y0: -1.5, z: 2.0, rx: 2.0, rz: 2.1, h: 3.0 },
+      { x: -2.3, y0: -1.5, z: -2.1, rx: 1.8, rz: 1.8, h: 2.7 },
+      { x: 2.4, y0: -1.5, z: -2.0, rx: 1.8, rz: 1.8, h: 2.7 },
+    ], TAIHU, 51);
+    for (let st = 0; st < 5; st++) {
+      const sz = -2.65 - st * 0.48;
+      const sy = 2.95 - st * 0.52;
+      b.mBox(-1.0, -0.5, sz - 0.50, 1.0, sy, sz, st === 0 ? C.MARBLE : C.STONE);
+      registerBox(collider, x, 2, z, -1.0, -0.5, sz - 0.50, 1.0, sy, sz);
     }
-    // 北侧登山石磴道（从荷塘南岸拾级登朝爽台）
-    for (let st = 0; st < 3; st++) {
-      v.box(-1, 0, -5 + st, 1, st, -5 + st, C.STONE);
+    b.mBox(-2.6, 1.8, -2.6, 2.6, 2.95, 2.6, C.STONE_D);
+    b.mBox(-2.68, 2.95, -2.68, 2.68, 3.15, 2.68, C.STONE);
+    registerBox(collider, x, 2, z, -2.65, 0, -2.65, 2.65, 3.15, 2.65);
+
+    b.marbleBalustrade({ x0: -2.45, z0: -2.45, x1: 2.45, z1: -2.45, baseY: 3.15, height: 0.58, postStep: 1.6, stoneHex: C.MARBLE, darkHex: C.STONE_D, gapRange: [0.32, 0.68] });
+    b.marbleBalustrade({ x0: -2.45, z0: 2.45, x1: 2.45, z1: 2.45, baseY: 3.15, height: 0.58, postStep: 1.6, stoneHex: C.MARBLE, darkHex: C.STONE_D });
+    b.marbleBalustrade({ x0: -2.45, z0: -2.45, x1: -2.45, z1: 2.45, baseY: 3.15, height: 0.58, postStep: 1.6, stoneHex: C.MARBLE, darkHex: C.STONE_D });
+    b.marbleBalustrade({ x0: 2.45, z0: -2.45, x1: 2.45, z1: 2.45, baseY: 3.15, height: 0.58, postStep: 1.6, stoneHex: C.MARBLE, darkHex: C.STONE_D });
+    b.mCylinder(0, 3.15, 0, 0.24, 0.24, 0.58, C.STONE_D, 8);
+    b.mCylinder(0, 3.73, 0, 0.62, 0.62, 0.14, C.MARBLE, 8);
+
+    for (const [px, pz] of [[-1.85, -1.85], [1.85, -1.85], [-1.85, 1.85], [1.85, 1.85]]) {
+      b.mBox(px - 0.16, 3.15, pz - 0.16, px + 0.16, 3.32, pz + 0.16, C.STONE_D);
+      b.mBox(px - 0.13, 3.32, pz - 0.13, px + 0.13, 5.95, pz + 0.13, C.STONE);
+      registerBox(collider, x, 2, z, px - 0.16, 3.15, pz - 0.16, px + 0.16, 6.0, pz + 0.16);
     }
-    // 厚实方形朝爽台石台基（[-3..3]×[-3..3], y=2..3）+ 镂空石栏(y=4) + 亭心石桌
-    v.box(-3, 2, -3, 3, 2, 3, C.STONE_D);
-    v.box(-3, 3, -3, 3, 3, 3, C.STONE);
-    v.set(0, 4, 0, C.MARBLE);
-    for (const [rx, rz] of [[-2, -1], [-2, 1], [2, -1], [2, 1], [-1, 2], [1, 2]]) {
-      v.set(rx, 4, rz, C.MARBLE);
+    for (const px of [-1.85, 1.85]) {
+      b.mBox(px - 0.12, 3.95, -2.04, px + 0.12, 5.45, -1.94, C.RED_D);
     }
-    // 四根挺拔浅灰石质方亭柱（y=4..7）+ 北侧两柱面朱红楹联木板意象（06_苍碧亭 实景！）
-    for (const [px, pz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) {
-      v.box(px, 4, pz, px, 7, pz, C.STONE);
+    b.mBox(-1.95, 5.75, -1.95, 1.95, 5.98, -1.78, C.WOOD);
+    b.mBox(-1.95, 5.75, 1.78, 1.95, 5.98, 1.95, C.WOOD);
+    b.mBox(-1.95, 5.75, -1.95, -1.78, 5.98, 1.95, C.WOOD);
+    b.mBox(1.78, 5.75, -1.95, 1.95, 5.98, 1.95, C.WOOD);
+
+    b.polygonRoof({
+      cx: 0, cz: 0, eaveY: 6.02, apexY: 8.30, rEave: 3.45, sides: 4, rotOffset: Math.PI / 4,
+      tileA: C.ROOF, tileB: 0x2c333b, ridgeHex: 0xc5bfb3, finialHex: 0xd8d2c5, upturn: 0.22,
+    });
+    registerBox(collider, x, 2, z, -3.1, 5.98, -3.1, 3.1, 8.8, 3.1);
+
+    const grp = new THREE.Group();
+    const sm = b.mesh(solidMat, 0.015, null, 'cangbi-solid');
+    if (sm) grp.add(sm);
+    const gm = g.mesh(glowMat, 0.0, null, 'cangbi-glow');
+    if (gm) grp.add(gm);
+    if (snowMeshes) {
+      const snMesh = createLazySnowMesh(() => b.buildSnowVox(2.2, (hex) => (
+        hex === C.ROOF || hex === 0x2c333b || hex === 0xc5bfb3 || TAIHU.includes(hex)
+      )).geometry(0.012, b));
+      grp.add(snMesh);
+      snowMeshes.push(snMesh);
     }
-    v.box(-2, 5, -2, -2, 6, -2, C.RED).box(2, 5, -2, 2, 6, -2, C.RED);
-    // 宽檐方形灰瓦攒尖单檐顶（檐口 y=8，宝顶 y=11）+ 四角轻翘
-    v.box(-4, 8, -4, 4, 8, 4, C.ROOF);
-    v.box(-3, 9, -3, 3, 9, 3, C.ROOF);
-    v.box(-2, 10, -2, 2, 10, 2, C.ROOF);
-    v.box(-1, 11, -1, 1, 11, 1, C.ROOF);
-    for (const [ex, ez] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) v.set(ex, 9, ez, C.ROOF);
-    v.set(0, 12, 0, C.STONE);
-    g.set(0, 7, -2, C.LANTERN);
-    signY = 7.35; signZ = -3.18;
+    grp.position.set(x, 2, z);
+
+    collider.addSeat({
+      id: `seat_pav_${name}`,
+      type: 'stool',
+      label: `🍵 按 E 键在「${name}」亭内石凳坐下赏景`,
+      x, y: 5.55, z: z - 1.2, yaw: 0, interactRadius: 5.5,
+    });
+    const sign = createSignboard({
+      title: '苍碧亭', width: 1.75, height: 0.56,
+      bgColor: '#24272b', borderColor: '#cbb06a', textColor: '#f3d87a', seal: '',
+    });
+    sign.position.set(0.0, 5.76, -1.98);
+    sign.rotation.y = Math.PI;
+    grp.add(sign);
+    return grp;
   } else if (style === 'juanpeng_xie') {
     // 临水卷棚顶水榭（水香亭实景：圆润双脊卷棚青瓦顶，无尖耸正脊）
     v.box(-5, 0, -4, 5, 1, 4, C.STONE);

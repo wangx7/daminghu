@@ -1,0 +1,531 @@
+{
+  "type": "FeatureCollection",
+  "name": "大明湖西南岸首轮影像采点",
+  "survey": {
+    "method": "在仓库卫星影像上人工拾取像素，按随附四至换算经纬度。名称参考景区导游图。",
+    "sources": {
+      "image": "packages/web-client/public/assets/survey/satellite.jpg",
+      "bounds": "packages/web-client/public/assets/survey/satellite.json",
+      "names": "docs/实景参考/大明湖/大明湖风景名胜区导游图_全图_3000x2359.jpg",
+      "planning_map": "https://www.jinan.gov.cn/cms_files/jcms1/web1/site/attach/0/dcf346415ea04656a2c56cade11bc786.pdf?page=43"
+    },
+    "image_size_px": [
+      3971,
+      1436
+    ],
+    "image_sha256": "77903db8edde182a0772135c9de0931cfe233f25bbdedad56308af8196a73451",
+    "image_bounds_wgs84": {
+      "west": 117.0099,
+      "south": 36.67079872828003,
+      "east": 117.0312,
+      "north": 36.678501271719966
+    },
+    "pixel_spacing_m": [
+      0.479,
+      0.597
+    ],
+    "project_origin_lon_lat": [
+      117.02029,
+      36.67419
+    ],
+    "project_axes": "+X 东，+Z 南，单位米。影像只提供平面点。",
+    "quality": {
+      "clear": "铺装、屋顶或桥面可辨，人工读图约 2–4 像素。",
+      "approximate": "有遮挡、特征范围较宽或具体端点难辨，读图偏差可能较大。",
+      "absolute": "影像拍摄日期和绝对位置精度未核实。单点交叉检查不代表全区精度。"
+    },
+    "cross_checks": [
+      {
+        "id": "SW01",
+        "source": "https://ditu.amap.com/place/B0FFFSMUTW",
+        "source_gcj02_lon_lat": [
+          117.016551,
+          36.672582
+        ],
+        "converted_wgs84_lon_lat": [
+          117.0106620463,
+          36.6722841849
+        ],
+        "converted_project_xz_m": [
+          -859.6147,
+          212.1544
+        ]
+      },
+      {
+        "name": "西南门码头地图标记",
+        "source": "https://mapcarta.com/N5724607960",
+        "wgs84_lon_lat": [
+          117.01018,
+          36.67122
+        ],
+        "project_xz_m": [
+          -902.7,
+          330.6
+        ],
+        "status": "未采为码头锚点。该坐标对应影像中西南门外侧，需核对设施或名称。"
+      }
+    ]
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "SW01",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0106483,
+          36.6722926
+        ]
+      },
+      "properties": {
+        "name": "西南门门楼",
+        "kind": "building",
+        "project_x_m": -860.8,
+        "project_z_m": 211.2,
+        "source_pixel_xy": [
+          139,
+          1157
+        ],
+        "pick_quality": "clear",
+        "note": "绿色主屋顶中心"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW02",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0106804,
+          36.6721317
+        ]
+      },
+      "properties": {
+        "name": "西南门南侧门前接路点",
+        "kind": "path",
+        "project_x_m": -858.0,
+        "project_z_m": 229.1,
+        "source_pixel_xy": [
+          145,
+          1187
+        ],
+        "pick_quality": "clear",
+        "note": "门楼中轴与门前铺装通道交点"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW03",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0106214,
+          36.6724428
+        ]
+      },
+      "properties": {
+        "name": "西南门内铺装通道",
+        "kind": "path",
+        "project_x_m": -863.2,
+        "project_z_m": 194.5,
+        "source_pixel_xy": [
+          134,
+          1129
+        ],
+        "pick_quality": "clear",
+        "note": "门楼北侧铺装开口中心"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW04",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0114046,
+          36.6725822
+        ]
+      },
+      "properties": {
+        "name": "藕香榭临湖平台",
+        "kind": "platform",
+        "project_x_m": -793.3,
+        "project_z_m": 179.0,
+        "source_pixel_xy": [
+          280,
+          1103
+        ],
+        "pick_quality": "approximate",
+        "note": "导游图定位的临水平台东段中心"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW05",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0112276,
+          36.6725447
+        ]
+      },
+      "properties": {
+        "name": "藕香榭曲折栈道转角",
+        "kind": "path",
+        "project_x_m": -809.1,
+        "project_z_m": 183.2,
+        "source_pixel_xy": [
+          247,
+          1110
+        ],
+        "pick_quality": "clear",
+        "note": "西侧进榭铺装折线中部转角"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW06",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0111364,
+          36.672019
+        ]
+      },
+      "properties": {
+        "name": "西南角南岸起弯",
+        "kind": "apparent_bank",
+        "project_x_m": -817.3,
+        "project_z_m": 241.7,
+        "source_pixel_xy": [
+          230,
+          1208
+        ],
+        "pick_quality": "approximate",
+        "note": "绿化与暗色水面交接附近，沿岸有植被"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW07",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0118283,
+          36.6720244
+        ]
+      },
+      "properties": {
+        "name": "西南角南岸中段",
+        "kind": "apparent_bank",
+        "project_x_m": -755.5,
+        "project_z_m": 241.1,
+        "source_pixel_xy": [
+          359,
+          1207
+        ],
+        "pick_quality": "approximate",
+        "note": "紧邻施工地边缘的可见岸带，水边受植被遮挡"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW08",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0126758,
+          36.672373
+        ]
+      },
+      "properties": {
+        "name": "玉涵桥西南引道口",
+        "kind": "bridge",
+        "project_x_m": -679.8,
+        "project_z_m": 202.3,
+        "source_pixel_xy": [
+          517,
+          1142
+        ],
+        "pick_quality": "approximate",
+        "note": "斜向连线西南侧亮色铺装中心"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW09",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0127885,
+          36.6725071
+        ]
+      },
+      "properties": {
+        "name": "玉涵桥东北引道口",
+        "kind": "bridge",
+        "project_x_m": -669.8,
+        "project_z_m": 187.3,
+        "source_pixel_xy": [
+          538,
+          1117
+        ],
+        "pick_quality": "approximate",
+        "note": "稼轩祠一侧亮色铺装中心"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW10",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0128528,
+          36.672652
+        ]
+      },
+      "properties": {
+        "name": "稼轩祠半岛西侧临水转角",
+        "kind": "apparent_bank",
+        "project_x_m": -664.0,
+        "project_z_m": 171.2,
+        "source_pixel_xy": [
+          550,
+          1090
+        ],
+        "pick_quality": "approximate",
+        "note": "靠水步道由南北向折向东，水线附近有树冠"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW11",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0129279,
+          36.6732527
+        ]
+      },
+      "properties": {
+        "name": "半岛北岸西段",
+        "kind": "apparent_bank",
+        "project_x_m": -657.3,
+        "project_z_m": 104.3,
+        "source_pixel_xy": [
+          564,
+          978
+        ],
+        "pick_quality": "approximate",
+        "note": "半岛西北侧可见植被外缘"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW12",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0134268,
+          36.673419
+        ]
+      },
+      "properties": {
+        "name": "半岛北岸中段",
+        "kind": "apparent_bank",
+        "project_x_m": -612.8,
+        "project_z_m": 85.8,
+        "source_pixel_xy": [
+          657,
+          947
+        ],
+        "pick_quality": "approximate",
+        "note": "北岸植被外缘和暗色水面相接处"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW13",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0144566,
+          36.6737623
+        ]
+      },
+      "properties": {
+        "name": "九曲亭临水端",
+        "kind": "platform",
+        "project_x_m": -520.8,
+        "project_z_m": 47.6,
+        "source_pixel_xy": [
+          849,
+          883
+        ],
+        "pick_quality": "approximate",
+        "note": "伸入湖中的小平台中心，名称对照景区导游图"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW14",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0148536,
+          36.6734083
+        ]
+      },
+      "properties": {
+        "name": "半岛北侧临水铺装",
+        "kind": "platform",
+        "project_x_m": -485.4,
+        "project_z_m": 87.0,
+        "source_pixel_xy": [
+          923,
+          949
+        ],
+        "pick_quality": "clear",
+        "note": "稼轩祠以北的开敞铺装，影像无法确认精确登船点"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW15",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0151968,
+          36.6733761
+        ]
+      },
+      "properties": {
+        "name": "玉带桥西端",
+        "kind": "bridge",
+        "project_x_m": -454.7,
+        "project_z_m": 90.6,
+        "source_pixel_xy": [
+          987,
+          955
+        ],
+        "pick_quality": "clear",
+        "note": "跨水直段西侧中心，靠稼轩祠半岛"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW16",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0157869,
+          36.6734834
+        ]
+      },
+      "properties": {
+        "name": "玉带桥东端",
+        "kind": "bridge",
+        "project_x_m": -402.1,
+        "project_z_m": 78.7,
+        "source_pixel_xy": [
+          1097,
+          935
+        ],
+        "pick_quality": "clear",
+        "note": "跨水直段接翠柳屏岛一端"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW17",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0140329,
+          36.6727592
+        ]
+      },
+      "properties": {
+        "name": "稼轩祠半岛中部步道交会",
+        "kind": "path",
+        "project_x_m": -558.7,
+        "project_z_m": 159.3,
+        "source_pixel_xy": [
+          770,
+          1070
+        ],
+        "pick_quality": "clear",
+        "note": "南北支路与东西游步道交会处"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW18",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0148965,
+          36.6722336
+        ]
+      },
+      "properties": {
+        "name": "幼安桥北侧可见桥面端",
+        "kind": "bridge",
+        "project_x_m": -481.6,
+        "project_z_m": 217.8,
+        "source_pixel_xy": [
+          931,
+          1168
+        ],
+        "pick_quality": "approximate",
+        "note": "树冠边缘露出的北侧桥面"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW19",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0149072,
+          36.6720887
+        ]
+      },
+      "properties": {
+        "name": "幼安桥南侧可见桥面端",
+        "kind": "bridge",
+        "project_x_m": -480.6,
+        "project_z_m": 233.9,
+        "source_pixel_xy": [
+          933,
+          1195
+        ],
+        "pick_quality": "approximate",
+        "note": "亮色桥面接南岸绿化处，接线被树冠遮挡"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "SW20",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.0147945,
+          36.6718098
+        ]
+      },
+      "properties": {
+        "name": "幼安桥南侧临大明湖路步道",
+        "kind": "path",
+        "project_x_m": -490.7,
+        "project_z_m": 265.0,
+        "source_pixel_xy": [
+          912,
+          1247
+        ],
+        "pick_quality": "approximate",
+        "note": "通向大明湖路的可见铺装段"
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -17,7 +17,7 @@ const workDir = mkdtempSync(join(tmpdir(), 'daminghu-glb-export-'));
 
 const runnerSource = `
 import { execFileSync } from 'node:child_process';
-import { statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
@@ -180,7 +180,14 @@ function countTriangles(root) {
   return Math.round(tris);
 }
 
-const requestedIds = new Set(process.argv.slice(2).filter(Boolean));
+const rawArgs = process.argv.slice(2);
+const updateManifest = rawArgs.includes('--update-manifest');
+const requestedIds = new Set(rawArgs.filter((a) => a && !a.startsWith('--')));
+const manifestUpdates = new Map();
+const manifestFiles = [
+  resolve(${JSON.stringify(rootDir)}, 'packages/web-client/public/assets/survey/landmarks.json'),
+  resolve(${JSON.stringify(rootDir)}, 'packages/web-client/public/assets/survey/landmarks.original.json'),
+];
 
 async function exportLandmark(id, buildFn) {
   if (requestedIds.size > 0 && !requestedIds.has(id)) return;
@@ -245,7 +252,7 @@ async function exportLandmark(id, buildFn) {
   grp.updateMatrixWorld(true);
 
   const exporter = new GLTFExporter();
-  const glbArrayBuffer = await exporter.parseAsync(grp, { binary: true });
+  const glbArrayBuffer = await exporter.parseAsync(grp, { binary: true, onlyVisible: false });
   const glbBuf = Buffer.from(glbArrayBuffer);
   const outPath = resolve(outDir, id + '.glb');
   writeFileSync(outPath, glbBuf);
@@ -259,12 +266,27 @@ async function exportLandmark(id, buildFn) {
   const worldZ = Number((srcPos.z - 0.5 * sin + 0.5 * cos).toFixed(4));
   const rotDeg = Number(((srcRotY * 180) / Math.PI).toFixed(4));
 
+  if (updateManifest && collider.boxes.length > 0 && Math.abs(srcRotY) < 1e-6) {
+    const r3 = (n) => Number(n.toFixed(3));
+    manifestUpdates.set(id, {
+      x: worldX,
+      y: srcPos.y,
+      z: worldZ,
+      rotationYDeg: rotDeg,
+      colliders: collider.boxes.map((b) => ({
+        min: [r3(b.minX - worldX), r3(b.minY - srcPos.y), r3(b.minZ - worldZ)],
+        max: [r3(b.maxX - worldX), r3(b.maxY - srcPos.y), r3(b.maxZ - worldZ)],
+      })),
+    });
+  }
+
   console.log(JSON.stringify({
     id,
     bytes: finalBytes,
     kb: Number((finalBytes / 1024).toFixed(1)),
     triangles: countTriangles(grp),
     signboards: signMeshes.length,
+    colliderBoxes: collider.boxes.length,
     worldPos: { x: worldX, y: srcPos.y, z: worldZ, rotationYDeg: rotDeg },
     localBounds: {
       min: box.min.toArray().map((n) => Number(n.toFixed(3))),
@@ -330,6 +352,23 @@ async function main() {
   await exportLandmark('ocean_world', (s, g, c, sn) => buildOceanWorld(s, g, c, sn));
   await exportLandmark('yuhe', (s, _g, c, sn) => buildHupanYuhe(s, c, sn).group);
   await exportLandmark('minghu_ding', (s, g, c, sn) => buildMinghuDing(s, g, c, sn));
+
+  if (updateManifest && manifestUpdates.size > 0) {
+    for (const mPath of manifestFiles) {
+      const json = JSON.parse(readFileSync(mPath, 'utf8'));
+      for (const entry of json.landmarks || []) {
+        const patch = manifestUpdates.get(entry.id);
+        if (!patch) continue;
+        entry.x = patch.x;
+        entry.y = patch.y;
+        entry.z = patch.z;
+        entry.rotationYDeg = patch.rotationYDeg;
+        entry.colliders = patch.colliders;
+      }
+      writeFileSync(mPath, JSON.stringify(json, null, 2) + '\\n');
+      console.log('updated manifest', mPath);
+    }
+  }
 }
 
 main().catch((err) => {

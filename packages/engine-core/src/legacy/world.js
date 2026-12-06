@@ -123,6 +123,8 @@ const EXTRA_CLEAR_SPOTS = [
   [-508, -275, 13], [-545, -284, 12], [-496, -284, 12], [-344, 232, 12], [428, 137, 12], [-637, 171, 12], [-59, 344, 12],
   [373, -340, 14], [165, 212, 16], [310, 24, 20], [458, 94, 15], [398, -10, 18],
   [-320, 210, 16], [-400, 208, 16], [-368, 198, 28], [-404, 195, 14], [-842, 188, 15],
+  [-369, 160, 18], [-388, 174, 12], [-358, 224, 16], [-389, 233, 14], [-315, 194, 16], [-304, 194, 14],
+  [-317, 153, 8], [-313, 172, 10], [-313, 214, 10], [-344.5, 149, 8], [-407, 152, 9],
   [45, -379, 40], [142, 7, 24], [337, 111, 24], [99, 196, 18], [88, 224, 16], [327, 76, 12],
   [-444, 173, 30], [355, -331, 16], [331, -293, 16], [350, -301, 14], [-778, -280, 16],
   [148, -336, 8], [175, -339, 8], [171, -334, 7], [513, -114, 22], [513, -32, 22],
@@ -1105,33 +1107,41 @@ export class ChunkWorld {
     if (P.showLotus) {
       for (const lz of LOTUS_ZONES) {
         if (lz.x + lz.r < X0 || lz.x - lz.r > X0 + S || lz.z + lz.r < Z0 || lz.z - lz.r > Z0 + S) continue;
-        for (let wz = Z0 + 2; wz < Z0 + S; wz += 5) {
-          for (let wx = X0 + 2; wx < X0 + S; wx += 5) {
+        const step = lz.smallPond ? 3 : 5;
+        const minWaterDist = lz.smallPond ? 0.9 : 1.6;
+        for (let wz = Z0 + 2; wz < Z0 + S; wz += step) {
+          for (let wx = X0 + 2; wx < X0 + S; wx += step) {
             const d = Math.hypot(wx - lz.x, wz - lz.z);
             if (d > lz.r) continue;
             // 避开精选独立英雄王莲/荷花宝座坐标防重叠
             if (HERO_LOTUS_SPOTS.some((hs) => Math.hypot(wx - hs.x, wz - hs.z) < 4.5)) continue;
             const density = 1 - d / lz.r;
-            if (hash(wx, wz, 21) > density * 0.76) continue;
-            if (getWaterSignedDist(wx, wz) < 1.6) continue;
+            if (hash(wx, wz, 21) > density * (lz.smallPond ? 0.85 : 0.76)) continue;
+            if (getWaterSignedDist(wx, wz) < minWaterDist) continue;
 
             const leafC = P.lotusLeaf[Math.floor(hash(wx, wz, 22) * P.lotusLeaf.length)];
             const rimC = P.lotusLeaf[0];
-            const isTall = hash(wx, wz, 26) < 0.38;
-            const padY = isTall ? 0.65 : 0.14;
+            const isTall = !lz.smallPond && hash(wx, wz, 26) < 0.38;
+            const padY = lz.smallPond ? 0.06 : (isTall ? 0.65 : 0.14);
 
             // 水下立体青绿荷梗（从水底 y=-1.5 一直长到荷叶底面！）
-            addBox3D(b, wx + 0.36, -1.4, wz + 0.36, 0.28, padY + 1.45, 0.28, 0x2a6e32);
+            addBox3D(b, wx + 0.36, -1.4, wz + 0.36, 0.24, padY + 1.45, 0.24, 0x2a6e32);
 
-            // 3D 立体十字圆盘荷叶（厚 0.24m + 微翘立体叶缘 + V 形缺口 + 晶莹露珠！）
-            addBox3D(b, wx - 0.85, padY, wz - 0.45, 2.7, 0.24, 1.9, leafC);
-            addBox3D(b, wx - 0.45, padY, wz - 0.85, 1.9, 0.24, 2.7, leafC);
-            // 荷叶边缘微翘立体卷边（留出一侧经典 V 形缺口）
-            addBox3D(b, wx - 0.85, padY + 0.2, wz - 0.45, 0.28, 0.14, 1.9, rimC);
-            addBox3D(b, wx + 1.57, padY + 0.2, wz - 0.45, 0.28, 0.14, 1.9, rimC);
-            addBox3D(b, wx - 0.45, padY + 0.2, wz - 0.85, 1.9, 0.14, 0.28, rimC);
-            if (hash(wx, wz, 29) < 0.5) {
-              addBox3D(b, wx + 0.55, padY + 0.24, wz + 0.45, 0.24, 0.18, 0.24, 0xe0f8ff); // 3D 露珠
+            if (lz.smallPond) {
+              // 遐园小荷塘精致浮水睡莲叶（1.4m 径贴水片群，还原 10/13 号实景）
+              addBox3D(b, wx - 0.55, padY, wz - 0.30, 1.5, 0.14, 1.05, leafC);
+              addBox3D(b, wx - 0.30, padY, wz - 0.55, 1.05, 0.14, 1.5, leafC);
+            } else {
+              // 3D 立体十字圆盘荷叶（厚 0.24m + 微翘立体叶缘 + V 形缺口 + 晶莹露珠！）
+              addBox3D(b, wx - 0.85, padY, wz - 0.45, 2.7, 0.24, 1.9, leafC);
+              addBox3D(b, wx - 0.45, padY, wz - 0.85, 1.9, 0.24, 2.7, leafC);
+              // 荷叶边缘微翘立体卷边（留出一侧经典 V 形缺口）
+              addBox3D(b, wx - 0.85, padY + 0.2, wz - 0.45, 0.28, 0.14, 1.9, rimC);
+              addBox3D(b, wx + 1.57, padY + 0.2, wz - 0.45, 0.28, 0.14, 1.9, rimC);
+              addBox3D(b, wx - 0.45, padY + 0.2, wz - 0.85, 1.9, 0.14, 0.28, rimC);
+              if (hash(wx, wz, 29) < 0.5) {
+                addBox3D(b, wx + 0.55, padY + 0.24, wz + 0.45, 0.24, 0.18, 0.24, 0xe0f8ff); // 3D 露珠
+              }
             }
 
             // 注册这片 3D 荷叶为可踩踏平台（团团在任何荷塘都能踩着荷叶轻功水上漂！）

@@ -320,9 +320,42 @@ export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
   }
 }
 
+// 西南岸影像采点 SW04/05 定位水榭及曲桥转角，岸端接现有陆地。
+export const OUXIANG_XIE_POSITION = [-793, 179];
+export const OUXIANG_BRIDGE_PATH = [
+  [-826, 191], [-809, 191], [-809, 183], [-804, 183], [-804, 179], [-801, 179],
+];
+
+const SOUTHWEST_WALKWAYS = [
+  [
+    [-874, 242], [-870, 229], [-866, 216], [-862, 205], [-862, 195],
+    [-854, 197], [-841, 199], [-831, 196], ...OUXIANG_BRIDGE_PATH,
+  ],
+  [[-831, 196], [-830, 213], [-828, 226], [-821, 237]],
+];
+
+// 门内外铺装绕过词碑南侧，在曲桥岸端与沿湖支路相接。仅调整已有陆地。
+for (const line of SOUTHWEST_WALKWAYS) {
+  const halfWidth = 2.5;
+  for (let i = 1; i < line.length; i++) {
+    const [x1, z1] = line[i - 1];
+    const [x2, z2] = line[i];
+    for (let z = Math.floor(Math.min(z1, z2) - halfWidth); z <= Math.ceil(Math.max(z1, z2) + halfWidth); z++) {
+      for (let x = Math.floor(Math.min(x1, x2) - halfWidth); x <= Math.ceil(Math.max(x1, x2) + halfWidth); x++) {
+        const index = (z - OSM_DATA.minZ) * W + x - OSM_DATA.minX;
+        const type = GRID[index];
+        if (type !== TERRAIN.GRASS && type !== TERRAIN.STONE_BANK) continue;
+        if (distToSegment(x + 0.5, z + 0.5, x1, z1, x2, z2).dist <= halfWidth) {
+          GRID[index] = TERRAIN.WALKWAY;
+        }
+      }
+    }
+  }
+}
+
 // 供小地图直接渲染的真实水体（含修剪后外湖轮廓与补通支流）、14 座岛屿、真实建筑基底与全部园内主干道
 export const WATER_POLYS = [...CALIBRATED_WATER_POLYS, ...EXTRA_CANAL_POLYS];
-export const ROAD_LINES = OSM_DATA.roadLines;
+export const ROAD_LINES = [...OSM_DATA.roadLines, ...SOUTHWEST_WALKWAYS];
 export const BUILDING_POLYS = OSM_DATA.buildingPolys || [];
 // 取天地图 EPSG:4326 影像中清晰可见的石桥面横断，校准桥轴的东西、南北平移（米）。
 const BRIDGE_IMAGERY_OFFSETS = new Map([
@@ -478,6 +511,7 @@ export const LOTUS_ZONES = [
   { x: 75, z: 95, r: 42 },      // 司家码头西侧荷塘（避开秋柳园陆地）
   { x: 350, z: -105, r: 48 },   // 超然楼西侧荷塘
   { x: 678, z: -115, r: 44 },   // 小东湖荷花荡（移至开阔东湖水域）
+  { x: -358, z: 223, r: 14, smallPond: true }, // 遐园荷塘浮水睡莲与荷花（春夏秋绽放、冬季随冰面隐去）
 ];
 
 // 游船码头（真实 OSM GPS 位置）

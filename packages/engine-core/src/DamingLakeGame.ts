@@ -409,6 +409,7 @@ export class DamingLakeGame {
       this.replacedLandmarkIds.add(id);
     }
     this.surveyLoadedCount = res.loaded.length;
+    this.surveyLandmarks.setWinter(SEASONS[this.seasonIdx] === 'winter');
   }
 
   private initStageDistricts() {
@@ -787,6 +788,7 @@ export class DamingLakeGame {
         this.surveyManifestFile,
       );
       void this.surveyLandmarks.loadAll().then((res) => {
+        this.surveyLandmarks?.setWinter(SEASONS[this.seasonIdx] === 'winter');
         if (res.loaded.length > 0) {
           this.callbacks.onNotice?.('实测地标', `已加载 ${res.loaded.length} 个`);
         }
@@ -1852,6 +1854,7 @@ export class DamingLakeGame {
       }
     }
     for (const sm of this.snowMeshes) sm.visible = isWinter;
+    this.surveyLandmarks?.setWinter(isWinter);
   }
 
   setSeason(season: SeasonKey): SeasonKey {

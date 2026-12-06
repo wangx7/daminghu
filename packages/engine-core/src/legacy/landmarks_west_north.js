@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Vox } from './voxel/vox.js';
 import { buildSnowCap, createSignboard } from './collider.js';
+import { OUXIANG_BRIDGE_PATH, OUXIANG_XIE_POSITION, sampleTerrain } from './map_data.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -51,9 +52,10 @@ function place(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes, minSnowY 
   return grp;
 }
 
-// 1. 西区 · 藕香榭 (-772, 174)：石舫船体稳沉入水（延伸至湖底 y=-3，绝不悬空！）+ 翠绿琉璃瓦重檐舫厅 + 无高差接岸 Z 字曲桥
+// 1. 西区 · 藕香榭与接岸曲桥
 function buildOuxiangXie(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
+  const [originX, originZ] = OUXIANG_XIE_POSITION;
   // 石舫船身底座直入水面以下（local y=-3..1 -> 世界 Y=-1..3，吃水沉稳！）
   v.box(-8, -3, -5, 8, 1, 5, (x, y, z) => y === 1 ? C.MARBLE : (((x + z) & 1) ? C.STONE : C.STONE_D));
   for (let px = 9; px <= 12; px++) {
@@ -69,7 +71,8 @@ function buildOuxiangXie(solidMat, glowMat, collider, snowMeshes) {
   for (const px of [-7, -2, 2, 7]) {
     v.box(px, 2, -4, px, 6, -4, C.RED).box(px, 2, 4, px, 6, 4, C.RED);
   }
-  v.box(-7, 2, -3, -7, 6, 3, C.WOOD).box(7, 2, -3, 7, 6, 3, C.WOOD);
+  v.box(-7, 2, -3, -7, 6, -2, C.WOOD).box(-7, 2, 2, -7, 6, 3, C.WOOD);
+  v.box(7, 2, -3, 7, 6, 3, C.WOOD);
   // 翠绿琉璃瓦重檐歇山顶
   for (let s = 0; s < 3; s++) {
     v.box(-9 + s, 7 + s, -6 + s, 9 - s, 7 + s, 6 - s, C.ROOF_GREEN);
@@ -78,50 +81,40 @@ function buildOuxiangXie(solidMat, glowMat, collider, snowMeshes) {
   g.set(-7, 6, -5, C.LANTERN).set(7, 6, -5, C.LANTERN);
   g.set(-7, 6, 5, C.LANTERN).set(7, 6, 5, C.LANTERN);
 
-  // Z字形汉白玉石栏曲桥：延伸至西岸陆地 (-823, 178 -> local x=-51)，桥面降为 local y=-1（世界顶 Y=2.0 平接岸地！），桥桩直抵湖底 (local y=-4)
-  const bridgeSegs = [
-    [-51, 4, -22, 4],
-    [-22, 4, -22, -2],
-    [-22, -2, -8, -2],
-  ];
-  const deckSet = new Set();
-  for (const [x0, z0, x1, z1] of bridgeSegs) {
-    const xa = Math.min(x0, x1), xb = Math.max(x0, x1);
-    const za = Math.min(z0, z1), zb = Math.max(z0, z1);
-    v.box(xa - 2, -1, za - 2, xb + 2, -1, zb + 2, C.STONE);
-    for (let x = xa - 1; x <= xb + 1; x++) {
-      for (let z = za - 1; z <= zb + 1; z++) {
-        deckSet.add(`${x},${z}`);
-      }
-    }
-    if (za === zb) {
-      for (let x = xa; x <= xb; x += 5) {
-        v.box(x, -4, za - 2, x, -2, za - 2, C.WOOD).box(x, -4, za + 2, x, -2, za + 2, C.WOOD);
+  // 桥面与岸上铺装同高。先合并每段桥面，再沿外缘布栏杆，转角保留完整通行宽度。
+  const bridgePath = OUXIANG_BRIDGE_PATH.map(([x, z]) => [x - originX, z - originZ]);
+  const deck = new Vox();
+  for (let i = 1; i < bridgePath.length; i++) {
+    const [x0, z0] = bridgePath[i - 1];
+    const [x1, z1] = bridgePath[i];
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minZ = Math.min(z0, z1);
+    const maxZ = Math.max(z0, z1);
+    deck.box(minX - 2, -1, minZ - 2, maxX + 2, -1, maxZ + 2, C.STONE);
+    if (z0 === z1) {
+      for (let x = minX; x <= maxX; x += 5) {
+        v.box(x, -4, z0 - 2, x, -2, z0 - 2, C.WOOD);
+        v.box(x, -4, z0 + 2, x, -2, z0 + 2, C.WOOD);
       }
     } else {
-      for (let z = za; z <= zb; z += 4) {
-        v.box(xa - 2, -4, z, xa - 2, -2, z, C.WOOD).box(xa + 2, -4, z, xa + 2, -2, z, C.WOOD);
+      for (let z = minZ; z <= maxZ; z += 4) {
+        v.box(x0 - 2, -4, z, x0 - 2, -2, z, C.WOOD);
+        v.box(x0 + 2, -4, z, x0 + 2, -2, z, C.WOOD);
       }
     }
   }
-  // 东端接水榭台基增设 2 级踏步 (x=-10..-9, y=0) 平缓登上水榭
-  v.box(-10, 0, -4, -9, 0, 0, C.STONE);
-  for (const [x0, z0, x1, z1] of bridgeSegs) {
-    const xa = Math.min(x0, x1), xb = Math.max(x0, x1);
-    const za = Math.min(z0, z1), zb = Math.max(z0, z1);
-    if (za === zb) {
-      for (let x = xa - 2; x <= xb + 2; x++) {
-        if (x <= -49 || x >= -10) continue;
-        if (!deckSet.has(`${x},${za - 2}`)) v.set(x, 0, za - 2, C.MARBLE);
-        if (!deckSet.has(`${x},${za + 2}`)) v.set(x, 0, za + 2, C.MARBLE);
-      }
-    } else {
-      for (let z = za - 2; z <= zb + 2; z++) {
-        if (!deckSet.has(`${xa - 2},${z}`)) v.set(xa - 2, 0, z, C.MARBLE);
-        if (!deckSet.has(`${xa + 2},${z}`)) v.set(xa + 2, 0, z, C.MARBLE);
-      }
-    }
-  }
+  deck.each((x, y, z, color) => {
+    const terrain = sampleTerrain(originX + x, originZ + z);
+    if (terrain.height < 2 && !v.has(x, y, z)) v.set(x, y, z, color);
+    // 环湖车道从岸端横穿，水边以内的接岸铺装保持平整、无栏杆。
+    if (!terrain.isWater || x >= -8) return;
+    const edge = !deck.has(x - 1, y, z) || !deck.has(x + 1, y, z) ||
+      !deck.has(x, y, z - 1) || !deck.has(x, y, z + 1);
+    if (edge) v.set(x, 0, z, C.MARBLE);
+  });
+  // 台基比桥面高两格，西侧留门洞并用一级中间踏步接上。
+  v.box(-11, 0, -1, -9, 0, 1, C.STONE);
   // 水榭北侧亲水小木码头 + 荷塘木桩围堰（木桩直入湖底 local y=-4）
   v.box(-4, -1, -9, 1, -1, -6, C.WOOD_L);
   v.box(-4, -4, -9, -4, -2, -9, C.WOOD).box(1, -4, -9, 1, -2, -9, C.WOOD);
@@ -129,7 +122,7 @@ function buildOuxiangXie(solidMat, glowMat, collider, snowMeshes) {
     v.box(x, -4, 0, x, 0, 0, C.WOOD);
   }
 
-  const grp = place(v, g, solidMat, glowMat, -772, 2, 174, collider, snowMeshes, 7, 0, false);
+  const grp = place(v, g, solidMat, glowMat, originX, 2, originZ, collider, snowMeshes, 7, 0, false);
   const s1 = createSignboard({ title: '藕香榭', width: 4.2, height: 1.5, bgColor: '#162d54' });
   s1.position.set(0.5, 6.05, -5.18);
   s1.rotation.y = Math.PI;

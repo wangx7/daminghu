@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { Vox, Builder, hash, linc } from './voxel/vox.js';
 import {
   WORLD, TERRAIN, sampleTerrain, BUILDING_POLYS, BRIDGES, DOCKS, LANDMARKS, RING_ROAD, distToSegment,
+  OUXIANG_XIE_POSITION,
 } from './map_data.js';
 import { buildSnowCap, createSignboard } from './collider.js';
 import { GATES } from './gates.js';
@@ -712,7 +713,7 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [458, 94, 16],    // 朗园
     [398, -10, 18],   // 花笑廊
     [-572, 197, 18],  // 晏公庙
-    [-772, 174, 26],  // 藕香榭+曲桥
+    [...OUXIANG_XIE_POSITION, 26], // 藕香榭与临水曲桥
     [-845, 108, 18],  // 龙泉池
     [-798, -62, 16],  // 鸳鸯亭
     [-790, -48, 18],  // 湖西码头（亲水归位）
