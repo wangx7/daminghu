@@ -46,6 +46,7 @@ import { DingdangAudioEngine } from './dingdangAudio';
 import { FortuneTellerNpc } from './fortuneNpc';
 import { HuxinMagicArena, HUXIN_ARENA_CENTER } from './boardgames/huxinMagicArena';
 import type { TabletopHudSnapshot } from './boardgames/tabletop3d';
+import { GameInputController } from './gameInputController';
 import { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFireworks';
 import { MINIMAP_ASPECT, clearMinimapCache, renderDamingMinimap } from './minimapRenderer';
 import { OverheadChatBubble } from './overheadChatBubble';
@@ -185,18 +186,6 @@ export class DamingLakeGame {
   private fireworkTipAnchor: THREE.Object3D | null = null;
   private _tmpFwTip = new THREE.Vector3();
   private _tmpSweepCam = new THREE.Vector3();
-  private tablePointer: {
-    id: number;
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    dragged: boolean;
-    mode: 'orbit' | 'card-drag';
-  } | null = null;
-  private lastHoverProbeAt = 0;
-  private tableTouchPoints = new Map<number, { x: number; y: number }>();
-  private tablePinchDist: number | null = null;
 
   private keys: Record<string, boolean> = {};
   private virtualInput = { moveX: 0, moveZ: 0 };
@@ -217,30 +206,8 @@ export class DamingLakeGame {
   private hudEmitAcc = 0;
   private lastDriverFireTipAt = 0;
   private lastSpaceDown = 0;
-  private lookPointers = new Map<number, { x: number; y: number }>();
-  private lastPinchDist: number | null = null;
   private aimSensitivity = 1;
-  private mouseAutoFire = false;
-  private boundMouseDown = (e: MouseEvent) => {
-    if (this.inputBlocked || e.button !== 0) return;
-    if (this.fireworkId !== null) {
-      this.mouseAutoFire = true;
-      this.fireHandheldFirework();
-      return;
-    }
-    if (this.combat.weaponId === null) return;
-    this.mouseAutoFire = true;
-    this.fireWeapon();
-    const canvas = this.renderer.domElement;
-    if (!this.platform.isPointerLocked?.(canvas)) {
-      this.platform.requestPointerLock?.(canvas);
-    }
-  };
-  private boundMouseUp = (e: MouseEvent) => {
-    if (e.button === 0) this.mouseAutoFire = false;
-  };
   private virtualFire = false;
-  private lastPointerType = 'mouse';
   private lastAimTargetId: string | null = null;
   private camShake = 0;
   private dialogueActive = false;
@@ -272,18 +239,14 @@ export class DamingLakeGame {
   private surveyLoadedCount = 0;
   private satelliteOverlay: SatelliteOverlay | null = null;
   private surveyLandmarks: SurveyLandmarkLoader | null = null;
+  private inputController: GameInputController | null = null;
 
-  private boundKeyDown!: (e: KeyboardEvent) => void;
-  private boundKeyUp!: (e: KeyboardEvent) => void;
-  private boundResize!: () => void;
-  private boundWheel!: (e: WheelEvent) => void;
-  private boundPointerDown!: (e: PointerEvent) => void;
-  private boundPointerMove!: (e: PointerEvent) => void;
-  private boundPointerUp!: (e: PointerEvent) => void;
-  private boundContextMenu!: (e: MouseEvent) => void;
-  private boundBlur!: () => void;
-  private boundUnlockAudio!: () => void;
-  private windowEventDisposers: Array<() => void> = [];
+  private boundUnlockAudio = () => {
+    const sharedCtx = this.bgm.unlock();
+    this.sound.unlock(sharedCtx);
+    this.daoistVoice.unlock(sharedCtx);
+    this.dingdangAudio.unlock(sharedCtx);
+  };
 
   /**
    * 分阶段异步初始化入口：在各重型场景构建步骤之间让出主线程，避免启动黑屏卡死并实时驱动进度动画
@@ -811,241 +774,30 @@ export class DamingLakeGame {
       void this.toggleSatelliteOverlay();
     }
 
-    // 音频解锁（共享单一 AudioContext，降低移动端功耗并规避 iOS 多实例限制）
-    this.boundUnlockAudio = () => {
-      const sharedCtx = this.bgm.unlock();
-      this.sound.unlock(sharedCtx);
-      this.daoistVoice.unlock(sharedCtx);
-      this.dingdangAudio.unlock(sharedCtx);
-    };
-    const listenWindow = <K extends keyof WindowEventMap>(
-      type: K,
-      listener: (ev: WindowEventMap[K]) => void,
-      opts?: AddEventListenerOptions | boolean,
-    ) => {
-      const unbind = this.platform.addWindowEventListener?.(type, listener, opts);
-      if (unbind) this.windowEventDisposers.push(unbind);
-    };
-    listenWindow('pointerdown', this.boundUnlockAudio, { once: true });
-    listenWindow('keydown', this.boundUnlockAudio, { once: true });
-
-    // 键盘事件
-    this.boundKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
-    this.boundKeyUp = (e: KeyboardEvent) => {
-      this.keys[e.code] = false;
-    };
-    listenWindow('keydown', this.boundKeyDown);
-    listenWindow('keyup', this.boundKeyUp);
-
-    // 鼠标视角控制（持枪左键按下即开火/连发+指针锁定跟枪，空手游览拖拽视角）+ 手机多点触控与捏合缩放
-    const canvas = this.renderer.domElement;
-    canvas.style.touchAction = 'none';
-    this.lastPointerType = this.platform.isMobileViewport() ? 'touch' : 'mouse';
-    this.boundContextMenu = (e: MouseEvent) => {
-      if (this.combat.weaponId !== null || this.huxinArena.stage !== 'idle') e.preventDefault();
-    };
-    this.boundPointerDown = (e: PointerEvent) => {
-      // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，立牌架横划多选，双指捏合缩放，空白或右键拖拽 360° 环视湖景与桌面！
-      if (this.huxinArena.stage !== 'idle') {
-        if (e.pointerType !== 'touch' && e.button !== 0 && e.button !== 2) return;
-        if (e.pointerType === 'touch') {
-          e.preventDefault();
-          this.tableTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (this.tableTouchPoints.size >= 2) {
-            const pts = Array.from(this.tableTouchPoints.values());
-            this.tablePinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-            if (this.tablePointer?.mode === 'card-drag') {
-              this.huxinArena.cancelPointerCardDrag();
-            }
-            this.tablePointer = null;
-            return;
-          }
-        }
-        this.boundUnlockAudio();
-        let mode: 'orbit' | 'card-drag' = 'orbit';
-        if (e.pointerType === 'touch' || e.button === 0) {
-          const rect = canvas.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-            mode = this.huxinArena.beginPointerInteraction(ndcX, ndcY, this.camera);
-          }
-        }
-        this.tablePointer = {
-          id: e.pointerId,
-          startX: e.clientX,
-          startY: e.clientY,
-          lastX: e.clientX,
-          lastY: e.clientY,
-          dragged: false,
-          mode,
-        };
-        return;
-      }
-      if (this.inputBlocked) return;
-      if (e.pointerType === 'touch') e.preventDefault();
-      this.lastPointerType = e.pointerType || 'mouse';
-      if (e.pointerType !== 'touch') {
-        const isArmed = this.combat.weaponId !== null;
-        if (isArmed) {
-          if (e.button === 0 || e.button === 2) {
-            this.lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            return;
-          }
-          return;
-        }
-        if (e.button !== 0) return;
-      }
-      this.lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.lookPointers.size === 2) {
-        const pts = Array.from(this.lookPointers.values());
-        this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      }
-    };
-    this.boundPointerMove = (e: PointerEvent) => {
-      if (this.tableTouchPoints.has(e.pointerId)) {
-        this.tableTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (this.tableTouchPoints.size === 2) {
-          const pts = Array.from(this.tableTouchPoints.values());
-          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-          if (this.tablePinchDist !== null) {
-            this.huxinArena.zoomTabletopCamera(-(dist - this.tablePinchDist) * 0.0025);
-          }
-          this.tablePinchDist = dist;
-          return;
-        }
-      }
-      if (this.tablePointer && this.tablePointer.id === e.pointerId) {
-        const dx = e.clientX - this.tablePointer.lastX;
-        const dy = e.clientY - this.tablePointer.lastY;
-        this.tablePointer.lastX = e.clientX;
-        this.tablePointer.lastY = e.clientY;
-        if (!this.tablePointer.dragged && Math.hypot(e.clientX - this.tablePointer.startX, e.clientY - this.tablePointer.startY) > 5) {
-          this.tablePointer.dragged = true;
-        }
-        if (this.tablePointer.mode === 'card-drag') {
-          const rect = canvas.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-            this.huxinArena.updatePointerCardDrag(ndcX, ndcY, this.camera);
-          }
-        } else if (this.tablePointer.dragged) {
-          this.huxinArena.orbitCamera(dx, dy);
-        }
-        return;
-      }
-      // 桌面模式鼠标悬停检测：悬停可交互 3D 棋子/手牌/晶石时自动切换手型光标
-      if (e.pointerType !== 'touch' && this.huxinArena.stage !== 'idle') {
-        const now = performance.now();
-        if (now - this.lastHoverProbeAt >= 55) {
-          this.lastHoverProbeAt = now;
-          const rect = canvas.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-            const hit = this.huxinArena.checkPointerHover(ndcX, ndcY, this.camera);
-            canvas.style.cursor = hit ? 'pointer' : 'grab';
-          }
-        }
-        return;
-      }
-      if (this.inputBlocked) return;
-      if (
-        e.pointerType !== 'touch' &&
-        this.combat.weaponId !== null &&
-        this.platform.isPointerLocked?.(canvas)
-      ) {
-        if (e.movementX !== 0 || e.movementY !== 0) {
-          this.rotateCamera(e.movementX, e.movementY);
-          this.player.manualLookCooldown = 1.6;
-        }
-        return;
-      }
-      if (!this.lookPointers.has(e.pointerId)) return;
-      const prev = this.lookPointers.get(e.pointerId)!;
-      const dx = e.clientX - prev.x;
-      const dy = e.clientY - prev.y;
-      this.lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-      if (this.lookPointers.size === 2) {
-        const pts = Array.from(this.lookPointers.values());
-        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        if (this.lastPinchDist !== null) {
-          this.zoomCamera(-(dist - this.lastPinchDist) * 0.06);
-        }
-        this.lastPinchDist = dist;
-      } else if (this.lookPointers.size === 1) {
-        this.rotateCamera(dx, dy);
+    // 键鼠/触控/棋牌桌面交互与窗口尺寸监听（统一经 PlatformAdapter 管理生命周期）
+    this.inputController = new GameInputController({
+      canvas: this.renderer.domElement,
+      platform: this.platform,
+      camera: this.camera,
+      huxinArena: this.huxinArena,
+      isInputBlocked: () => this.inputBlocked,
+      isArmed: () => this.combat.weaponId !== null,
+      hasFireworkTool: () => this.fireworkId !== null,
+      onUnlockAudio: this.boundUnlockAudio,
+      onKeyDown: (e) => this.handleKeyDown(e),
+      onKeyUp: (e) => {
+        this.keys[e.code] = false;
+      },
+      onRotateCamera: (dx, dy) => this.rotateCamera(dx, dy),
+      onManualLook: () => {
         this.player.manualLookCooldown = 1.6;
-      }
-    };
-    this.boundPointerUp = (e: PointerEvent) => {
-      if (this.tableTouchPoints.has(e.pointerId)) {
-        this.tableTouchPoints.delete(e.pointerId);
-        if (this.tableTouchPoints.size < 2) this.tablePinchDist = null;
-      }
-      if (this.tablePointer && this.tablePointer.id === e.pointerId) {
-        const tp = this.tablePointer;
-        this.tablePointer = null;
-        if (tp.mode === 'card-drag') {
-          if (e.type === 'pointercancel') {
-            this.huxinArena.cancelPointerCardDrag();
-          } else {
-            this.huxinArena.endPointerCardDrag();
-          }
-          return;
-        }
-        if (
-          e.type !== 'pointercancel' &&
-          !tp.dragged &&
-          (e.pointerType === 'touch' || e.button === 0) &&
-          this.huxinArena.stage !== 'idle'
-        ) {
-          const rect = canvas.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-            const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-            this.huxinArena.handlePointerTap(ndcX, ndcY, this.camera);
-          }
-        }
-        return;
-      }
-      if (e.pointerType !== 'touch' && e.button === 0) {
-        this.mouseAutoFire = false;
-      }
-      this.lookPointers.delete(e.pointerId);
-      if (this.lookPointers.size < 2) this.lastPinchDist = null;
-    };
-    this.boundBlur = () => {
-      this.clearVirtualInputs();
-      this.mouseAutoFire = false;
-      this.huxinArena.cancelPointerCardDrag();
-      this.tablePointer = null;
-      this.tableTouchPoints.clear();
-      this.tablePinchDist = null;
-      this.lookPointers.clear();
-      this.lastPinchDist = null;
-    };
-    this.boundWheel = (e: WheelEvent) => {
-      if (this.huxinArena.stage !== 'idle') {
-        this.huxinArena.zoomTabletopCamera(e.deltaY * 0.0008);
-        return;
-      }
-      this.zoomCamera(e.deltaY * 0.02);
-    };
-    canvas.addEventListener('pointerdown', this.boundPointerDown);
-    canvas.addEventListener('mousedown', this.boundMouseDown);
-    listenWindow('mouseup', this.boundMouseUp);
-    canvas.addEventListener('contextmenu', this.boundContextMenu);
-    listenWindow('pointermove', this.boundPointerMove);
-    listenWindow('pointerup', this.boundPointerUp);
-    listenWindow('pointercancel', this.boundPointerUp);
-    listenWindow('blur', this.boundBlur);
-    canvas.addEventListener('wheel', this.boundWheel, { passive: true });
-
-    this.boundResize = () => this.resize();
-    listenWindow('resize', this.boundResize);
+      },
+      onZoomCamera: (delta) => this.zoomCamera(delta),
+      onFireWeapon: () => this.fireWeapon(),
+      onFireHandheldFirework: () => this.fireHandheldFirework(),
+      onClearVirtualInputs: () => this.clearVirtualInputs(),
+      onResize: () => this.resize(),
+    });
     this.player.updateCamera(this.camera, 0.5);
     this.updateStaticBatchCulling(this.player.pos, true);
     this.vegetation.update(0, this.camera, this.player.pos);
@@ -1192,14 +944,14 @@ export class DamingLakeGame {
     }
     const activeEffects =
       recentlyInteracted ||
-      this.lookPointers.size > 0 ||
+      Boolean(this.inputController?.hasActiveLookPointer()) ||
       this.minghuShow.active ||
       this.chaoranFireworks.hasActiveFx() ||
       this.handheldFireworks.getActiveFountainCount() > 0 ||
       this.combat.weaponId !== null ||
       this.fireworkId !== null ||
       this.virtualFire ||
-      this.mouseAutoFire ||
+      Boolean(this.inputController?.isMouseAutoFire()) ||
       this.dialogueActive ||
       this.director.active ||
       this.huxinArena.stage !== 'idle';
@@ -1262,8 +1014,7 @@ export class DamingLakeGame {
   setInputBlocked(blocked: boolean) {
     this.inputBlocked = blocked;
     if (blocked) {
-      this.mouseAutoFire = false;
-      this.lookPointers.clear();
+      this.inputController?.resetTransient();
       this.clearVirtualInputs();
       this.releasePointerLock();
     }
@@ -1423,7 +1174,7 @@ export class DamingLakeGame {
       this.setFireworkTool(null, true);
     }
     if (weaponId === null) {
-      this.mouseAutoFire = false;
+      this.inputController?.clearMouseAutoFire();
       this.virtualFire = false;
       this.lastAimTargetId = null;
       this.releasePointerLock();
@@ -1487,7 +1238,7 @@ export class DamingLakeGame {
     this.player.fireworkId = toolId;
     this.fireworkCooldown = 0;
     if (toolId === null) {
-      this.mouseAutoFire = false;
+      this.inputController?.clearMouseAutoFire();
       this.virtualFire = false;
       this.player.fireworkFiring = false;
       this.sparklerBurnSec = 0;
@@ -1724,9 +1475,7 @@ export class DamingLakeGame {
     if (this.player.tuanMesh) this.player.tuanMesh.visible = true;
     this.huxinArena.cancelPointerCardDrag();
     this.renderer.domElement.style.cursor = '';
-    this.tablePointer = null;
-    this.tableTouchPoints.clear();
-    this.tablePinchDist = null;
+    this.inputController?.resetTabletopGesture();
     if (this.room.active) {
       this.room.leaveTableSeat();
     }
@@ -1866,7 +1615,7 @@ export class DamingLakeGame {
       candidates,
       mode: this.combat.mode,
       isMultiplayerCombat: this.room.isCombatMatch || (this.room.active && this.combat.weaponId !== null),
-      isTouch: this.lastPointerType === 'touch' || this.platform.isMobileViewport(),
+      isTouch: this.inputController?.getLastPointerType() === 'touch' || this.platform.isMobileViewport(),
       previousTargetId: this.lastAimTargetId,
       collider: this.collider,
     });
@@ -3298,7 +3047,7 @@ export class DamingLakeGame {
   private updateFiring(dt: number) {
     // PC 端长按 J 键/左键 或 移动端长按开火键：武器冷却一好即刻连发 / 随身烟花连发扫射！
     if (this.fireworkCooldown > 0) this.fireworkCooldown = Math.max(0, this.fireworkCooldown - dt);
-    const holdingFire = !this.inputBlocked && (this.keys['KeyJ'] || this.mouseAutoFire || this.virtualFire);
+    const holdingFire = !this.inputBlocked && (this.keys['KeyJ'] || Boolean(this.inputController?.isMouseAutoFire()) || this.virtualFire);
     this.player.fireworkFiring = !!(this.fireworkId !== null && holdingFire);
     if (holdingFire) {
       if (this.fireworkId !== null) {
@@ -3635,14 +3384,8 @@ export class DamingLakeGame {
     this.platform.cancelAnimationFrame(this.rafId);
     this.releasePointerLock();
     this.director.stopTour();
-    for (const unbind of this.windowEventDisposers) {
-      unbind();
-    }
-    this.windowEventDisposers = [];
-    this.renderer.domElement.removeEventListener('mousedown', this.boundMouseDown);
-    this.renderer.domElement.removeEventListener('pointerdown', this.boundPointerDown);
-    this.renderer.domElement.removeEventListener('contextmenu', this.boundContextMenu);
-    this.renderer.domElement.removeEventListener('wheel', this.boundWheel);
+    this.inputController?.dispose();
+    this.inputController = null;
     this.room.dispose();
     this.remotePlayers.dispose();
     this.rideRegistry.clear();
