@@ -356,6 +356,7 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
   const isMinghuju = name === '明湖居';
   const isZhenhulou = name === '枕湖楼';
   const isMinghulou = name === '明湖楼';
+  const isPingyuanlou = name === '平远楼';
   const isYuheting = name === '雨荷厅';
   const isBoyitang = name === '博艺堂';
   const isSiminlou = name === '思敏楼';
@@ -546,6 +547,16 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
   }
 
   const grp = placeVox(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 8, rotY);
+  if (isZhenhulou || isMinghulou || isPingyuanlou) {
+    grp.add(buildRoofTiles(
+      v,
+      solidMat,
+      (color, y) => y >= 8 && color === C.ROOF,
+      (lx, lz, ly) => ly >= 14
+        ? Math.abs(lz - 0.5) + Math.max(1, rx - rz) >= Math.abs(lx - 0.5)
+        : Math.abs(lz - 0.5) * rx >= Math.abs(lx - 0.5) * rz,
+    ));
+  }
   const sign = createSignboard({ title: name, width: 4.8, height: 1.75 });
   sign.position.set(0.5, signY, signZ);
   grp.add(sign);

@@ -414,7 +414,7 @@ function buildSePlazaGate(gate, solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 3A) 实景大明湖北门：青砖灰石仿古城墙半圆券拱门 + 雉堞城垛女墙 + 门前双石狮（1:1 复刻北门实景照！）
-function buildNorthCityArchGate(gate, solidMat, glowMat, collider, snowMeshes) {
+export function buildNorthCityArchGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
   const brickTex = (x, y, z) => {
     const k = (x + y * 2 + z) & 3;
@@ -489,7 +489,7 @@ function buildNorthCityArchGate(gate, solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 3B) 实景大明湖东门：局部 +Z 为正面（配合 rotY = +π/2 正朝正东 +X 鹊华路广场！），三开间四柱单檐小青瓦彩绘大门 + 红底金匾 + 门前双石狮与双大绿球灌木
-function buildEastPaintedGate(gate, solidMat, glowMat, collider, snowMeshes) {
+export function buildEastPaintedGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
   // 门前开阔青石砖大广场铺装（局部 +Z 为东侧前广场，-Z 为西侧入园步道）
   v.box(-17, 0, -5, 17, 0, 9, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
@@ -535,6 +535,12 @@ function buildEastPaintedGate(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
+  g.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 5 && (color === C.ROOF || color === C.BRICK || color === C.BRICK_D),
+    () => true,
+  ));
   // 实景东门为红底金字「大明湖」匾（局部 +Z 正面朝东迎客，局部 -Z 背面「鹊华烟雨」朝西入园）
   const signFront = createSignboard({ title: gate.sign, width: 4.8, height: 1.5, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '' });
   signFront.position.set(0.5, 6.7, 2.22);
@@ -682,7 +688,7 @@ function buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 6) 西南门实景翠绿琉璃瓦重檐歇山门楼群（1:1 精修西南门实景照：二层绿瓦主楼+红木长窗+红底金匾+一楼独立前出绿瓦门廊+左右云片造型松！）
-function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes) {
+export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
   // 门前宽阔转角石砖广场铺装与内庭铺装
   v.box(-22, 0, -10, 22, 0, 22, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
@@ -748,6 +754,12 @@ function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes) {
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
+  g.add(buildRoofTiles(
+    v,
+    solidMat,
+    (color, y) => y >= 6 && (color === C.ROOF_GREEN || color === C.ROOF_GREEN_D),
+    () => true,
+  ));
   // 实景西南门为红底金字「大明湖」匾，高悬于二楼重檐正中（外贴 z=4.22 避免与 z=3 主墙重叠）
   const signF = createSignboard({ title: gate.sign, width: 6.2, height: 1.95, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '', tilt: 0.06 });
   signF.position.set(0.5, 11.4, 4.22);

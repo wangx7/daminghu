@@ -22,7 +22,13 @@ import { resolve } from 'node:path';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { WorldCollider } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/collider.js'))};
-import { GATES, buildPaifang7 } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/gates.js'))};
+import {
+  GATES,
+  buildPaifang7,
+  buildNorthCityArchGate,
+  buildEastPaintedGate,
+  buildSwGateComplex,
+} from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/gates.js'))};
 import {
   makeGlowMat,
   buildTiegongci,
@@ -258,6 +264,24 @@ async function main() {
   await exportLandmark('huibolou', (s, g, c, sn) => buildHuibolou(s, g, c, sn));
   await exportLandmark('mingchang', (s, g, c, sn) => buildMingchangPavilion(s, g, c, sn));
   await exportLandmark('oushenci', (s, g, c, sn) => buildOushenci(s, g, c, sn));
+  await exportLandmark('zhenhulou', (s, g, c, sn) =>
+    buildClassicHall('枕湖楼', -105, 228, Math.PI + 0.12, true, s, g, c, sn, 22, 17),
+  );
+  await exportLandmark('minghulou', (s, g, c, sn) =>
+    buildClassicHall('明湖楼', -116, -361, 0, true, s, g, c, sn, 24, 14),
+  );
+  await exportLandmark('pingyuanlou', (s, g, c, sn) =>
+    buildClassicHall('平远楼', 498, -327, 0, true, s, g, c, sn, 25, 15),
+  );
+  await exportLandmark('northgate', (s, g, c, sn) =>
+    buildNorthCityArchGate(GATES.find((x) => x.id === 'northgate'), s, g, c, sn),
+  );
+  await exportLandmark('eastgate', (s, g, c, sn) =>
+    buildEastPaintedGate(GATES.find((x) => x.id === 'eastgate'), s, g, c, sn),
+  );
+  await exportLandmark('southwestgate', (s, g, c, sn) =>
+    buildSwGateComplex(GATES.find((x) => x.id === 'southwestgate'), s, g, c, sn),
+  );
 }
 
 main().catch((err) => {

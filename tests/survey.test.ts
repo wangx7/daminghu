@@ -316,7 +316,7 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 11);
+  assert.equal(landmarks.length, 17);
 
   withCanvasStub(() => {
     const scene = new THREE.Scene();
@@ -439,6 +439,46 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.collidesBox(373.5, 4.2, -338.5, 0.42, 1.45), false, 'Oushenci shrine doorway should be open');
     assert.equal(collider.isSolid(373.5, 5.5, -342.5), true, 'Oushenci rear wall should be solid');
 
+    const lmWorld = (id: string) => {
+      const lm = landmarks.find((item) => item.id === id)!;
+      const c = Math.cos(lm.rotationY);
+      const s = Math.sin(lm.rotationY);
+      return (lx: number, ly: number, lz: number): [number, number, number] => [
+        lm.x + lx * c + lz * s,
+        ly + lm.y,
+        lm.z - lx * s + lz * c,
+      ];
+    };
+
+    // 12) 枕湖楼：旋转 OBB 下外廊可站立，一层主体实心
+    const zhl = lmWorld('zhenhulou');
+    assert.equal(collider.hasGroundSupport(...zhl(22.0, 2.05, 0), 0.42), true, 'Zhenhulou outer colonnade should support standing');
+    assert.equal(collider.isSolid(...zhl(0, 5.0, 0)), true, 'Zhenhulou 1F body should be solid');
+
+    // 13) 明湖楼：外廊可站立，一层主体实心
+    assert.equal(collider.hasGroundSupport(-115.5, 4.05, -346.5, 0.42), true, 'Minghulou outer colonnade should support standing');
+    assert.equal(collider.isSolid(-115.5, 7.0, -360.5), true, 'Minghulou 1F body should be solid');
+
+    // 14) 平远楼：外廊可站立，一层主体实心
+    assert.equal(collider.hasGroundSupport(498.5, 4.05, -311.5, 0.42), true, 'Pingyuanlou outer colonnade should support standing');
+    assert.equal(collider.isSolid(498.5, 7.0, -326.5), true, 'Pingyuanlou 1F body should be solid');
+
+    // 15) 大明湖北门：拱券门洞畅通、东门墩与门前西石狮实心
+    assert.equal(collider.collidesBox(-59.5, 3.1, -420.5, 0.42, 1.45), false, 'Northgate center arch should be open');
+    assert.equal(collider.isSolid(-52.5, 6.0, -420.5), true, 'Northgate east pier should be solid');
+    assert.equal(collider.isSolid(-66.2, 3.5, -426.4), true, 'Northgate west guardian lion should be solid');
+
+    // 16) 大明湖东门：90° 旋转 OBB 下中开间畅通、侧门房实心
+    const eg = lmWorld('eastgate');
+    assert.equal(collider.collidesBox(...eg(0, 1.1, 0), 0.42, 1.45), false, 'Eastgate center bay should be open');
+    assert.equal(collider.isSolid(...eg(12.0, 4.0, 0)), true, 'Eastgate side gatehouse should be solid');
+
+    // 17) 大明湖西南门：旋转 OBB 下前门廊与主门厅中轴畅通、西翼游客中心实心
+    const swg = lmWorld('southwestgate');
+    assert.equal(collider.collidesBox(...swg(0, 2.2, 7.0), 0.42, 1.45), false, 'Southwestgate portico should be open');
+    assert.equal(collider.collidesBox(...swg(0, 1.2, 0), 0.42, 1.45), false, 'Southwestgate concourse should be open');
+    assert.equal(collider.isSolid(...swg(-14.0, 4.0, 0)), true, 'Southwestgate west visitor-center wing should be solid');
+
     voxelMat.dispose();
   });
 });
@@ -452,7 +492,7 @@ test('landmarks.json: default manifest parses cleanly and all referenced GLB ass
   const { landmarks, warnings } = parseLandmarkManifest(rawJson);
 
   assert.equal(warnings.length, 0);
-  assert.equal(landmarks.length, 11);
+  assert.equal(landmarks.length, 17);
   assert.deepEqual(
     landmarks.map((lm) => lm.id),
     [
@@ -467,6 +507,12 @@ test('landmarks.json: default manifest parses cleanly and all referenced GLB ass
       'huibolou',
       'mingchang',
       'oushenci',
+      'zhenhulou',
+      'minghulou',
+      'pingyuanlou',
+      'northgate',
+      'eastgate',
+      'southwestgate',
     ],
   );
 
