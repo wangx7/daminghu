@@ -1337,10 +1337,10 @@ body,
 
 .qq-garage {
   position: relative;
-  width: min(1080px, 100%);
+  width: min(1120px, 100%);
   height: min(640px, 100%);
   display: grid;
-  grid-template-columns: 310px minmax(0, 1fr);
+  grid-template-columns: 288px minmax(0, 1fr);
   border-radius: 16px;
   overflow: hidden;
   background:
@@ -1457,8 +1457,8 @@ body,
 .garage-tabs-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 6px;
+  padding: 10px 12px;
   border-bottom: 1px solid rgba(240, 202, 120, 0.28);
   background: linear-gradient(180deg, rgba(16, 34, 64, 0.72), rgba(9, 20, 38, 0.72));
   flex-shrink: 0;
@@ -1467,32 +1467,42 @@ body,
 .garage-tabs {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
   touch-action: pan-x;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(240, 202, 120, 0.35) transparent;
 }
 
 .garage-tabs::-webkit-scrollbar {
-  display: none;
+  height: 3px;
+}
+
+.garage-tabs::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.garage-tabs::-webkit-scrollbar-thumb {
+  background: rgba(240, 202, 120, 0.35);
+  border-radius: 999px;
 }
 
 .garage-tabs > button {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 7px 12px;
-  min-height: 36px;
+  gap: 4px;
+  padding: 6px 8px;
+  min-height: 34px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -2303,11 +2313,27 @@ body,
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  max-height: min(62dvh, 420px);
+  max-height: min(68dvh, 520px);
   overflow-y: auto;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  padding-right: 4px;
+  padding: 2px 6px 6px 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(240, 202, 120, 0.42) rgba(8, 18, 34, 0.35);
+}
+
+.landmark-grid::-webkit-scrollbar {
+  width: 5px;
+}
+
+.landmark-grid::-webkit-scrollbar-track {
+  background: rgba(8, 18, 34, 0.35);
+  border-radius: 999px;
+}
+
+.landmark-grid::-webkit-scrollbar-thumb {
+  background: rgba(240, 202, 120, 0.42);
+  border-radius: 999px;
 }
 
 .landmark-chip {
