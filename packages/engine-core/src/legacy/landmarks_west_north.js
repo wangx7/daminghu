@@ -1215,7 +1215,7 @@ export function buildWestNorthLandmarks(scene, solidMat, collider, snowMeshes) {
 
   scene.add(buildOuxiangXie(solidMat, glowMat, collider, snowMeshes));
   scene.add(buildLongquanPool(solidMat, glowMat, collider, snowMeshes));
-  scene.add(buildWestSluice(solidMat, glowMat, collider, snowMeshes));
+  // Phase 1 护城河平水直通、不建船闸；西岸通航渠已按 OSM 实景返工归位至 z≈0（旧 z=30 进水闸移除）
   scene.add(buildYuanyangAndHuxiDock(solidMat, glowMat, collider, snowMeshes));
   scene.add(buildShanmianPavilion(solidMat, glowMat, collider, snowMeshes));
   scene.add(buildWestRockWalls(solidMat, glowMat, collider, snowMeshes));

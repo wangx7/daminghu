@@ -3,11 +3,21 @@
 import { OSM_DATA } from './osm_data.js';
 import { GATES } from './gates.js';
 
+// Phase 1 护城河外扩画布留边（完整包住西护城河 -921、东护城河 964、北护城河 -439 及两岸滨河步道）
+const PAD_W = 60;
+const PAD_E = 40;
+const PAD_N = 20;
+const PAD_S = 20;
+const GRID_MIN_X = OSM_DATA.minX - PAD_W; // -960
+const GRID_MAX_X = OSM_DATA.maxX + PAD_E; // 1000
+const GRID_MIN_Z = OSM_DATA.minZ - PAD_N; // -480
+const GRID_MAX_Z = OSM_DATA.maxZ + PAD_S; // 380
+
 export const WORLD = {
-  MIN_X: OSM_DATA.minX,
-  MAX_X: OSM_DATA.maxX,
-  MIN_Z: OSM_DATA.minZ,
-  MAX_Z: OSM_DATA.maxZ,
+  MIN_X: GRID_MIN_X,
+  MAX_X: GRID_MAX_X,
+  MIN_Z: GRID_MIN_Z,
+  MAX_Z: GRID_MAX_Z,
   WATER_Y: 0,
   CHUNK_SIZE: 48,
 };
@@ -22,57 +32,118 @@ export const TERRAIN = {
   ISLAND: 6,
 };
 
-// 启动时 3ms 解码 RLE 压缩的 1 米精度真实 OSM 地形表（实现 O(1) 极速地形查询！）
-const W = OSM_DATA.w;
-const H = OSM_DATA.h;
+// 启动时解码 RLE 压缩的 1m 真实 OSM 地形表，并嵌入护城河外扩画布（实现 O(1) 极速地形查询）
+const OSM_W = OSM_DATA.w;
+const OSM_H = OSM_DATA.h;
+const W = GRID_MAX_X - GRID_MIN_X;
+const H = GRID_MAX_Z - GRID_MIN_Z;
 const GRID = new Uint8Array(W * H);
+GRID.fill(TERRAIN.GRASS);
 {
   const rle = OSM_DATA.rle;
-  let idx = 0;
+  let osmIdx = 0;
   for (let i = 0; i < rle.length; i += 2) {
     const val = rle[i];
-    const cnt = rle[i + 1];
-    GRID.fill(val, idx, idx + cnt);
-    idx += cnt;
+    let rem = rle[i + 1];
+    while (rem > 0) {
+      const oz = Math.floor(osmIdx / OSM_W);
+      const ox = osmIdx - oz * OSM_W;
+      const run = Math.min(rem, OSM_W - ox);
+      const dst = (oz + PAD_N) * W + (ox + PAD_W);
+      GRID.fill(val, dst, dst + run);
+      osmIdx += run;
+      rem -= run;
+    }
   }
 }
 
-// 补通因 1m 多边形栅格化被吞掉的真实细支流水道（双桥溪、北门护城河、北极阁西池连通口、南门外百花洲曲水渠、西岸龙泉溪、遐园玉带河与明漪舫北水池）
+// 补通真实细支流水道 + 大明湖外围西/北/东三面护城河（坐标严格对齐 OpenStreetMap 实景矢量）
 const EXTRA_CANALS = [
   { pts: [[-408, -271], [-406.6, -284.6], [-400, -302], [-390.1, -318.5], [-388, -324]], hw: 2.6 }, // 双桥引水溪
-  { pts: [[-108, -435.7], [-60.5, -435.7], [-12, -435.7]], hw: 3.6 },                              // 北门外北护城河
   { pts: [[130.1, -340.5], [130.1, -334.5]], hw: 2.0 },                                            // 北极阁西侧荷池桥下贯通口
   { pts: [[-122, 327.8], [-78.3, 327.8], [-43, 329.5]], hw: 2.2 },                                 // 南门外百花洲引水古渠
-  { pts: [[-844, 101], [-845, 38], [-845, 30]], hw: 2.0 },                                         // 西岸龙泉池引水春溪（避开湖西桥南桥台入通航渠）
-  // 西岸通航渠（R15）：自湖面西伸入岸，通航净宽 10m，西端闸首（进水闸）——湖西桥/烟波桥双桥跨其上
-  { pts: [[-856, 30], [-816, 30]], hw: 5.0 },
-  { pts: [[-838, 176], [-818, 176]], hw: 5.2 },                                                    // 西南门内柳岸桥水湾（沿湖岸北行不远的小港汊）
+  { pts: [[-844, 101], [-845, 38], [-845, 7]], hw: 2.0 },                                          // 西岸龙泉池引水春溪（北接实景西岸通航渠）
+  // 西岸通航渠（按 OSM way 189540205 实景归位，净宽 10m，西接西护城河、东入主湖；湖西桥/烟波桥跨其上）
+  { pts: [[-921.3, -0.3], [-905.2, -9.4], [-886.9, -13.3], [-872.4, -7.1], [-864.7, 6.0], [-834.8, 7.5], [-815.3, 5.2]], hw: 5.0 },
+  { pts: [[-838, 176], [-818, 176]], hw: 5.2 },                                                    // 西南门内柳岸桥水湾
   // 遐园玉带河：自明漪舫北水池沿金丝榭东侧北流，穿玉佩桥与抱璧堂前中轴石桥，绕至浩然亭西麓
   { pts: [[-388, 224.5], [-388, 174], [-384, 168], [-369, 166], [-342, 164], [-335, 155], [-333, 149]], hw: 2.0 },
-  // 遐园明漪舫北临水池及荷塘西连通水道（贯通明漪舫石台下水面与东侧荷塘）
+  // 遐园明漪舫北临水池及荷塘西连通水道
   { pts: [[-391.5, 224.5], [-370, 224.5]], hw: 2.6 },
+  // ====== Phase 1：大明湖西 / 北 / 东三面实景护城河 ======
+  // 1) 西护城河（OSM way 31781499 + 1135328918 + 1135328917 + 580886007，净宽 12m，含两岸滨河步道）
+  {
+    pts: [
+      [-909.4, 378.0], [-909.4, 344.1], [-902.4, 330.7], [-909.3, 319.9],
+      [-909.0, 279.7], [-908.9, 265.6], [-910.3, 192.5], [-921.3, -0.3],
+      [-915.8, -25.9], [-905.6, -47.0], [-845.5, -133.5], [-820.2, -172.4],
+      [-799.2, -213.3], [-786.8, -275.0], [-783.8, -296.6], [-777.7, -311.0],
+    ],
+    hw: 6.0,
+    walkway: 3.0,
+  },
+  // 2) 北护城河（OSM 西圩子壕 1414368077 + 北门段 189023852 + 东门段 189540204/1142035534，净宽 10m）
+  {
+    pts: [
+      [-777.7, -311.0], [-738.4, -340.4], [-701.3, -360.0], [-667.9, -372.9],
+      [-630.4, -381.5], [-594.0, -383.8], [-512.9, -383.1], [-343.5, -389.2],
+      [-260.0, -404.3], [-233.7, -419.5], [-194.0, -419.2], [-143.5, -429.2],
+      [-68.3, -435.9], [-21.6, -436.7], [35.4, -438.8], [100.2, -438.4],
+      [201.9, -436.5], [320.8, -433.7], [397.8, -430.8], [444.0, -429.1],
+      [512.5, -424.5], [542.5, -421.7], [572.2, -417.9], [658.5, -409.0],
+      [687.4, -406.3], [719.3, -403.4], [755.5, -400.0],
+    ],
+    hw: 5.0,
+    walkway: 2.5,
+  },
+  // 3) 东泺河出口段（OSM way 596871253，东北角汇合北/东护城河北泄）
+  { pts: [[755.5, -400.0], [757.5, -478.0]], hw: 5.5, walkway: 2.5 },
+  // 4) 汇波楼北水门泄洪渠（OSM way 1142033272..1142035533，穿汇波水门桥与汇波楼北泄入北护城河）
+  {
+    pts: [[383.8, -317.5], [378.9, -337.3], [379.6, -353.0], [380.2, -366.3], [385.9, -388.4], [390.6, -406.9], [397.8, -430.8]],
+    hw: 4.0,
+  },
+  // 5) 东护城河（OSM way 193052945 + 580886008，净宽 12m，含两岸滨河步道）
+  {
+    pts: [
+      [898.0, 378.0], [906.3, 355.0], [920.3, 342.5], [909.9, 324.8],
+      [901.5, 312.3], [909.8, 229.7], [914.8, 183.6], [933.8, 141.7],
+      [948.0, 111.7], [964.0, 78.0], [957.3, 17.8], [918.3, -34.4],
+      [913.5, -43.8], [862.6, -143.4], [755.0, -361.0], [755.5, -400.0],
+    ],
+    hw: 6.0,
+    walkway: 3.0,
+  },
+  // 6) 东护城河通航入湖渠（OSM way 189540202 + 1135328923..26，净宽 10m，穿黑虎泉北路桥直连小东湖）
+  {
+    pts: [[913.5, -43.8], [896.4, -36.5], [875.0, -24.8], [855.4, -15.1], [834.0, -4.5]],
+    hw: 5.0,
+  },
 ];
 
 const EXTRA_CANAL_POLYS = [];
-{
-  const carveSegment = (x1, z1, x2, z2, hw) => {
-    const minX = Math.max(0, Math.floor(Math.min(x1, x2) - hw - 1) - OSM_DATA.minX);
-    const maxX = Math.min(W - 1, Math.ceil(Math.max(x1, x2) + hw + 1) - OSM_DATA.minX);
-    const minZ = Math.max(0, Math.floor(Math.min(z1, z2) - hw - 1) - OSM_DATA.minZ);
-    const maxZ = Math.min(H - 1, Math.ceil(Math.max(z1, z2) + hw + 1) - OSM_DATA.minZ);
+function carveAllExtraCanals() {
+  const carveSegment = (x1, z1, x2, z2, hw, walkway = 0) => {
+    const pad = hw + 1 + walkway;
+    const minX = Math.max(0, Math.floor(Math.min(x1, x2) - pad) - GRID_MIN_X);
+    const maxX = Math.min(W - 1, Math.ceil(Math.max(x1, x2) + pad) - GRID_MIN_X);
+    const minZ = Math.max(0, Math.floor(Math.min(z1, z2) - pad) - GRID_MIN_Z);
+    const maxZ = Math.min(H - 1, Math.ceil(Math.max(z1, z2) + pad) - GRID_MIN_Z);
     const dx = x2 - x1, dz = z2 - z1;
     const len2 = dx * dx + dz * dz + 1e-9;
     for (let gz = minZ; gz <= maxZ; gz++) {
-      const wz = gz + OSM_DATA.minZ + 0.5;
+      const wz = gz + GRID_MIN_Z + 0.5;
       const row = gz * W;
       for (let gx = minX; gx <= maxX; gx++) {
-        const wx = gx + OSM_DATA.minX + 0.5;
+        const wx = gx + GRID_MIN_X + 0.5;
         const t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wz - z1) * dz) / len2));
         const d = Math.hypot(wx - (x1 + t * dx), wz - (z1 + t * dz));
         if (d <= hw) {
           GRID[row + gx] = TERRAIN.WATER;
         } else if (d <= hw + 1.0 && GRID[row + gx] === TERRAIN.GRASS) {
           GRID[row + gx] = TERRAIN.STONE_BANK;
+        } else if (walkway > 0 && d <= hw + 1.0 + walkway && GRID[row + gx] === TERRAIN.GRASS) {
+          GRID[row + gx] = TERRAIN.WALKWAY;
         }
       }
     }
@@ -84,7 +155,7 @@ const EXTRA_CANAL_POLYS = [];
     for (let i = 0; i < c.pts.length - 1; i++) {
       const [x1, z1] = c.pts[i];
       const [x2, z2] = c.pts[i + 1];
-      carveSegment(x1, z1, x2, z2, c.hw);
+      carveSegment(x1, z1, x2, z2, c.hw, c.walkway || 0);
       const len = Math.hypot(x2 - x1, z2 - z1) || 1;
       const nx = -(z2 - z1) / len, nz = (x2 - x1) / len;
       if (i === 0) {
@@ -99,11 +170,11 @@ const EXTRA_CANAL_POLYS = [];
 
   // 清除九曲亭白石入水曲桥旁 OSM 栅格化残余的灰砖凸舌（z=49..62 归还开阔水域，使岸线平整并由白石曲桥凌波直连九曲亭）
   for (let wz = 49; wz <= 62; wz++) {
-    const gz = wz - OSM_DATA.minZ;
+    const gz = wz - GRID_MIN_Z;
     if (gz < 0 || gz >= H) continue;
     const row = gz * W;
     for (let wx = -526; wx <= -512; wx++) {
-      const gx = wx - OSM_DATA.minX;
+      const gx = wx - GRID_MIN_X;
       if (gx >= 0 && gx < W) GRID[row + gx] = TERRAIN.WATER;
     }
   }
@@ -183,10 +254,10 @@ export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
       if (pz > maxZ) maxZ = pz;
     }
     return {
-      x0: Math.max(0, Math.floor(minX - pad) - OSM_DATA.minX),
-      x1: Math.min(W - 1, Math.ceil(maxX + pad) - OSM_DATA.minX),
-      z0: Math.max(0, Math.floor(minZ - pad) - OSM_DATA.minZ),
-      z1: Math.min(H - 1, Math.ceil(maxZ + pad) - OSM_DATA.minZ),
+      x0: Math.max(0, Math.floor(minX - pad) - GRID_MIN_X),
+      x1: Math.min(W - 1, Math.ceil(maxX + pad) - GRID_MIN_X),
+      z0: Math.max(0, Math.floor(minZ - pad) - GRID_MIN_Z),
+      z1: Math.min(H - 1, Math.ceil(maxZ + pad) - GRID_MIN_Z),
     };
   };
 
@@ -201,10 +272,10 @@ export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
     const oldPoly = OSM_DATA.waterPolys[wi];
     const b = polyBox(oldPoly, 2);
     for (let gz = b.z0; gz <= b.z1; gz++) {
-      const wz = gz + OSM_DATA.minZ + 0.5;
+      const wz = gz + GRID_MIN_Z + 0.5;
       const row = gz * W;
       for (let gx = b.x0; gx <= b.x1; gx++) {
-        const wx = gx + OSM_DATA.minX + 0.5;
+        const wx = gx + GRID_MIN_X + 0.5;
         const idx = row + gx;
         const t = GRID[idx];
         if ((t === TERRAIN.WATER || t === TERRAIN.STONE_BANK) &&
@@ -238,10 +309,10 @@ export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
     const oldPoly = OSM_DATA.islandPolys[i];
     const b = polyBox(oldPoly, 3);
     for (let gz = b.z0; gz <= b.z1; gz++) {
-      const wz = gz + OSM_DATA.minZ + 0.5;
+      const wz = gz + GRID_MIN_Z + 0.5;
       const row = gz * W;
       for (let gx = b.x0; gx <= b.x1; gx++) {
-        const wx = gx + OSM_DATA.minX + 0.5;
+        const wx = gx + GRID_MIN_X + 0.5;
         const t = GRID[row + gx];
         if (
           (t === TERRAIN.GRASS || t === TERRAIN.ROAD || t === TERRAIN.PLAZA || t === TERRAIN.WALKWAY) &&
@@ -257,10 +328,10 @@ export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
     const oldPoly = OSM_DATA.islandPolys[i];
     const b = polyBox(oldPoly, 3);
     for (let gz = b.z0; gz <= b.z1; gz++) {
-      const wz = gz + OSM_DATA.minZ + 0.5;
+      const wz = gz + GRID_MIN_Z + 0.5;
       const row = gz * W;
       for (let gx = b.x0; gx <= b.x1; gx++) {
-        const wx = gx + OSM_DATA.minX + 0.5;
+        const wx = gx + GRID_MIN_X + 0.5;
         const idx = row + gx;
         const t = GRID[idx];
         if (pointInPoly(wx, wz, oldPoly) || t === TERRAIN.ISLAND) {
@@ -289,10 +360,10 @@ export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
     const newPoly = ISLAND_POLYS[i];
     const b = polyBox(newPoly, 1);
     for (let gz = b.z0; gz <= b.z1; gz++) {
-      const wz = gz + OSM_DATA.minZ + 0.5;
+      const wz = gz + GRID_MIN_Z + 0.5;
       const row = gz * W;
       for (let gx = b.x0; gx <= b.x1; gx++) {
-        const wx = gx + OSM_DATA.minX + 0.5;
+        const wx = gx + GRID_MIN_X + 0.5;
         if (pointInPoly(wx, wz, newPoly)) {
           GRID[row + gx] = TERRAIN.ISLAND;
         }
@@ -323,6 +394,9 @@ export const ISLAND_POLYS = OSM_DATA.islandPolys.map((poly, i) => {
   }
 }
 
+// 在外湖岸线修正与洲岛重栅格化之后统一开挖支流与三面护城河，防止 w1 包围盒误擦东护城河北段！
+carveAllExtraCanals();
+
 // 西南岸影像采点 SW04/05 定位水榭及曲桥转角，岸端接现有陆地。
 export const OUXIANG_XIE_POSITION = [-793, 179];
 export const OUXIANG_BRIDGE_PATH = [
@@ -337,8 +411,8 @@ const SOUTHWEST_WALKWAYS = [
   [[-831, 196], [-830, 213], [-828, 226], [-821, 237]],
   // 西岸沿湖主步/车道：由曲桥岸端北接柳岸桥、烟波桥并汇入北段环湖路
   [[-831, 196], [-824, 185], [-824, 166], [-824, 92], [-821, 61], [-821, -4]],
-  // 湖西桥南北岸接驳步道：与烟波桥形成跨通航渠环线
-  [[-821, 46], [-839, 46], [-839, 14], [-821, 14]],
+  // 湖西桥（实景 x=-867, z=-3..12）南北岸接驳步道：与烟波桥形成跨通航渠环线
+  [[-821, 18], [-867, 18], [-867, -10], [-821, -10]],
 ];
 
 // 门内外铺装绕过词碑南侧，在曲桥岸端与沿湖支路相接。仅调整已有陆地。
@@ -348,8 +422,12 @@ for (const line of SOUTHWEST_WALKWAYS) {
     const [x1, z1] = line[i - 1];
     const [x2, z2] = line[i];
     for (let z = Math.floor(Math.min(z1, z2) - halfWidth); z <= Math.ceil(Math.max(z1, z2) + halfWidth); z++) {
+      const gz = z - GRID_MIN_Z;
+      if (gz < 0 || gz >= H) continue;
       for (let x = Math.floor(Math.min(x1, x2) - halfWidth); x <= Math.ceil(Math.max(x1, x2) + halfWidth); x++) {
-        const index = (z - OSM_DATA.minZ) * W + x - OSM_DATA.minX;
+        const gx = x - GRID_MIN_X;
+        if (gx < 0 || gx >= W) continue;
+        const index = gz * W + gx;
         const type = GRID[index];
         if (type !== TERRAIN.GRASS && type !== TERRAIN.STONE_BANK) continue;
         if (distToSegment(x + 0.5, z + 0.5, x1, z1, x2, z2).dist <= halfWidth) {
@@ -398,25 +476,24 @@ export const BRIDGES = [
       return b;
     }),
   {
-    // 湖西桥（R15 归位）：大明湖最西的桥，与西护城河（西岸通航渠）相连，为通航而建；
-    // 位于烟波桥西 18m，西侧渠首为进水闸。跨通航渠，拱高 2.6m 保船桅净空。
+    // 湖西桥（按 OSM way 577161524 实景归位）：跨西岸通航渠，西接西护城河，拱高 2.6m 保通航净空（两端落干地 z=-10 / z=13）。
     name: '湖西桥',
     style: 'arch',
-    x1: -839,
-    z1: 23,
-    x2: -839,
-    z2: 37,
-    width: 4.6,
+    x1: -867,
+    z1: -10,
+    x2: -867,
+    z2: 13,
+    width: 4.8,
     arch: 2.6,
   },
   {
-    // 烟波桥（R15 补建）：与湖西桥成双桥，中线对齐西岸环湖观光车道 (x=-821)。
+    // 烟波桥（随实景西岸通航渠归位）：中线精确对齐西岸环湖观光车道 (x=-821)。
     name: '烟波桥',
     style: 'arch',
     x1: -821,
-    z1: 23,
+    z1: -2,
     x2: -821,
-    z2: 37,
+    z2: 14,
     width: 6.5,
     arch: 2.2,
   },
@@ -429,6 +506,57 @@ export const BRIDGES = [
     x2: -824,
     z2: 184,
     width: 6.4,
+    arch: 2.2,
+  },
+  // ====== Phase 1 护城河跨河桥梁（严格按 OSM 实景桥位） ======
+  {
+    name: '明湖西路桥',
+    style: 'arch',
+    x1: -921,
+    z1: 216,
+    x2: -899,
+    z2: 216,
+    width: 7.2,
+    arch: 2.0,
+  },
+  {
+    name: '东门鹊华路护城河桥',
+    style: 'arch',
+    x1: 527.7,
+    z1: -415.0,
+    x2: 527.7,
+    z2: -431.0,
+    width: 7.2,
+    arch: 2.0,
+  },
+  {
+    name: '黑虎泉北路桥',
+    style: 'arch',
+    x1: 892,
+    z1: -43,
+    x2: 880,
+    z2: -17,
+    width: 7.2,
+    arch: 2.4,
+  },
+  {
+    name: '东门桥',
+    style: 'arch',
+    x1: 944,
+    z1: 28,
+    x2: 972,
+    z2: 16,
+    width: 7.2,
+    arch: 2.2,
+  },
+  {
+    name: '山大南路桥',
+    style: 'arch',
+    x1: 894,
+    z1: 255,
+    x2: 922,
+    z2: 255,
+    width: 7.2,
     arch: 2.2,
   },
 ];
@@ -889,8 +1017,8 @@ export function onLandmarksChanged(fn) {
 }
 
 export function sampleTerrain(x, z) {
-  const gx = Math.floor(x) - OSM_DATA.minX;
-  const gz = Math.floor(z) - OSM_DATA.minZ;
+  const gx = Math.floor(x) - GRID_MIN_X;
+  const gz = Math.floor(z) - GRID_MIN_Z;
   if (gx < 0 || gx >= W || gz < 0 || gz >= H) {
     for (let i = 0; i < EXTRA_TERRAINS.length; i++) {
       const ext = EXTRA_TERRAINS[i];

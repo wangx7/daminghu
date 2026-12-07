@@ -318,14 +318,19 @@ export function createLakeWater(scene) {
     `,
   });
 
-  const geo = new THREE.PlaneGeometry(2100, 1000, 128, 72);
+  // 动态适配当前水域掩码范围（支持护城河扩图与后续全域扩展），Uint32 索引避免大范围溢出
+  const planeW = maskW + 32;
+  const planeH = maskH + 32;
+  const segX = Math.max(64, Math.ceil(planeW / 16));
+  const segZ = Math.max(48, Math.ceil(planeH / 16));
+  const geo = new THREE.PlaneGeometry(planeW, planeH, segX, segZ);
   geo.rotateX(-Math.PI / 2);
   // 仅保留覆盖实际水格的平面网格，窄水道同样有水面可渲染。
   const posAttr = geo.attributes.position;
   const srcIdx = geo.index.array;
   const keptIdx = [];
-  const ox = 30;
-  const oz = -50;
+  const ox = maskX + maskW * 0.5;
+  const oz = maskZ + maskH * 0.5;
   for (let i = 0; i < srcIdx.length; i += 6) {
     const a = srcIdx[i], c = srcIdx[i + 4];
     const ax = posAttr.getX(a) + ox - maskX, az = posAttr.getZ(a) + oz - maskZ;
@@ -343,7 +348,7 @@ export function createLakeWater(scene) {
       }
     }
   }
-  geo.setIndex(new THREE.BufferAttribute(new Uint16Array(keptIdx), 1));
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(keptIdx), 1));
   geo.computeBoundingSphere();
 
   const mesh = new THREE.Mesh(geo, mat);

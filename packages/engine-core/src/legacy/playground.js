@@ -330,7 +330,7 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
 
 // ====== 2. 梦幻旋转木马 2.0 (-778, 2, -280) · 8 匹起伏骏马 + 2 双人马车 = 12 座真实骑乘 ======
 function buildCarousel2(solidMat, collider, snowMeshes) {
-  const OX = -778, OZ = -280;
+  const OX = -758, OZ = -278;
   const baseV = new Vox();
   for (let x = -9; x <= 9; x++) {
     for (let z = -9; z <= 9; z++) {
@@ -683,7 +683,7 @@ function buildClosedSpline3D(points, samples = 360) {
 }
 
 function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
-  const ST_X = -738, ST_Z = -308;
+  const ST_X = -738, ST_Z = -290;
   const root = new THREE.Group();
 
   // 1) 过山车候车站台（高台 + 红金遮阳顶棚 + 登台台阶）
@@ -706,20 +706,20 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
   stGrp.add(sign);
   root.add(stGrp);
 
-  // 2) 290m 3D 闭环过山车空间样条（全程位于纯草地上空，制高点 27.5m 俯瞰全湖与超然楼！）
+  // 2) 290m 3D 闭环过山车空间样条（整体南移 +18m 避让北护城河西圩子壕，全程位于纯草地上空！）
   const controlPts = [
-    [-738, 4.3, -308], // 站台
-    [-714, 4.3, -308], // 出站直段
-    [-696, 13.8, -315], // 链条爬坡
-    [-678, 25.0, -326], // 临顶俯瞰
-    [-654, 27.5, -338], // 全线最高峰
-    [-638, 12.2, -352], // 极速俯冲
-    [-644, 7.4, -372],  // 东北大回弯谷底
-    [-672, 18.8, -376], // 失重驼峰
-    [-702, 8.2, -366],  // 二次俯冲谷底
-    [-724, 15.2, -346], // 西返小峰
-    [-745, 7.4, -328],  // 减速回弯
-    [-748, 4.5, -314],  // 进站缓冲
+    [-738, 4.3, -290], // 站台
+    [-714, 4.3, -290], // 出站直段
+    [-696, 13.8, -297], // 链条爬坡
+    [-678, 25.0, -308], // 临顶俯瞰
+    [-654, 27.5, -320], // 全线最高峰
+    [-638, 12.2, -334], // 极速俯冲
+    [-644, 7.4, -354],  // 东北大回弯谷底
+    [-672, 18.8, -358], // 失重驼峰
+    [-702, 8.2, -348],  // 二次俯冲谷底
+    [-724, 15.2, -328], // 西返小峰
+    [-745, 7.4, -310],  // 减速回弯
+    [-748, 4.5, -296],  // 进站缓冲
   ];
   const spline = buildClosedSpline3D(controlPts, 420);
 
@@ -1089,7 +1089,7 @@ function buildSlideChuteMesh(pts, colorHex) {
 }
 
 function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
-  const OX = -814, OZ = -252;
+  const OX = -720, OZ = -276;
   const root = new THREE.Group();
 
   // 1) 童趣彩绘体素攀爬城堡（底层通透拱廊 + 宽阔可步行阶梯直登 10m 彩虹云朵顶台！）
@@ -1371,7 +1371,7 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
 
 // ====== 5. 明湖海盗船 (-816, 2, -206) · 8 人面对面高空龙舟大摆船 ======
 function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
-  const OX = -816, OZ = -206;
+  const OX = -776, OZ = -206;
   const root = new THREE.Group();
 
   // 双 A 字红金龙门架底座 + 登船站台（南侧增设登台石阶，方便步行/轻跳直登）
@@ -1530,7 +1530,7 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
 
 // ====== 6. 亲子互动广场：4 座双人秋千 (-790, 2, -196) + 3 座彩色弹跳蹦床 ======
 function buildSwingsAndTrampolines(solidMat, collider, snowMeshes) {
-  const OX = -790, OZ = -196;
+  const OX = -780, OZ = -182;
   const root = new THREE.Group();
 
   // 双跨 4 座秋千红木架
@@ -1733,7 +1733,7 @@ function buildWelcomeArchAndDingdangStop(solidMat, glowMat, collider, snowMeshes
   archV.box(-5, 9, -1, 5, 9, 1, C.YELLOW);
   archV.box(-3, 10, 0, 3, 10, 0, C.BLUE_L);
   archG.set(-4, 9, 2, C.GLOW_WARM).set(0, 10, 1, C.GLOW_WARM).set(4, 9, 2, C.GLOW_WARM);
-  const archGrp = placeVox(archV, archG, solidMat, glowMat, -794, 2, -172, collider, snowMeshes, 8);
+  const archGrp = placeVox(archV, archG, solidMat, glowMat, -786, 2, -162, collider, snowMeshes, 8);
   const archSignF = createSignboard({ title: '大明湖游乐园', subtitle: '欢乐多人同玩', width: 5.4, height: 1.7, bgColor: '#4c1d5e' });
   archSignF.position.set(0.5, 7.2, 1.35);
   const archSignB = createSignboard({ title: '泉城欢乐园', width: 4.8, height: 1.5, bgColor: '#4c1d5e' });

@@ -220,7 +220,7 @@ function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
       if (Math.hypot(wx - gx, wz - gz) < gr) return false;
     }
     const t = sampleTerrain(wx, wz);
-    if (t.isWater || t.type === TERRAIN.ROAD) return false;
+    if (t.isWater || t.type === TERRAIN.ROAD || t.type === TERRAIN.STONE_BANK || t.type === TERRAIN.WALKWAY) return false;
     if (nearRingRoad(wx, wz, 7.2)) return false;
     return true;
   };
@@ -306,12 +306,12 @@ function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
     }
   };
 
-  // 真实免费开放式边界：南岸、东岸与西岸明湖西路采用通透开放绿篱石墩；北岸西中段保留园林漏窗景墙
+  // 真实免费开放式边界：外移至西/东护城河外岸，不截断护城河主河道与东西通航支渠
   makeOpenStreetEdge(-840, 296, 650, 296);   // 南岸大明湖路/百花洲侧开放式街景边界
-  makeOpenStreetEdge(-888, -290, -888, 294); // 西岸明湖西路开放式街景边界（外移至西南门外，不插入园内也不截断西北通航渠）
-  makeGardenWallRun(-760, -421, 195, -421);  // 北岸西中段园林景墙（东接北极阁后明代古城墙）
-  makeOpenStreetEdge(535, -380, 888, -380);  // 东北段开放绿道边界
-  makeOpenStreetEdge(890, -378, 890, 240);   // 东岸黑虎泉北路侧开放式街景边界
+  makeOpenStreetEdge(-946, -290, -946, 350); // 西护城河外岸开放式街景边界
+  makeGardenWallRun(-142, -421, 195, -421);  // 北岸中段园林景墙（起自 x=-142 避开北护城河驳岸与南岸步道，东接北极阁后明代古城墙）
+  makeOpenStreetEdge(535, -380, 742, -380);  // 东北段开放绿道边界（避让东护城河与东泺河口）
+  makeOpenStreetEdge(986, -378, 986, 350);   // 东护城河外岸开放式街景边界
 
   // 北岸「明代历城古城墙」延伸段（北极阁北 x=205 -> 汇波楼 x=384 -> 东门西 x=492，z=-380）
   // 真实垛口雉堞、5m宽青砖城台马道、通行拱券城门洞、登城慢坡石阶！

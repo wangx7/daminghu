@@ -416,7 +416,7 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     // 4E) 实景审查择善修订专项核验：
     //   - 陆地 edgeDist 真实离水米数生效（近湖草地 < 38m，远郊街区 > 80m，彻底根除常数 25 导致满城种柳）
     assert.ok(sampleTerrain(-210, 175).edgeDist < 38, 'Lakeside grass should have near-lake edgeDist < 38m');
-    assert.ok(sampleTerrain(-880, 340).edgeDist > 80, 'Outer urban block should have real edgeDist > 80m');
+    assert.ok(sampleTerrain(500, 340).edgeDist > 80, 'Outer urban block should have real edgeDist > 80m');
 
     //   - 桥梁桥头碰撞标高与 2.0m 岸地面无缝平接（消除 0.7m 踏空），北池桥单孔中心无误生落底桥墩
     const beichi = (BRIDGES as Array<any>).find((b) => b.name === '北池桥');
@@ -650,12 +650,39 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
       assert.ok(collider.findGroundBelow(161.5, z, 11) >= 2.0, `Beijige staircase missing support at z=${z}`);
     }
 
-    // 西岸进水闸 (-851, 30) 碰撞盒在位（双闸墩、翼墙、挡水墙实心，闸口通航净空开放）
-    assert.equal(collider.isSolid(-851, 3.0, 25.5), true, 'West sluice north pier should be solid');
-    assert.equal(collider.isSolid(-851, 3.0, 34.5), true, 'West sluice south pier should be solid');
-    assert.equal(collider.isSolid(-854, 3.0, 25.2), true, 'West sluice north wing wall should be solid');
-    assert.equal(collider.isSolid(-851, 2.2, 30.0), false, 'West sluice channel under gate should stay open for boats');
-    assert.equal(collider.isSolid(-857.7, 3.0, 30.0), true, 'West sluice west retaining wall should be solid');
+    // Phase 1 护城河全线水体与跨河桥通航验收（西/北/东三面护城河 + 实景西/东通航入湖渠）
+    const moatSamples: Array<[string, number, number]> = [
+      ['西护城河-南', -909, 280],
+      ['西护城河-明渠', -915, 100],
+      ['西护城河-西北', -845, -134],
+      ['西护城河-西通航渠', -867, 5],
+      ['北护城河-西圩子壕', -594, -384],
+      ['北护城河-北门外', -60, -436],
+      ['北护城河-东段', 528, -423],
+      ['东泺河出口', 756, -440],
+      ['汇波水门渠', 380, -356],
+      ['东护城河-东北段', 810, -250],
+      ['东护城河-北段', 862, -143],
+      ['东护城河-东通航渠', 875, -25],
+      ['东护城河-东门桥下', 957, 22],
+      ['东护城河-南段', 909, 255],
+    ];
+    for (const [label, mx, mz] of moatSamples) {
+      assert.equal(sampleTerrain(mx, mz).isWater, true, `Moat sample ${label} (${mx},${mz}) must be water`);
+      assert.ok(getWaterSignedDist(mx, mz) >= 2.0, `Moat sample ${label} (${mx},${mz}) must have >=2m water width`);
+    }
+    for (const [bName, bx, bz] of [
+      ['湖西桥', -867, 5],
+      ['烟波桥', -821, 6],
+      ['明湖西路桥', -910, 216],
+      ['北门护城河桥', -60.5, -436],
+      ['东门鹊华路护城河桥', 527.7, -423],
+      ['黑虎泉北路桥', 886, -30],
+      ['东门桥', 958, 22],
+      ['山大南路桥', 908, 255],
+    ] as Array<[string, number, number]>) {
+      assert.ok(getBridgeHeight(bx, bz) !== null, `Moat bridge ${bName} at (${bx},${bz}) must provide deck height`);
+    }
 
     // 牌匾材质槽位 <= 2（DrawCall 降 67%）
     scene.traverse((obj: any) => {
@@ -798,15 +825,15 @@ test('rendering performance architecture: static batching, lazy snow, vegetation
     const shoreMask = water.uniforms.uShoreMask.value as THREE.DataTexture;
     assert.equal(shoreMask.image.data, SHORE_MASK_INFO.data);
     assert.equal(shoreMask.magFilter, THREE.NearestFilter);
-    // 北护城河的一处 1m 岸角曾被 2m 距离场误判成陆地。
-    const wx = -110.875, wz = -433.125;
-    assert.ok(getWaterSignedDist(wx, wz) < -0.65);
-    const gx = Math.floor(wx) - SHORE_MASK_INFO.minX;
-    const gz = Math.floor(wz) - SHORE_MASK_INFO.minZ;
-    assert.equal(SHORE_MASK_INFO.data[gz * SHORE_MASK_INFO.w + gx], 0);
+    // 验证外扩后的西/北/东三面护城河均在 1m 水域掩码与裁剪后水面网格覆盖范围内。
     water.mesh.updateMatrixWorld(true);
-    const probe = new THREE.Raycaster(new THREE.Vector3(wx, 10, wz), new THREE.Vector3(0, -1, 0));
-    assert.ok(probe.intersectObject(water.mesh).length > 0, 'Narrow water cell must retain a water face');
+    for (const [wx, wz] of [[-915, 100], [-60, -436], [957, 22], [875, -25]]) {
+      const gx = Math.floor(wx) - SHORE_MASK_INFO.minX;
+      const gz = Math.floor(wz) - SHORE_MASK_INFO.minZ;
+      assert.equal(SHORE_MASK_INFO.data[gz * SHORE_MASK_INFO.w + gx], 0);
+      const probe = new THREE.Raycaster(new THREE.Vector3(wx, 10, wz), new THREE.Vector3(0, -1, 0));
+      assert.ok(probe.intersectObject(water.mesh).length > 0, `Moat water cell (${wx},${wz}) must retain a water face`);
+    }
     water.update(1, null, [{ x: 4, z: 7, yaw: Math.PI / 2 }, { x: 21, z: 35, yaw: 0 }]);
     const [firstCruise, secondCruise] = water.uniforms.uCruises.value;
     assert.deepEqual([firstCruise.x, firstCruise.y], [4, 7]);

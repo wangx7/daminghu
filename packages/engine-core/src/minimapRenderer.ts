@@ -10,12 +10,12 @@ import {
   XIAODONGHU_BOARDWALKS,
 } from './legacy/map_data.js';
 
-// 紧贴大明湖游览区的等比取景框（保留全部湖面、洲岛与四门入口）
+// 紧贴大明湖游览区与西/北/东三面护城河的等比取景框（保留全部湖面、洲岛、三面护城河与四门入口）
 export const MINIMAP_BOUNDS = {
-  MIN_X: -872,
-  MAX_X: 908,
-  MIN_Z: -442,
-  MAX_Z: 318,
+  MIN_X: -948,
+  MAX_X: 988,
+  MIN_Z: -468,
+  MAX_Z: 348,
 } as const;
 
 export const MINIMAP_ASPECT =
@@ -90,7 +90,7 @@ export function invalidateMinimapCanvasSize(canvas?: HTMLCanvasElement | null) {
 const SCENIC_ROAD_LINES: number[][][] = (() => {
   const out: number[][][] = [];
   const inPark = (x: number, z: number) =>
-    x >= -866 && x <= 902 && z >= -424 && z <= 306 && !(x > 380 && z > 205);
+    x >= -940 && x <= 980 && z >= -460 && z <= 330 && !(x > 380 && z > 205);
 
   for (const line of ROAD_LINES as number[][][]) {
     if (!line || line.length < 2) continue;

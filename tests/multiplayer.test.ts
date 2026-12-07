@@ -460,9 +460,9 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
       const carouselRide = registry.get('carousel_nw')!;
       const p0 = createEmptySeatPose();
       const p1 = createEmptySeatPose();
-      districts.update(0.016, 2.0, 0, new THREE.Vector3(-778, 2, -280));
+      districts.update(0.016, 2.0, 0, new THREE.Vector3(-758, 2, -278));
       carouselRide.getSeatPose(0, p0);
-      districts.update(0.016, 2.05, 0, new THREE.Vector3(-778, 2, -280));
+      districts.update(0.016, 2.05, 0, new THREE.Vector3(-758, 2, -278));
       carouselRide.getSeatPose(0, p1);
       const vx = p1.x - p0.x;
       const vz = p1.z - p0.z;
@@ -509,7 +509,7 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
 
     coaster.launchNow();
     assert.equal(coasterRide.canLaunchNow?.(), false, 'Coaster should hide launch button once running');
-    const runningBoard = registry.assignRider('late_rider', 'coaster_nw', -738, 4, -308);
+    const runningBoard = registry.assignRider('late_rider', 'coaster_nw', -738, 4, -290);
     assert.equal(runningBoard.ok, false, 'Riders must not teleport into a running coaster');
     if (!runningBoard.ok) assert.match(runningBoard.reason, /返回站台/, 'Blocked coaster boarding should explain that riders need to wait');
     let maxCoasterY = 0;
@@ -538,31 +538,31 @@ test('multiplayer rides: NW playground (6 rides), Dingdang trams (8-seat), cruis
     // 游乐设施可玩性增强核验：旋转木马直跳转盘/彩马随转 + 滑滑梯顶台走进自动滑下 + 过山车轨道可踩踏
     refs.playground.carousel.update(1.0, 0);
     refs.playground.carousel.update(1.05, 0);
-    const deckSurf = refs.playground.queryMovingSurface(-778 + 4.0, 4.05, -280, 0);
+    const deckSurf = refs.playground.queryMovingSurface(-758 + 4.0, 4.05, -278, 0);
     assert.ok(deckSurf && deckSurf.id === 'carousel_deck', 'Standing on carousel deck should return moving turntable surface');
     assert.ok(Math.abs(deckSurf.dYaw) > 0.005 && Math.hypot(deckSurf.dx, deckSurf.dz) > 0.01, 'Carousel turntable should carry player rotationally');
     const horsePose = createEmptySeatPose();
     refs.playground.carousel.getSeatWorldPose(0, horsePose);
     const horseSurf = refs.playground.queryMovingSurface(horsePose.x, horsePose.y + 0.05, horsePose.z, 0);
     assert.ok(horseSurf && horseSurf.id.startsWith('carousel_horse_'), 'Jumping onto a carousel horse should return horse moving surface');
-    const autoSlideLane = refs.playground.findAutoSlideLane(-814 - 2.0, 10.2, -252 + 5.2);
+    const autoSlideLane = refs.playground.findAutoSlideLane(-720 - 2.0, 10.2, -276 + 5.2);
     assert.equal(autoSlideLane, 0, 'Walking into top slide mouth should auto-trigger matching slide lane');
     for (let step = 0; step < 8; step++) {
-      const stepX = -814 - 12.5 + step;
+      const stepX = -720 - 12.5 + step;
       const stepTopY = 3 + step;
       assert.equal(
-        collider.collidesBox(stepX, stepTopY, -252, 0.38, 1.4),
+        collider.collidesBox(stepX, stepTopY, -276, 0.38, 1.4),
         false,
         `Slide stair ${step + 1} must provide a clear 1m-high walkable tread`,
       );
-      const stairPad = collider.getCanopyPadAt(stepX, -252, stepTopY, 0.24, 0.56);
+      const stairPad = collider.getCanopyPadAt(stepX, -276, stepTopY, 0.24, 0.56);
       assert.ok(stairPad && Math.abs(stairPad.topY - stepTopY) < 0.01, `Slide stair ${step + 1} should keep the player aligned to its tread`);
     }
-    assert.ok(collider.getCanopyPadAt(-654, -338, 27.6, 0.5, 0.6), 'Coaster peak track should have walkable canopy pad');
+    assert.ok(collider.getCanopyPadAt(-654, -320, 27.6, 0.5, 0.6), 'Coaster peak track should have walkable canopy pad');
 
     // 彩虹滑滑梯多人并发滑行直至到达终点触发自动下梯
-    const sl1 = registry.assignRider('s1', 'slide_nw', -814, 2, -252, 0);
-    const sl2 = registry.assignRider('s2', 'slide_nw', -814, 2, -252, 2);
+    const sl1 = registry.assignRider('s1', 'slide_nw', -720, 2, -276, 0);
+    const sl2 = registry.assignRider('s2', 'slide_nw', -720, 2, -276, 2);
     assert.equal(sl1.ok, true);
     assert.equal(sl2.ok, true);
     if (sl1.ok && sl2.ok) {

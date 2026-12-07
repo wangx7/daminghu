@@ -11,22 +11,22 @@ const base = process.env.DMH_URL || 'http://127.0.0.1:5173/';
 mkdirSync(outDir, { recursive: true });
 
 const SHOTS = [
-  { id: '01_sw_gate_inside_wall', title: '1. 西南门进园（围墙已外移 -888）', camPos: [-862, 4.2, 206], lookAt: [-846, 3.8, 186], fov: 60 },
+  { id: '01_sw_gate_inside_wall', title: '1. 西南门进园（围墙已外移至西护城河外岸 -946）', camPos: [-862, 4.2, 206], lookAt: [-846, 3.8, 186], fov: 60 },
   { id: '02_liuan_bridge_close', title: '2. 柳岸桥（岸上侧看券洞）', camPos: [-840, 4.0, 176], lookAt: [-824, 2.6, 176], fov: 55 },
   { id: '03_liuan_bridge_aerial', title: '3. 柳岸桥+水湾+藕香榭鸟瞰', camPos: [-842, 32, 208], lookAt: [-822, 2.5, 180], fov: 55 },
   { id: '04_ouxiang_quqiao', title: '4. 廊榭曲桥（石构）', camPos: [-815, 7.5, 203], lookAt: [-807, 2.8, 184], fov: 55 },
-  { id: '05_canal_sluice_air', title: '5. 通航渠+湖西桥+烟波桥+进水闸 鸟瞰', camPos: [-812, 44, 92], lookAt: [-838, 1.0, 30], fov: 50 },
-  { id: '06_huxi_side', title: '6. 湖西桥 侧视（券洞与闸）', camPos: [-826, 3.0, 30], lookAt: [-841, 3.2, 30], fov: 52 },
-  { id: '07_yanbo_road', title: '7. 烟波桥承环湖观光车道', camPos: [-821, 4.2, 54], lookAt: [-821, 3.2, 28], fov: 55 },
-  { id: '08_sluice', title: '8. 进水闸 正面（闸板与启闭架）', camPos: [-843, 3.2, 30], lookAt: [-857, 3.4, 30], fov: 50 },
+  { id: '05_canal_moat_air', title: '5. 西护城河+实景通航渠+湖西桥+烟波桥 鸟瞰', camPos: [-855, 52, 68], lookAt: [-865, 1.0, 2], fov: 52 },
+  { id: '06_huxi_side', title: '6. 湖西桥 侧视（OSM 实景位 x=-867）', camPos: [-846, 3.6, 5], lookAt: [-868, 3.0, 5], fov: 52 },
+  { id: '07_yanbo_road', title: '7. 烟波桥承环湖观光车道（z=-2~14）', camPos: [-821, 4.2, 28], lookAt: [-821, 3.2, 5], fov: 55 },
+  { id: '08_west_moat_junction', title: '8. 西护城河与通航渠平水直通交汇口', camPos: [-916, 16, 36], lookAt: [-905, 1.0, -4], fov: 55 },
 ];
 
 const WALKS = [
   { id: 'walk_liuan_bridge', name: '柳岸桥南头→过桥→北头', from: [-824, 188], to: [-824, 163], maxMs: 7000 },
   { id: 'walk_sw_to_stele', name: '西南门内→直走《采桑子》词碑', from: [-862, 206], to: [-846, 192], maxMs: 6000 },
   { id: 'walk_quqiao_entry', name: '廊榭曲桥岸端→上桥直行', from: [-829, 191], to: [-811, 191], maxMs: 5500 },
-  { id: 'walk_yanbo_bridge', name: '环湖道 南岸→过烟波桥→北岸', from: [-821, 50], to: [-821, 12], maxMs: 7000 },
-  { id: 'walk_huxi_bridge', name: '湖西桥 南岸→过桥→北岸', from: [-839, 44], to: [-839, 16], maxMs: 7000 },
+  { id: 'walk_yanbo_bridge', name: '环湖道 南岸→过烟波桥→北岸', from: [-821, 20], to: [-821, -8], maxMs: 7000 },
+  { id: 'walk_huxi_bridge', name: '湖西桥 南岸→过桥→北岸', from: [-867, 17], to: [-867, -13], maxMs: 7000 },
 ];
 
 const browser = await chromium.launch({
