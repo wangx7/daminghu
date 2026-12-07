@@ -575,15 +575,24 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
           ? C.MARBLE
           : (x) => ((x & 1) ? C.STONE : C.STONE_D);
         v.box(i, y, -halfW, i, y, halfW, deckColFn);
-        if (t < 0.22 || t > 0.78) {
-          v.box(i, Math.max(0, y - 1), -halfW, i, y - 1, halfW, isYuexiaWhiteBridge ? C.STONE : C.STONE_D);
-        }
+        // 拱券：按正弦券线掏空券下净空（跨中留足通航净高，券肩留 1 格青灰券脸顺接桥台）
+        const archClearY = Math.ceil(1 + Math.sin(t * Math.PI) * (b.arch || 1.2));
+        const ringHex = isYuexiaWhiteBridge ? C.STONE : C.BRICK;
         if (i <= 1 || i >= len - 2) {
-          v.box(i, -2, -halfW, i, y - 1, halfW, C.STONE_D);
+          // 桥台：青灰条石，只到桥面下一格，不做成整面白墙
+          v.box(i, -2, -halfW, i, y - 1, halfW, isYuexiaWhiteBridge ? C.STONE_D : C.BRICK_D);
+        } else if (archClearY <= y - 1) {
+          v.box(i, Math.max(0, archClearY), -halfW, i, y - 1, halfW, ringHex);
         }
-        v.set(i, y + 1, -halfW, C.MARBLE).set(i, y + 1, halfW, C.MARBLE);
+        // 栏板：暗青石通栏，望柱严格左右对称且避开正中桥名牌匾；
+        // 短跨桥仅两端桥头加柱头，避免 2m 高大白柱把短桥衬成碉堡。
+        const distFromEnd = Math.min(i, len - 1 - i);
+        const midDist = Math.abs(i - (len - 1) * 0.5);
+        const isPost = distFromEnd === 0 || (distFromEnd % 4 === 0 && midDist >= 1.5);
+        const postHex = isPost ? C.MARBLE : C.STONE_D;
+        v.set(i, y + 1, -halfW, postHex).set(i, y + 1, halfW, postHex);
         railOnly.set(i, y + 1, -halfW, 1).set(i, y + 1, halfW, 1);
-        if (i % 6 === 0) {
+        if (isPost && (distFromEnd === 0 || len >= 20)) {
           v.set(i, y + 2, -halfW, C.MARBLE).set(i, y + 2, halfW, C.MARBLE);
           railOnly.set(i, y + 2, -halfW, 1).set(i, y + 2, halfW, 1);
         }
@@ -607,7 +616,7 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
     snowMeshes.push(snow);
 
     // 七桥风月与玉带桥栏板中段双面汉白玉桥名刻石
-    const NAMED_BRIDGES = new Set(['鹊华桥', '芙蓉桥', '秋柳桥', '百花桥', '水西桥', '湖西桥', '北池桥', '玉带桥']);
+    const NAMED_BRIDGES = new Set(['鹊华桥', '芙蓉桥', '秋柳桥', '百花桥', '水西桥', '湖西桥', '北池桥', '玉带桥', '柳岸桥', '烟波桥']);
     if (NAMED_BRIDGES.has(b.name)) {
       const midY = Math.round(1.0 + b.arch) + 1.5;
       const plaqueA = createSignboard({

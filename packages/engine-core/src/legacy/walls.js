@@ -306,9 +306,9 @@ function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
     }
   };
 
-  // 真实免费开放式边界：南岸大明湖路/百花洲与东岸黑虎泉北路采用通透开放绿篱石墩；西岸与北岸西段保留园林漏窗景墙
+  // 真实免费开放式边界：南岸、东岸与西岸明湖西路采用通透开放绿篱石墩；北岸西中段保留园林漏窗景墙
   makeOpenStreetEdge(-840, 296, 650, 296);   // 南岸大明湖路/百花洲侧开放式街景边界
-  makeGardenWallRun(-856, -290, -856, 294);  // 西岸园林漏窗围墙
+  makeOpenStreetEdge(-888, -290, -888, 294); // 西岸明湖西路开放式街景边界（外移至西南门外，不插入园内也不截断西北通航渠）
   makeGardenWallRun(-760, -421, 195, -421);  // 北岸西中段园林景墙（东接北极阁后明代古城墙）
   makeOpenStreetEdge(535, -380, 888, -380);  // 东北段开放绿道边界
   makeOpenStreetEdge(890, -378, 890, 240);   // 东岸黑虎泉北路侧开放式街景边界

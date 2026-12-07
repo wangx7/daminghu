@@ -1228,46 +1228,72 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
       registerBox(collider, ox, 2, oz, lx - 0.24, 0, lz0, lx + 0.24, 2.95, lz1);
     }
     addGardenWall(-359.6, -348.0, 149);
-    // 遐园北门（世界中心 X=-344.5, Z=149.0 -> 局部 nx=-31.5, nz=-45.0，三开间花窗临湖门屋！）
+    // 遐园北门（世界中心 X=-344.5, Z=149.0 -> 局部 nx=-31.5, nz=-45.0）
+    // 对照实景：石门框砖砌门屋（面阔 5.4m / 门洞 2.5m / 门高 2.76m），门额居洞口正上方，
+    // 小式悬山小青瓦顶仅覆门屋（檐口 3.79 / 脊 4.65，檐角起翘 0.22），两翼接粉墙黛瓦与方花窗。
     {
       const nx = -31.5, nz = -45.0;
+      const halfBody = 2.70;   // 门屋半宽
+      const halfOpen = 1.25;   // 门洞半宽
+      const halfFrame = 1.45;  // 石门框外沿
+      const gateTop = 3.70;    // 砖砌到檐下
+
       b.mBox(nx - 3.5, -2.0, nz - 1.5, nx + 3.5, 0.24, nz + 1.5, XY.STONE);
-      b.mBox(nx - 2.1, -2.0, nz - 2.2, nx + 2.1, 0.14, nz - 1.5, XY.STONE_D);
-      b.mBox(nx - 2.1, -2.0, nz + 1.5, nx + 2.1, 0.14, nz + 2.2, XY.STONE_D);
+      b.mBox(nx - 2.4, -2.0, nz - 2.2, nx + 2.4, 0.14, nz - 1.5, XY.STONE_D);
+      b.mBox(nx - 2.4, -2.0, nz + 1.5, nx + 2.4, 0.14, nz + 2.2, XY.STONE_D);
       registerBox(collider, ox, 2, oz, nx - 3.5, -2.0, nz - 2.2, nx + 3.5, 0.24, nz + 2.2);
 
-      for (const [bx0, bx1] of [[nx - 3.5, nx - 1.7], [nx + 1.7, nx + 3.5]]) {
-        b.mBox(bx0, 0.24, nz - 1.5, bx1, 0.60, nz + 1.5, XY.STONE_D);
-        b.mBox(bx0, 0.60, nz - 1.48, bx1, 1.38, nz + 1.48, XY.GRAY_BRICK);
-        b.mBox(bx0, 2.88, nz - 1.48, bx1, 3.65, nz + 1.48, XY.WALL_W);
-        b.mBox(bx0, 3.42, nz - 1.54, bx1, 3.68, nz + 1.54, XY.RED_D);
-        b.mBox(bx0, 1.38, nz - 1.48, bx0 + 0.35, 2.88, nz + 1.48, XY.WALL_W);
-        b.mBox(bx1 - 0.35, 1.38, nz - 1.48, bx1, 2.88, nz + 1.48, XY.WALL_W);
-        const sideMid = (bx0 + bx1) * 0.5;
-        b.latticeWindow({
-          x: sideMid, z: nz - 1.35, y0: 1.40, y1: 2.86, span: 1.15,
-          axis: 'x', frameHex: XY.STONE_D, muntinHex: XY.RED,
-        });
-        b.latticeWindow({
-          x: sideMid, z: nz + 1.35, y0: 1.40, y1: 2.86, span: 1.15,
-          axis: 'x', frameHex: XY.STONE_D, muntinHex: XY.RED,
-        });
-        registerBox(collider, ox, 2, oz, bx0, 0.24, nz - 1.5, bx1, 3.70, nz + 1.5);
+      // 门屋砖墙：石勒脚 + 青砖墙身，通高到檐下（不再做叠涩台阶状门头）
+      for (const [bx0, bx1] of [[nx - halfBody, nx - halfFrame], [nx + halfFrame, nx + halfBody]]) {
+        b.mBox(bx0, 0.24, nz - 1.30, bx1, 0.75, nz + 1.30, XY.STONE_D);
+        b.mBox(bx0, 0.75, nz - 1.28, bx1, gateTop, nz + 1.28, XY.GRAY_BRICK);
+        registerBox(collider, ox, 2, oz, bx0, 0.24, nz - 1.30, bx1, gateTop, nz + 1.30);
+      }
+      // 石门框：抱框 + 门楣（浅暖花岗岩），洞口净宽 2.5m、净高 2.76m
+      for (const jx of [nx - halfFrame, nx + halfOpen]) {
+        b.mBox(jx, 0.24, nz - 1.34, jx + (halfFrame - halfOpen), 3.00, nz + 1.34, XY.STONE);
+      }
+      b.mBox(nx - halfFrame, 3.00, nz - 1.34, nx + halfFrame, 3.18, nz + 1.34, XY.STONE);
+      b.mBox(nx - halfFrame, 3.18, nz - 1.26, nx + halfFrame, gateTop, nz + 1.26, XY.GRAY_BRICK);
+
+      // 墀头：门屋两山墙垛，把悬山瓦顶两端压在实体墙垛上（否则瓦顶只在中间一段砖墙上，看着悬空）
+      for (const s of [-1, 1]) {
+        const cxA = Math.min(nx + s * halfBody, nx + s * (halfBody + 0.16));
+        const cxB = Math.max(nx + s * halfBody, nx + s * (halfBody + 0.16));
+        b.mBox(cxA, 0.24, nz - 1.50, cxB, 3.72, nz + 1.50, XY.GRAY_BRICK);
+        registerBox(collider, ox, 2, oz, cxA, 0.24, nz - 1.52, cxB, 3.72, nz + 1.52);
       }
 
-      for (const px of [nx - 1.6, nx + 1.6]) {
-        for (const pz of [nz - 1.2, nz + 1.2]) {
-          b.mBox(px - 0.16, 0.24, pz - 0.16, px + 0.16, 4.15, pz + 0.16, XY.STONE_D);
-          registerBox(collider, ox, 2, oz, px - 0.18, 0.24, pz - 0.18, px + 0.18, 4.15, pz + 0.18);
+      // 门屋两翼：粉墙黛瓦矮墙（与园墙齐）各 0.8m，压住门屋与园墙之间的缝
+      for (const [wx0, wx1] of [[nx - 3.5, nx - halfBody], [nx + halfBody, nx + 3.5]]) {
+        b.mBox(wx0, -0.6, nz - 0.18, wx1, 0.72, nz + 0.18, XY.GRAY_BRICK);
+        b.mBox(wx0, 0.72, nz - 0.16, wx1, 2.55, nz + 0.16, XY.WALL_W);
+        b.pitchedRoof({
+          x0: wx0, z0: nz - 0.28, x1: wx1, z1: nz + 0.28,
+          eaveY: 2.55, ridgeY: 2.90, axis: 'x',
+          tileA: XY.ROOF, tileB: XY.ROOF_D, ridgeHex: XY.ROOF_D, eaveTrimHex: null,
+        });
+        registerBox(collider, ox, 2, oz, wx0, 0, nz - 0.24, wx1, 2.95, nz + 0.24);
+      }
+
+      // 门屋两侧园墙上的方花窗（正面/背面各一），砖细边框 + 菱花格心
+      for (const [wx, wspan] of [[-353.8, 0.95], [-338.7, 0.95]]) {
+        for (const wz of [nz - 0.20, nz + 0.20]) {
+          b.latticeWindow({
+            x: wx - ox, z: wz, y0: 1.28, y1: 2.14, span: wspan,
+            axis: 'x', frameHex: XY.STONE_D, muntinHex: XY.GRAY_BRICK_D,
+          });
         }
       }
-      b.mBox(nx - 1.7, 3.70, nz - 1.4, nx + 1.7, 4.18, nz + 1.4, XY.RED_D);
+
+      // 小式悬山小青瓦顶：只压门屋，屋面约 30° 起坡、檐角起翘（硬山，两山不做叠涩台阶）
       b.pitchedRoof({
-        x0: nx - 4.0, z0: nz - 2.1, x1: nx + 4.0, z1: nz + 2.1,
-        eaveY: 4.15, ridgeY: 5.45, axis: 'x', hip: true,
-        tileA: XY.ROOF, tileB: XY.ROOF_D, ridgeHex: XY.RIDGE, gableHex: XY.RED_D, upturn: 0.25,
+        x0: nx - 2.85, z0: nz - 1.52, x1: nx + 2.85, z1: nz + 1.52,
+        eaveY: 3.72, ridgeY: 4.62, axis: 'x', hip: false,
+        tileA: XY.ROOF, tileB: XY.ROOF_D, ridgeHex: XY.RIDGE, gableHex: XY.ROOF,
+        eaveTrimHex: XY.STONE_D, upturn: 0,
       });
-      registerBox(collider, ox, 2, oz, nx - 3.9, 3.70, nz - 1.9, nx + 3.9, 5.55, nz + 1.9);
+      registerBox(collider, ox, 2, oz, nx - 2.85, 3.60, nz - 1.55, nx + 2.85, 4.82, nz + 1.55);
     }
     addGardenWall(-341.0, -336.5, 149);
     // 玉带河北出口水门拱顶（X=-336.5..-330.2，连续粉墙与黛瓦檐顶，绝无凸石板！）
@@ -1333,10 +1359,10 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
       grp.add(corSign);
 
       const northGateSign = createSignboard({
-        title: '遐园', subtitle: '北门 · 临湖胜境', width: 2.2, height: 0.82,
+        title: '遐园', subtitle: '北门 · 临湖胜境', width: 1.72, height: 0.54,
         bgColor: '#f2eee4', borderColor: '#6d231c', textColor: '#1a6542', seal: '',
       });
-      northGateSign.position.set(-31.5, 3.74, -47.22);
+      northGateSign.position.set(-31.5, 3.36, -46.42);
       northGateSign.rotation.y = Math.PI;
       grp.add(northGateSign);
     }, 2.45);
@@ -1354,7 +1380,7 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     b.mBox(-2.25, -2.0, -30.0, 1.05, 0.12, 24.0, XY.STONE);
     registerBox(collider, ox, 2, oz, -2.25, -2.0, -30.0, 1.05, 0.12, 24.0);
 
-    // 博艺月洞门区间 z∈[-15.2, -11.8]（保证 (-397.5, 3.1, 190.5) 畅通！）
+    // 博艺月洞门区间 z∈[-3.1, 4.1]（保证 (-397.5, 3.1, 204.5) 畅通！）
     const addJinsiWestWall = (z0, z1) => {
       b.mBox(-2.16, 0.12, z0, -1.84, 0.92, z1, XY.GRAY_BRICK);
       b.mBox(-2.14, 0.92, z0, -1.86, 3.12, z1, XY.WALL_W);
@@ -1374,40 +1400,63 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
         }
       }
     };
-    addJinsiWestWall(-30.0, -15.2);
-    addJinsiWestWall(-11.8, 24.0);
-    // 真实青砖圆形「风雅」月洞门（圆心 z=-13.5, y=1.48, 内半径 R=1.36，保证 (-397.5, 3.1, 190.5) 畅通！）
+    addJinsiWestWall(-30.0, -3.1);
+    addJinsiWestWall(4.1, 24.0);
+    // 真实青砖圆形「风雅」月洞门：圆洞、石匾、两侧碑刻全部同轴（世界 X=-398.0 / Z=204.5，(-397.5, 3.1, 204.5) 畅通）
+    // 落位校准于金丝榭中偏南（尼山书院红砖楼南侧、明漪舫北侧），与导览图/卫星图上的玉带河平拱石桥同轴
     {
-      const iz0 = b.toIdx(-15.2), iz1 = b.toIdx(-11.8);
-      const iy0 = b.toIdx(0.12), iy1 = b.toIdx(3.12);
+      const cz = 0.5, cy = 1.48, R = 1.36;
+      const iz0 = b.toIdx(cz - 3.6), iz1 = b.toIdx(cz + 3.6);   // 门段 7.2m 白墙，四周对称
+      const iy0 = b.toIdx(0.12), iy1 = b.toIdx(3.55);   // 门段墙抬到 3.55m，给券顶以上留出实景那块石匾的位置
       const ix0 = b.toIdx(-2.14), ix1 = b.toIdx(-1.86);
       const ringIx0 = b.toIdx(-2.22), ringIx1 = b.toIdx(-1.78);
-      const cy = 1.48, cz = -13.5, R = 1.36;
       for (let iz = iz0; iz <= iz1; iz++) {
         const wz = iz * b.unit;
         for (let iy = iy0; iy <= iy1; iy++) {
           const wy = iy * b.unit;
           const dist = Math.hypot(wz - cz, wy - cy);
           if (dist < R) continue;
-          if (dist <= R + 0.34) {
+          if (dist <= R + 0.30) {
             b.box(ringIx0, iy, iz, ringIx1, iy, iz, ((iy + iz) & 1) ? XY.GRAY_BRICK : XY.GRAY_BRICK_D);
           } else {
-            b.box(ix0, iy, iz, ix1, iy, iz, wy < 0.85 ? XY.GRAY_BRICK : XY.WALL_W);
+            b.box(ix0, iy, iz, ix1, iy, iz, wy < 0.85 ? XY.STONE_D : XY.WALL_W);
           }
         }
       }
-      registerBox(collider, ox, 2, oz, -2.2, 0.12, -15.2, -1.8, 3.2, -14.8);
-      registerBox(collider, ox, 2, oz, -2.2, 0.12, -12.2, -1.8, 3.2, -11.8);
-      registerBox(collider, ox, 2, oz, -2.2, 2.75, -14.8, -1.8, 3.2, -12.2);
+      // 两侧碑刻：以洞口为轴镜像对称（±2.6m）
+      for (const s of [-1, 1]) {
+        const pz = cz + s * 2.6;
+        b.mBox(-1.90, 1.18, pz - 0.80, -1.78, 2.58, pz + 0.80, XY.STONE_D);
+        b.mBox(-1.86, 1.30, pz - 0.62, -1.74, 2.46, pz + 0.62, XY.STELE_TEXT);
+      }
+      // 洞上横石匾（青石条 + 匾面），「风雅」匾额压在正中
+      b.mBox(-2.04, 2.90, cz - 0.74, -1.70, 3.50, cz + 0.74, XY.STONE_D);
+      b.mBox(-1.71, 2.96, cz - 0.62, -1.65, 3.44, cz + 0.62, 0x7b838c);
+      registerBox(collider, ox, 2, oz, -2.2, 0.12, cz - 3.6, -1.8, 3.50, cz - 1.0);
+      registerBox(collider, ox, 2, oz, -2.2, 0.12, cz + 1.0, -1.8, 3.50, cz + 3.6);
+      registerBox(collider, ox, 2, oz, -2.2, 2.70, cz - 1.0, -1.8, 3.50, cz + 1.0);
     }
-    // 月洞门西侧夹院对景石台、中心太湖石山石与两侧石阶（实景照二框景！）
-    b.mBox(-4.4, -0.5, -16.0, -2.2, 0.12, -11.0, XY.STONE);
-    registerBox(collider, ox, 2, oz, -4.4, -0.5, -16.0, -2.2, 0.12, -11.0);
-    b.mBox(-4.2, 0.12, -15.8, -3.2, 0.42, -14.7, XY.STONE_D);
-    b.mBox(-4.2, 0.12, -12.3, -3.2, 0.42, -11.2, XY.STONE_D);
+    // 月洞门西侧青石板小院、中心太湖石假山与两侧登假山石阶（拉开 4.4m 前院进深，避开北侧尼山书院红砖楼）
+    b.mBox(-6.6, -0.5, -3.1, -2.2, 0.12, 4.1, XY.STONE);
+    registerBox(collider, ox, 2, oz, -6.6, -0.5, -3.1, -2.2, 0.12, 4.1);
+    // 洞内假山左右各一跑登石阶（5 级，向西登至假山石台，实景照框景！）
+    for (const [sz0, sz1] of [[-2.7, -1.3], [2.3, 3.7]]) {
+      for (let k = 0; k < 5; k++) {
+        const sx1 = -5.6 - 0.42 * k, sx0 = sx1 - 0.42;
+        const top = 0.36 + 0.24 * k;
+        b.mBox(sx0, 0.0, sz0, sx1, top, sz1, k % 2 ? XY.STONE : XY.STONE_D);
+        registerBox(collider, ox, 2, oz, sx0, -0.5, sz0, sx1, top, sz1);
+      }
+    }
+    // 假山后方高台
+    b.mBox(-8.8, -0.5, -2.8, -7.7, 1.32, 3.8, XY.STONE_D);
+    registerBox(collider, ox, 2, oz, -8.8, -0.5, -2.8, -7.7, 1.32, 3.8);
     b.taihuRockery([
-      { x: -3.75, y0: 0.12, z: -13.5, rx: 0.72, rz: 0.88, h: 2.05 },
+      { x: -6.8, y0: 0.12, z: 0.5, rx: 1.15, rz: 1.25, h: 2.85 },
+      { x: -6.1, y0: 0.12, z: -0.85, rx: 0.75, rz: 0.72, h: 1.45 },
+      { x: -6.1, y0: 0.12, z: 1.85, rx: 0.75, rz: 0.72, h: 1.55 },
     ], TAIHU_PAL, 63);
+    registerBox(collider, ox, 2, oz, -7.8, 0.12, -1.1, -5.8, 2.9, 2.1);
 
     const bayStep = 2.25;
     const bayCount = Math.round(54.0 / bayStep);
@@ -1417,9 +1466,9 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
       b.mBox(0.72, 0.25, pz - 0.10, 0.92, 3.05, pz + 0.10, XY.RED);
       if (i < bayCount) {
         const nz = -30.0 + (54.0 * (i + 1)) / bayCount;
-        if (pz > -28.0) {
+        const mz = (pz + nz) * 0.5;
+        if (pz > -28.0 && (mz < -1.0 || mz > 2.0)) {
           b.mBox(0.60, 0.48, pz + 0.12, 1.04, 0.58, nz - 0.12, XY.STONE);
-          const mz = (pz + nz) * 0.5;
           b.mBox(0.68, 0.12, mz - 0.12, 0.96, 0.48, mz + 0.12, XY.STONE_D);
         }
       }
@@ -1445,11 +1494,21 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
       stoneA: XY.STONE, stoneB: XY.STONE_D, capHex: XY.MARBLE,
       railHex: XY.RED, railHeight: 0.82, postStep: 2.0,
     });
-    registerBox(collider, ox, 2, oz, 3.2, -1.8, -30.8, 5.8, 1.85, -28.2);
-    registerBox(collider, ox, 2, oz, 5.5, 1.8, -30.8, 6.9, 3.2, -28.2);
-    registerBox(collider, ox, 2, oz, 6.8, 3.15, -30.8, 10.2, 4.02, -28.2);
-    registerBox(collider, ox, 2, oz, 10.1, 1.8, -30.8, 11.5, 3.2, -28.2);
-    registerBox(collider, ox, 2, oz, 11.2, -1.8, -30.8, 13.8, 1.85, -28.2);
+    // 桥面碰撞：沿拱券余弦曲线切成 16 级台阶盒（级差 ≤0.30m，两端与河岸齐平可拾级而上）
+    // 原 5 段粗盒最高 3.9m，等于在桥头砌了一堵墙，从岸上根本上不了桥
+    {
+      const x0 = 3.2, x1 = 13.8, nx = 16;
+      for (let i = 0; i < nx; i++) {
+        const lx0 = x0 + (x1 - x0) * i / nx;
+        const lx1 = x0 + (x1 - x0) * (i + 1) / nx;
+        const nd = Math.min(1, Math.abs((lx0 + lx1) / 2 - 8.5) / 5.3);
+        const top = 4.02 * Math.cos(nd * Math.PI * 0.5);
+        registerBox(collider, ox, 2, oz, lx0, -1.8, -30.8, lx1, top + 0.02, -28.2);
+        // 朱红木栏只挡两侧，桥头留口
+        registerBox(collider, ox, 2, oz, lx0, top, -30.8, lx1, top + 0.92, -30.55);
+        registerBox(collider, ox, 2, oz, lx0, top, -28.45, lx1, top + 0.92, -28.2);
+      }
+    }
 
     // 3) 抱璧堂前中轴石桥（局部 (27.0, -37.5)，测试拱顶 y=3.0）
     b.archBridge({
@@ -1461,18 +1520,33 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     registerBox(collider, ox, 2, oz, 25.3, 1.6, -39.6, 28.7, 3.02, -35.4);
     registerBox(collider, ox, 2, oz, 25.3, -1.8, -35.5, 28.7, 1.45, -33.8);
 
-    // 4) 玉带河中段平拱石小桥（局部 (8.5, 0.5)）
+    // 4) 玉带河平拱石小桥（局部 (8.5, 0.5)＝世界 z204.5，正对风雅月洞门轴线与绿篱/园路留口：
+    //    站桥上正对金丝榭廊口与风雅圆洞，洞内即青石板院、太湖石与两侧登阶）
     b.archBridge({
-      cx: 8.5, cz: 0.5, span: 8.6, archSpan: 4.4, width: 2.45,
-      baseY: 0.0, archRise: 1.25, deckApexY: 2.02, axis: 'x',
-      stoneA: XY.STONE, stoneB: XY.STONE_D, capHex: XY.MARBLE, railHex: null,
+      cx: 8.5, cz: 0.5, span: 8.6, archSpan: 3.6, width: 2.45,
+      baseY: 0.0, archRise: 0.72, deckApexY: 1.10, axis: 'x',
+      stoneA: XY.STONE, stoneB: XY.STONE_D, capHex: XY.STONE, railHex: null,
     });
-    registerBox(collider, ox, 2, oz, 4.2, -1.8, -0.7, 6.2, 1.15, 1.7);
-    registerBox(collider, ox, 2, oz, 6.1, 1.1, -0.7, 10.9, 2.02, 1.7);
-    registerBox(collider, ox, 2, oz, 10.8, -1.8, -0.7, 12.8, 1.15, 1.7);
+    // 桥西端与金丝榭廊口衔接青石板道
+    b.mBox(1.05, -0.5, -0.85, 4.3, 0.12, 1.85, XY.STONE);
+    registerBox(collider, ox, 2, oz, 1.05, -0.5, -0.85, 4.3, 0.12, 1.85);
+    // 桥面碰撞：沿拱券余弦曲线 14 级台阶盒（级差 ≤0.30m），从两岸可拾级而上
+    {
+      const x0 = 4.2, x1 = 12.8, nx = 14;
+      for (let i = 0; i < nx; i++) {
+        const lx0 = x0 + (x1 - x0) * i / nx;
+        const lx1 = x0 + (x1 - x0) * (i + 1) / nx;
+        const nd = Math.min(1, Math.abs((lx0 + lx1) / 2 - 8.5) / 4.3);
+        const top = 1.10 * Math.cos(nd * Math.PI * 0.5);
+        registerBox(collider, ox, 2, oz, lx0, -1.8, -0.75, lx1, top + 0.02, 1.75);
+        // 两侧石栏板只挡边，桥头留口
+        registerBox(collider, ox, 2, oz, lx0, top, -0.75, lx1, top + 0.52, -0.55);
+        registerBox(collider, ox, 2, oz, lx0, top, 1.55, lx1, top + 0.52, 1.75);
+      }
+    }
 
     // 5) 玉带河错落花岗岩阶梯驳岸（0.25m 自然条石叠阶 + 青苔石面，绝非深黑水泥沟槽！）
-    for (const [rz0, rz1] of [[-26.5, -2.2], [2.8, 18.0]]) {
+    for (const [rz0, rz1] of [[-26.5, -0.8], [1.8, 18.0]]) {
       b.mBox(5.25, -0.35, rz0, 6.15, 0.02, rz1, XY.STONE_D);
       b.mBox(5.20, 0.02, rz0, 5.95, 0.22, rz1, XY.STONE);
       b.mBox(6.15, -1.1, rz0, 6.45, -0.35, rz1, XY.STONE_MOSS);
@@ -1483,15 +1557,15 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
 
     attachArch(b, g, ox, oz, 'xy-jinsixie', (grp) => {
       const jinsiSign = createSignboard({ title: '金丝榭', subtitle: '西长廊 · 历代碑刻', width: 2.6, height: 0.88 });
-      jinsiSign.position.set(1.06, 2.86, 0.5);
+      jinsiSign.position.set(1.06, 2.86, -5.5);
       jinsiSign.rotation.y = Math.PI / 2;
       grp.add(jinsiSign);
 
       const fengyaSign = createSignboard({
-        title: '风雅', subtitle: '', width: 1.08, height: 0.62,
+        title: '风雅', subtitle: '', width: 1.08, height: 0.38,
         bgColor: '#9ea3a6', borderColor: '#5c6166', textColor: '#e8e2d2', seal: '',
       });
-      fengyaSign.position.set(-1.70, 2.86, -13.5);
+      fengyaSign.position.set(-1.60, 3.10, 0.5);
       fengyaSign.rotation.y = Math.PI / 2;
       grp.add(fengyaSign);
     }, 2.45);
@@ -1599,21 +1673,32 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     registerBox(collider, ox, 2, oz, 10.6, 0.48, -2.7, 11.0, 3.95, 2.7);
     registerBox(collider, ox, 2, oz, -5.4, 3.92, -3.6, 11.4, 5.65, 3.6);
 
-    // 3) 荷塘自然低矮太湖石驳岸（精细体素镂空太湖石叠砌，轻灵贴岸不挡荷景！）
+    // 3) 荷塘自然散石驳岸：不再是等高等宽的石块连成"石围墙"，改为低矮错落、大小不一的太湖石散置贴岸，
+    //    石缝见水、岸线保留 2~3 块半没入水的贴岸石（实景：低石贴水，荷叶从石缝里长出来）
     const pondRocks = [];
-    for (let wx = -373.0; wx <= -343.0; wx += 3.0) {
-      if (wx >= -363.8 && wx <= -354.2) continue;
-      const bz = wx < -365 ? 216.0 : (wx > -348 ? 216.6 : 215.2);
-      const h = 1.15 + (hash(wx, bz, 3) * 0.55);
-      pondRocks.push({ x: wx - ox, y0: -0.9, z: bz - oz, rx: 1.65, rz: 1.45, h });
+    const scatter = (x, z, sd) => {
+      const h = 0.52 + hash(x, z, sd) * 0.46;            // 0.52~0.98m：压到半人高以下，不再挡荷景
+      const rx = 1.00 + hash(z, x, sd + 1) * 0.58;
+      const rz = 0.95 + hash(x * 2, z, sd + 2) * 0.52;
+      pondRocks.push({ x: x - ox, y0: -0.95, z: z - oz, rx, rz, h });
+    };
+    let pondSeed = 3;
+    for (let wx = -373.0; wx <= -343.0; wx += 2.0) {     // 北岸
+      if (wx >= -363.8 && wx <= -354.2) continue;        // 留出三联石板桥的岸口
+      scatter(wx + (hash(wx, 215, 9) - 0.5) * 0.55, 215.4 + (hash(wx, 216, 11) - 0.5) * 0.9, pondSeed++);
     }
-    for (let wx = -372.5; wx <= -349.5; wx += 3.0) {
-      const h = 1.15 + (hash(wx, 230, 5) * 0.55);
-      pondRocks.push({ x: wx - ox, y0: -0.9, z: 230.0 - oz, rx: 1.65, rz: 1.45, h });
+    for (let wx = -372.5; wx <= -349.5; wx += 2.0) {     // 南岸
+      scatter(wx + (hash(wx, 230, 13) - 0.5) * 0.55, 229.9 + (hash(wx, 231, 15) - 0.5) * 0.8, pondSeed++);
     }
-    for (let wz = 217.2; wz <= 228.5; wz += 3.0) {
-      const h = 1.15 + (hash(-342, wz, 7) * 0.50);
-      pondRocks.push({ x: -342.4 - ox, y0: -0.9, z: wz - oz, rx: 1.45, rz: 1.65, h });
+    for (let wz = 217.5; wz <= 228.5; wz += 2.0) {       // 东岸（贴玉带河）
+      scatter(-342.2 + (hash(342, wz, 17) - 0.5) * 0.7, wz, pondSeed++);
+    }
+    for (let wz = 217.8; wz <= 228.0; wz += 2.2) {       // 西岸（明漪舫石台前留出台阶口）
+      if (wz > 220.8 && wz < 224.6) continue;
+      scatter(-372.6 + (hash(372, wz, 19) - 0.5) * 0.7, wz, pondSeed++);
+    }
+    for (const [sx, sz] of [[-366.6, 217.5], [-352.2, 217.6], [-350.6, 227.4]]) {
+      pondRocks.push({ x: sx - ox, y0: -1.15, z: sz - oz, rx: 1.25, rz: 1.05, h: 1.30 });   // 半没入水的三块
     }
     b.taihuRockery(pondRocks, TAIHU_PAL, 47);
     b.mBox(-364 - ox, -2.0, 214.5 - oz, -354 - ox, 0.12, 216.8 - oz, XY.STONE);
@@ -1631,7 +1716,7 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
     paveRoad(-320.5, 192.5, -314.5, 195.8);
     paveRoad(-320.5, 185.5, -317.8, 193.0);
     paveRoad(-363.5, 190.5, -319.0, 193.0);
-    paveRoad(-384.0, 202.5, -370.5, 205.0);
+    paveRoad(-383.5, 203.2, -370.5, 205.8);
     paveRoad(-372.0, 197.0, -370.0, 205.0);
     paveRoad(-384.0, 173.0, -370.0, 175.8);
 
@@ -1798,9 +1883,9 @@ export function buildKuixu(solidMat, glowMat, collider, snowMeshes) {
     }
     registerBox(collider, KUIXU_OX, 2, KUIXU_OZ, x0, -2.0, z0, x1, ridgeY, z1);
   };
-  addRedRoofWing(-9.0, 9.0, -23.0, -11.0, 7.4, 12.8);
-  addRedRoofWing(-22.0, 9.0, -8.0, 8.0, 8.4, 16.5);
-  addRedRoofWing(-7.0, 9.0, 11.0, 23.0, 7.4, 12.8);
+  addRedRoofWing(-9.0, 9.0, -23.0, -11.0, 7.4, 9.9);
+  addRedRoofWing(-22.0, 9.0, -8.0, 8.0, 8.4, 11.0);
+  addRedRoofWing(-7.0, 9.0, 11.0, 23.0, 7.4, 9.9);
 
   // 三翼间低矮红顶回廊连桥（保留西凹院 (-452.0, 8.0, 163.5) 畅通！）
   for (const [lz0, lz1] of [[-11.0, -8.0], [8.0, 11.0]]) {

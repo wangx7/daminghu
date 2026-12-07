@@ -102,6 +102,8 @@ const STATIC_CLEAR_SPOTS = [
   [398, -10, 18],   // 花笑廊
   [-572, 197, 16],  // 晏公庙
   [...OUXIANG_XIE_POSITION, 22], // 藕香榭
+  [-826, 191, 8],   // 廊榭曲桥岸端（防垂柳枝条遮挡桥口视线）
+  [-824, 176, 13],  // 柳岸桥与南北桥头（清障保实走畅通）
   [-845, 108, 16],  // 龙泉池
   [-798, -62, 14],  // 鸳鸯亭
   [-790, -48, 15],  // 湖西码头
@@ -1318,6 +1320,15 @@ export class VegetationSystem {
     if (Math.abs(wx - (-217)) < 16 && wz >= 268 && wz <= 318) return true;
     // 超然楼东西广场视线
     if (wx >= 475 && wx <= 558 && Math.abs(wz - (-70)) < 22) return true;
+    // 西岸通航渠走廊 + 湖西桥/烟波桥/进水闸两头不种树（树冠压桥、树根压渠）
+    if (wx >= -866 && wx <= -808 && wz >= 8 && wz <= 50) return true;
+    // 西南门实测模型地台范围内不种树（避免树穿过石板广场）
+    if ((wx + 866) ** 2 + (wz - 216) ** 2 < 34 * 34) return true;
+    // 遐园三门与正殿、石舫前庭不种树，避免遮挡门楼与匾额
+    if ((wx + 313) ** 2 + (wz - 194.5) ** 2 < 9 * 9) return true;
+    if ((wx + 344.5) ** 2 + (wz - 149) ** 2 < 8 * 8) return true;
+    if ((wx + 399.5) ** 2 + (wz - 204.5) ** 2 < 9 * 9) return true;
+    if ((wx + 369) ** 2 + (wz - 154) ** 2 < 8 * 8) return true;
 
     if (this.collider) {
       if (
@@ -1506,6 +1517,8 @@ export class VegetationSystem {
         const jz = wz + (hash(wx, wz, 12) - 0.5) * 4.8;
         const t = sampleTerrain(jx, jz);
         if (!t || t.isWater || t.edgeDist > 16) continue;
+        // 遐园院内不做滨水柳带（院内玉带河两岸由园内乔木承担）
+        if (jx >= -420 && jx <= -308 && jz >= 144 && jz <= 250) continue;
         if (this._isBlocked(jx, jz, false, true)) continue;
 
         const r = hash(wx, wz, 13);
@@ -1540,14 +1553,17 @@ export class VegetationSystem {
         const inNanfengGrove = Math.hypot(jx - 317, jz - (-316)) < 68;
         const inLongquanPine = Math.hypot(jx - (-835), jz - 108) < 60;
         const inQiuliu = jx >= 120 && jx <= 285 && jz >= -12 && jz <= 85;
+        const inXiayuan = jx >= -420 && jx <= -308 && jz >= 144 && jz <= 250;
         const inSpringGarden =
           (jx >= -435 && jx <= -305 && jz >= 145 && jz <= 265) || // 遐园
           (jx >= -620 && jx <= -520 && jz >= -375 && jz <= -305); // 天香园
         const inEastEco = jx >= 600 && jx <= 865 && jz >= -240 && jz <= 145;
 
-        const prob = (inMinghuCedar || inNanfengGrove || inLongquanPine || inQiuliu || inEastEco)
-          ? 0.64
-          : (inPark ? 0.50 : 0.24);
+        const prob = inXiayuan
+          ? 0.13
+          : ((inMinghuCedar || inNanfengGrove || inLongquanPine || inQiuliu || inEastEco)
+            ? 0.64
+            : (inPark ? 0.50 : 0.24));
         const roll = hash(wx, wz, 23);
         if (roll > prob) continue;
 
@@ -1573,6 +1589,17 @@ export class VegetationSystem {
         } else if (inQiuliu) {
           const pKey = spRoll < 0.55 ? 'willow0' : 'willow1';
           addInstance(pKey, 'willow', jx, t.height, jz, 7.6 + hRand * 2.5, yaw, 'grove', 6.5);
+        } else if (inXiayuan) {
+          // 遐园：槐、银杏为主，点缀玉兰/海棠，只在边角留少量松柏，避免院内成林
+          if (spRoll < 0.34) {
+            addInstance('broadleaf', 'broadleaf', jx, t.height, jz, 7.8 + hRand * 2.6, yaw, 'grove', 7.4);
+          } else if (spRoll < 0.60) {
+            addInstance('broadleaf', 'ginkgo', jx, t.height, jz, 8.4 + hRand * 2.8, yaw, 'grove', 7.6);
+          } else if (spRoll < 0.80) {
+            addInstance('blossom', 'blossom', jx, t.height, jz, 5.2 + hRand * 1.8, yaw, 'grove', 6.2);
+          } else {
+            addInstance('blossom', 'blossom', jx, t.height, jz, 5.0 + hRand * 1.6, yaw, 'grove', 6.0);
+          }
         } else if (inSpringGarden && spRoll < 0.45) {
           addInstance('blossom', 'blossom', jx, t.height, jz, 5.6 + hRand * 2.0, yaw, 'grove', 6.2);
         } else if (inPark) {

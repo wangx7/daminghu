@@ -4,6 +4,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { WorldCollider } from '../legacy/collider.js';
 import { disposeObject3D } from '../threeDispose';
+import { FineVox } from '../legacy/fine_vox.js';
 import {
   parseLandmarkManifest,
   transformColliderBox,
@@ -13,6 +14,101 @@ import {
 const SURVEY_COLLIDER_SCOPE = 'survey_landmarks';
 const DEFAULT_LOAD_CONCURRENCY = 6;
 const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
+// 遐园实测模型：提亮烘焙过暗的瓦面/青砖、将讲堂前石桥与玉佩桥的纯白高光调回青石，并补足望柱与石凳
+function refineXiayuan(obj: THREE.Object3D): Array<[number, number, number, number, number, number]> {
+  const extraColliders: Array<[number, number, number, number, number, number]> = [];
+  obj.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+  const toObj = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const geo = mesh.geometry as THREE.BufferGeometry;
+    const col = geo?.attributes?.color as THREE.BufferAttribute | undefined;
+    const pos = geo?.attributes?.position as THREE.BufferAttribute | undefined;
+    if (!col || !pos) return;
+    // 雪帽与自发光窗纸不动
+    if (mesh.name.startsWith('snow-cap') || mesh.name.includes('glow')) return;
+    toObj.copy(inv).multiply(mesh.matrixWorld);
+    let changed = 0;
+    for (let i = 0; i < col.count; i++) {
+      const r = col.getX(i), g = col.getY(i), b = col.getZ(i);
+      // 只处理模型里烘死成近黑的屋面/墙体，换成灰瓦、青砖可读的明度
+      if (Math.max(r, g, b) >= 0.16) continue;
+      v.fromBufferAttribute(pos, i).applyMatrix4(toObj);
+      const n = 0.28 + (((Math.floor(v.x * 2) + Math.floor(v.z * 2)) & 3) * 0.01);
+      col.setXYZ(i, n, n + 0.01, n + 0.03);
+      changed++;
+    }
+    if (changed > 0) col.needsUpdate = true;
+  });
+
+  // 讲堂前宽阶与玉佩桥：模型烘成纯白，远看像扶梯/塑料；改青石并补望柱、石凳
+  const stone = new THREE.Color(0x8f897e);
+  const boxes: Array<[number, number, number, number, number, number]> = [
+    [-373.6, 2.2, 161, -365.4, 6.4, 172.6],  // 讲堂前中轴石桥（跨玉带河，两端踏步）
+    [-396, 1.9, 164, -380, 6.6, 176],        // 玉佩桥
+  ];
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const geo = mesh.geometry as THREE.BufferGeometry;
+    const col = geo?.attributes?.color as THREE.BufferAttribute | undefined;
+    const pos = geo?.attributes?.position as THREE.BufferAttribute | undefined;
+    if (!col || !pos || mesh.name.startsWith('snow-cap')) return;
+    toObj.copy(inv).multiply(mesh.matrixWorld);
+    for (let i = 0; i < col.count; i++) {
+      if (Math.max(col.getX(i), col.getY(i), col.getZ(i)) < 0.45) continue;
+      v.fromBufferAttribute(pos, i).applyMatrix4(toObj);
+      const wx = v.x + obj.position.x;
+      const wy = v.y + obj.position.y;
+      const wz = v.z + obj.position.z;
+      for (const b of boxes) {
+        if (wx > b[0] && wx < b[3] && wy > b[1] && wy < b[4] && wz > b[2] && wz < b[5]) {
+          col.setXYZ(i, stone.r, stone.g, stone.b);
+          break;
+        }
+      }
+    }
+    col.needsUpdate = true;
+  });
+
+  // 望柱与抱鼓石（体素）
+  const stoneMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  const v2 = new FineVox(0.25);
+  const ox = obj.position.x, oy = obj.position.y, oz = obj.position.z;
+  const post = (wx: number, wz: number, y0: number, h: number) => {
+    const lx = wx - ox, lz = wz - oz;
+    v2.mBox(lx - 0.16, y0 - oy, lz - 0.16, lx + 0.16, y0 - oy + h, lz + 0.16, 0x7f7a70);
+    extraColliders.push([wx - 0.16, y0, wz - 0.16, wx + 0.16, y0 + h, wz + 0.16]);
+  };
+  post(-375.2, 158.6, 5.2, 1.0); post(-362.8, 158.6, 5.2, 1.0);
+  post(-375.2, 172.2, 2.0, 1.0); post(-362.8, 172.2, 2.0, 1.0);
+  for (const [wx, wz] of [[-375.2, 172.2], [-362.8, 172.2]]) {
+    const lx = wx - ox, lz = wz - oz;
+    v2.mBox(lx - 0.45, 2.0 - oy, lz - 0.3, lx + 0.45, 2.72 - oy, lz + 0.3, 0x827d73);
+    extraColliders.push([wx - 0.45, 2.0, wz - 0.3, wx + 0.45, 2.72, wz + 0.3]);
+  }
+  // 读书堂遗址四周石凳
+  const bench = (cx: number, cz: number, alongX: boolean) => {
+    const lx = cx - ox, lz = cz - oz;
+    const half = 0.85, dep = 0.28;
+    const x0 = alongX ? lx - half : lx - dep, x1 = alongX ? lx + half : lx + dep;
+    const z0 = alongX ? lz - dep : lz - half, z1 = alongX ? lz + dep : lz + half;
+    v2.mBox(x0, 2.0 - oy, z0, x1, 2.42 - oy, z1, 0xa39b8d);
+    v2.mBox(x0 + 0.15, 2.0 - oy, z0 + 0.1, x0 + 0.35, 2.0 - oy + 0.42, z1 - 0.1, 0x8d887c);
+    v2.mBox(x1 - 0.35, 2.0 - oy, z0 + 0.1, x1 - 0.15, 2.0 - oy + 0.42, z1 - 0.1, 0x8d887c);
+    extraColliders.push([x0 + ox, 2.0, z0 + oz, x1 + ox, 2.42, z1 + oz]);
+  };
+  bench(-365, 175.2, true); bench(-365, 186.8, true);
+  bench(-358.8, 181, false); bench(-371.2, 181, false);
+
+  const bm = v2.mesh(stoneMat, 0.01, null, 'xiayuan-stone');
+  if (bm) { bm.castShadow = true; bm.receiveShadow = true; obj.add(bm); }
+
+  return extraColliders;
+}
 
 type EmissiveControlKind = 'chaoran' | 'lixia_window' | 'yuhe' | 'generic';
 
@@ -141,7 +237,11 @@ export class SurveyLandmarkLoader {
     const loaded: string[] = [];
     const failed: string[] = [];
     const replacedSet = new Set<string>();
-    const mountedEntries: Array<{ entry: ResolvedSurveyLandmark; obj: THREE.Object3D }> = [];
+    const mountedEntries: Array<{
+      entry: ResolvedSurveyLandmark;
+      obj: THREE.Object3D;
+      extraColliders: Array<[number, number, number, number, number, number]>;
+    }> = [];
 
     if (landmarks.length === 0) {
       return { loaded, failed, warnings, replacedIds: [] };
@@ -227,10 +327,12 @@ export class SurveyLandmarkLoader {
           }
         }
       });
+      obj.updateMatrixWorld(true);
+      const extraColliders = entry.id === 'xiayuan' ? refineXiayuan(obj) : [];
       this.registerEmissiveMaterials(entry, obj);
       this.group.add(obj);
       obj.updateMatrixWorld(true);
-      mountedEntries.push({ entry, obj });
+      mountedEntries.push({ entry, obj, extraColliders });
       loaded.push(entry.id);
       if (entry.replaceProcedural !== false) {
         replacedSet.add(entry.id);
@@ -245,7 +347,7 @@ export class SurveyLandmarkLoader {
       this.collider.clearScope?.(SURVEY_COLLIDER_SCOPE);
       this.collider.beginScope?.(SURVEY_COLLIDER_SCOPE);
       try {
-        for (const { entry, obj } of mountedEntries) {
+        for (const { entry, obj, extraColliders } of mountedEntries) {
           if (entry.colliders) {
             for (const box of entry.colliders) {
               if (entry.rotationY !== 0 && typeof this.collider.addOrientedBoxVolume === 'function') {
@@ -266,6 +368,9 @@ export class SurveyLandmarkLoader {
                 this.collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
               }
             }
+          }
+          for (const [x0, y0, z0, x1, y1, z1] of extraColliders) {
+            this.collider.addBoxVolume(x0, y0, z0, x1, y1, z1);
           }
           if (entry.autoCollider) {
             const bounds = new THREE.Box3().setFromObject(obj);

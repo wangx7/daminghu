@@ -331,9 +331,6 @@ async function main() {
   await exportLandmark('oldeastgate', (s, g, c, sn) =>
     buildCityGate(GATES.find((x) => x.id === 'oldeastgate'), s, g, c, sn),
   );
-  await exportLandmark('westgate', (s, g, c, sn) =>
-    buildGardenGate(GATES.find((x) => x.id === 'westgate'), s, g, c, sn),
-  );
   await exportLandmark('quehua_paifang', (s, g, c, sn) => buildQuehuaPaifang(s, g, c, sn));
   await exportLandmark('sijia_paifang', (s, g, c, sn) => buildSijiaPaifang(s, g, c, sn));
   await exportLandmark('shuiyunju', (s, g, c, sn) => buildShuiyunju(s, g, c, sn));

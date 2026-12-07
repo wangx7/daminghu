@@ -1,0 +1,1206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>大明湖水陆区域边界定位工具</title>
+  <style>
+    :root {
+      --bg: #0f141b;
+      --panel: #171e29;
+      --panel-2: #1e2736;
+      --border: #2c384b;
+      --text: #e6edf7;
+      --muted: #8fa1ba;
+      --accent: #38bdf8;
+      --water: #00d4ff;
+      --island: #fbbf24;
+      --canal: #a78bfa;
+      --danger: #f87171;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+    }
+    #app {
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      grid-template-rows: 46px 1fr 28px;
+      width: 100%; height: 100%;
+    }
+    header {
+      grid-column: 1 / -1;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 8px; padding: 0 12px;
+      overflow-x: auto;
+    }
+    .brand {
+      font-weight: 700; font-size: 14px; color: var(--accent);
+      white-space: nowrap; margin-right: 6px;
+    }
+    .sep { width: 1px; height: 22px; background: var(--border); flex-shrink: 0; }
+    button, select {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 5px 10px; font-size: 12px; cursor: pointer;
+      white-space: nowrap; transition: background .15s, border-color .15s;
+    }
+    button:hover { background: #263245; border-color: #425573; }
+    button.active { background: #0c4a6e; border-color: var(--accent); color: #fff; }
+    button.primary { background: #0369a1; border-color: #0ea5e9; color: #fff; }
+    button.primary:hover { background: #0284c7; }
+    button.danger { border-color: #7f1d1d; color: #fca5a5; }
+    button.danger:hover { background: #450a0a; }
+
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .sidebar-section {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-title {
+      font-size: 11px; font-weight: 700; letter-spacing: .05em;
+      color: var(--muted); text-transform: uppercase; margin-bottom: 8px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .layer-row {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 6px;
+    }
+    .layer-row label {
+      display: flex; align-items: center; gap: 6px; cursor: pointer;
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .slider-row {
+      display: flex; align-items: center; gap: 6px; margin: 4px 0 6px 18px;
+      font-size: 11px; color: var(--muted);
+    }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+      margin-bottom: 8px;
+    }
+    .tabs button { padding: 5px 4px; font-size: 11px; text-align: center; }
+    .search-box {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 5px 8px; font-size: 12px; margin-bottom: 6px;
+    }
+    .feature-list {
+      flex: 1; overflow-y: auto; padding: 6px 8px;
+    }
+    .feature-item {
+      padding: 7px 8px; border-radius: 6px; cursor: pointer;
+      border: 1px solid transparent; margin-bottom: 4px;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .feature-item:hover { background: var(--panel-2); }
+    .feature-item.selected {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: var(--accent);
+    }
+    .feature-name { font-weight: 500; font-size: 12px; }
+    .feature-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .inspector {
+      padding: 10px 12px; border-top: 1px solid var(--border);
+      background: #131922; max-height: 210px; overflow-y: auto;
+    }
+    .inspector pre {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+      padding: 6px; font-size: 11px; color: #bae6fd; max-height: 90px;
+      overflow: auto; margin-top: 6px; user-select: all;
+    }
+
+    main {
+      position: relative; display: flex; overflow: hidden; background: #0a0e14;
+    }
+    #mapWrap {
+      position: relative; flex: 1; height: 100%; overflow: hidden;
+    }
+    #mapCanvas {
+      width: 100%; height: 100%; display: block; cursor: grab;
+    }
+    #mapCanvas.dragging { cursor: grabbing; }
+    #mapCanvas.crosshair { cursor: crosshair; }
+
+    #touristSplit {
+      width: 44%; height: 100%; border-left: 2px solid var(--border);
+      background: #11161f; position: relative; display: none; flex-direction: column;
+    }
+    #touristSplit.visible { display: flex; }
+    .split-header {
+      padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px;
+    }
+    #touristCanvas { flex: 1; width: 100%; height: 100%; display: block; cursor: grab; }
+
+    .floating-hint {
+      position: absolute; top: 10px; left: 10px;
+      background: rgba(15, 20, 27, 0.86); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 10px; font-size: 11px; color: #cbd5e1;
+      pointer-events: none; backdrop-filter: blur(4px); max-width: 420px;
+    }
+    .floating-toast {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+      background: #0369a1; color: #fff; padding: 7px 14px; border-radius: 6px;
+      font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .2s;
+      box-shadow: 0 6px 20px rgba(0,0,0,.45);
+    }
+    .floating-toast.show { opacity: 1; }
+
+    footer {
+      grid-column: 1 / -1;
+      background: var(--panel); border-top: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px; font-size: 11px; color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .coords-group { display: flex; gap: 16px; }
+    .coords-group span b { color: var(--text); font-weight: 600; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">大明湖水陆边界定位器</div>
+    <div class="sep"></div>
+    <button id="modeBrowse" class="active" title="平移缩放、点选水域/洲岛/水道">浏览 / 点选</button>
+    <button id="modeEdit" title="拖拽选中边界的顶点、点击边中点加点、Alt+点击删点">编辑顶点</button>
+    <button id="modeDrawPoly" title="点击添加水域多边形顶点，双击或按 Enter 闭合">绘制新水域</button>
+    <button id="modeDrawCanal" title="点击绘制细支流水道中心线，双击或按 Enter 完成">绘制新水道</button>
+    <button id="modePick" title="点击任意位置读取并复制本地米制坐标和 WGS84 经纬度">取点测坐标</button>
+    <div class="sep"></div>
+    <button id="btnFit">全湖居中</button>
+    <button id="btnUndo">撤销</button>
+    <select id="touristMode" title="大明湖导游图显示方式">
+      <option value="split">导游图：并排对照</option>
+      <option value="overlay">导游图：叠加卫星</option>
+      <option value="off">导游图：隐藏</option>
+    </select>
+    <div class="sep"></div>
+    <button id="btnCopyCode" class="primary">复制 map_data 坐标</button>
+    <button id="btnExportJson">导出 JSON</button>
+  </header>
+
+  <aside>
+    <div class="sidebar-section">
+      <div class="section-title">
+        <span>图层与配准</span>
+        <span id="summaryCounts" style="font-weight:400;color:var(--accent)">加载中…</span>
+      </div>
+      <div class="layer-row">
+        <label><input type="checkbox" id="chkSat" checked /> 卫星底图 (satellite.jpg)</label>
+      </div>
+      <div class="slider-row">
+        <span>透明度</span>
+        <input type="range" id="rngSatOpacity" min="0" max="1" step="0.05" value="1" />
+        <span id="valSatOpacity">100%</span>
+      </div>
+
+      <div id="overlayControls" style="display:none; background:var(--panel-2); padding:6px 8px; border-radius:6px; margin-bottom:6px;">
+        <div style="font-size:11px; color:var(--accent); margin-bottom:4px;">导游图叠加配准</div>
+        <div class="slider-row" style="margin:2px 0;">
+          <span>透明</span><input type="range" id="rngTourOpacity" min="0" max="1" step="0.05" value="0.45" />
+        </div>
+        <div class="slider-row" style="margin:2px 0;">
+          <span>缩放</span><input type="range" id="rngTourScale" min="0.5" max="1.6" step="0.01" value="1.02" />
+        </div>
+        <div class="slider-row" style="margin:2px 0;">
+          <span>偏移X</span><input type="range" id="rngTourOffX" min="-300" max="300" step="2" value="-10" />
+        </div>
+        <div class="slider-row" style="margin:2px 0;">
+          <span>偏移Z</span><input type="range" id="rngTourOffZ" min="-300" max="300" step="2" value="18" />
+        </div>
+      </div>
+
+      <div class="layer-row">
+        <label><input type="checkbox" id="chkWater" checked /><span class="dot" style="background:var(--water)"></span> 水域边界 (16+)</label>
+      </div>
+      <div class="layer-row">
+        <label><input type="checkbox" id="chkIslands" checked /><span class="dot" style="background:var(--island)"></span> 湖心洲岛 (14)</label>
+      </div>
+      <div class="layer-row">
+        <label><input type="checkbox" id="chkCanals" checked /><span class="dot" style="background:var(--canal)"></span> 细支流水道 (7+)</label>
+      </div>
+      <div class="layer-row">
+        <label><input type="checkbox" id="chkLandmarks" checked /><span class="dot" style="background:#34d399"></span> 实景地标点</label>
+      </div>
+      <div class="layer-row">
+        <label><input type="checkbox" id="chkGrid" checked /> 100m 坐标网格</label>
+      </div>
+      <div class="layer-row">
+        <label><input type="checkbox" id="chkAutoMask" /> 卫星水体自动识别叠加</label>
+      </div>
+      <div class="slider-row" id="maskSliderRow" style="display:none;">
+        <span>水体阈值</span>
+        <input type="range" id="rngMaskThresh" min="60" max="150" step="2" value="106" />
+        <span id="valMaskThresh">106</span>
+      </div>
+    </div>
+
+    <div class="sidebar-section" style="padding-bottom:6px;">
+      <div class="tabs">
+        <button id="tabWater" class="active">水域</button>
+        <button id="tabIsland">洲岛</button>
+        <button id="tabCanal">水道</button>
+      </div>
+      <input id="searchInput" class="search-box" placeholder="搜索区域名称（如 小东湖、遐园）…" />
+    </div>
+
+    <div class="feature-list" id="featureList"></div>
+
+    <div class="inspector" id="inspector">
+      <div style="color:var(--muted);">点击列表或地图中的水域/洲岛/水道查看边界坐标与面积。</div>
+    </div>
+  </aside>
+
+  <main>
+    <div id="mapWrap">
+      <canvas id="mapCanvas"></canvas>
+      <div class="floating-hint" id="modeHint">
+        滚轮缩放 · 拖拽平移 · 点击任意水域/洲岛/水道高亮定位 · 右侧为导游图对照
+      </div>
+      <div class="floating-toast" id="toast"></div>
+    </div>
+    <div id="touristSplit" class="visible">
+      <div class="split-header">
+        <span><b>导游图参考</b>（滚轮缩放 · 拖拽平移）</span>
+        <button id="btnResetTourist" style="padding:2px 8px;font-size:11px;">重置导游图</button>
+      </div>
+      <canvas id="touristCanvas"></canvas>
+    </div>
+  </main>
+
+  <footer>
+    <div class="coords-group">
+      <span>本地坐标: <b id="stLocal">X: 0.0 m, Z: 0.0 m</b></span>
+      <span>WGS84: <b id="stWgs">36.674190°N, 117.020290°E</b></span>
+      <span>卫星像素: <b id="stPx">0, 0</b></span>
+    </div>
+    <div class="coords-group">
+      <span>缩放: <b id="stZoom">1.00 px/m</b></span>
+      <span>原点 (0,0) = 历下亭</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  // === 1. Geo constants (exact match with packages/shared/src/geo.ts) ===
+  const GEO_ORIGIN = { lat: 36.67419, lng: 117.02029 };
+  const EARTH_RADIUS_M = 6378137;
+  const DEG_TO_RAD = Math.PI / 180;
+  const M_PER_DEG_LAT = DEG_TO_RAD * EARTH_RADIUS_M;
+  const M_PER_DEG_LNG = M_PER_DEG_LAT * Math.cos(GEO_ORIGIN.lat * DEG_TO_RAD);
+
+  function wgs84ToLocal(lat, lng) {
+    return {
+      x: (lng - GEO_ORIGIN.lng) * M_PER_DEG_LNG,
+      z: -(lat - GEO_ORIGIN.lat) * M_PER_DEG_LAT,
+    };
+  }
+  function localToWgs84(x, z) {
+    return {
+      lat: GEO_ORIGIN.lat - z / M_PER_DEG_LAT,
+      lng: GEO_ORIGIN.lng + x / M_PER_DEG_LNG,
+    };
+  }
+
+  // === 2. State ===
+  const state = {
+    satCfg: null,
+    satRect: null,
+    satImg: null,
+    tourImg: null,
+    maskCanvas: null,
+    data: { waterPolys: [], islandPolys: [], canals: [], landmarks: [] },
+    undoStack: [],
+    mode: 'browse', // browse | edit | drawPoly | drawCanal | pick
+    activeTab: 'water', // water | island | canal
+    selected: null, // { kind: 'water'|'island'|'canal', id }
+    drawingPts: [],
+    pickedPins: [],
+    layers: {
+      sat: true, satOpacity: 1,
+      water: true, islands: true, canals: true, landmarks: true, grid: true,
+      autoMask: false, maskThresh: 106,
+      touristMode: 'split', // split | overlay | off
+      tourOpacity: 0.45, tourScale: 1.02, tourOffX: -10, tourOffZ: 18,
+    },
+    cam: { x: 0, z: -40, scale: 0.7 }, // pixels per meter
+    tourCam: { x: 1500, y: 1180, scale: 0.25 },
+    hoverWorld: { x: 0, z: 0 },
+    drag: null,
+    tourDrag: null,
+  };
+
+  const mapCanvas = document.getElementById('mapCanvas');
+  const ctx = mapCanvas.getContext('2d');
+  const touristCanvas = document.getElementById('touristCanvas');
+  const tctx = touristCanvas.getContext('2d');
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  // === 3. Geometry helpers ===
+  function polyArea(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, z1] = pts[i];
+      const [x2, z2] = pts[(i + 1) % pts.length];
+      a += (x1 * z2 - x2 * z1) * 0.5;
+    }
+    return Math.abs(a);
+  }
+  function polyBounds(pts) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of pts) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    return { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
+  }
+  function pointInPoly(x, z, pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, zi] = pts[i], [xj, zj] = pts[j];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+  function distToSegment(px, pz, x1, z1, x2, z2) {
+    const dx = x2 - x1, dz = z2 - z1;
+    const l2 = dx * dx + dz * dz + 1e-12;
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / l2));
+    return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
+  }
+  function worldToScreen(wx, wz) {
+    return {
+      x: mapCanvas.width / 2 + (wx - state.cam.x) * state.cam.scale,
+      y: mapCanvas.height / 2 + (wz - state.cam.z) * state.cam.scale,
+    };
+  }
+  function screenToWorld(sx, sy) {
+    return {
+      x: state.cam.x + (sx - mapCanvas.width / 2) / state.cam.scale,
+      z: state.cam.z + (sy - mapCanvas.height / 2) / state.cam.scale,
+    };
+  }
+
+  function getSelectedItem() {
+    if (!state.selected) return null;
+    const { kind, id } = state.selected;
+    const arr = kind === 'water' ? state.data.waterPolys : kind === 'island' ? state.data.islandPolys : state.data.canals;
+    return arr.find(it => it.id === id) || null;
+  }
+
+  function pushUndo() {
+    state.undoStack.push(JSON.stringify({
+      waterPolys: state.data.waterPolys,
+      islandPolys: state.data.islandPolys,
+      canals: state.data.canals,
+    }));
+    if (state.undoStack.length > 40) state.undoStack.shift();
+  }
+
+  // === 4. Satellite Water Mask (client-side RGB/HSV heuristic) ===
+  function rebuildWaterMask() {
+    if (!state.satImg) return;
+    const w = 1000;
+    const h = Math.round((state.satImg.height / state.satImg.width) * w);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const cctx = c.getContext('2d');
+    cctx.drawImage(state.satImg, 0, 0, w, h);
+    const img = cctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    const thresh = state.layers.maskThresh;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const greenExcess = g - Math.max(r, b);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      // Daming Lake water in satellite.jpg: dark olive/slate-teal, low-medium lum, not bright foliage, not grey-white road/roof
+      const isWater = lum > 30 && lum < thresh && greenExcess < 18 && (g >= r - 6) && sat < 0.42 && (b >= r - 12);
+      if (isWater) {
+        d[i] = 0; d[i + 1] = 220; d[i + 2] = 255; d[i + 3] = 140;
+      } else {
+        d[i + 3] = 0;
+      }
+    }
+    cctx.putImageData(img, 0, 0);
+    state.maskCanvas = c;
+    render();
+  }
+
+  // === 5. Rendering ===
+  function resizeCanvases() {
+    const mr = mapCanvas.parentElement.getBoundingClientRect();
+    mapCanvas.width = Math.max(1, Math.floor(mr.width));
+    mapCanvas.height = Math.max(1, Math.floor(mr.height));
+    const tr = touristCanvas.parentElement.getBoundingClientRect();
+    if (tr.width > 10 && tr.height > 40) {
+      touristCanvas.width = Math.floor(tr.width);
+      touristCanvas.height = Math.floor(tr.height - 32);
+    }
+    render();
+    renderTourist();
+  }
+
+  function fitAll() {
+    if (!state.satRect) return;
+    const r = state.satRect;
+    const pad = 0.94;
+    const sx = (mapCanvas.width * pad) / r.width;
+    const sz = (mapCanvas.height * pad) / r.depth;
+    state.cam.scale = Math.min(sx, sz);
+    state.cam.x = r.centerX;
+    state.cam.z = r.centerZ;
+    render();
+  }
+
+  function fitTourist() {
+    if (!state.tourImg || touristCanvas.width < 10) return;
+    const sx = touristCanvas.width / state.tourImg.width;
+    const sy = touristCanvas.height / state.tourImg.height;
+    state.tourCam.scale = Math.min(sx, sy) * 0.98;
+    state.tourCam.x = state.tourImg.width / 2;
+    state.tourCam.y = state.tourImg.height / 2;
+    renderTourist();
+  }
+
+  function zoomToFeature(kind, item) {
+    const b = polyBounds(item.pts);
+    const w = Math.max(80, (b.maxX - b.minX) * 1.45);
+    const h = Math.max(80, (b.maxZ - b.minZ) * 1.45);
+    state.cam.x = b.cx;
+    state.cam.z = b.cz;
+    state.cam.scale = Math.min(mapCanvas.width / w, mapCanvas.height / h, 6);
+    render();
+  }
+
+  function drawPoly(pts, fill, stroke, lineWidth, dashed = false) {
+    if (!pts || pts.length < 2) return;
+    ctx.beginPath();
+    pts.forEach(([x, z], i) => {
+      const p = worldToScreen(x, z);
+      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    });
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) {
+      ctx.save();
+      if (dashed) ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function render() {
+    const W = mapCanvas.width, H = mapCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0a0e14';
+    ctx.fillRect(0, 0, W, H);
+
+    // 1. Satellite image
+    if (state.layers.sat && state.satImg && state.satRect) {
+      const tl = worldToScreen(state.satRect.minX, state.satRect.minZ);
+      const br = worldToScreen(state.satRect.maxX, state.satRect.maxZ);
+      ctx.save();
+      ctx.globalAlpha = state.layers.satOpacity;
+      ctx.drawImage(state.satImg, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+      ctx.restore();
+    }
+
+    // 2. Auto water mask
+    if (state.layers.autoMask && state.maskCanvas && state.satRect) {
+      const tl = worldToScreen(state.satRect.minX, state.satRect.minZ);
+      const br = worldToScreen(state.satRect.maxX, state.satRect.maxZ);
+      ctx.drawImage(state.maskCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
+
+    // 3. Tourist map overlay (if overlay mode)
+    if (state.layers.touristMode === 'overlay' && state.tourImg && state.satRect) {
+      // Crop roughly to the map area inside the tourist poster (x: 4%..92%, y: 26%..82%)
+      const sx = state.tourImg.width * 0.05;
+      const sy = state.tourImg.height * 0.31;
+      const sw = state.tourImg.width * 0.85;
+      const sh = state.tourImg.height * 0.50;
+      const sc = state.layers.tourScale;
+      const cx = state.satRect.centerX + state.layers.tourOffX;
+      const cz = state.satRect.centerZ + state.layers.tourOffZ;
+      const wM = state.satRect.width * sc;
+      const hM = state.satRect.depth * sc;
+      const tl = worldToScreen(cx - wM / 2, cz - hM / 2);
+      const br = worldToScreen(cx + wM / 2, cz + hM / 2);
+      ctx.save();
+      ctx.globalAlpha = state.layers.tourOpacity;
+      ctx.drawImage(state.tourImg, sx, sy, sw, sh, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+      ctx.restore();
+    }
+
+    // 4. Coordinate grid (100m)
+    if (state.layers.grid) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+      ctx.lineWidth = 1;
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillStyle = 'rgba(148,163,184,0.65)';
+      for (let x = -1000; x <= 1000; x += 100) {
+        const p = worldToScreen(x, 0);
+        ctx.beginPath(); ctx.moveTo(p.x, 0); ctx.lineTo(p.x, H); ctx.stroke();
+        if (p.x > 0 && p.x < W - 20) ctx.fillText(`${x}m`, p.x + 3, 14);
+      }
+      for (let z = -500; z <= 500; z += 100) {
+        const p = worldToScreen(0, z);
+        ctx.beginPath(); ctx.moveTo(0, p.y); ctx.lineTo(W, p.y); ctx.stroke();
+        if (p.y > 16 && p.y < H - 8) ctx.fillText(`${z}m`, 4, p.y - 3);
+      }
+      // Origin crosshair (0,0) = 历下亭
+      const o = worldToScreen(0, 0);
+      ctx.strokeStyle = 'rgba(251,191,36,0.75)';
+      ctx.beginPath(); ctx.moveTo(o.x - 10, o.y); ctx.lineTo(o.x + 10, o.y);
+      ctx.moveTo(o.x, o.y - 10); ctx.lineTo(o.x, o.y + 10); ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Water Polygons
+    if (state.layers.water) {
+      for (const wp of state.data.waterPolys) {
+        const isSel = state.selected && state.selected.kind === 'water' && state.selected.id === wp.id;
+        drawPoly(
+          wp.pts,
+          isSel ? 'rgba(0, 212, 255, 0.30)' : 'rgba(0, 212, 255, 0.14)',
+          isSel ? '#ffffff' : '#00d4ff',
+          isSel ? 2.5 : 1.5
+        );
+        if (state.cam.scale >= 0.45 || isSel) {
+          const b = polyBounds(wp.pts);
+          const p = worldToScreen(b.cx, b.cz);
+          ctx.save();
+          ctx.font = isSel ? 'bold 12px sans-serif' : '11px sans-serif';
+          ctx.fillStyle = isSel ? '#fff' : '#7dd3fc';
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          ctx.lineWidth = 3;
+          ctx.textAlign = 'center';
+          ctx.strokeText(wp.name, p.x, p.y);
+          ctx.fillText(wp.name, p.x, p.y);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 6. Islands
+    if (state.layers.islands) {
+      for (const isl of state.data.islandPolys) {
+        const isSel = state.selected && state.selected.kind === 'island' && state.selected.id === isl.id;
+        drawPoly(
+          isl.pts,
+          isSel ? 'rgba(251, 191, 36, 0.35)' : 'rgba(251, 191, 36, 0.18)',
+          isSel ? '#ffffff' : '#fbbf24',
+          isSel ? 2.4 : 1.4
+        );
+        if (state.cam.scale >= 0.85 || isSel) {
+          const b = polyBounds(isl.pts);
+          const p = worldToScreen(b.cx, b.cz);
+          ctx.save();
+          ctx.font = '10px sans-serif';
+          ctx.fillStyle = '#fde68a';
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          ctx.lineWidth = 3;
+          ctx.textAlign = 'center';
+          ctx.strokeText(isl.name, p.x, p.y);
+          ctx.fillText(isl.name, p.x, p.y);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 7. Canals
+    if (state.layers.canals) {
+      for (const c of state.data.canals) {
+        const isSel = state.selected && state.selected.kind === 'canal' && state.selected.id === c.id;
+        ctx.save();
+        ctx.beginPath();
+        c.pts.forEach(([x, z], i) => {
+          const p = worldToScreen(x, z);
+          if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        });
+        ctx.strokeStyle = isSel ? '#ffffff' : '#a78bfa';
+        ctx.lineWidth = Math.max(2.5, (c.hw || 2) * 2 * state.cam.scale);
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.globalAlpha = isSel ? 0.85 : 0.65;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#ddd6fe';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 8. Landmarks
+    if (state.layers.landmarks) {
+      ctx.save();
+      ctx.font = '10px sans-serif';
+      for (const lm of state.data.landmarks) {
+        const p = worldToScreen(lm.x, lm.z);
+        if (p.x < -40 || p.x > W + 40 || p.y < -20 || p.y > H + 20) continue;
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2); ctx.fill();
+        if (state.cam.scale >= 0.75) {
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineWidth = 2.5;
+          ctx.strokeText(lm.name, p.x + 6, p.y + 3);
+          ctx.fillStyle = '#a7f3d0';
+          ctx.fillText(lm.name, p.x + 6, p.y + 3);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 9. Selected vertices (in edit mode or always lightly shown when selected)
+    const selItem = getSelectedItem();
+    if (selItem && (state.mode === 'edit' || state.cam.scale >= 1.2)) {
+      const pts = selItem.pts;
+      // Midpoints for inserting vertices in edit mode
+      if (state.mode === 'edit') {
+        const segCount = state.selected.kind === 'canal' ? pts.length - 1 : pts.length;
+        for (let i = 0; i < segCount; i++) {
+          const [x1, z1] = pts[i];
+          const [x2, z2] = pts[(i + 1) % pts.length];
+          const m = worldToScreen((x1 + x2) / 2, (z1 + z2) / 2);
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+          ctx.beginPath(); ctx.arc(m.x, m.y, 3.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // Actual vertices
+      for (let i = 0; i < pts.length; i++) {
+        const p = worldToScreen(pts[i][0], pts[i][1]);
+        ctx.fillStyle = state.mode === 'edit' ? '#fff' : '#38bdf8';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(p.x, p.y, state.mode === 'edit' ? 5 : 3.2, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+      }
+    }
+
+    // 10. In-progress drawing
+    if (state.drawingPts.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      state.drawingPts.forEach(([x, z], i) => {
+        const p = worldToScreen(x, z);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      });
+      const cur = worldToScreen(state.hoverWorld.x, state.hoverWorld.z);
+      ctx.lineTo(cur.x, cur.y);
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      for (const [x, z] of state.drawingPts) {
+        const p = worldToScreen(x, z);
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 11. Picked pins
+    for (const pin of state.pickedPins) {
+      const p = worldToScreen(pin.x, pin.z);
+      ctx.save();
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = '11px ui-monospace, monospace';
+      const lbl = `[${pin.x.toFixed(1)}, ${pin.z.toFixed(1)}]`;
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
+      ctx.strokeText(lbl, p.x + 8, p.y - 6);
+      ctx.fillStyle = '#fda4af';
+      ctx.fillText(lbl, p.x + 8, p.y - 6);
+      ctx.restore();
+    }
+
+    document.getElementById('stZoom').textContent = `${state.cam.scale.toFixed(2)} px/m`;
+  }
+
+  function renderTourist() {
+    if (!state.tourImg || state.layers.touristMode !== 'split') return;
+    const W = touristCanvas.width, H = touristCanvas.height;
+    tctx.clearRect(0, 0, W, H);
+    tctx.fillStyle = '#11161f';
+    tctx.fillRect(0, 0, W, H);
+    const s = state.tourCam.scale;
+    const x = W / 2 - state.tourCam.x * s;
+    const y = H / 2 - state.tourCam.y * s;
+    tctx.drawImage(state.tourImg, x, y, state.tourImg.width * s, state.tourImg.height * s);
+  }
+
+  // === 6. Sidebar List & Inspector ===
+  function renderSidebar() {
+    const counts = `${state.data.waterPolys.length}水域 · ${state.data.islandPolys.length}洲岛 · ${state.data.canals.length}水道`;
+    document.getElementById('summaryCounts').textContent = counts;
+
+    const q = document.getElementById('searchInput').value.trim().toLowerCase();
+    const arr = state.activeTab === 'water'
+      ? state.data.waterPolys
+      : state.activeTab === 'island' ? state.data.islandPolys : state.data.canals;
+    const listEl = document.getElementById('featureList');
+    listEl.innerHTML = '';
+
+    for (const item of arr) {
+      if (q && !item.name.toLowerCase().includes(q) && !item.id.toLowerCase().includes(q)) continue;
+      const div = document.createElement('div');
+      const isSel = state.selected && state.selected.kind === state.activeTab && state.selected.id === item.id;
+      div.className = 'feature-item' + (isSel ? ' selected' : '');
+      const meta = state.activeTab === 'canal'
+        ? `${item.pts.length} 节点 · 宽 ${(item.hw * 2).toFixed(1)}m`
+        : `${item.pts.length} 顶点 · ${Math.round(polyArea(item.pts)).toLocaleString()} m²`;
+      div.innerHTML = `
+        <div>
+          <div class="feature-name">${item.name}</div>
+          <div class="feature-meta">${meta}</div>
+        </div>
+      `;
+      div.addEventListener('click', () => {
+        state.selected = { kind: state.activeTab, id: item.id };
+        zoomToFeature(state.activeTab, item);
+        renderSidebar();
+        renderInspector();
+      });
+      listEl.appendChild(div);
+    }
+  }
+
+  function renderInspector() {
+    const el = document.getElementById('inspector');
+    const item = getSelectedItem();
+    if (!item) {
+      el.innerHTML = '<div style="color:var(--muted);">点击列表或地图中的水域/洲岛/水道查看边界坐标与面积。</div>';
+      return;
+    }
+    const b = polyBounds(item.pts);
+    const kindLabel = state.selected.kind === 'water' ? '水域多边形' : state.selected.kind === 'island' ? '湖心洲岛' : '细支流水道';
+    const areaTxt = state.selected.kind === 'canal' ? `半宽 hw = ${item.hw}m` : `面积 ≈ ${Math.round(polyArea(item.pts)).toLocaleString()} m²`;
+    const ptsStr = JSON.stringify(item.pts.map(([x, z]) => [Number(x.toFixed(1)), Number(z.toFixed(1))]));
+    el.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <b style="color:var(--accent)">${item.name}</b>
+        <span style="font-size:11px;color:var(--muted)">${kindLabel}</span>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px;">
+        ${item.pts.length} 点 · ${areaTxt}<br/>
+        X: [${b.minX.toFixed(1)}, ${b.maxX.toFixed(1)}] m · Z: [${b.minZ.toFixed(1)}, ${b.maxZ.toFixed(1)}] m
+      </div>
+      <div style="display:flex;gap:6px;margin-top:6px;">
+        <button id="btnRename" style="padding:3px 8px;font-size:11px;">重命名</button>
+        <button id="btnCopyOne" style="padding:3px 8px;font-size:11px;">复制坐标</button>
+        <button id="btnDeleteOne" class="danger" style="padding:3px 8px;font-size:11px;">删除</button>
+      </div>
+      <pre>${ptsStr}</pre>
+    `;
+    el.querySelector('#btnRename').onclick = () => {
+      const n = prompt('输入新名称：', item.name);
+      if (n && n.trim()) { pushUndo(); item.name = n.trim(); renderSidebar(); renderInspector(); render(); }
+    };
+    el.querySelector('#btnCopyOne').onclick = () => {
+      navigator.clipboard.writeText(ptsStr);
+      showToast(`已复制「${item.name}」的 ${item.pts.length} 个边界坐标`);
+    };
+    el.querySelector('#btnDeleteOne').onclick = () => {
+      if (!confirm(`确定删除「${item.name}」吗？`)) return;
+      pushUndo();
+      const k = state.selected.kind;
+      if (k === 'water') state.data.waterPolys = state.data.waterPolys.filter(x => x.id !== item.id);
+      else if (k === 'island') state.data.islandPolys = state.data.islandPolys.filter(x => x.id !== item.id);
+      else state.data.canals = state.data.canals.filter(x => x.id !== item.id);
+      state.selected = null;
+      renderSidebar(); renderInspector(); render();
+    };
+  }
+
+  // === 7. Interaction ===
+  function setMode(m) {
+    state.mode = m;
+    state.drawingPts = [];
+    document.querySelectorAll('header button[id^="mode"]').forEach(b => b.classList.remove('active'));
+    const btnMap = { browse: 'modeBrowse', edit: 'modeEdit', drawPoly: 'modeDrawPoly', drawCanal: 'modeDrawCanal', pick: 'modePick' };
+    document.getElementById(btnMap[m]).classList.add('active');
+    mapCanvas.classList.toggle('crosshair', m === 'drawPoly' || m === 'drawCanal' || m === 'pick');
+    const hints = {
+      browse: '滚轮缩放 · 拖拽平移 · 点击任意水域/洲岛/水道高亮定位',
+      edit: '拖拽白色顶点微调边界 · 点击蓝色边中点插入新顶点 · Alt+点击顶点删除',
+      drawPoly: '点击卫星图逐点勾勒新水域边界 · 双击或按 Enter 完成闭合 · Esc 取消',
+      drawCanal: '点击卫星图绘制新水道中心线 · 双击或按 Enter 完成 · Esc 取消',
+      pick: '点击地图任意位置标记并复制本地 (X, Z) 和 WGS84 坐标',
+    };
+    document.getElementById('modeHint').textContent = hints[m];
+    render();
+  }
+
+  function finishDrawing() {
+    if (state.mode === 'drawPoly' && state.drawingPts.length >= 3) {
+      pushUndo();
+      const id = `water_${Date.now()}`;
+      const name = prompt('为新水域命名：', `自定义水域 #${state.data.waterPolys.length + 1}`) || `自定义水域 #${state.data.waterPolys.length + 1}`;
+      state.data.waterPolys.push({ id, index: state.data.waterPolys.length, name, pts: state.drawingPts.slice() });
+      state.activeTab = 'water';
+      state.selected = { kind: 'water', id };
+      state.drawingPts = [];
+      updateTabButtons(); renderSidebar(); renderInspector(); render();
+      showToast(`已添加水域「${name}」`);
+    } else if (state.mode === 'drawCanal' && state.drawingPts.length >= 2) {
+      pushUndo();
+      const id = `canal_${Date.now()}`;
+      const name = prompt('为新水道命名：', `自定义水道 #${state.data.canals.length + 1}`) || `自定义水道 #${state.data.canals.length + 1}`;
+      const hw = parseFloat(prompt('水道半宽（米，默认 2.5）：', '2.5')) || 2.5;
+      state.data.canals.push({ id, name, hw, pts: state.drawingPts.slice() });
+      state.activeTab = 'canal';
+      state.selected = { kind: 'canal', id };
+      state.drawingPts = [];
+      updateTabButtons(); renderSidebar(); renderInspector(); render();
+      showToast(`已添加水道「${name}」`);
+    }
+  }
+
+  mapCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = mapCanvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const before = screenToWorld(sx, sy);
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    state.cam.scale = Math.max(0.18, Math.min(25, state.cam.scale * factor));
+    const after = screenToWorld(sx, sy);
+    state.cam.x += before.x - after.x;
+    state.cam.z += before.z - after.z;
+    render();
+  }, { passive: false });
+
+  mapCanvas.addEventListener('mousedown', (e) => {
+    const rect = mapCanvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const w = screenToWorld(sx, sy);
+
+    if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+      state.drag = { type: 'pan', sx, sy, cx: state.cam.x, cz: state.cam.z };
+      mapCanvas.classList.add('dragging');
+      return;
+    }
+
+    if (state.mode === 'drawPoly' || state.mode === 'drawCanal') {
+      state.drawingPts.push([Number(w.x.toFixed(1)), Number(w.z.toFixed(1))]);
+      render();
+      return;
+    }
+
+    if (state.mode === 'pick') {
+      const pin = { x: Number(w.x.toFixed(1)), z: Number(w.z.toFixed(1)) };
+      state.pickedPins.push(pin);
+      const gps = localToWgs84(pin.x, pin.z);
+      navigator.clipboard.writeText(`[${pin.x}, ${pin.z}]`);
+      showToast(`已复制 [${pin.x}, ${pin.z}] (${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)})`);
+      render();
+      return;
+    }
+
+    if (state.mode === 'edit') {
+      const item = getSelectedItem();
+      if (item) {
+        // Check vertex hit
+        for (let i = 0; i < item.pts.length; i++) {
+          const p = worldToScreen(item.pts[i][0], item.pts[i][1]);
+          if (Math.hypot(p.x - sx, p.y - sy) < 9) {
+            if (e.altKey) {
+              const minPts = state.selected.kind === 'canal' ? 2 : 3;
+              if (item.pts.length > minPts) {
+                pushUndo(); item.pts.splice(i, 1); renderInspector(); render();
+              }
+              return;
+            }
+            pushUndo();
+            state.drag = { type: 'vertex', item, idx: i };
+            return;
+          }
+        }
+        // Check midpoint hit (insert vertex)
+        const segCount = state.selected.kind === 'canal' ? item.pts.length - 1 : item.pts.length;
+        for (let i = 0; i < segCount; i++) {
+          const [x1, z1] = item.pts[i];
+          const [x2, z2] = item.pts[(i + 1) % item.pts.length];
+          const m = worldToScreen((x1 + x2) / 2, (z1 + z2) / 2);
+          if (Math.hypot(m.x - sx, m.y - sy) < 8) {
+            pushUndo();
+            const np = [Number(((x1 + x2) / 2).toFixed(1)), Number(((z1 + z2) / 2).toFixed(1))];
+            item.pts.splice(i + 1, 0, np);
+            state.drag = { type: 'vertex', item, idx: i + 1 };
+            renderInspector(); render();
+            return;
+          }
+        }
+      }
+    }
+
+    state.drag = { type: 'pan', sx, sy, cx: state.cam.x, cz: state.cam.z, moved: false };
+    mapCanvas.classList.add('dragging');
+  });
+
+  mapCanvas.addEventListener('mousemove', (e) => {
+    const rect = mapCanvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const w = screenToWorld(sx, sy);
+    state.hoverWorld = w;
+
+    // Status bar coords
+    document.getElementById('stLocal').textContent = `X: ${w.x.toFixed(1)} m, Z: ${w.z.toFixed(1)} m`;
+    const gps = localToWgs84(w.x, w.z);
+    document.getElementById('stWgs').textContent = `${gps.lat.toFixed(6)}°N, ${gps.lng.toFixed(6)}°E`;
+    if (state.satImg && state.satRect) {
+      const px = Math.round(((w.x - state.satRect.minX) / state.satRect.width) * state.satImg.width);
+      const py = Math.round(((w.z - state.satRect.minZ) / state.satRect.depth) * state.satImg.height);
+      document.getElementById('stPx').textContent = `${px}, ${py}`;
+    }
+
+    if (state.drag) {
+      if (state.drag.type === 'pan') {
+        const dx = sx - state.drag.sx, dy = sy - state.drag.sy;
+        if (Math.hypot(dx, dy) > 3) state.drag.moved = true;
+        state.cam.x = state.drag.cx - dx / state.cam.scale;
+        state.cam.z = state.drag.cz - dy / state.cam.scale;
+        render();
+      } else if (state.drag.type === 'vertex') {
+        state.drag.item.pts[state.drag.idx] = [Number(w.x.toFixed(1)), Number(w.z.toFixed(1))];
+        renderInspector(); render();
+      }
+    } else if (state.drawingPts.length > 0) {
+      render();
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (state.drag && state.drag.type === 'pan' && !state.drag.moved && state.mode === 'browse') {
+      // Hit test: islands first (smaller), then canals, then waterPolys (smallest area first)
+      const w = state.hoverWorld;
+      let hit = null;
+      if (state.layers.islands) {
+        for (const isl of state.data.islandPolys) {
+          if (pointInPoly(w.x, w.z, isl.pts)) { hit = { kind: 'island', id: isl.id }; break; }
+        }
+      }
+      if (!hit && state.layers.canals) {
+        for (const c of state.data.canals) {
+          for (let i = 0; i < c.pts.length - 1; i++) {
+            if (distToSegment(w.x, w.z, c.pts[i][0], c.pts[i][1], c.pts[i + 1][0], c.pts[i + 1][1]) <= Math.max(5, c.hw + 2)) {
+              hit = { kind: 'canal', id: c.id }; break;
+            }
+          }
+          if (hit) break;
+        }
+      }
+      if (!hit && state.layers.water) {
+        const hits = state.data.waterPolys
+          .filter(wp => pointInPoly(w.x, w.z, wp.pts))
+          .sort((a, b) => polyArea(a.pts) - polyArea(b.pts));
+        if (hits.length > 0) hit = { kind: 'water', id: hits[0].id };
+      }
+      if (hit) {
+        state.selected = hit;
+        state.activeTab = hit.kind;
+        updateTabButtons(); renderSidebar(); renderInspector(); render();
+      }
+    }
+    state.drag = null;
+    state.tourDrag = null;
+    mapCanvas.classList.remove('dragging');
+  });
+
+  mapCanvas.addEventListener('dblclick', () => {
+    if (state.mode === 'drawPoly' || state.mode === 'drawCanal') {
+      // Remove duplicate point added by second click
+      if (state.drawingPts.length > 1) state.drawingPts.pop();
+      finishDrawing();
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (state.mode === 'drawPoly' || state.mode === 'drawCanal')) finishDrawing();
+    if (e.key === 'Escape') { state.drawingPts = []; render(); }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if (state.undoStack.length > 0) {
+        const prev = JSON.parse(state.undoStack.pop());
+        state.data.waterPolys = prev.waterPolys;
+        state.data.islandPolys = prev.islandPolys;
+        state.data.canals = prev.canals;
+        renderSidebar(); renderInspector(); render();
+        showToast('已撤销上一步操作');
+      }
+    }
+  });
+
+  // Tourist canvas pan/zoom
+  touristCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = touristCanvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const beforeX = state.tourCam.x + (sx - touristCanvas.width / 2) / state.tourCam.scale;
+    const beforeY = state.tourCam.y + (sy - touristCanvas.height / 2) / state.tourCam.scale;
+    state.tourCam.scale = Math.max(0.08, Math.min(4, state.tourCam.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    const afterX = state.tourCam.x + (sx - touristCanvas.width / 2) / state.tourCam.scale;
+    const afterY = state.tourCam.y + (sy - touristCanvas.height / 2) / state.tourCam.scale;
+    state.tourCam.x += beforeX - afterX;
+    state.tourCam.y += beforeY - afterY;
+    renderTourist();
+  }, { passive: false });
+  touristCanvas.addEventListener('mousedown', (e) => {
+    state.tourDrag = { sx: e.clientX, sy: e.clientY, cx: state.tourCam.x, cy: state.tourCam.y };
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!state.tourDrag) return;
+    state.tourCam.x = state.tourDrag.cx - (e.clientX - state.tourDrag.sx) / state.tourCam.scale;
+    state.tourCam.y = state.tourDrag.cy - (e.clientY - state.tourDrag.sy) / state.tourCam.scale;
+    renderTourist();
+  });
+
+  // === 8. Wire UI Controls ===
+  document.getElementById('modeBrowse').onclick = () => setMode('browse');
+  document.getElementById('modeEdit').onclick = () => setMode('edit');
+  document.getElementById('modeDrawPoly').onclick = () => setMode('drawPoly');
+  document.getElementById('modeDrawCanal').onclick = () => setMode('drawCanal');
+  document.getElementById('modePick').onclick = () => setMode('pick');
+  document.getElementById('btnFit').onclick = fitAll;
+  document.getElementById('btnResetTourist').onclick = fitTourist;
+  document.getElementById('btnUndo').onclick = () => {
+    if (state.undoStack.length === 0) return showToast('没有可撤销的操作');
+    const prev = JSON.parse(state.undoStack.pop());
+    state.data.waterPolys = prev.waterPolys;
+    state.data.islandPolys = prev.islandPolys;
+    state.data.canals = prev.canals;
+    renderSidebar(); renderInspector(); render();
+    showToast('已撤销上一步');
+  };
+
+  document.getElementById('touristMode').onchange = (e) => {
+    state.layers.touristMode = e.target.value;
+    document.getElementById('touristSplit').classList.toggle('visible', e.target.value === 'split');
+    document.getElementById('overlayControls').style.display = e.target.value === 'overlay' ? 'block' : 'none';
+    setTimeout(() => { resizeCanvases(); if (e.target.value === 'split') fitTourist(); }, 20);
+  };
+
+  const bindChk = (id, key) => {
+    document.getElementById(id).onchange = (e) => {
+      state.layers[key] = e.target.checked;
+      if (key === 'autoMask') {
+        document.getElementById('maskSliderRow').style.display = e.target.checked ? 'flex' : 'none';
+        if (e.target.checked && !state.maskCanvas) rebuildWaterMask();
+      }
+      render();
+    };
+  };
+  bindChk('chkSat', 'sat');
+  bindChk('chkWater', 'water');
+  bindChk('chkIslands', 'islands');
+  bindChk('chkCanals', 'canals');
+  bindChk('chkLandmarks', 'landmarks');
+  bindChk('chkGrid', 'grid');
+  bindChk('chkAutoMask', 'autoMask');
+
+  document.getElementById('rngSatOpacity').oninput = (e) => {
+    state.layers.satOpacity = parseFloat(e.target.value);
+    document.getElementById('valSatOpacity').textContent = Math.round(state.layers.satOpacity * 100) + '%';
+    render();
+  };
+  document.getElementById('rngMaskThresh').oninput = (e) => {
+    state.layers.maskThresh = parseInt(e.target.value, 10);
+    document.getElementById('valMaskThresh').textContent = e.target.value;
+    rebuildWaterMask();
+  };
+  ['rngTourOpacity', 'rngTourScale', 'rngTourOffX', 'rngTourOffZ'].forEach((id, i) => {
+    const keys = ['tourOpacity', 'tourScale', 'tourOffX', 'tourOffZ'];
+    document.getElementById(id).oninput = (e) => { state.layers[keys[i]] = parseFloat(e.target.value); render(); };
+  });
+
+  function updateTabButtons() {
+    document.getElementById('tabWater').classList.toggle('active', state.activeTab === 'water');
+    document.getElementById('tabIsland').classList.toggle('active', state.activeTab === 'island');
+    document.getElementById('tabCanal').classList.toggle('active', state.activeTab === 'canal');
+  }
+  document.getElementById('tabWater').onclick = () => { state.activeTab = 'water'; updateTabButtons(); renderSidebar(); };
+  document.getElementById('tabIsland').onclick = () => { state.activeTab = 'island'; updateTabButtons(); renderSidebar(); };
+  document.getElementById('tabCanal').onclick = () => { state.activeTab = 'canal'; updateTabButtons(); renderSidebar(); };
+  document.getElementById('searchInput').oninput = renderSidebar;
+
+  document.getElementById('btnExportJson').onclick = () => {
+    const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'daminghu_water_boundaries.json';
+    a.click();
+    showToast('已导出 daminghu_water_boundaries.json');
+  };
+
+  document.getElementById('btnCopyCode').onclick = () => {
+    const js = [
+      '// 大明湖水陆边界坐标（本地米制，原点=历下亭）',
+      'export const WATER_POLYS = ' + JSON.stringify(state.data.waterPolys.map(w => ({ name: w.name, pts: w.pts })), null, 2) + ';',
+      'export const EXTRA_CANALS = ' + JSON.stringify(state.data.canals.map(c => ({ name: c.name, hw: c.hw, pts: c.pts })), null, 2) + ';',
+      'export const ISLAND_POLYS_LOCATED = ' + JSON.stringify(state.data.islands.map(i => i.pts), null, 2) + ';',
+    ].join('\n\n');
+    navigator.clipboard.writeText(js);
+    showToast('已复制全部水域与水道 JS 坐标到剪贴板');
+  };
+
+  // === 9. Boot & Load Assets ===
+  async function boot() {
+    const [satCfg, wb] = await Promise.all([
+      fetch('./assets/survey/satellite.json').then(r => r.json()),
+      fetch('./water_boundaries.json').then(r => r.json()),
+    ]);
+    state.satCfg = satCfg;
+    const nw = wgs84ToLocal(satCfg.north, satCfg.west);
+    const se = wgs84ToLocal(satCfg.south, satCfg.east);
+    state.satRect = {
+      minX: Math.min(nw.x, se.x), maxX: Math.max(nw.x, se.x),
+      minZ: Math.min(nw.z, se.z), maxZ: Math.max(nw.z, se.z),
+      centerX: (nw.x + se.x) / 2, centerZ: (nw.z + se.z) / 2,
+      width: Math.abs(se.x - nw.x), depth: Math.abs(se.z - nw.z),
+    };
+    state.data = wb;
+
+    const satImg = new Image();
+    satImg.src = './assets/survey/' + satCfg.image;
+    satImg.onload = () => { state.satImg = satImg; fitAll(); };
+
+    const tourImg = new Image();
+    tourImg.src = './tourist_map.jpg';
+    tourImg.onload = () => { state.tourImg = tourImg; fitTourist(); render(); };
+
+    renderSidebar();
+    resizeCanvases();
+  }
+
+  window.addEventListener('resize', resizeCanvases);
+  boot();
+})();
+</script>
+</body>
+</html>

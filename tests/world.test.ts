@@ -538,7 +538,7 @@ test('WorldCollider: wide vehicle center-pillar probe, static-only boat check, a
 
 test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cruise clearance, Beijige steps, 2-slot signboards', () => {
   // 1) 25 处地标 & 七桥风月完整名录
-  assert.equal(LANDMARKS.length, 25);
+  assert.equal(LANDMARKS.length, 24);
   for (const name of ['鹊华桥', '百花桥', '芙蓉桥', '水西桥', '湖西桥', '北池桥', '秋柳桥']) {
     assert.ok((BRIDGES as Array<{ name: string }>).some((b) => b.name === name), `Missing 七桥风月 bridge: ${name}`);
   }
@@ -649,6 +649,13 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
     for (let z = -340; z <= -331; z += 1.0) {
       assert.ok(collider.findGroundBelow(161.5, z, 11) >= 2.0, `Beijige staircase missing support at z=${z}`);
     }
+
+    // 西岸进水闸 (-851, 30) 碰撞盒在位（双闸墩、翼墙、挡水墙实心，闸口通航净空开放）
+    assert.equal(collider.isSolid(-851, 3.0, 25.5), true, 'West sluice north pier should be solid');
+    assert.equal(collider.isSolid(-851, 3.0, 34.5), true, 'West sluice south pier should be solid');
+    assert.equal(collider.isSolid(-854, 3.0, 25.2), true, 'West sluice north wing wall should be solid');
+    assert.equal(collider.isSolid(-851, 2.2, 30.0), false, 'West sluice channel under gate should stay open for boats');
+    assert.equal(collider.isSolid(-857.7, 3.0, 30.0), true, 'West sluice west retaining wall should be solid');
 
     // 牌匾材质槽位 <= 2（DrawCall 降 67%）
     scene.traverse((obj: any) => {

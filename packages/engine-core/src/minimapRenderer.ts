@@ -35,7 +35,6 @@ const FEATURED_LANDMARK_IDS: ReadonlyArray<string> = [
   'shuiyunju',
   'northgate',
   'eastgate',
-  'westgate',
   'qifeng',
   'xiayuan',
 ];

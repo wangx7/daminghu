@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { Vox, Builder, hash, linc } from './voxel/vox.js';
 import { lotusPad, lotusFlower } from './voxel/props.js';
 import {
-  WORLD, TERRAIN, sampleTerrain, LOTUS_ZONES, DOCKS, LANDMARKS, getWaterSignedDist, getWaterPushDir,
+  WORLD, TERRAIN, sampleTerrain, LOTUS_ZONES, DOCKS, LANDMARKS, getWaterSignedDist, getWaterPushDir, getBridgeHeight,
 } from './map_data.js';
 import { detectCurrentSeason } from './seasons.js';
 
@@ -136,6 +136,42 @@ const EXTRA_CLEAR_SPOTS = [
   [-738, -308, 22], [-680, -350, 44], [-784, -174, 16],
 ];
 
+
+const mixRGB = (a, b, t) => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+];
+
+// 草地：以 4m 斑块为主的低频色差，避免 1m 棋盘式碎响
+const grassAt = (P, wx, wz) => {
+  const coarse = hash(Math.floor(wx / 4), Math.floor(wz / 4), 15);
+  const mid = hash(Math.floor(wx / 2), Math.floor(wz / 2), 16);
+  const v = coarse * 0.72 + mid * 0.28;
+  const tone = v < 0.30 ? P.grass2 : (v > 0.64 ? P.grass3 : P.grass1);
+  return mixRGB(tone, P.grass1, 0.45);
+};
+
+// 步道：2m 错缝石板，横向每 2m 一道深缝，避免 1m 白噪声
+const pathAt = (P, wx, wz) => {
+  const row = Math.floor(wz / 2);
+  const col = Math.floor((wx + (row & 1)) / 2);
+  const t = hash(row, col, 19);
+  const slab = t < 0.5 ? P.path1 : P.path2;
+  const joint = (wz % 2 + 2) % 2 === 0 ? 0.90 : 1;
+  return mixRGB(slab, P.path1, 0.32).map((c) => c * joint);
+};
+
+// 广场：2m 错缝条石，仅保留轻微色差
+const plazaAt = (P, wx, wz) => {
+  const row = Math.floor(wz / 2);
+  const col = Math.floor((wx + (row & 1)) / 2);
+  const t = hash(row, col, 23);
+  const slab = t < 0.5 ? P.plaza1 : P.plaza2;
+  const joint = (wz % 2 + 2) % 2 === 0 ? 0.94 : 1;
+  return mixRGB(slab, P.plaza1, 0.35).map((c) => c * joint);
+};
+
 export const SEASON_PALETTES = {
   spring: {
     name: '春风柳絮',
@@ -147,8 +183,8 @@ export const SEASON_PALETTES = {
     path2: linc(0xc2bba8),
     bank: linc(0xa8a396),
     bankDark: linc(0x88847a),
-    plaza1: linc(0xe0d9c8),
-    plaza2: linc(0xd1c9b6),
+    plaza1: linc(0xd2ccba),
+    plaza2: linc(0xc3bcaa),
     mud: linc(0x5d857a),
     pebble: linc(0x8ca89c),
     dirt: linc(0x7d6548),
@@ -168,8 +204,8 @@ export const SEASON_PALETTES = {
     path2: linc(0xbfb8a6),
     bank: linc(0xa49f94),
     bankDark: linc(0x858076),
-    plaza1: linc(0xded7c5),
-    plaza2: linc(0xcfc7b4),
+    plaza1: linc(0xcec8b7),
+    plaza2: linc(0xc1baa8),
     mud: linc(0x528278),
     pebble: linc(0x88a89a),
     dirt: linc(0x7d6548),
@@ -365,13 +401,22 @@ export class ChunkWorld {
       const r = hash(wx, wz, 7);
       if (type === TERRAIN.WATER) return h >= -1 && r < 0.48 ? P.pebble : P.mud;
       if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
-      if (type === TERRAIN.WALKWAY) return ((wx + wz) & 1) === 0 ? P.path1 : P.path2;
+      if (type === TERRAIN.WALKWAY) return pathAt(P, wx, wz);
       if (type === TERRAIN.ROAD) {
-        if (P.snow) return r < 0.5 ? P.path1 : P.path2;
-        return ((wx + wz) & 1) === 0 ? ROAD_DARK_1 : ROAD_DARK_2;
+        if (P.snow) return pathAt(P, wx, wz);
+        const t = hash(Math.floor(wx / 3), Math.floor(wz / 3), 29);
+        return mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
       }
-      if (type === TERRAIN.PLAZA) return (((wx >> 1) + (wz >> 1)) & 1) === 0 ? P.plaza1 : P.plaza2;
-      return r < 0.35 ? P.grass1 : (r < 0.7 ? P.grass2 : P.grass3);
+      if (type === TERRAIN.PLAZA) {
+        // 西南门广场：4m×3m 条石错缝
+        const swp = (wx + 866) ** 2 + (wz - 216) ** 2 < 36 * 36;
+        if (swp) {
+          if ((wz % 3 + 3) % 3 === 0 || (wx % 4 + 4) % 4 === 0) return P.plaza2;
+          return P.plaza1;
+        }
+        return plazaAt(P, wx, wz);
+      }
+      return grassAt(P, wx, wz);
     };
 
     for (let firstCZ = minCZ; firstCZ < maxCZ; firstCZ += chunksPerTile) {
@@ -808,16 +853,22 @@ export class ChunkWorld {
         return P.dirt;
       }
       if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
-      if (type === TERRAIN.WALKWAY) return ((wx + wz) & 1) === 0 ? P.path1 : P.path2;
+      if (type === TERRAIN.WALKWAY) return pathAt(P, wx, wz);
       if (type === TERRAIN.ROAD) {
-        if (P.snow) return r < 0.5 ? P.path1 : P.path2;
-        return ((wx + wz) & 1) === 0 ? ROAD_DARK_1 : ROAD_DARK_2;
+        if (P.snow) return pathAt(P, wx, wz);
+        const t = hash(Math.floor(wx / 3), Math.floor(wz / 3), 29);
+        return mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
       }
       if (type === TERRAIN.PLAZA) {
-        const tile = (Math.floor(wx / 2) + Math.floor(wz / 2)) & 1;
-        return tile === 0 ? P.plaza1 : P.plaza2;
+        // 西南门广场：与远景保持一致的 4m×3m 条石错缝
+        const swp = (wx + 866) ** 2 + (wz - 216) ** 2 < 36 * 36;
+        if (swp) {
+          if ((wz % 3 + 3) % 3 === 0 || (wx % 4 + 4) % 4 === 0) return P.plaza2;
+          return P.plaza1;
+        }
+        return plazaAt(P, wx, wz);
       }
-      return r < 0.35 ? P.grass1 : (r < 0.7 ? P.grass2 : P.grass3);
+      return grassAt(P, wx, wz);
     };
 
     for (let lz = 0; lz < S; lz++) {
@@ -842,8 +893,10 @@ export class ChunkWorld {
           const hn = H[(plZ + nb[1]) * W + (plX + nb[0])];
           if (hn < h) {
             const yStart = Math.max(hn, -2);
+            // 铺装/路面/步道的竖直落差面（台阶踢面）单独压暗，避免整段台地读成一整块纯白斜面
+            const riser = type === TERRAIN.PLAZA || type === TERRAIN.ROAD || type === TERRAIN.WALKWAY || type === TERRAIN.STONE_BANK;
             for (let y = yStart; y < h; y++) {
-              const c = pickColor(wx, y, wz, h, type);
+              const c = riser ? (hash(wx, wz + y, 31) < 0.5 ? P.bankDark : P.bank) : pickColor(wx, y, wz, h, type);
               emitTerrainFace(state, wx, y, wz, plX, plZ, nb[2], nb[3], c[0] * j, c[1] * j, c[2] * j, H, W);
             }
           }
@@ -953,8 +1006,13 @@ export class ChunkWorld {
         // 全部 14 座湖心岛由定制古建与生态景观模块 1:1 精装，跳过随机路灯/公园木椅
         if (t.isWater || t.type === TERRAIN.ISLAND || t.type === TERRAIN.PLAZA || t.type === TERRAIN.WALKWAY || t.type === TERRAIN.ROAD || t.type === TERRAIN.STONE_BANK) continue;
 
-        // 先执行全量地标、墙体与实体建筑碰撞检测（路灯与长椅均严格避让，彻底消除路灯穿墙/进屋！）
-        let blockedByLandmark = Math.hypot(jx - 75, jz - (-322)) < 32;
+        // 先执行全量地标、墙体、桥梁与实体建筑碰撞检测（路灯、长椅与花坛均严格避让，彻底消除路灯穿墙/花坛长上桥头！）
+        let blockedByLandmark = Math.hypot(jx - 75, jz - (-322)) < 32
+          || getBridgeHeight(jx, jz) !== null
+          || getBridgeHeight(jx + 3, jz) !== null
+          || getBridgeHeight(jx - 3, jz) !== null
+          || getBridgeHeight(jx, jz + 3) !== null
+          || getBridgeHeight(jx, jz - 3) !== null;
         if (!blockedByLandmark && this.collider && this.collider.isSolid(jx, t.height + 1, jz, true)) {
           blockedByLandmark = true;
         }

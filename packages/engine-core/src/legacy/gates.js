@@ -132,23 +132,6 @@ export const GATES = [
     poem: '大明湖西南角主入口，翠绿琉璃瓦重檐歇山二层门楼配六柱前抱厦门廊、大红宫灯与云片造型松，入园正对毛泽东《采桑子·重阳》黑金词碑。',
     status: 'built',
   },
-  {
-    id: 'westgate',
-    name: '大明湖西门',
-    tag: '明湖西路',
-    x: -855,
-    z: 20,
-    rotY: -Math.PI / 2,
-    spawnX: -870,
-    spawnZ: 20,
-    spawnYaw: Math.PI / 2,
-    openingRadius: 16,
-    style: 'garden_gate',
-    sign: '大明湖',
-    backSign: '明湖西韵',
-    poem: '大明湖西岸园林入口，朝西紧邻明湖西路，粉墙黛瓦红柱门楼古朴雅致，入园即达龙泉池与湖西码头。',
-    status: 'built',
-  },
 ];
 
 // ====== 中国传统镇门汉白玉精雕石狮子（0.22m 微体素：须弥座 + 蹲坐雄躯 + 卷毛螺髻鬃 + 左雄踩绣球/右雌戏幼狮 + 翘尾）======
@@ -708,8 +691,13 @@ export function buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes) {
 // 6) 西南门实景翠绿琉璃瓦重檐歇山门楼群（1:1 精修西南门实景照：二层绿瓦主楼+红木长窗+红底金匾+一楼独立前出绿瓦门廊+左右云片造型松！）
 export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
-  // 门前宽阔转角石砖广场铺装与内庭铺装
-  v.box(-22, 0, -10, 22, 0, 22, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+  // 门前宽阔转角石砖广场铺装与内庭铺装（条石错缝，替换 1m 黑白棋盘格）
+  const PAVE = 0xd3cdc0, PAVE_L = 0xc7c0b2, PAVE_J = 0xb2aa9b, PAVE_EDGE = 0xa39b8d;
+  v.box(-22, 0, -10, 22, 0, 22, (x, y, z) => {
+    if (x <= -20 || x >= 20 || z <= -8 || z >= 20) return PAVE_EDGE; // 外圈压边石
+    if (((z + 10) % 3) === 0) return PAVE_J;                        // 每 3m 一道石缝
+    return (((x + 22) >> 1) & 1) ? PAVE : PAVE_L;                   // 2m 条石微差
+  });
   // 中央主门楼：一楼宽阔朱红通廊（x ∈ [-8, 8] 留空畅通）
   for (const px of [-9, -5, 5, 9]) {
     v.box(px, 1, -3, px, 6, -3, C.RED);
@@ -760,13 +748,16 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
     v.box(x0, 1, -5, x1, 5, 4, (x, y, z) => (x === x0 || x === x1 || Math.abs(z) === 5 || z === 4) ? C.RED : C.WALL_W);
     v.box(x0 - 1, 6, -6, x1 + 1, 6, 5, C.ROOF_GREEN);
     v.box(x0, 7, -4, x1, 7, 3, C.ROOF_GREEN_D);
-    // 门前花坛 + 三层云片造型罗汉松（实景西南门极具辨识度的迎客造型松！）
+    // 门前花坛 + 三层云片造型罗汉松（干、片相接，不再是三块悬空绿板）
     const px = s * 11;
-    v.box(px - 2, 1, 8, px + 2, 1, 11, C.STONE);
-    v.box(px, 2, 9, px, 6, 9, C.WOOD);
-    v.box(px - 2, 3, 8, px + 1, 3, 10, C.LEAF); // 底层云片
-    v.box(px - 1, 5, 8, px + 2, 5, 10, C.LEAF); // 中层云片
-    v.box(px - 1, 7, 9, px + 1, 7, 10, C.LEAF); // 顶层云片
+    v.box(px - 3, 0, 7, px + 3, 1, 12, C.STONE);
+    v.box(px - 2, 1, 8, px + 2, 1, 11, 0x5c4a35);
+    for (let i = 0; i <= 4; i++) v.set(px, 2 + i, 9, C.WOOD);   // 主干
+    v.set(px + 1, 6, 9, C.WOOD).set(px + 1, 7, 9, C.WOOD);      // 斜出分枝
+    v.box(px - 3, 4, 7, px + 2, 5, 10, C.LEAF);                 // 下层云片（2 格厚）
+    v.box(px - 2, 6, 8, px + 3, 7, 11, 0x347c31);               // 中层云片
+    v.box(px - 1, 8, 9, px + 2, 9, 10, C.LEAF);                 // 上层云片
+    v.set(px + 1, 10, 10, 0x347c31);                            // 顶芽
     glow.set(s * 5, 5, 8, C.LANTERN).set(s * 5, 6, -4, C.LANTERN);
   }
 

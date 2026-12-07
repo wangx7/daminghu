@@ -82,7 +82,7 @@ test('boots 3D scene and loads survey GLB landmarks without runtime errors', asy
   assertCleanDiagnostics(diag);
 });
 
-test('opens garage modal with all 7 tabs visible and navigates via landmark map', async ({ page, baseURL }) => {
+test('opens garage modal with all 8 tabs and navigates via landmark map', async ({ page, baseURL }) => {
   const diag = attachDiagnostics(page, baseURL);
   await page.setViewportSize({ width: 1000, height: 780 });
 
@@ -92,7 +92,7 @@ test('opens garage modal with all 7 tabs visible and navigates via landmark map'
   const garage = page.locator('.qq-garage');
   await expect(garage).toBeVisible();
 
-  const expectedTabs = ['万象玩法', '组队开黑', '兵器备战', '英雄华服', '烟花动作', '画质设置', '书院攻略'];
+  const expectedTabs = ['个人名帖', '万象玩法', '组队开黑', '兵器备战', '英雄华服', '烟花动作', '画质设置', '书院攻略'];
   const tabs = garage.locator('.garage-tabs > button');
   await expect(tabs).toHaveCount(expectedTabs.length);
   for (let i = 0; i < expectedTabs.length; i += 1) {
@@ -101,11 +101,14 @@ test('opens garage modal with all 7 tabs visible and navigates via landmark map'
     await expect(tab).toContainText(expectedTabs[i]);
   }
 
-  const lastTabBox = await tabs.last().boundingBox();
+  // 8 个标签在窄屏下走横向滚动，因此校验「标签条容器」不压关闭按钮，并确认最后一页可滚到
+  const stripBox = await garage.locator('.garage-tabs').boundingBox();
   const closeBox = await garage.locator('.close-btn').boundingBox();
-  expect(lastTabBox).not.toBeNull();
+  expect(stripBox).not.toBeNull();
   expect(closeBox).not.toBeNull();
-  expect(lastTabBox!.x + lastTabBox!.width).toBeLessThanOrEqual(closeBox!.x);
+  expect(stripBox!.x + stripBox!.width).toBeLessThanOrEqual(closeBox!.x + 1);
+  await tabs.last().scrollIntoViewIfNeeded();
+  await expect(tabs.last()).toBeVisible();
 
   await tabs.filter({ hasText: '兵器备战' }).click();
   await expect(tabs.filter({ hasText: '兵器备战' })).toHaveClass(/active/);
