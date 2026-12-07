@@ -37,6 +37,9 @@ export function createLakeWater(scene) {
     uSkyColor: { value: new THREE.Color(0xa6dcff) },
     uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3).normalize() },
     uSunColor: { value: new THREE.Color(0xfff6dc) },
+    uMoonDir: { value: new THREE.Vector3(-0.3, 0.5, 0.8).normalize() },
+    uMoonColor: { value: new THREE.Color(0xdce8ff) },
+    uMoonStrength: { value: 0.0 },
     uChaoranPos: { value: new THREE.Vector3(512, 25, -70) },
     uChaoranGlow: { value: 0.0 },
     uBoatPos: { value: new THREE.Vector3(99999, 0, 99999) },
@@ -44,6 +47,9 @@ export function createLakeWater(scene) {
     uBoatSpeed: { value: 0.0 },
     uBoatActive: { value: 0.0 },
     uIceFactor: { value: 0.0 },
+    uSteamFactor: { value: 0.0 },
+    uRainIntensity: { value: 0.0 },
+    uStormFactor: { value: 0.0 },
     uShoreTex: { value: shoreTex },
     uSdfBounds: { value: new THREE.Vector4(minX, minZ, maxX - minX, maxZ - minZ) },
     uShoreMask: { value: shoreMask },
@@ -62,13 +68,16 @@ export function createLakeWater(scene) {
     depthWrite: false,
     vertexShader: /* glsl */`
       uniform float uTime;
+      uniform float uStormFactor;
       varying vec3 vWorldPos;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        // 灵动双频微风起伏
-        float wave = sin(wp.x * 0.21 + uTime * 1.45) * 0.052
-                   + cos(wp.z * 0.18 - uTime * 1.15) * 0.042
-                   + sin((wp.x + wp.z) * 0.11 + uTime * 0.9) * 0.025;
+        // 灵动双频微风起伏（雷雨大风时波幅与流速自然增强）
+        float spd = 1.0 + uStormFactor * 0.85;
+        float amp = 1.0 + uStormFactor * 1.45;
+        float wave = (sin(wp.x * 0.21 + uTime * 1.45 * spd) * 0.052
+                   + cos(wp.z * 0.18 - uTime * 1.15 * spd) * 0.042
+                   + sin((wp.x + wp.z) * 0.11 + uTime * 0.9 * spd) * 0.025) * amp;
         wp.y += wave;
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -81,6 +90,9 @@ export function createLakeWater(scene) {
       uniform vec3 uSkyColor;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
+      uniform vec3 uMoonDir;
+      uniform vec3 uMoonColor;
+      uniform float uMoonStrength;
       uniform vec3 uChaoranPos;
       uniform float uChaoranGlow;
       uniform vec3 uBoatPos;
@@ -88,6 +100,9 @@ export function createLakeWater(scene) {
       uniform float uBoatSpeed;
       uniform float uBoatActive;
       uniform float uIceFactor;
+      uniform float uSteamFactor;
+      uniform float uRainIntensity;
+      uniform float uStormFactor;
       uniform sampler2D uShoreTex;
       uniform vec4 uSdfBounds;
       uniform sampler2D uShoreMask;
@@ -190,6 +205,15 @@ export function createLakeWater(scene) {
         float sparkle = step(0.962, glintSeed) * smoothstep(0.48, 0.80, waveBand);
         col += uSunColor * (spec * 0.65 + sparkle * 0.45);
 
+        // 5.5 夜间明月银辉水路（随真实月相圆缺与仰角动态强弱）
+        if (uMoonStrength > 0.01 && uMoonDir.y > 0.02) {
+          vec3 moonHalf = normalize(uMoonDir + viewDir);
+          float moonSpec = pow(max(dot(normal, moonHalf), 0.0), 42.0);
+          float moonRibbon = pow(max(dot(normal, moonHalf), 0.0), 10.0) * (0.45 + 0.55 * waveBand);
+          float moonSpark = step(0.955, glintSeed) * smoothstep(0.42, 0.78, waveBand);
+          col += uMoonColor * (moonSpec * 0.95 + moonRibbon * 0.28 + moonSpark * 0.32) * uMoonStrength;
+        }
+
         float foamMask = 0.0;
 
         // 6. 岸石/湖心岛拍岸纯白水沫边 + 2~3 圈呼吸扩散的细白岸波纹（远近清晰可见！）
@@ -286,6 +310,26 @@ export function createLakeWater(scene) {
           }
         }
 
+        // 10.5 雨天湖面高频细密雨点涟漪（两层错位单元扩散环，晴雪天零开销跳过）
+        if (uRainIntensity > 0.02 && camDist < 120.0) {
+          float distFade = 1.0 - smoothstep(65.0, 120.0, camDist);
+          float rainRip = 0.0;
+          for (int k = 0; k < 2; k++) {
+            float scale = k == 0 ? 0.55 : 0.88;
+            vec2 p = xz * scale + vec2(float(k) * 19.3, float(k) * 7.7);
+            vec2 cell = floor(p);
+            vec2 local = fract(p) - 0.5;
+            float seed = hash21(cell);
+            float cycle = fract(uTime * (1.15 + seed * 0.65) + seed * 13.7);
+            vec2 center = vec2(hash21(cell + 3.1) - 0.5, hash21(cell + 9.7) - 0.5) * 0.42;
+            float d = length(local - center);
+            float radius = cycle * 0.44;
+            float ring = (1.0 - smoothstep(0.0, 0.055, abs(d - radius))) * (1.0 - cycle);
+            rainRip = max(rainRip, ring);
+          }
+          foamMask = max(foamMask, rainRip * uRainIntensity * distFade * (0.58 + uStormFactor * 0.28));
+        }
+
         // 混合晶莹纯白水沫
         col = mix(col, vec3(0.95, 0.99, 1.0), clamp(foamMask, 0.0, 0.95));
 
@@ -299,11 +343,14 @@ export function createLakeWater(scene) {
           col += vec3(1.0, 0.72, 0.24) * band * (0.45 + 0.55 * inFront) * shimmer * uChaoranGlow * 1.35;
         }
 
-        // 12. 冬季冰面霜白晶莹质感
-        if (uIceFactor > 0.01) {
-          float icePatch = smoothstep(0.25, 0.78, hash21(floor(xz * 0.25)));
-          vec3 iceCol = mix(vec3(0.76, 0.88, 0.98), vec3(0.93, 0.97, 1.0), icePatch);
-          col = mix(col, iceCol, uIceFactor * (0.58 + 0.24 * icePatch));
+        // 12. 济南大明湖恒温泉水冬季不结冰：改为湖面低空氤氲流动的暖泉水汽薄纱
+        if (uSteamFactor > 0.01) {
+          float s1 = vnoise(vec2(xz.x * 0.045 + uTime * 0.16, xz.y * 0.045 - uTime * 0.11));
+          float s2 = vnoise(vec2(xz.x * 0.095 - uTime * 0.12, xz.y * 0.085 + uTime * 0.09));
+          float wisp = smoothstep(0.42, 0.78, s1 * 0.65 + s2 * 0.35);
+          float openWater = smoothstep(0.5, 6.0, waterDist);
+          vec3 steamCol = mix(vec3(0.86, 0.93, 0.99), uSkyColor * 0.85 + vec3(0.22), 0.45);
+          col = mix(col, steamCol, wisp * openWater * uSteamFactor * 0.36);
         }
 
         // 13. 远景大气融合雾（推远雾起点，确保主湖中景碧蓝通透不泛白）

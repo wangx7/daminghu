@@ -35,6 +35,7 @@ import { LivingWorld } from '../packages/engine-core/src/legacy/living.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
 import { MinghuShow } from '../packages/engine-core/src/legacy/show.js';
 import { FortuneTellerNpc } from '../packages/engine-core/src/fortuneNpc.ts';
+import { FestivalOverlay } from '../packages/engine-core/src/festivals.ts';
 import { bakeSnowCapBatches, bakeStaticBatches } from '../packages/engine-core/src/staticBatcher.ts';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
 import { LIXIA_COURTYARD_TRANSFORM } from '../packages/engine-core/src/legacy/lixia_island.js';
@@ -1028,5 +1029,76 @@ test('ChunkWorld, VegetationSystem and SeasonWeather initialize directly with re
   } finally {
     summerWorld.dispose();
     summerMat.dispose();
+  }
+});
+
+test('Phase 2-4 scene redesign: snow-cleared winter paths, 3D unfrozen spring steam, 5 weather states, and lazy 5 festivals', () => {
+  // 1) 冬季「雪中清径」对比度：清扫后的青石步道亮度明显低于素雪草坡
+  const winterP = SEASON_PALETTES.winter as any;
+  const snowLuma = winterP.grass1[0] + winterP.grass1[1] + winterP.grass1[2];
+  const pathLuma = winterP.path1[0] + winterP.path1[1] + winterP.path1[2];
+  assert.ok(snowLuma > pathLuma * 2.0, `winter snow (${snowLuma}) should contrast strongly against cleared slate path (${pathLuma})`);
+
+  // 2) 五档天气粒子、雷雨闪电滚雷回调与冬日不冻泉湖 3D 水汽层
+  const scene = new THREE.Scene();
+  const weather = new SeasonWeather(scene, 'winter') as any;
+  const lakePos = new THREE.Vector3(-40, 2, -135);
+  try {
+    weather.setSteamIntensity(0.85);
+    weather.update(1.0, lakePos, 0.2);
+    assert.equal(weather.steamMesh.visible, true, 'winter unfrozen lake steam wisps should be visible over open water');
+    assert.ok(weather.steamMesh.count > 0);
+
+    weather.setSteamIntensity(0);
+    weather.update(1.2, lakePos, 0.2);
+    assert.equal(weather.steamMesh.visible, false);
+
+    weather.setWeather('light_snow');
+    weather.update(2.0, lakePos, 0.2);
+    const lightSnowCount = weather.bits.mesh.count;
+    weather.setWeather('heavy_snow');
+    weather.update(2.5, lakePos, 0.2);
+    const heavySnowCount = weather.bits.mesh.count;
+    assert.ok(heavySnowCount > lightSnowCount, `heavy_snow (${heavySnowCount}) should emit more flakes than light_snow (${lightSnowCount})`);
+
+    weather.setWeather('light_rain');
+    weather.update(3.0, lakePos, 0.2);
+    assert.equal(weather.rainMesh.visible, true);
+    const lightRainCount = weather.rainMesh.count;
+
+    let flashed = 0;
+    let thundered = 0;
+    weather.onLightningFlash = () => { flashed++; };
+    weather.onThunderBoom = () => { thundered++; };
+    weather.setWeather('thunderstorm');
+    for (let step = 0; step < 60; step++) {
+      weather.update(4.0 + step * 0.08, lakePos, 0.5);
+    }
+    assert.ok(weather.rainMesh.count > lightRainCount, 'thunderstorm should have denser rain streaks than light_rain');
+    assert.ok(flashed >= 1, 'thunderstorm should trigger lightning flash callback');
+    assert.ok(thundered >= 1, 'thunderstorm should trigger delayed thunder boom callback');
+  } finally {
+    weather.dispose();
+  }
+
+  // 3) 五大本土节庆惰性挂载层：日常 0 Mesh、切入各节日正常构建与动画更新、切回日常彻底卸载
+  const festScene = new THREE.Scene();
+  const festivals = new FestivalOverlay(festScene);
+  try {
+    const root = festScene.getObjectByName('DamingFestivalOverlay') as THREE.Group;
+    assert.ok(root);
+    assert.equal(root.children.length, 0, 'festival overlay must mount 0 meshes when festival is none');
+
+    for (const key of ['spring_festival', 'new_year', 'dragon_boat', 'mid_autumn', 'national_day'] as const) {
+      festivals.setFestival(key);
+      assert.equal(festivals.getFestival(), key);
+      assert.equal(root.children.length, 1, `festival ${key} should mount its overlay group`);
+      festivals.update(0.016, 2.4, 0.9);
+    }
+
+    festivals.setFestival('none');
+    assert.equal(root.children.length, 0, 'switching back to none must cleanly unmount and dispose festival meshes');
+  } finally {
+    festivals.dispose();
   }
 });

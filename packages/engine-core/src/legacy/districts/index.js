@@ -114,9 +114,9 @@ export class DistrictManager {
   }
 
   // 每帧更新所有已挂载片区，并每 0.5 秒检查一次按需流式加载/卸载
-  update(dt, elapsed, nightFactor, playerPos, remoteCoasterSynced = false) {
+  update(dt, elapsed, lampFactor, playerPos, remoteCoasterSynced = false, skyNightFactor = lampFactor) {
     for (const inst of this.mounted.values()) {
-      inst.update?.(dt, elapsed, nightFactor, remoteCoasterSynced, playerPos);
+      inst.update?.(dt, elapsed, lampFactor, remoteCoasterSynced, playerPos, skyNightFactor);
     }
     this._checkAccum += dt;
     if (this._checkAccum < 0.5 || !playerPos) return;

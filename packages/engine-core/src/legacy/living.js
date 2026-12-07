@@ -665,10 +665,15 @@ export class LivingWorld {
     return { x, z, clamped: true };
   }
 
-  update(dt, t, player, showLotus = true, nightFactor = 0, remoteBusSynced = false) {
+  update(dt, t, player, showLotus = true, nightFactor = 0, remoteBusSynced = false, activity = null) {
     this._frameTick++;
     const px = player ? player.pos.x : 0;
     const pz = player ? player.pos.z : 0;
+    const pedRatio = activity?.pedestrianRatio ?? 1.0;
+    const busActive = activity?.busActive ?? true;
+    const busSpeedScale = activity?.busSpeedScale ?? 1.0;
+    const lampFactor = activity?.lampIntensity ?? nightFactor;
+    const activePedCount = Math.round(this.pedestrians.length * Math.max(0, Math.min(1, pedRatio)));
 
     // 0. 更新水面扩散涟漪队列生命周期
     for (let i = this.rippleEvents.length - 1; i >= 0; i--) {
@@ -676,15 +681,15 @@ export class LivingWorld {
       if (this.rippleEvents[i].age >= this.rippleEvents[i].life) this.rippleEvents.splice(i, 1);
     }
 
-    // 1. 泉水叮铛车巡航（舒适景区游览车速 6.5 m/s ≈ 23 km/h，加速档 12 m/s ≈ 43 km/h）+ 智能礼让刹停与铜铃摇摆
-    const cruiseSpeed = this.fastBus ? 12 : 6.5;
+    // 1. 泉水叮铛车巡航（舒适景区游览车速 6.5 m/s ≈ 23 km/h，加速档 12 m/s ≈ 43 km/h）+ 深夜停靠休眠 + 智能礼让刹停
+    const cruiseSpeed = (this.fastBus ? 12 : 6.5) * busSpeedScale;
     for (const b of this.buses) {
       const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
       if (!remoteBusSynced) {
-        let blocked = false;
+        let blocked = !busActive;
         const playerOnThisBus =
           player && (player.ridingBus === b || player.activeRideId === b.rideId);
-        if (player && !playerOnThisBus && !player.flying && player.pos.y < 5) {
+        if (!blocked && player && !playerOnThisBus && !player.flying && player.pos.y < 5) {
           const dx = player.pos.x - b.x, dz = player.pos.z - b.z;
           const along = dx * fx + dz * fz;
           const lateral = Math.abs(dx * fz - dz * fx);
@@ -692,7 +697,7 @@ export class LivingWorld {
         }
 
         if (!blocked) {
-          for (let i = 0; i < this.pedestrians.length; i++) {
+          for (let i = 0; i < activePedCount; i++) {
             const p = this.pedestrians[i];
             const dx = p.x - b.x, dz = p.z - b.z;
             const along = dx * fx + dz * fz;
@@ -704,12 +709,12 @@ export class LivingWorld {
           }
         }
 
-        if (blocked && !b.wasBraking && b.currentSpeed > 2.0) {
+        if (blocked && busActive && !b.wasBraking && b.currentSpeed > 2.0) {
           b.ringBell();
           this.onBusYieldBell?.(b);
         }
         b.wasBraking = blocked;
-        b.braking = blocked;
+        b.braking = blocked && busActive;
         const targetSpd = blocked ? 0 : cruiseSpeed;
         b.currentSpeed = THREE.MathUtils.lerp(b.currentSpeed, targetSpd, Math.min(1, dt * (blocked ? 7.5 : 2.5)));
         b.dist = (b.dist + b.currentSpeed * dt) % this.road.total;
@@ -719,7 +724,7 @@ export class LivingWorld {
 
       b.brakeMat.color.setHex(b.braking ? 0xff1e1e : 0x550000);
       if (b.cabinGlowMat) {
-        b.cabinGlowMat.opacity = 0.22 + nightFactor * 0.68;
+        b.cabinGlowMat.opacity = busActive ? (0.22 + lampFactor * 0.68) : (0.06 + lampFactor * 0.16);
       }
       if (b.wheels) {
         const wheelSpin = b.currentSpeed * dt * 2.15;
@@ -750,10 +755,10 @@ export class LivingWorld {
       b.mesh.rotation.y = s.yaw;
     }
 
-    // 2. 行人漫步（距离分级：<145m 全碰撞避让、145~250m 轻量推进、>250m 休眠且不写入 InstancedMesh！）
+    // 2. 行人漫步（随时辰作息与天气自动调控活跃人数：华灯夜热闹、深夜归寝，零多余 InstancedMesh 写入！）
     const pedWriteCounts = this._pedWriteCounts;
     pedWriteCounts.fill(0);
-    for (let pi = 0; pi < this.pedestrians.length; pi++) {
+    for (let pi = 0; pi < activePedCount; pi++) {
       const p = this.pedestrians[pi];
       const pdx = p.x - px;
       const pdz = p.z - pz;

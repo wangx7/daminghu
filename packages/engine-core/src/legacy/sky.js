@@ -1,91 +1,99 @@
-// MC 顶级光影包风格天空与光照系统：
-// - 6 大传统时辰自动同步当前真实时间
-// - 自定义大气渐变天空穹顶 Shader（朝霞/蓝天/晚霞/星夜 + 太阳光晕 + 闪烁繁星）
-// - 高空飘动的 45 朵体素立体白云（晨染粉金、午洁白、暮变火烧云，开直升机可穿云而过！）
+// 大明湖天象与光照系统（济南 36.67°N, 117.02°E 真实天文历法 + 物理月相 + 6 大精华时相）：
+// - 锚定济南当日真实日出日落与昼夜长短（夏至 14h40m 高悬短影 / 冬至 9h39m 斜暖长影）
+// - 独立太阳与月球轨迹：Shader 球面法线 N·L 物理渲染阴晴圆缺（蛾眉/上弦/满月/下弦/残月）+ 月海纹 + 湖面月华倒影
+// - 将夜晚拆分为「戌亥 · 华灯（热闹夜市、超然楼亮灯）」与「子丑 · 星河（深夜归寝、繁星月华）」
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import {
+  MOON_PHASE_LABELS,
+  TIME_PERIOD_ORDER,
+  TIME_PERIOD_LABELS,
+  detectCurrentSeason,
+  detectCurrentTimePeriod as sharedDetectCurrentTimePeriod,
+  normalizeTimePeriod,
+  computeJinanAstronomy,
+  buildShowcaseMoonVectors,
+  getRepresentativeDateForSeason,
+  getRepresentativeHourForPeriod,
+} from '@daminghu/shared';
 
-export const TIME_ORDER = ['dawn', 'morning', 'noon', 'afternoon', 'sunset', 'night'];
+export const TIME_ORDER = [...TIME_PERIOD_ORDER];
 
 export const TIME_PRESETS = {
   dawn: {
-    name: '卯时 · 晨曦',
-    skyTop: 0x4b6b9e, skyMid: 0xd9998c, skyHor: 0xffd5b0,
+    name: TIME_PERIOD_LABELS.dawn,
+    skyTop: 0x3f6196, skyMid: 0xdc9888, skyHor: 0xffd6ae,
     fog: 0xf0c5b0,
-    sunColor: 0xffc699, sunIntensity: 1.2, sunPos: [220, 58, -30],
-    hemiSky: 0xffd5c2, hemiGround: 0x5c5b66, hemiIntensity: 0.74,
-    waterShallow: 0x5b8f9c, waterDeep: 0x2f536e,
+    sunColor: 0xffc796, sunIntensity: 1.24, sunPos: [220, 58, -28],
+    hemiSky: 0xffd7c4, hemiGround: 0x5c5b66, hemiIntensity: 0.76,
+    waterShallow: 0x578e9e, waterDeep: 0x2c526e,
     cloudColor: 0xffdfd1, cloudOpacity: 0.82,
-    nightFactor: 0.25, bloomStrength: 0.3,
+    nightFactor: 0.24, lampFactor: 0.24, starBoost: 0.25, bloomStrength: 0.3,
   },
   morning: {
-    name: '辰巳 · 清晨',
-    skyTop: 0x2e88e6, skyMid: 0x82cdf9, skyHor: 0xd8f3ff,
+    name: TIME_PERIOD_LABELS.morning,
+    skyTop: 0x2884e3, skyMid: 0x7dcbf8, skyHor: 0xd8f3ff,
     fog: 0xb8e5fc,
-    sunColor: 0xfff8e6, sunIntensity: 1.68, sunPos: [180, 145, 65],
+    sunColor: 0xfff8e6, sunIntensity: 1.72, sunPos: [176, 148, 72],
     hemiSky: 0xace0ff, hemiGround: 0x5d8556, hemiIntensity: 0.88,
     waterShallow: 0x12d4c2, waterDeep: 0x0b78b8,
     cloudColor: 0xffffff, cloudOpacity: 0.88,
-    nightFactor: 0.0, bloomStrength: 0.18,
+    nightFactor: 0.0, lampFactor: 0.0, starBoost: 0.0, bloomStrength: 0.18,
   },
   noon: {
-    name: '午时 · 碧波',
-    skyTop: 0x1e74da, skyMid: 0x64bcf7, skyHor: 0xc8ebff,
+    name: TIME_PERIOD_LABELS.noon,
+    skyTop: 0x1b70d8, skyMid: 0x60baf7, skyHor: 0xc6ebff,
     fog: 0xa2d8fc,
-    sunColor: 0xffffff, sunIntensity: 1.92, sunPos: [60, 245, 70],
+    sunColor: 0xffffff, sunIntensity: 1.94, sunPos: [42, 240, 88],
     hemiSky: 0x9ed8ff, hemiGround: 0x567d4a, hemiIntensity: 0.9,
     waterShallow: 0x10cfc0, waterDeep: 0x0970b0,
     cloudColor: 0xffffff, cloudOpacity: 0.9,
-    nightFactor: 0.0, bloomStrength: 0.16,
-  },
-  afternoon: {
-    name: '申时 · 暖阳',
-    skyTop: 0x4282c4, skyMid: 0x9ac6e8, skyHor: 0xfbe3ba,
-    fog: 0xdfd6c0,
-    sunColor: 0xffe0a8, sunIntensity: 1.64, sunPos: [-175, 118, 95],
-    hemiSky: 0xffe2b8, hemiGround: 0x69644c, hemiIntensity: 0.82,
-    waterShallow: 0x35b3ae, waterDeep: 0x1c6988,
-    cloudColor: 0xfff0d4, cloudOpacity: 0.86,
-    nightFactor: 0.12, bloomStrength: 0.24,
+    nightFactor: 0.0, lampFactor: 0.0, starBoost: 0.0, bloomStrength: 0.16,
   },
   sunset: {
-    name: '酉时 · 晚照',
-    skyTop: 0x313866, skyMid: 0xc86452, skyHor: 0xffa657,
+    name: TIME_PERIOD_LABELS.sunset,
+    skyTop: 0x2c3666, skyMid: 0xca6250, skyHor: 0xffa452,
     fog: 0xd98462,
-    sunColor: 0xff9a44, sunIntensity: 1.5, sunPos: [-230, 52, 35],
-    hemiSky: 0xffb480, hemiGround: 0x4d3b4a, hemiIntensity: 0.7,
+    sunColor: 0xff9a44, sunIntensity: 1.54, sunPos: [-228, 52, 42],
+    hemiSky: 0xffb480, hemiGround: 0x4d3b4a, hemiIntensity: 0.72,
     waterShallow: 0x5e6a7a, waterDeep: 0x2d3c59,
     cloudColor: 0xffb380, cloudOpacity: 0.84,
-    nightFactor: 0.58, bloomStrength: 0.34,
+    nightFactor: 0.56, lampFactor: 0.48, starBoost: 0.35, bloomStrength: 0.35,
   },
-  night: {
-    name: '亥子 · 夜色',
-    skyTop: 0x071026, skyMid: 0x122244, skyHor: 0x223863,
-    fog: 0x1b3056,
-    sunColor: 0xa6c4fa, sunIntensity: 0.92, sunPos: [-120, 180, -100],
-    hemiSky: 0x5c7ec2, hemiGround: 0x2f4363, hemiIntensity: 1.02,
-    waterShallow: 0x1d3c63, waterDeep: 0x0f223f,
-    cloudColor: 0x354f82, cloudOpacity: 0.45,
-    nightFactor: 1.0, bloomStrength: 0.32,
+  evening: {
+    name: TIME_PERIOD_LABELS.evening,
+    skyTop: 0x091534, skyMid: 0x162b56, skyHor: 0x294478,
+    fog: 0x1d3560,
+    sunColor: 0xb2cdfc, sunIntensity: 0.94, sunPos: [-110, 175, 110],
+    hemiSky: 0x6285cc, hemiGround: 0x324768, hemiIntensity: 1.04,
+    waterShallow: 0x1e4068, waterDeep: 0x102544,
+    cloudColor: 0x3b578c, cloudOpacity: 0.45,
+    nightFactor: 0.92, lampFactor: 1.0, starBoost: 0.78, bloomStrength: 0.34,
+  },
+  midnight: {
+    name: TIME_PERIOD_LABELS.midnight,
+    skyTop: 0x030816, skyMid: 0x09142d, skyHor: 0x16274a,
+    fog: 0x10203e,
+    sunColor: 0x98bdf7, sunIntensity: 0.72, sunPos: [-85, 185, 130],
+    hemiSky: 0x4a6aa8, hemiGround: 0x22334f, hemiIntensity: 0.84,
+    waterShallow: 0x132b4a, waterDeep: 0x09172e,
+    cloudColor: 0x243860, cloudOpacity: 0.32,
+    nightFactor: 1.0, lampFactor: 0.22, starBoost: 1.38, bloomStrength: 0.26,
   },
 };
 
 export function detectCurrentTimePeriod(date = new Date()) {
-  const h = date.getHours() + date.getMinutes() / 60;
-  if (h >= 5.5 && h < 7.5) return 'dawn';
-  if (h >= 7.5 && h < 11.0) return 'morning';
-  if (h >= 11.0 && h < 14.5) return 'noon';
-  if (h >= 14.5 && h < 17.5) return 'afternoon';
-  if (h >= 17.5 && h < 19.5) return 'sunset';
-  return 'night';
+  return sharedDetectCurrentTimePeriod(date);
 }
 
 const _tmpLightPos = new THREE.Vector3();
 const _CHAORAN_DAY_COLOR = new THREE.Color(0x9a7c4c);
 const _CHAORAN_LIT_COLOR = new THREE.Color(0xffffff);
+const _MOON_GOLD_COLOR = new THREE.Color(0xffe7b8);
+const _MOON_SILVER_COLOR = new THREE.Color(0xdfebff);
 
 export class SkyAndLighting {
   /**
@@ -112,17 +120,36 @@ export class SkyAndLighting {
     this._lastPlayerZ = 1e9;
     this._forceShadowUpdate = true;
 
+    this.season = detectCurrentSeason();
+    this.weather = 'clear';
+    this._lightningFlash = 0.0;
+    this.liveAstronomy = !initialMode;
+    this.manualMoonPhase = null;
+    this.moonScaleBoost = 1.0;
+    this.moonWarmTint = 0.0;
+    this.astronomy = computeJinanAstronomy(new Date());
+
     scene.background = new THREE.Color(TIME_PRESETS.morning.skyMid);
     scene.fog = new THREE.Fog(TIME_PRESETS.morning.fog, 180, 540);
 
-    // 1. 大气渐变天空穹顶 + 太阳/月亮光晕 + 闪烁繁星 Shader
+    // 1. 大气渐变天空穹顶 + 真实物理月相圆缺 + 柔和星河与繁星 Shader
     this.skyUniforms = {
       uTop: { value: new THREE.Color(0x3b8ce2) },
       uMid: { value: new THREE.Color(0x8cccf7) },
       uHor: { value: new THREE.Color(0xd6f0ff) },
       uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3).normalize() },
       uSunColor: { value: new THREE.Color(0xfff8e6) },
+      uSunVisible: { value: 1.0 },
+      uMoonDir: { value: new THREE.Vector3(-0.3, 0.5, 0.8).normalize() },
+      uMoonLightDir: { value: new THREE.Vector3(0.3, -0.5, -0.8).normalize() },
+      uMoonColor: { value: new THREE.Color(0xdfebff) },
+      uMoonScale: { value: 1.0 },
+      uMoonIllum: { value: 0.5 },
+      uMoonVisible: { value: 1.0 },
       uNight: { value: 0.0 },
+      uStarBoost: { value: 0.0 },
+      uWeatherDim: { value: 0.0 },
+      uLightning: { value: 0.0 },
       uTime: { value: 0.0 },
     };
     const skyMat = new THREE.ShaderMaterial({
@@ -142,8 +169,11 @@ export class SkyAndLighting {
       `,
       fragmentShader: /* glsl */`
         uniform vec3 uTop, uMid, uHor, uSunDir, uSunColor;
-        uniform float uNight, uTime;
+        uniform vec3 uMoonDir, uMoonLightDir, uMoonColor;
+        uniform float uSunVisible, uMoonScale, uMoonIllum, uMoonVisible;
+        uniform float uNight, uStarBoost, uWeatherDim, uLightning, uTime;
         varying vec3 vDir;
+
         float hash31(vec3 p) {
           p = fract(p * 0.1031);
           p += dot(p, p.yzx + 33.33);
@@ -173,44 +203,103 @@ export class SkyAndLighting {
           vec3 col = mix(uHor, uMid, smoothstep(0.0, 0.28, h));
           col = mix(col, uTop, smoothstep(0.22, 0.85, h));
 
-          // 柔和大气卷云/轻纱薄云（取代硬方块云，随风缓缓流动，自动染朝霞与晚霞！）
+          // 柔和大气卷云/轻纱薄云（随风缓缓流动，自动染朝霞与晚霞）
           if (h > 0.04) {
             vec2 cuv = (d.xz / (h + 0.18)) * 0.9 + vec2(uTime * 0.008, uTime * 0.003);
             float n = fbmCloud(cuv);
             float cloudMask = smoothstep(0.54, 0.78, n) * smoothstep(0.04, 0.22, h) * (1.0 - smoothstep(0.65, 0.95, h));
             vec3 cloudCol = mix(vec3(1.0, 0.98, 0.96), uHor * 1.15, 0.35);
-            cloudCol = mix(cloudCol, vec3(0.18, 0.26, 0.42), uNight * 0.85);
-            col = mix(col, cloudCol, cloudMask * (0.58 - uNight * 0.28));
+            cloudCol = mix(cloudCol, vec3(0.14, 0.22, 0.38), uNight * 0.88);
+            col = mix(col, cloudCol, cloudMask * (0.58 - uNight * 0.30));
           }
 
-          // 太阳 / 明月光盘与丁达尔柔和光晕
-          float sd = max(dot(d, normalize(uSunDir)), 0.0);
-          float halo = pow(sd, 10.0) * 0.38 + pow(sd, 90.0) * 0.65;
-          float disc = smoothstep(0.9982, 0.9994, sd);
-          col += uSunColor * (halo * (1.0 - uNight * 0.55) + disc * 1.15);
+          // 太阳光盘与丁达尔柔和光晕（仅白昼/晨昏显现，雨雪厚云时自动柔化隐去）
+          float skyClarity = 1.0 - uWeatherDim * 0.92;
+          if (uSunVisible * skyClarity > 0.01) {
+            vec3 sDir = normalize(uSunDir);
+            float sd = max(dot(d, sDir), 0.0);
+            float halo = pow(sd, 10.0) * 0.38 + pow(sd, 90.0) * 0.65;
+            float disc = smoothstep(0.9982, 0.9994, sd);
+            col += uSunColor * (halo + disc * 1.15) * uSunVisible * skyClarity;
+          }
 
-          // 夜间细腻圆点繁星闪烁（用单元内径向距离画柔光星点，告别大块矩形白块）
-          if (uNight > 0.35 && h > 0.06) {
+          // 深夜/新月柔光星河带（雨雪阴云遮挡星空；晴夜月弱时星河璀璨）
+          float starPresence = smoothstep(0.32, 0.92, uNight) * max(0.35, uStarBoost) * (1.18 - uMoonIllum * 0.32 * uMoonVisible) * skyClarity;
+          if (starPresence > 0.05 && h > 0.05) {
+            float mwPlane = abs(dot(d, normalize(vec3(0.58, 0.36, -0.73))));
+            float mwBand = exp(-mwPlane * mwPlane * 16.0) * smoothstep(0.08, 0.38, h);
+            float mwTex = fbmCloud(d.xz * 2.8 + vec2(3.1, 7.4));
+            col += vec3(0.16, 0.24, 0.44) * mwBand * (0.35 + 0.65 * mwTex) * starPresence * 0.38;
+
+            // 细腻圆点繁星闪烁（多层密度：亮星 + 深夜微星）
             vec3 starGrid = d * 240.0;
             vec3 cell = floor(starGrid);
             vec3 local = fract(starGrid) - 0.5;
             float r = hash31(cell);
-            if (r > 0.986) {
+            float starCutoff = mix(0.988, 0.978, clamp(uStarBoost - 0.5, 0.0, 1.0));
+            if (r > starCutoff) {
               vec3 jitter = vec3(hash31(cell + 7.1), hash31(cell + 13.7), hash31(cell + 29.3)) - 0.5;
               float dist = length(local - jitter * 0.45);
-              float starRadius = mix(0.10, 0.22, fract(r * 137.5));
+              float starRadius = mix(0.09, 0.22, fract(r * 137.5));
               float dotGlow = smoothstep(starRadius, 0.0, dist);
-              float tw = 0.58 + 0.42 * sin(uTime * (2.2 + fract(r * 53.0) * 2.5) + r * 900.0);
+              float tw = 0.58 + 0.42 * sin(uTime * (2.0 + fract(r * 53.0) * 2.6) + r * 900.0);
               vec3 starCol = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 0.93, 0.78), fract(r * 97.3));
-              col += starCol * dotGlow * tw * smoothstep(0.35, 0.9, uNight) * smoothstep(0.06, 0.24, h);
+              col += starCol * dotGlow * tw * starPresence * smoothstep(0.05, 0.22, h);
             }
           }
+
+          // 物理月相渲染：用球面法线 N·uMoonLightDir 精确呈现蛾眉/上弦/凸月/满月/下弦/残月，绝不画反！
+          if (uMoonVisible > 0.01 && h > 0.0) {
+            vec3 mDir = normalize(uMoonDir);
+            float md = dot(d, mDir);
+            if (md > 0.6) {
+              // 柔和月晕（新月 uMoonIllum≈0 或厚云雨雪时彻底归零，绝不残留空心光晕）
+              float moonPresent = smoothstep(0.03, 0.16, uMoonIllum);
+              float moonHalo = (pow(max(md, 0.0), 36.0) * 0.22 + pow(max(md, 0.0), 220.0) * 0.42)
+                             * uMoonIllum * moonPresent * smoothstep(0.18, 0.85, uNight) * skyClarity;
+              col += uMoonColor * moonHalo * uMoonVisible * smoothstep(0.0, 0.12, h);
+
+              // 解析月球圆盘与明暗交界线
+              float moonRadius = 0.028 * uMoonScale;
+              vec3 mUp = abs(mDir.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+              vec3 mRight = normalize(cross(mDir, mUp));
+              vec3 mOrthoUp = cross(mRight, mDir);
+              vec3 delta = d - mDir * md;
+              vec2 discUv = vec2(dot(delta, mRight), dot(delta, mOrthoUp)) / moonRadius;
+              float r2 = dot(discUv, discUv);
+              if (r2 < 1.0 && moonPresent > 0.01) {
+                float zSurf = sqrt(max(0.0, 1.0 - r2));
+                vec3 moonNormal = normalize(-mDir * zSurf + mRight * discUv.x + mOrthoUp * discUv.y);
+                float ndl = dot(moonNormal, normalize(uMoonLightDir));
+                // 柔和明暗交界线（物理真实但保留国风温润质感）
+                float lit = smoothstep(-0.04, 0.14, ndl) * (0.72 + 0.28 * clamp(ndl, 0.0, 1.0));
+                // 程序化淡雅月海纹理（零贴图包体）
+                float maria = vnoise2(discUv * 3.1 + vec2(2.4, -1.7)) * 0.65
+                            + vnoise2(discUv * 6.8 + vec2(-4.1, 3.2)) * 0.35;
+                float albedo = mix(0.76, 1.04, smoothstep(0.32, 0.72, maria));
+                float limbEdge = smoothstep(1.0, 0.86, r2);
+                // 暗面微微泛青蓝地球反照灰光（仅夜幕且非新月时可见）
+                float earthshine = 0.045 * smoothstep(0.45, 0.95, uNight) * moonPresent;
+                vec3 moonSurf = uMoonColor * albedo * (lit * 1.18 + earthshine);
+                // 白昼淡月：晴朗午后/清晨仅亮部柔和透出，避免在蓝天上糊出黑圈
+                float dayVis = smoothstep(0.08, 0.45, lit) * 0.42;
+                float blendAlpha = limbEdge * mix(dayVis, 0.98, smoothstep(0.15, 0.65, uNight)) * uMoonVisible * moonPresent * smoothstep(0.0, 0.08, h) * skyClarity;
+                col = mix(col, max(col, moonSurf), blendAlpha);
+              }
+            }
+          }
+
+          // 雷雨交加天空瞬时电闪照亮
+          if (uLightning > 0.005) {
+            col += vec3(0.68, 0.80, 1.0) * uLightning * (0.35 + 0.65 * smoothstep(0.0, 0.65, h));
+          }
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(2200, 32, 20), skyMat);
-    // 置于不透明几何之后、透明水面之前渲染，配合 pos.xyww 与 LessEqualDepth 硬件 Early-Z 跳过被建筑/地形遮挡的 4 层 FBM 云朵计算！
+    // 置于不透明几何之后、透明水面之前渲染，配合 pos.xyww 与 LessEqualDepth 硬件 Early-Z 跳过被建筑/地形遮挡的片元计算！
     this.skyDome.renderOrder = 1;
     this.skyDome.frustumCulled = false;
     scene.add(this.skyDome);
@@ -235,7 +324,7 @@ export class SkyAndLighting {
     scene.add(this.sun);
     scene.add(this.sun.target);
 
-    // 全局 2 盏共享常驻动态 PointLight 池（取代原 6 盏常驻点光，零 Shader 重编译且 PBR 每像素点光计算降 67%！）
+    // 全局 2 盏共享常驻动态 PointLight 池（零 Shader 重编译且控制移动端带宽）
     const pl0 = new THREE.PointLight(0xffb84d, 0, 175, 1.35);
     const pl1 = new THREE.PointLight(0xfff0b0, 0, 28, 1.4);
     scene.add(pl0, pl1);
@@ -250,9 +339,11 @@ export class SkyAndLighting {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
 
-    this.mode = initialMode && TIME_PRESETS[initialMode] ? initialMode : detectCurrentTimePeriod();
+    const normalizedInit = normalizeTimePeriod(initialMode);
+    this.mode = normalizedInit && TIME_PRESETS[normalizedInit] ? normalizedInit : detectCurrentTimePeriod();
     this.nightFactor = 0;
-    this.chaoranLit = this.mode === 'night';
+    this.lampFactor = 0;
+    this.chaoranLit = this.mode === 'evening';
     this.chaoranGlowVal = this.chaoranLit ? 1.0 : 0.0;
 
     const isWebGL2 = !!renderer.capabilities?.isWebGL2;
@@ -261,13 +352,11 @@ export class SkyAndLighting {
     this._rtSamples = Math.min(maxHwSamples, wantSamples);
     this._buildComposer(this._rtSamples);
 
-    this.setMode(this.mode);
+    this.setMode(this.mode, { preserveLive: this.liveAstronomy });
   }
 
   _computeBloomSize(w, h) {
     const pr = this._getComposerPixelRatio();
-    // UnrealBloomPass 内部会自动按 1/2 ~ 1/32 生成 5 级 mip；
-    // 主场景 RenderTarget 保持 2K 视网膜级锐利度，仅对 Bloom 辉光金字塔限高，兼顾极致清晰与移动端低功耗！
     const bufW = Math.max(1, Math.round(w * pr));
     const bufH = Math.max(1, Math.round(h * pr));
     const maxBloomH = this.quality === 'ultra' ? 680 : this.quality === 'high' ? 560 : 440;
@@ -317,7 +406,6 @@ export class SkyAndLighting {
   }
 
   _getComposerPixelRatio() {
-    // 彻底修复此前 0.9x/1.0x CSS 分辨率上限导致 iPhone 12PM 等 3x Retina 屏幕夜景/晚霞/烟花模糊糊成马赛克的问题！
     const cap = this.quality === 'ultra' ? 2.35 : this.quality === 'high' ? 1.9 : this.quality === 'medium' ? 1.45 : 1.0;
     return Math.min(this.renderer.getPixelRatio(), cap);
   }
@@ -338,9 +426,8 @@ export class SkyAndLighting {
 
   isBloomActive() {
     if (!this.bloomEnabled) return false;
-    // 晨曦/晚照/夜景，或超然楼亮灯/明湖秀/烟花秀时启用 Bloom；晴朗白天无夜景特效时旁路后处理直出（画面更锐利、带宽减半）
     if (this.fxBloomActive || this.chaoranLit || this.chaoranGlowVal > 0.02) return true;
-    return this.mode === 'dawn' || this.mode === 'sunset' || this.mode === 'night';
+    return this.mode === 'dawn' || this.mode === 'sunset' || this.mode === 'evening' || this.mode === 'midnight';
   }
 
   resize(w, h) {
@@ -356,39 +443,296 @@ export class SkyAndLighting {
     return (TIME_PRESETS[this.mode] || TIME_PRESETS.morning).name;
   }
 
-  setMode(mode) {
-    const p = TIME_PRESETS[mode] || TIME_PRESETS.morning;
-    this.mode = mode;
-    this.nightFactor = p.nightFactor;
+  getMoonPhaseLabel() {
+    if (this.manualMoonPhase && MOON_PHASE_LABELS[this.manualMoonPhase]) {
+      return MOON_PHASE_LABELS[this.manualMoonPhase];
+    }
+    return this.astronomy?.moonPhaseLabel || '';
+  }
 
-    this.scene.background.setHex(p.skyMid);
-    this.scene.fog.color.setHex(p.fog);
-    this.sun.color.setHex(p.sunColor);
-    this.sun.intensity = p.sunIntensity;
-    this.sunOffset = new THREE.Vector3(...p.sunPos);
-    this.hemi.color.setHex(p.hemiSky);
-    this.hemi.groundColor.setHex(p.hemiGround);
-    this.hemi.intensity = p.hemiIntensity;
+  /**
+   * 同步济南真实天文方位（太阳高度角/方位角、昼夜长短、物理月相圆缺与湖面月华倒影）
+   * @param {{ season?: string; date?: Date; liveAstronomy?: boolean; manualMoonPhase?: string | null; moonScaleBoost?: number; moonWarmTint?: number }} [opts]
+   */
+  syncAstronomy(opts = {}) {
+    if (opts.season) this.season = opts.season;
+    if (opts.liveAstronomy !== undefined) this.liveAstronomy = !!opts.liveAstronomy;
+    if (opts.manualMoonPhase !== undefined) this.manualMoonPhase = opts.manualMoonPhase;
+    if (opts.moonScaleBoost !== undefined) this.moonScaleBoost = opts.moonScaleBoost;
+    if (opts.moonWarmTint !== undefined) this.moonWarmTint = opts.moonWarmTint;
 
-    this.skyUniforms.uTop.value.setHex(p.skyTop);
-    this.skyUniforms.uMid.value.setHex(p.skyMid);
-    this.skyUniforms.uHor.value.setHex(p.skyHor);
-    this.skyUniforms.uSunColor.value.setHex(p.sunColor);
-    this.skyUniforms.uSunDir.value.copy(this.sunOffset).normalize();
-    this.skyUniforms.uNight.value = p.nightFactor;
+    const now = opts.date instanceof Date ? opts.date : new Date();
+    const isNightMode = this.mode === 'evening' || this.mode === 'midnight';
 
-    this.waterUniforms.uSkyColor.value.setHex(p.fog);
-    this.waterUniforms.uSunColor.value.setHex(p.sunColor);
+    let astro;
+    if (this.liveAstronomy) {
+      astro = computeJinanAstronomy(now);
+    } else {
+      const repDate = getRepresentativeDateForSeason(this.season, now.getFullYear());
+      const repHour = getRepresentativeHourForPeriod(this.mode, repDate);
+      astro = computeJinanAstronomy(repDate, repHour);
+    }
+    this.astronomy = astro;
+
+    // 1. 太阳方向：白昼按济南真实经纬度太阳高度/方位驱动（冬至斜暖长影 vs 夏至高悬短影）
+    const p = TIME_PRESETS[this.mode] || TIME_PRESETS.morning;
+    let sunX = astro.sunDir[0];
+    let sunY = astro.sunDir[1];
+    let sunZ = astro.sunDir[2];
+    const sunVisible = isNightMode ? 0.0 : Math.min(1, Math.max(0, (astro.sunAltitudeDeg + 6) / 14));
+
+    // 确保白昼方向光阴影不会因极低高度角无限拉长
+    let lightDirX = sunX;
+    let lightDirY = sunY;
+    let lightDirZ = sunZ;
+    if (!isNightMode) {
+      const minSinAlt = this.mode === 'dawn' || this.mode === 'sunset' ? 0.21 : 0.32;
+      if (lightDirY < minSinAlt) {
+        const horiz = Math.hypot(lightDirX, lightDirZ) || 1;
+        const targetHoriz = Math.sqrt(Math.max(0.01, 1 - minSinAlt * minSinAlt));
+        lightDirX = (lightDirX / horiz) * targetHoriz;
+        lightDirZ = (lightDirZ / horiz) * targetHoriz;
+        lightDirY = minSinAlt;
+      }
+    }
+
+    // 2. 月球方向与物理月相光照方向
+    let moonDirArr = astro.moonDir;
+    let moonLightArr = astro.sunDir;
+    let moonIllum = astro.moonIllumination;
+    let moonVisible = astro.isMoonUp ? 1.0 : 0.0;
+
+    if (this.manualMoonPhase) {
+      const showcase = buildShowcaseMoonVectors(this.manualMoonPhase);
+      moonDirArr = showcase.moonDir;
+      moonLightArr = showcase.moonLightDir;
+      moonIllum = showcase.illumination;
+      moonVisible = 1.0;
+    }
+
+    if (isNightMode) {
+      // 夜间主光沿月光方向（无月时用柔和星夜高角度，保证建筑剪影与立体感清晰可读）
+      if (moonVisible > 0.5 && moonDirArr[1] > 0.16 && moonIllum > 0.12) {
+        lightDirX = moonDirArr[0];
+        lightDirY = Math.max(0.32, moonDirArr[1]);
+        lightDirZ = moonDirArr[2];
+      } else {
+        const fallback = new THREE.Vector3(...p.sunPos).normalize();
+        lightDirX = fallback.x;
+        lightDirY = fallback.y;
+        lightDirZ = fallback.z;
+      }
+    }
+
+    const lightNorm = Math.hypot(lightDirX, lightDirY, lightDirZ) || 1;
+    this.sunOffset = new THREE.Vector3(
+      (lightDirX / lightNorm) * 240,
+      (lightDirY / lightNorm) * 240,
+      (lightDirZ / lightNorm) * 240,
+    );
+
+    // 夜间月光亮度根据月相盈亏细腻调制，并叠加上当前天气缩放
+    const wSunScale = this._weatherSunScale ?? 1.0;
+    const wHemiScale = this._weatherHemiScale ?? 1.0;
+    if (isNightMode) {
+      const moonBoost = moonVisible * moonIllum;
+      this._baseSunIntensity = p.sunIntensity * wSunScale * (0.74 + 0.42 * moonBoost);
+      this._baseHemiIntensity = p.hemiIntensity * wHemiScale * (0.86 + 0.22 * moonBoost);
+    } else {
+      this._baseSunIntensity = p.sunIntensity * wSunScale;
+      this._baseHemiIntensity = p.hemiIntensity * wHemiScale;
+    }
+    this.sun.intensity = this._baseSunIntensity;
+    this.hemi.intensity = this._baseHemiIntensity;
+
+    const moonColor = _MOON_SILVER_COLOR.clone().lerp(_MOON_GOLD_COLOR, Math.max(0, Math.min(1, this.moonWarmTint)));
+    this.skyUniforms.uSunDir.value.set(sunX, sunY, sunZ).normalize();
+    this.skyUniforms.uSunVisible.value = sunVisible;
+    this.skyUniforms.uMoonDir.value.set(moonDirArr[0], moonDirArr[1], moonDirArr[2]).normalize();
+    this.skyUniforms.uMoonLightDir.value.set(moonLightArr[0], moonLightArr[1], moonLightArr[2]).normalize();
+    this.skyUniforms.uMoonColor.value.copy(moonColor);
+    this.skyUniforms.uMoonScale.value = this.moonScaleBoost;
+    this.skyUniforms.uMoonIllum.value = moonIllum;
+    this.skyUniforms.uMoonVisible.value = moonVisible;
+
     this.waterUniforms.uSunDir.value.copy(this.sunOffset).normalize();
-    this.waterUniforms.uShallowColor.value.setHex(p.waterShallow);
-    this.waterUniforms.uDeepColor.value.setHex(p.waterDeep);
+    if (this.waterUniforms.uMoonDir) {
+      this.waterUniforms.uMoonDir.value.set(moonDirArr[0], moonDirArr[1], moonDirArr[2]).normalize();
+      this.waterUniforms.uMoonColor.value.copy(moonColor);
+      const waterMoonStrength = isNightMode
+        ? moonVisible * (0.14 + 0.86 * moonIllum) * (this.mode === 'midnight' ? 1.05 : 0.88)
+        : 0.0;
+      this.waterUniforms.uMoonStrength.value = waterMoonStrength;
+    }
 
-    this._syncBloomStrength();
     this._forceShadowUpdate = true;
+    return astro;
+  }
+
+  /**
+   * 设置当前气象档位，平滑叠加大明湖烟雨青黛 / 骤雨乌云 / 瑞雪雾霭天色与雾距
+   * @param {string} weather
+   */
+  setWeather(weather) {
+    this.weather = weather || 'clear';
+    this._applyPaletteWithWeather();
+  }
+
+  triggerLightningFlash(strength = 1.0) {
+    this._lightningFlash = Math.max(this._lightningFlash, Math.min(1.35, strength));
+  }
+
+  _applyPaletteWithWeather() {
+    const p = TIME_PRESETS[this.mode] || TIME_PRESETS.morning;
+    const w = this.weather || 'clear';
+    const isNight = this.mode === 'evening' || this.mode === 'midnight';
+
+    const cTop = new THREE.Color(p.skyTop);
+    const cMid = new THREE.Color(p.skyMid);
+    const cHor = new THREE.Color(p.skyHor);
+    const cFog = new THREE.Color(p.fog);
+    const cSun = new THREE.Color(p.sunColor);
+    const cHemiSky = new THREE.Color(p.hemiSky);
+    const cHemiGnd = new THREE.Color(p.hemiGround);
+    const cShallow = new THREE.Color(p.waterShallow);
+    const cDeep = new THREE.Color(p.waterDeep);
+
+    let fogNear = 180;
+    let fogFar = 540;
+    let sunScale = 1.0;
+    let hemiScale = 1.0;
+    let weatherDim = 0.0;
+
+    if (w === 'light_rain') {
+      // 烟雨明湖：青黛水墨调（绝不脏灰），轻雾收近
+      const tintTop = new THREE.Color(isNight ? 0x101d32 : 0x5c7990);
+      const tintMid = new THREE.Color(isNight ? 0x182a44 : 0x809eb2);
+      const tintHor = new THREE.Color(isNight ? 0x223857 : 0xb2c9d8);
+      cTop.lerp(tintTop, 0.62);
+      cMid.lerp(tintMid, 0.65);
+      cHor.lerp(tintHor, 0.68);
+      cFog.lerp(tintHor, 0.72);
+      cSun.lerp(new THREE.Color(0xcce2f4), 0.55);
+      cHemiSky.lerp(tintMid, 0.5);
+      cShallow.lerp(new THREE.Color(isNight ? 0x1c3a52 : 0x3a8d96), 0.45);
+      cDeep.lerp(new THREE.Color(isNight ? 0x0e2036 : 0x1f5674), 0.45);
+      fogNear = 95;
+      fogFar = 330;
+      sunScale = 0.62;
+      hemiScale = 0.94;
+      weatherDim = 0.65;
+    } else if (w === 'thunderstorm') {
+      // 雷雨交加：厚重靛蓝暴雨云压顶 + 紧张压迫感但保持层次可读
+      const tintTop = new THREE.Color(isNight ? 0x070e1c : 0x263549);
+      const tintMid = new THREE.Color(isNight ? 0x0e1a2e : 0x3c4f66);
+      const tintHor = new THREE.Color(isNight ? 0x172742 : 0x5d728a);
+      cTop.lerp(tintTop, 0.82);
+      cMid.lerp(tintMid, 0.84);
+      cHor.lerp(tintHor, 0.85);
+      cFog.lerp(tintHor, 0.86);
+      cSun.lerp(new THREE.Color(0x9fb8d4), 0.75);
+      cHemiSky.lerp(tintMid, 0.72);
+      cHemiGnd.lerp(new THREE.Color(0x283645), 0.55);
+      cShallow.lerp(new THREE.Color(isNight ? 0x112438 : 0x255a6c), 0.65);
+      cDeep.lerp(new THREE.Color(isNight ? 0x081322 : 0x12334a), 0.65);
+      fogNear = 70;
+      fogFar = 265;
+      sunScale = 0.38;
+      hemiScale = 0.78;
+      weatherDim = 0.96;
+    } else if (w === 'light_snow') {
+      // 微雪寻梅：清冽浅银蓝冬雾
+      const tintTop = new THREE.Color(isNight ? 0x122240 : 0x89a9c8);
+      const tintMid = new THREE.Color(isNight ? 0x1d335a : 0xb5cce2);
+      const tintHor = new THREE.Color(isNight ? 0x28416c : 0xdbe8f5);
+      cTop.lerp(tintTop, 0.45);
+      cMid.lerp(tintMid, 0.5);
+      cHor.lerp(tintHor, 0.55);
+      cFog.lerp(tintHor, 0.62);
+      fogNear = 115;
+      fogFar = 370;
+      sunScale = 0.78;
+      hemiScale = 1.04;
+      weatherDim = 0.48;
+    } else if (w === 'heavy_snow') {
+      // 鹅毛大雪：宋画留白雪雾，远岸若隐若现
+      const tintTop = new THREE.Color(isNight ? 0x182b4d : 0xa9c0d8);
+      const tintMid = new THREE.Color(isNight ? 0x243b66 : 0xcadbed);
+      const tintHor = new THREE.Color(isNight ? 0x314d7c : 0xe8f1fa);
+      cTop.lerp(tintTop, 0.72);
+      cMid.lerp(tintMid, 0.78);
+      cHor.lerp(tintHor, 0.82);
+      cFog.lerp(tintHor, 0.86);
+      fogNear = 58;
+      fogFar = 225;
+      sunScale = 0.56;
+      hemiScale = 1.12;
+      weatherDim = 0.88;
+    }
+
+    this._baseSunIntensity = p.sunIntensity * sunScale;
+    this._baseHemiIntensity = p.hemiIntensity * hemiScale;
+    this._weatherSunScale = sunScale;
+    this._weatherHemiScale = hemiScale;
+
+    this.scene.background.copy(cMid);
+    this.scene.fog.color.copy(cFog);
+    this.scene.fog.near = fogNear;
+    this.scene.fog.far = fogFar;
+    this.sun.color.copy(cSun);
+    this.hemi.color.copy(cHemiSky);
+    this.hemi.groundColor.copy(cHemiGnd);
+
+    this.skyUniforms.uTop.value.copy(cTop);
+    this.skyUniforms.uMid.value.copy(cMid);
+    this.skyUniforms.uHor.value.copy(cHor);
+    this.skyUniforms.uSunColor.value.copy(cSun);
+    this.skyUniforms.uNight.value = p.nightFactor;
+    this.skyUniforms.uStarBoost.value = p.starBoost;
+    this.skyUniforms.uWeatherDim.value = weatherDim;
+
+    this.waterUniforms.uSkyColor.value.copy(cFog);
+    this.waterUniforms.uSunColor.value.copy(cSun);
+    this.waterUniforms.uShallowColor.value.copy(cShallow);
+    this.waterUniforms.uDeepColor.value.copy(cDeep);
+    if (this.waterUniforms.uRainIntensity) {
+      this.waterUniforms.uRainIntensity.value = w === 'thunderstorm' ? 1.0 : (w === 'light_rain' ? 0.55 : 0.0);
+    }
+    if (this.waterUniforms.uStormFactor) {
+      this.waterUniforms.uStormFactor.value = w === 'thunderstorm' ? 1.0 : (w === 'light_rain' ? 0.25 : 0.0);
+    }
+
+    this.syncAstronomy({
+      season: this.season,
+      liveAstronomy: this.liveAstronomy,
+    });
+    this._syncBloomStrength();
+  }
+
+  /**
+   * @param {string} mode
+   * @param {{ preserveLive?: boolean; season?: string; date?: Date }} [opts]
+   */
+  setMode(mode, opts = {}) {
+    const normalized = normalizeTimePeriod(mode) || 'morning';
+    const p = TIME_PRESETS[normalized] || TIME_PRESETS.morning;
+    this.mode = normalized;
+    this.nightFactor = p.nightFactor;
+    this.lampFactor = p.lampFactor;
+    if (!opts.preserveLive) {
+      this.liveAstronomy = false;
+    }
+    if (opts.season) this.season = opts.season;
+
+    this._applyPaletteWithWeather();
+    if (opts.date) {
+      this.syncAstronomy({ season: this.season, date: opts.date, liveAstronomy: this.liveAstronomy });
+    }
   }
 
   cycleMode() {
-    const next = TIME_ORDER[(TIME_ORDER.indexOf(this.mode) + 1) % TIME_ORDER.length];
+    const idx = TIME_ORDER.indexOf(this.mode);
+    const next = TIME_ORDER[(idx + 1 + TIME_ORDER.length) % TIME_ORDER.length];
     this.setMode(next);
     return TIME_PRESETS[next].name;
   }
@@ -477,7 +821,6 @@ export class SkyAndLighting {
     this._lastPlayerX = playerPos.x;
     this._lastPlayerZ = playerPos.z;
 
-    // 阴影不必与主画面逐帧同步；移动时降频刷新，静止时进一步省电。
     this._shadowFrame++;
     const interval = this.quality === 'low'
       ? (playerMoved ? 4 : 8)
@@ -486,6 +829,18 @@ export class SkyAndLighting {
       this._forceShadowUpdate = false;
       this._shadowFrame = 0;
       this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    // 雷雨瞬时闪电衰减与主光闪亮
+    if (this._lightningFlash > 0.002) {
+      this._lightningFlash = Math.max(0, this._lightningFlash - dt * 5.2);
+      this.skyUniforms.uLightning.value = this._lightningFlash;
+      this.sun.intensity = (this._baseSunIntensity ?? this.sun.intensity) + this._lightningFlash * 2.4;
+      this.hemi.intensity = (this._baseHemiIntensity ?? this.hemi.intensity) + this._lightningFlash * 0.85;
+    } else if (this.skyUniforms.uLightning.value > 0) {
+      this.skyUniforms.uLightning.value = 0;
+      if (this._baseSunIntensity !== undefined) this.sun.intensity = this._baseSunIntensity;
+      if (this._baseHemiIntensity !== undefined) this.hemi.intensity = this._baseHemiIntensity;
     }
 
     const targetGlow = this.chaoranLit ? 1.0 : 0.0;

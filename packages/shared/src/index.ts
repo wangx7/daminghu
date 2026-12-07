@@ -1,4 +1,5 @@
 export * from './skins';
+export * from './astronomy';
 export * from './environment';
 export * from './profile';
 export * from './weapons';

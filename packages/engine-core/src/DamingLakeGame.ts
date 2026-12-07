@@ -2,20 +2,32 @@ import * as THREE from 'three';
 import {
   BOARD_GAME_CATALOG,
   BOARD_GAME_MAP,
+  FESTIVAL_LABELS,
+  FESTIVAL_ORDER,
   FIREWORK_TOOLS,
   FIREWORK_TOOL_MAP,
+  MOON_PHASE_LABELS,
   PLAYER_ACTION_MAP,
   ROOFTOP_VIEWPOINTS,
+  SCENE_PRESETS,
   SEASON_LABELS,
   SEASON_ORDER,
   SKIN_MAP,
   TIME_PERIOD_LABELS,
+  WEATHER_LABELS,
+  WEATHER_ORDER,
   WEAPON_MAP,
+  detectCurrentFestival,
   detectCurrentSeason,
   detectCurrentTimePeriod,
   detectDefaultSkinId,
+  formatDurationHM,
   getSkinForSeason,
   localToWgs84,
+  normalizeTimePeriod,
+  resolveLivingActivity,
+  resolveSeasonForWeather,
+  resolveWeatherForSeason,
   type AimTargetInfo,
   type BgmScene,
   type BoardGameKind,
@@ -24,14 +36,18 @@ import {
   type EmoteId,
   type EquippedFireworkId,
   type EquippedWeaponId,
+  type FestivalKey,
   type FireworkToolId,
   type GameMode,
   type GraphicsQuality,
   type HitFeedbackEvent,
   type HudSnapshot,
+  type JinanAstronomySnapshot,
   type KillFeedItem,
   type LandmarkSummary,
+  type LivingActivityState,
   type MatchResultSummary,
+  type MoonPhaseKey,
   type P2PNetworkOptions,
   type PerfStats,
   type PlayerActionId,
@@ -43,6 +59,7 @@ import {
   type TimePeriodKey,
   type VehicleMode,
   type WeaponId,
+  type WeatherKey,
   type WorldRidesSyncState,
 } from '@daminghu/shared';
 import { GuofengBgmEngine } from './bgmEngine';
@@ -51,6 +68,7 @@ import { ChaoranFireworksShow, CHAORAN_FIREWORKS_VIEW } from './chaoranFireworks
 import { CombatSystem } from './combatSystem';
 import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
 import { DingdangAudioEngine } from './dingdangAudio';
+import { FestivalOverlay } from './festivals';
 import { FortuneTellerNpc } from './fortuneNpc';
 import { HuxinMagicArena, HUXIN_ARENA_CENTER } from './boardgames/huxinMagicArena';
 import type { TabletopHudSnapshot } from './boardgames/tabletop3d';
@@ -174,6 +192,7 @@ export class DamingLakeGame {
   private player: any;
   private sky!: SkyAndLighting;
   private weather: any;
+  private festivals!: FestivalOverlay;
   private sound!: SoundEngine;
   private bgm!: GuofengBgmEngine;
   private minghuShow!: MinghuShow;
@@ -202,6 +221,11 @@ export class DamingLakeGame {
   private keys: Record<string, boolean> = {};
   private virtualInput = { moveX: 0, moveZ: 0 };
   private seasonIdx = SEASONS.indexOf(detectCurrentSeason());
+  private weatherKey: WeatherKey = 'clear';
+  private festivalKey: FestivalKey = detectCurrentFestival();
+  private manualMoonPhase: MoonPhaseKey | null = null;
+  private activeScenePresetId: string | null = null;
+  private liveEnvironment = true;
   private initialTimePeriod: TimePeriodKey | null = null;
   private skinId: SkinId = detectDefaultSkinId();
   private quality: GraphicsQuality = 'high';
@@ -379,7 +403,8 @@ export class DamingLakeGame {
     const initialSeason = SEASONS[this.seasonIdx];
     this.world = new ChunkWorld(this.scene, voxelMat, this.collider, initialSeason);
     this.water = createLakeWater(this.scene);
-    this.water.uniforms.uIceFactor.value = initialSeason === 'winter' ? 0.88 : 0.0;
+    // 济南大明湖百泉汇流、恒温不冻，冬季与降雪均绝不结冰
+    this.water.uniforms.uIceFactor.value = 0.0;
   }
 
   private async initStageSurveyPreload(
@@ -485,8 +510,20 @@ export class DamingLakeGame {
       this.quality,
       this.initialTimePeriod,
     );
-    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
+    this.sky.syncAstronomy({ season: SEASONS[this.seasonIdx] });
     this.weather = new SeasonWeather(this.scene, SEASONS[this.seasonIdx]);
+    this.weather.setQuality(this.quality);
+    this.weather.onLightningFlash = (strength: number) => {
+      this.sky.triggerLightningFlash(strength);
+    };
+    this.weather.onThunderBoom = (strength: number) => {
+      this.sound.playThunder(strength);
+    };
+    this.festivals = new FestivalOverlay(this.scene);
+    this.applyFestivalMoonAndOverlay(this.festivalKey);
+    this.syncSpringLakeSteam();
+    const initLamp = this.sky.lampFactor ?? this.sky.nightFactor;
+    this.surveyLandmarks?.updateLighting(initLamp, this.sky.chaoranGlowVal);
     this.chaoranFireworks = new ChaoranFireworksShow(this.scene, this.sound, this.platform);
     this.handheldFireworks = new HandheldFireworksSystem(this.scene, this.chaoranFireworks);
     this.huxinArena = new HuxinMagicArena(this.scene, this.sound, this.collider);
@@ -987,8 +1024,9 @@ export class DamingLakeGame {
 
   /** 暂停主循环时（如打开景观设置面板）立即刷新单帧背景预览 */
   renderSingleFrame() {
-    this.world.setNightFactor(this.sky.nightFactor);
-    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
+    const lampFactor = this.sky.lampFactor ?? this.sky.nightFactor;
+    this.world.setNightFactor(this.sky.nightFactor, lampFactor);
+    this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal);
     this.updateStaticBatchCulling(this.player.pos, true);
     this.vegetation.update(this.elapsed, this.camera, this.player.pos);
     this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
@@ -1133,6 +1171,7 @@ export class DamingLakeGame {
     this.vegetation.setQuality(level);
     this.water.setQuality?.(level);
     this.sky.setQuality?.(level);
+    this.weather?.setQuality?.(level);
     this.updateStaticBatchCulling(this.player.pos, true);
     this.resize();
   }
@@ -1595,11 +1634,12 @@ export class DamingLakeGame {
   /** 一键切换至浪漫星夜模式（方便白日放烟花时一键赏夜空） */
   switchToNightView() {
     this.boundUnlockAudio();
-    this.sky.setMode('night');
+    this.sky.setMode('evening');
     this.sky.setChaoranLit(true);
+    this.syncSpringLakeSteam();
     this.syncBgmScene();
     this.bgm.playUiClick();
-    this.callbacks.onNotice?.('夜游大明湖', '已切换至星夜华灯，快放一场璀璨烟花吧！');
+    this.callbacks.onNotice?.('夜游大明湖', '已切换至戌亥华灯，快放一场璀璨烟花吧！');
     this.emitHud(true);
   }
 
@@ -1843,9 +1883,59 @@ export class DamingLakeGame {
     this.emitHud();
   }
 
+  private getLivingActivity(): LivingActivityState {
+    const period = normalizeTimePeriod(this.sky?.mode) ?? 'morning';
+    return resolveLivingActivity(period, this.weatherKey);
+  }
+
+  private applyFestivalMoonAndOverlay(festival: FestivalKey) {
+    this.festivalKey = festival;
+    this.festivals?.setFestival(festival);
+    const isMidAutumn = festival === 'mid_autumn';
+    this.sky?.syncAstronomy({
+      season: SEASONS[this.seasonIdx],
+      liveAstronomy: this.liveEnvironment && !this.manualMoonPhase && !isMidAutumn,
+      manualMoonPhase: isMidAutumn ? 'full' : this.manualMoonPhase,
+      moonScaleBoost: isMidAutumn ? 1.55 : 1.0,
+      moonWarmTint: isMidAutumn ? 0.72 : 0.0,
+    });
+  }
+
+  /**
+   * 济南大明湖恒温泉水冬季不结冰，仅随冬日昼夜与降雪温差在湖面低空升腾漂浮氤氲水汽
+   */
+  private syncSpringLakeSteam() {
+    if (!this.water?.uniforms) return;
+    this.water.uniforms.uIceFactor.value = 0.0;
+    const season = SEASONS[this.seasonIdx];
+    const mode = normalizeTimePeriod(this.sky?.mode) ?? 'morning';
+    let steam = 0.0;
+    if (season === 'winter') {
+      const byMode: Record<TimePeriodKey, number> = {
+        dawn: 0.85,
+        morning: 0.48,
+        noon: 0.26,
+        sunset: 0.56,
+        evening: 0.68,
+        midnight: 0.76,
+      };
+      steam = byMode[mode];
+      if (this.weatherKey === 'light_snow') steam = Math.min(1.0, steam + 0.18);
+      else if (this.weatherKey === 'heavy_snow') steam = Math.min(1.0, steam + 0.34);
+    } else if (season === 'spring' && (mode === 'dawn' || this.weatherKey === 'light_rain')) {
+      steam = 0.26;
+    }
+    if (this.water.uniforms.uSteamFactor) {
+      this.water.uniforms.uSteamFactor.value = steam;
+    }
+    this.weather?.setSteamIntensity?.(steam);
+  }
+
   private applySeasonSnowAndIce(season: SeasonKey) {
     const isWinter = season === 'winter';
-    this.water.uniforms.uIceFactor.value = isWinter ? 0.88 : 0.0;
+    // 大明湖由众泉汇流，四季永不结冰，只为冬季岸上古建披雪与开启湖面暖泉水汽
+    this.water.uniforms.uIceFactor.value = 0.0;
+    this.syncSpringLakeSteam();
     if (isWinter) {
       ensureSnowMeshesBuilt(this.snowMeshes);
       if (!this.snowCapsBatched && this.coreRefs?.districtGroup) {
@@ -1857,10 +1947,23 @@ export class DamingLakeGame {
     this.surveyLandmarks?.setWinter(isWinter);
   }
 
-  setSeason(season: SeasonKey): SeasonKey {
+  setSeason(season: SeasonKey, opts?: { keepPreset?: boolean; keepWeather?: boolean }): SeasonKey {
     const idx = SEASONS.indexOf(season);
     if (idx < 0) return SEASONS[this.seasonIdx];
     this.seasonIdx = idx;
+    if (!opts?.keepPreset) {
+      this.activeScenePresetId = null;
+      this.liveEnvironment = false;
+    }
+    if (!opts?.keepWeather) {
+      const coerced = resolveWeatherForSeason(season, this.weatherKey);
+      if (coerced !== this.weatherKey) {
+        this.weatherKey = coerced;
+        this.weather.setWeather(coerced);
+        this.sky.setWeather(coerced);
+        this.sound.setWeather(coerced);
+      }
+    }
     const palette = SEASON_PALETTES[season];
     if (!palette?.showLotus && this.player.sittingSeat?.type === 'lotus') {
       this.player.sittingSeat = null;
@@ -1870,6 +1973,7 @@ export class DamingLakeGame {
     this.world.setSeason(season, this.player.pos.x, this.player.pos.z);
     this.vegetation.setSeason(season);
     this.weather.setSeason(season);
+    this.sky.syncAstronomy({ season, liveAstronomy: this.liveEnvironment });
     this.applySeasonSnowAndIce(season);
     this.sky.invalidateShadow();
     if (this.renderPaused) this.renderSingleFrame();
@@ -1884,8 +1988,32 @@ export class DamingLakeGame {
     return nextKey;
   }
 
+  setTimeMode(mode: TimePeriodKey, opts?: { keepPreset?: boolean }): string {
+    if (!opts?.keepPreset) {
+      this.activeScenePresetId = null;
+      this.liveEnvironment = false;
+    }
+    this.sky.setMode(mode, { season: SEASONS[this.seasonIdx], preserveLive: this.liveEnvironment });
+    const activity = this.getLivingActivity();
+    if (!this.chaoranFireworks.active && !this.minghuShow.active) {
+      this.sky.setChaoranLit(activity.defaultChaoranLit);
+    }
+    this.syncSpringLakeSteam();
+    this.syncBgmScene();
+    if (this.renderPaused) this.renderSingleFrame();
+    this.emitHud();
+    return this.sky.getModeName();
+  }
+
   cycleTime(): string {
+    this.activeScenePresetId = null;
+    this.liveEnvironment = false;
     const label = this.sky.cycleMode();
+    const activity = this.getLivingActivity();
+    if (!this.chaoranFireworks.active && !this.minghuShow.active) {
+      this.sky.setChaoranLit(activity.defaultChaoranLit);
+    }
+    this.syncSpringLakeSteam();
     this.syncBgmScene();
     this.bgm.playUiClick();
     if (this.renderPaused) this.renderSingleFrame();
@@ -1893,12 +2021,133 @@ export class DamingLakeGame {
     return label;
   }
 
+  setWeather(weather: WeatherKey, opts?: { keepPreset?: boolean }): WeatherKey {
+    if (!opts?.keepPreset) {
+      this.activeScenePresetId = null;
+      this.liveEnvironment = false;
+    }
+    const targetSeason = resolveSeasonForWeather(SEASONS[this.seasonIdx], weather);
+    if (targetSeason !== SEASONS[this.seasonIdx]) {
+      this.setSeason(targetSeason, { keepPreset: true, keepWeather: true });
+    }
+    this.weatherKey = weather;
+    this.weather.setWeather(weather);
+    this.sky.setWeather(weather);
+    this.sound.setWeather(weather);
+    // 雷雨交加时自然收起烟花秀与明湖秀，贴合真实景区安全规律
+    if (weather === 'thunderstorm') {
+      if (this.chaoranFireworks.active) this.chaoranFireworks.toggle();
+      if (this.minghuShow.active) this.minghuShow.toggle();
+    }
+    // 湿润青石地面微调（雨天粗糙度微降，增强湿润反光）
+    if (this.voxelMat) {
+      this.voxelMat.roughness = weather === 'thunderstorm' ? 0.62 : (weather === 'light_rain' ? 0.72 : 0.88);
+    }
+    this.syncSpringLakeSteam();
+    if (this.renderPaused) this.renderSingleFrame();
+    this.emitHud();
+    return weather;
+  }
+
+  cycleWeather(): WeatherKey {
+    const idx = WEATHER_ORDER.indexOf(this.weatherKey);
+    const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length];
+    this.setWeather(next);
+    this.bgm.playUiClick();
+    return next;
+  }
+
+  setFestival(festival: FestivalKey, opts?: { keepPreset?: boolean }): FestivalKey {
+    if (!opts?.keepPreset) {
+      this.activeScenePresetId = null;
+      this.liveEnvironment = false;
+    }
+    this.applyFestivalMoonAndOverlay(festival);
+    if (this.renderPaused) this.renderSingleFrame();
+    this.emitHud();
+    return festival;
+  }
+
+  cycleFestival(): FestivalKey {
+    const idx = FESTIVAL_ORDER.indexOf(this.festivalKey);
+    const next = FESTIVAL_ORDER[(idx + 1) % FESTIVAL_ORDER.length];
+    this.setFestival(next);
+    this.bgm.playUiClick();
+    return next;
+  }
+
+  setMoonPhase(phase: MoonPhaseKey | null, opts?: { keepPreset?: boolean }): void {
+    if (!opts?.keepPreset) {
+      this.activeScenePresetId = null;
+      this.liveEnvironment = false;
+    }
+    this.manualMoonPhase = phase;
+    this.applyFestivalMoonAndOverlay(this.festivalKey);
+    if (this.renderPaused) this.renderSingleFrame();
+    this.emitHud();
+  }
+
+  /** 一键切换「大明湖八景」精华组合预设 */
+  applyScenePreset(presetId: string): boolean {
+    const preset = SCENE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return false;
+    this.activeScenePresetId = preset.id;
+    this.liveEnvironment = false;
+    this.manualMoonPhase = preset.moonPhase ?? null;
+
+    this.setSeason(preset.season, { keepPreset: true, keepWeather: true });
+    this.setTimeMode(preset.timePeriod, { keepPreset: true });
+    this.setWeather(preset.weather, { keepPreset: true });
+    this.applyFestivalMoonAndOverlay(preset.festival);
+    this.sky.setChaoranLit(preset.chaoranLit);
+    this.syncSpringLakeSteam();
+    this.syncBgmScene();
+    this.bgm.playUiClick();
+    if (this.renderPaused) this.renderSingleFrame();
+    this.callbacks.onNotice?.(`明湖八景 · ${preset.name}`, preset.subtitle);
+    this.emitHud(true);
+    return true;
+  }
+
+  /** 恢复默认「此刻大明湖（Live）」：完全跟随现实日期、济南天文昼夜与真实月相节庆 */
+  resetToLiveEnvironment(): void {
+    const now = new Date();
+    this.activeScenePresetId = null;
+    this.liveEnvironment = true;
+    this.manualMoonPhase = null;
+    const liveSeason = detectCurrentSeason(now);
+    const livePeriod = detectCurrentTimePeriod(now);
+    const liveFestival = detectCurrentFestival(now);
+
+    this.setSeason(liveSeason, { keepPreset: true, keepWeather: true });
+    this.weatherKey = 'clear';
+    this.weather.setWeather('clear');
+    this.sky.setWeather('clear');
+    this.sound.setWeather('clear');
+    if (this.voxelMat) this.voxelMat.roughness = 0.88;
+    this.sky.setMode(livePeriod, { preserveLive: true, season: liveSeason, date: now });
+    this.applyFestivalMoonAndOverlay(liveFestival);
+    const activity = this.getLivingActivity();
+    this.sky.setChaoranLit(activity.defaultChaoranLit);
+    this.syncSpringLakeSteam();
+    this.syncBgmScene();
+    this.bgm.playUiClick();
+    if (this.renderPaused) this.renderSingleFrame();
+    this.callbacks.onNotice?.('此刻大明湖', '已同步济南实时天象、月相与四季节气');
+    this.emitHud(true);
+  }
+
+  getAstronomySnapshot(): JinanAstronomySnapshot | null {
+    return (this.sky?.astronomy as JinanAstronomySnapshot | undefined) ?? null;
+  }
+
   toggleChaoranLight(): boolean {
     const next = !this.sky.chaoranLit;
-    if (next && this.sky.mode !== 'night') {
-      this.sky.setMode('night');
+    if (next && this.sky.mode !== 'evening' && this.sky.mode !== 'midnight') {
+      this.sky.setMode('evening', { season: SEASONS[this.seasonIdx] });
     }
     this.sky.setChaoranLit(next);
+    this.syncSpringLakeSteam();
     this.syncBgmScene();
     this.bgm.playUiClick();
     if (this.renderPaused) this.renderSingleFrame();
@@ -1915,8 +2164,9 @@ export class DamingLakeGame {
     this.boundUnlockAudio();
     const active = this.chaoranFireworks.toggle();
     if (active) {
-      this.sky.setMode('night');
+      this.sky.setMode('evening', { season: SEASONS[this.seasonIdx] });
       this.sky.setChaoranLit(true);
+      this.syncSpringLakeSteam();
       if (
         Math.hypot(this.player.pos.x - CHAORAN_FIREWORKS_VIEW.x, this.player.pos.z - CHAORAN_FIREWORKS_VIEW.z) > 150
       ) {
@@ -1942,8 +2192,9 @@ export class DamingLakeGame {
     }
     const active = this.minghuShow.toggle();
     if (active) {
-      this.sky.setMode('night');
+      this.sky.setMode('evening', { season: SEASONS[this.seasonIdx] });
       this.sky.setChaoranLit(true);
+      this.syncSpringLakeSteam();
       if (Math.hypot(this.player.pos.x - MINGHU_SHOW_VIEW.x, this.player.pos.z - MINGHU_SHOW_VIEW.z) > 160) {
         this.player.teleport(MINGHU_SHOW_VIEW.x, MINGHU_SHOW_VIEW.z, MINGHU_SHOW_VIEW.yaw);
         this.world.primeAround(MINGHU_SHOW_VIEW.x, MINGHU_SHOW_VIEW.z + 50, 3);
@@ -2362,7 +2613,7 @@ export class DamingLakeGame {
           lookAt?: [number, number, number];
           playerPos?: [number, number];
           playerYaw?: number;
-          timeMode?: 'dawn' | 'morning' | 'noon' | 'afternoon' | 'sunset' | 'night';
+          timeMode?: TimePeriodKey | 'afternoon' | 'night';
           chaoranLit?: boolean;
           fov?: number;
         },
@@ -2394,12 +2645,13 @@ export class DamingLakeGame {
     }
     this.world.primeAround(this.player.pos.x, this.player.pos.z, 5);
     const focusPos = opts.camPos ? this.camera.position : this.player.pos;
-    this.world.setNightFactor(this.sky.nightFactor);
+    const snapLamp = this.sky.lampFactor ?? this.sky.nightFactor;
+    this.world.setNightFactor(this.sky.nightFactor, snapLamp);
     this.updateStaticBatchCulling(focusPos, true);
     this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
-    this.districts.update(0.5, this.elapsed, this.sky.nightFactor, focusPos);
-    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
+    this.districts.update(0.5, this.elapsed, snapLamp, focusPos, false, this.sky.nightFactor);
+    this.surveyLandmarks?.updateLighting(snapLamp, this.sky.chaoranGlowVal);
     this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
     this.sky.invalidateShadow();
     this.sky.update(1.0, focusPos);
@@ -2979,7 +3231,7 @@ export class DamingLakeGame {
     const hasMovingTargets = mergedTargets.length > 0 || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team' || this.room.inPlayingMatch || !!activeRide;
 
     // 静止且无移动目标/对局计时时跳过冗余 Vue 推送与小地图重绘（15Hz -> 0Hz，零体验变化！）
-    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${this.localRideId ?? ''},${this.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${this.player.rideFirstPerson ? 1 : 0},${this.dingdangAudio.isVoiceEnabled() ? 1 : 0},${this.bgm.bgmEnabled ? 1 : 0},${this.bgm.sfxEnabled ? 1 : 0},${this.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.fireworkId ?? ''},${this.player.sittingSeat ? 1 : 0},${this.player.activeEmote ?? ''},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
+    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${this.localRideId ?? ''},${this.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${this.player.rideFirstPerson ? 1 : 0},${this.dingdangAudio.isVoiceEnabled() ? 1 : 0},${this.bgm.bgmEnabled ? 1 : 0},${this.bgm.sfxEnabled ? 1 : 0},${this.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.weatherKey},${this.festivalKey},${this.activeScenePresetId ?? ''},${this.liveEnvironment ? 1 : 0},${this.manualMoonPhase ?? 'auto'},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.fireworkId ?? ''},${this.player.sittingSeat ? 1 : 0},${this.player.activeEmote ?? ''},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
     if (!force && !hasMovingTargets && hudKey === this.lastHudKey) {
       return;
     }
@@ -3022,12 +3274,30 @@ export class DamingLakeGame {
       fireworkId: this.fireworkId,
       sittingAnywhere: !!this.player.sittingSeat,
       activeEmote: (this.player.activeEmote as EmoteId | null) ?? null,
-      isNightView: this.sky.mode === 'night' || (this.sky.nightFactor ?? 0) > 0.45,
+      isNightView:
+        this.sky.mode === 'evening' ||
+        this.sky.mode === 'midnight' ||
+        (this.sky.nightFactor ?? 0) > 0.45,
       weaponCooldownRatio: this.combat.getCooldownRatio(),
       aimTarget,
       season: seasonKey,
       seasonLabel: palette?.name || SEASON_LABELS[seasonKey],
+      timePeriod: this.sky.mode,
       timeLabel: this.sky.getModeName?.() || TIME_PERIOD_LABELS[detectCurrentTimePeriod()],
+      weather: this.weatherKey,
+      weatherLabel: WEATHER_LABELS[this.weatherKey],
+      festival: this.festivalKey,
+      festivalLabel: FESTIVAL_LABELS[this.festivalKey],
+      scenePresetId: this.activeScenePresetId,
+      liveEnvironment: this.liveEnvironment,
+      manualMoonPhase: this.festivalKey === 'mid_autumn' ? 'full' : this.manualMoonPhase,
+      moonPhaseKey: this.festivalKey === 'mid_autumn' ? 'full' : (this.manualMoonPhase ?? this.sky.astronomy?.moonPhaseKey),
+      moonPhaseLabel:
+        this.festivalKey === 'mid_autumn'
+          ? '满月'
+          : (this.manualMoonPhase ? MOON_PHASE_LABELS[this.manualMoonPhase] : this.sky.astronomy?.moonPhaseLabel),
+      solarTerm: this.sky.astronomy?.solarTerm,
+      dayLengthLabel: this.sky.astronomy ? formatDurationHM(this.sky.astronomy.dayLengthHours) : undefined,
       chaoranLit: !!this.sky.chaoranLit,
       minghuShowActive: !!this.minghuShow.active,
       chaoranFireworksActive: this.chaoranFireworks.active,
@@ -3136,10 +3406,20 @@ export class DamingLakeGame {
       return;
     }
 
-    // 先推进叮铛车、画舫与西北游乐园运动体，确保本帧同乘玩家与相机 0 帧滞后贴合！
-    this.living.update(dt, this.simTime, this.player, !!this.world.palette.showLotus, this.sky.nightFactor ?? 0, isGuestSynced);
-    this.districts.update(dt, this.simTime, this.sky.nightFactor, this.player.pos, isGuestSynced);
-    this.surveyLandmarks?.updateLighting(this.sky.nightFactor, this.sky.chaoranGlowVal);
+    // 先推进叮铛车、画舫与西北游乐园运动体，并按时相作息控制行人密度、叮铛车休眠与景观灯亮度
+    const livingActivity = this.getLivingActivity();
+    const lampFactor = this.sky.lampFactor ?? this.sky.nightFactor;
+    this.living.update(
+      dt,
+      this.simTime,
+      this.player,
+      !!this.world.palette.showLotus,
+      this.sky.nightFactor ?? 0,
+      isGuestSynced,
+      livingActivity,
+    );
+    this.districts.update(dt, this.simTime, lampFactor, this.player.pos, isGuestSynced, this.sky.nightFactor);
+    this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal);
     this.fortuneNpc.update(
       this.elapsed,
       dt,
@@ -3325,12 +3605,13 @@ export class DamingLakeGame {
       this.updateFiring(dt);
     }
     this.world.updateHeroLotuses(this.elapsed, dt, this.player);
-    this.world.setNightFactor(this.sky.nightFactor);
+    this.world.setNightFactor(this.sky.nightFactor, lampFactor);
     const focusPos = inDirector ? this.camera.position : this.player.pos;
     this.updateStaticBatchCulling(focusPos);
     this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
+    this.festivals?.update(dt, this.elapsed, lampFactor);
     this.minghuShow.update(dt, this.elapsed);
     this.huxinArena.update(dt, this.elapsed, focusPos.x, focusPos.z);
     this.handheldFireworks.update(dt, this.player.pos.x, this.player.pos.z);
@@ -3434,6 +3715,7 @@ export class DamingLakeGame {
     this.handheldFireworks.dispose();
     this.localChatBubble.dispose();
     this.chaoranFireworks.dispose();
+    this.festivals?.dispose();
     this.weather.dispose();
     this.vegetation.dispose();
     this.world.dispose();

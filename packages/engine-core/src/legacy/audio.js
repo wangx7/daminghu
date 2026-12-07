@@ -15,6 +15,10 @@ export class SoundEngine {
     this.heliGain = null;
     this.heliOutGain = null;
     this.windGain = null;
+    this.rainSource = null;
+    this.rainFilter = null;
+    this.rainGain = null;
+    this.weather = 'clear';
   }
 
   // 首次用户点击或按键时解锁音频上下文（优先复用外部共享的 AudioContext，避免多实例功耗与 iOS 兼容问题）
@@ -61,6 +65,27 @@ export class SoundEngine {
       lp.connect(this.windGain);
       this.windGain.connect(this.master);
       noise.start();
+
+      // 1.5 程序化细雨/暴雨白噪层（带通滤波，晴雪天静音零底噪）
+      const rainBuf = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate);
+      const rData = rainBuf.getChannelData(0);
+      for (let i = 0; i < rData.length; i++) {
+        rData[i] = (Math.random() * 2 - 1) * 0.65;
+      }
+      const rainSrc = this.ctx.createBufferSource();
+      rainSrc.buffer = rainBuf;
+      rainSrc.loop = true;
+      this.rainSource = rainSrc;
+      this.rainFilter = this.ctx.createBiquadFilter();
+      this.rainFilter.type = 'bandpass';
+      this.rainFilter.frequency.value = 1450;
+      this.rainFilter.Q.value = 0.7;
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0;
+      rainSrc.connect(this.rainFilter);
+      this.rainFilter.connect(this.rainGain);
+      this.rainGain.connect(this.master);
+      rainSrc.start();
 
       // 2. 跑车引擎声（低通锯齿波，音调随速度实时变化）
       this.engineOsc = this.ctx.createOscillator();
@@ -145,6 +170,56 @@ export class SoundEngine {
     osc.stop(now + 0.09);
   }
 
+  setWeather(weather) {
+    this.weather = weather || 'clear';
+    if (!this.started || !this.ctx || !this.rainGain || !this.rainFilter) return;
+    const now = this.ctx.currentTime;
+    if (this.weather === 'light_rain') {
+      this.rainFilter.frequency.setTargetAtTime(1650, now, 0.25);
+      this.rainGain.gain.setTargetAtTime(0.11, now, 0.35);
+    } else if (this.weather === 'thunderstorm') {
+      this.rainFilter.frequency.setTargetAtTime(1150, now, 0.2);
+      this.rainGain.gain.setTargetAtTime(0.24, now, 0.25);
+    } else {
+      this.rainGain.gain.setTargetAtTime(0, now, 0.35);
+    }
+  }
+
+  // 程序化远空低沉滚雷（零外部音频体积）
+  playThunder(intensity = 1.0) {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    try {
+      const now = this.ctx.currentTime;
+      const dur = 2.6;
+      const len = Math.floor(this.ctx.sampleRate * dur);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.04 * white) / 1.04;
+        data[i] = last * 3.5;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(190, now);
+      lp.frequency.exponentialRampToValueAtTime(52, now + dur);
+      const g = this.ctx.createGain();
+      const peak = Math.min(0.62, 0.36 * intensity);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.09);
+      g.gain.exponentialRampToValueAtTime(peak * 0.42, now + 0.75);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(this.master);
+      src.start(now);
+      src.stop(now + dur + 0.05);
+    } catch (_) {}
+  }
+
   // 撒鱼食落水叮咚声
   playSplash() {
     if (!this.enabled || !this.ctx) return;
@@ -182,14 +257,20 @@ export class SoundEngine {
     } else {
       this.heliOutGain.gain.setTargetAtTime(0, now, 0.1);
     }
-    // 湖风底噪在高空微增
-    const windVol = player.pos.y > 20 ? 0.16 : 0.08;
+    // 湖风底噪在高空或大雪/雷雨时微增
+    const weatherWind = this.weather === 'thunderstorm' ? 0.11 : (this.weather === 'heavy_snow' ? 0.09 : 0);
+    const windVol = (player.pos.y > 20 ? 0.16 : 0.08) + weatherWind;
     this.windGain.gain.setTargetAtTime(windVol, now, 0.2);
+    if (this.rainGain) {
+      const targetRain = this.weather === 'thunderstorm' ? 0.24 : (this.weather === 'light_rain' ? 0.11 : 0);
+      this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
+    }
   }
 
   dispose() {
     const safe = (fn) => { try { fn(); } catch (_) {} };
     safe(() => this.noiseSource?.stop());
+    safe(() => this.rainSource?.stop());
     safe(() => this.engineOsc?.stop());
     safe(() => this.heliOsc?.stop());
     safe(() => this.heliLfo?.stop());

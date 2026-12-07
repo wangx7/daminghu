@@ -1,3 +1,5 @@
+import type { MoonPhaseKey } from './astronomy';
+import type { FestivalKey, WeatherKey } from './environment';
 import type {
   BgmScene,
   BoatStyle,
@@ -107,7 +109,19 @@ export interface HudSnapshot {
   aimTarget: AimTargetInfo | null;
   season: SeasonKey;
   seasonLabel: string;
+  timePeriod?: string;
   timeLabel: string;
+  weather?: WeatherKey;
+  weatherLabel?: string;
+  festival?: FestivalKey;
+  festivalLabel?: string;
+  scenePresetId?: string | null;
+  liveEnvironment?: boolean;
+  manualMoonPhase?: MoonPhaseKey | null;
+  moonPhaseKey?: MoonPhaseKey;
+  moonPhaseLabel?: string;
+  solarTerm?: string;
+  dayLengthLabel?: string;
   chaoranLit: boolean;
   minghuShowActive: boolean;
   chaoranFireworksActive?: boolean;

@@ -1,13 +1,22 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
+  FESTIVAL_LABELS,
+  FESTIVAL_ORDER,
   FIREWORK_TOOLS,
   FIREWORK_TOOL_MAP,
   PLAYER_ACTIONS,
   QUICK_CHAT_PHRASES,
   ROOFTOP_VIEWPOINTS,
+  SCENE_PRESETS,
+  SEASON_LABELS,
+  SEASON_ORDER,
   SEASON_SKINS,
   SKIN_MAP,
+  TIME_PERIOD_LABELS,
+  TIME_PERIOD_ORDER,
+  WEATHER_LABELS,
+  WEATHER_ORDER,
   WEAPON_CATALOG,
   WEAPON_MAP,
   detectDefaultSkinId,
@@ -16,6 +25,7 @@ import {
   type EquippedWeaponId,
   type GameMode,
   type GraphicsQuality,
+  type MoonPhaseKey,
   type PerfStats,
   type PlayerActionId,
   type QuizCategory,
@@ -56,6 +66,14 @@ const {
   handleFullMapMove,
   handleFullMapClick,
 } = useMinimap(() => props.game, store);
+
+const MOON_QUICK_OPTIONS: Array<{ key: MoonPhaseKey | null; label: string }> = [
+  { key: null, label: '真实月相' },
+  { key: 'waxing_crescent', label: '蛾眉月' },
+  { key: 'first_quarter', label: '上弦月' },
+  { key: 'full', label: '满月' },
+  { key: 'new', label: '新月星河' },
+];
 
 const bgmVol = ref(26);
 bgmVol.value = readNumber(STORAGE_KEYS.bgmVolume, 0, 100) ?? bgmVol.value;
@@ -1423,17 +1441,99 @@ function downloadPostcard() {
 
             <div class="section-label" style="margin-top: 16px">
               <HudIcon name="lantern" size="xs" />
-              <span>四季昼夜与大明湖灯光秀</span>
+              <span>明湖八景 · 一键赏精华</span>
+            </div>
+            <div class="btn-wrap" style="margin-bottom: 10px">
+              <button
+                class="guofeng-btn"
+                :class="{ active: store.hud.liveEnvironment }"
+                @click="game?.resetToLiveEnvironment()"
+              >
+                <HudIcon name="sun" size="sm" />
+                <span>此刻大明湖（实时）</span>
+              </button>
+              <span class="hok-tag cyan" style="align-self: center">
+                {{ store.hud.solarTerm || '明湖' }} · 昼{{ store.hud.dayLengthLabel || '12时' }} · {{ store.hud.moonPhaseLabel || '明月' }}
+              </span>
+            </div>
+            <div class="hok-quality-grid" style="margin-bottom: 12px">
+              <button
+                v-for="preset in SCENE_PRESETS"
+                :key="preset.id"
+                class="hok-quality-card"
+                :class="{ active: store.hud.scenePresetId === preset.id }"
+                @click="game?.applyScenePreset(preset.id)"
+              >
+                <div class="weapon-head">
+                  <strong>{{ preset.name }}</strong>
+                  <span class="hok-tag" :class="store.hud.scenePresetId === preset.id ? 'gold' : 'cyan'">
+                    {{ TIME_PERIOD_LABELS[preset.timePeriod].split(' · ')[1] }}
+                  </span>
+                </div>
+                <span class="card-desc">{{ preset.subtitle }}</span>
+              </button>
+            </div>
+
+            <div class="section-label" style="margin-top: 14px">
+              <HudIcon name="lotus" size="xs" />
+              <span>自由调景台与大明湖灯光秀</span>
             </div>
             <div class="btn-wrap">
-              <button class="guofeng-btn" @click="game?.cycleSeason()">
-                <HudIcon name="lotus" size="sm" />
-                <span>四季：{{ store.hud.seasonLabel }}</span>
+              <button
+                v-for="s in SEASON_ORDER"
+                :key="s"
+                class="guofeng-btn"
+                :class="{ active: store.hud.season === s }"
+                @click="game?.setSeason(s)"
+              >
+                <span>{{ SEASON_LABELS[s] }}</span>
               </button>
-              <button class="guofeng-btn" @click="game?.cycleTime()">
-                <HudIcon name="sun" size="sm" />
-                <span>时辰：{{ store.hud.timeLabel }}</span>
+            </div>
+            <div class="btn-wrap" style="margin-top: 8px">
+              <button
+                v-for="tp in TIME_PERIOD_ORDER"
+                :key="tp"
+                class="guofeng-btn"
+                :class="{ active: store.hud.timePeriod === tp }"
+                @click="game?.setTimeMode(tp)"
+              >
+                <span>{{ TIME_PERIOD_LABELS[tp] }}</span>
               </button>
+            </div>
+            <div class="btn-wrap" style="margin-top: 8px">
+              <button
+                v-for="w in WEATHER_ORDER"
+                :key="w"
+                class="guofeng-btn"
+                :class="{ active: (store.hud.weather || 'clear') === w }"
+                @click="game?.setWeather(w)"
+              >
+                <span>{{ WEATHER_LABELS[w] }}</span>
+              </button>
+            </div>
+            <div class="btn-wrap" style="margin-top: 8px">
+              <button
+                v-for="f in FESTIVAL_ORDER"
+                :key="f"
+                class="guofeng-btn"
+                :class="{ active: (store.hud.festival || 'none') === f }"
+                @click="game?.setFestival(f)"
+              >
+                <span>{{ FESTIVAL_LABELS[f] }}</span>
+              </button>
+            </div>
+            <div class="btn-wrap" style="margin-top: 8px">
+              <button
+                v-for="m in MOON_QUICK_OPTIONS"
+                :key="m.label"
+                class="guofeng-btn"
+                :class="{ active: m.key === null ? !store.hud.manualMoonPhase : store.hud.manualMoonPhase === m.key }"
+                @click="game?.setMoonPhase(m.key)"
+              >
+                <span>{{ m.label }}</span>
+              </button>
+            </div>
+            <div class="btn-wrap" style="margin-top: 10px">
               <button class="guofeng-btn" :class="{ active: store.hud.chaoranLit }" @click="game?.toggleChaoranLight()">
                 <HudIcon name="lantern" size="sm" />
                 <span>超然楼亮灯</span>

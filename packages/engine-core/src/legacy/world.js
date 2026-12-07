@@ -143,50 +143,83 @@ const mixRGB = (a, b, t) => [
   a[2] + (b[2] - a[2]) * t,
 ];
 
-// 草地：以 4m 斑块为主的低频色差，避免 1m 棋盘式碎响
+// 草地：按四季定制低频肌理（春芳草点落英、夏浓荫深翠、秋青黄铺金叶、冬清雪带冷蓝微影）
 const grassAt = (P, wx, wz) => {
   const coarse = hash(Math.floor(wx / 4), Math.floor(wz / 4), 15);
   const mid = hash(Math.floor(wx / 2), Math.floor(wz / 2), 16);
   const v = coarse * 0.72 + mid * 0.28;
   const tone = v < 0.30 ? P.grass2 : (v > 0.64 ? P.grass3 : P.grass1);
-  return mixRGB(tone, P.grass1, 0.45);
+  let col = mixRGB(tone, P.grass1, 0.42);
+  if (P.groundAccent && P.groundAccentChance > 0) {
+    // 3m 低频自然团簇，避免 1m 棋盘碎噪
+    const patch = hash(Math.floor(wx / 3), Math.floor(wz / 3), 53);
+    const fine = hash(wx, wz, 59);
+    if (patch > 1.0 - P.groundAccentChance && fine > 0.48) {
+      const idx = Math.floor(hash(wx, wz, 61) * P.groundAccent.length);
+      col = mixRGB(col, P.groundAccent[idx], P.groundAccentMix ?? 0.52);
+    }
+  }
+  return col;
 };
 
-// 步道：2m 错缝石板，横向每 2m 一道深缝，避免 1m 白噪声
+// 步道：2m 错缝石板（春缝生苔、秋缘落金叶、冬「雪中清径」深青石板衬雪缝）
 const pathAt = (P, wx, wz) => {
   const row = Math.floor(wz / 2);
   const col = Math.floor((wx + (row & 1)) / 2);
   const t = hash(row, col, 19);
   const slab = t < 0.5 ? P.path1 : P.path2;
-  const joint = (wz % 2 + 2) % 2 === 0 ? 0.90 : 1;
-  return mixRGB(slab, P.path1, 0.32).map((c) => c * joint);
+  const isJoint = (wz % 2 + 2) % 2 === 0;
+  let out = mixRGB(slab, P.path1, 0.32);
+  if (isJoint && P.pathJointTint) {
+    out = mixRGB(out, P.pathJointTint, P.pathJointMix ?? 0.32);
+  } else {
+    const joint = isJoint ? 0.90 : 1;
+    out = [out[0] * joint, out[1] * joint, out[2] * joint];
+  }
+  if (P.pathScatter && hash(wx, wz, 67) > 0.91) {
+    out = mixRGB(out, P.pathScatter, 0.45);
+  }
+  return out;
 };
 
-// 广场：2m 错缝条石，仅保留轻微色差
+// 广场：2m 错缝条石，冬季保留清扫露出的青石质感与薄雪勾缝
 const plazaAt = (P, wx, wz) => {
   const row = Math.floor(wz / 2);
   const col = Math.floor((wx + (row & 1)) / 2);
   const t = hash(row, col, 23);
   const slab = t < 0.5 ? P.plaza1 : P.plaza2;
-  const joint = (wz % 2 + 2) % 2 === 0 ? 0.94 : 1;
-  return mixRGB(slab, P.plaza1, 0.35).map((c) => c * joint);
+  const isJoint = (wz % 2 + 2) % 2 === 0;
+  let out = mixRGB(slab, P.plaza1, 0.35);
+  if (isJoint && P.pathJointTint) {
+    out = mixRGB(out, P.pathJointTint, (P.pathJointMix ?? 0.32) * 0.72);
+  } else {
+    const joint = isJoint ? 0.94 : 1;
+    out = [out[0] * joint, out[1] * joint, out[2] * joint];
+  }
+  return out;
 };
 
 export const SEASON_PALETTES = {
   spring: {
     name: '春风柳絮',
     icon: '🌸',
-    grass1: linc(0x74bf4e),
-    grass2: linc(0x63ad42),
-    grass3: linc(0x88cc5e),
-    path1: linc(0xd1cbb8),
-    path2: linc(0xc2bba8),
+    grass1: linc(0x76c24c),
+    grass2: linc(0x64b040),
+    grass3: linc(0x8ed15e),
+    groundAccent: [linc(0xf4d35e), linc(0xffe0ea), linc(0xa7dc6b)], // 济南春景：明黄连翘 + 零星海棠落瓣 + 鹅黄新草
+    groundAccentChance: 0.16,
+    groundAccentMix: 0.46,
+    path1: linc(0xd3cebd),
+    path2: linc(0xc4beac),
+    pathJointTint: linc(0x6fa656), // 春日石缝新苔
+    pathJointMix: 0.24,
+    pathScatter: linc(0xffe6ee),
     bank: linc(0xa8a396),
     bankDark: linc(0x88847a),
-    plaza1: linc(0xd2ccba),
-    plaza2: linc(0xc3bcaa),
-    mud: linc(0x5d857a),
-    pebble: linc(0x8ca89c),
+    plaza1: linc(0xd4cebc),
+    plaza2: linc(0xc4bdaa),
+    mud: linc(0x5b897e),
+    pebble: linc(0x90afa2),
     dirt: linc(0x7d6548),
     willowLeaf: [0x82cf4a, 0x99dc5c, 0xffb7cc],
     lotusLeaf: [0x479e4a, 0x5ab056, 0x3b8c3f],
@@ -197,16 +230,20 @@ export const SEASON_PALETTES = {
   summer: {
     name: '荷风盛夏',
     icon: '🌿',
-    grass1: linc(0x5eb546),
-    grass2: linc(0x4ea13b),
-    grass3: linc(0x6ec452),
-    path1: linc(0xcfc9b8),
-    path2: linc(0xbfb8a6),
+    grass1: linc(0x4ea83c),
+    grass2: linc(0x3f9430),
+    grass3: linc(0x60ba49),
+    groundAccent: null,
+    groundAccentChance: 0,
+    path1: linc(0xd1cbb9),
+    path2: linc(0xc1baa8),
+    pathJointTint: null,
+    pathScatter: null,
     bank: linc(0xa49f94),
     bankDark: linc(0x858076),
-    plaza1: linc(0xcec8b7),
-    plaza2: linc(0xc1baa8),
-    mud: linc(0x528278),
+    plaza1: linc(0xd0cab9),
+    plaza2: linc(0xc2bba9),
+    mud: linc(0x4e8378),
     pebble: linc(0x88a89a),
     dirt: linc(0x7d6548),
     willowLeaf: [0x4ca838, 0x5ec046, 0x3f912f],
@@ -218,11 +255,17 @@ export const SEASON_PALETTES = {
   autumn: {
     name: '秋水红枫',
     icon: '🍁',
-    grass1: linc(0xb89642),
-    grass2: linc(0xa68236),
-    grass3: linc(0xc9a64f),
-    path1: linc(0xc9bfa8),
-    path2: linc(0xb8ad97),
+    // 济南真实秋色：青黄过渡草坪 + 银杏金叶与零星丹枫落叶毯（克制清朗不脏暗）
+    grass1: linc(0x9ea245),
+    grass2: linc(0x8a923d),
+    grass3: linc(0xb8a146),
+    groundAccent: [linc(0xf0bc34), linc(0xdc6b27), linc(0xe6a12c)],
+    groundAccentChance: 0.28,
+    groundAccentMix: 0.62,
+    path1: linc(0xcbc1aa),
+    path2: linc(0xbaaf98),
+    pathJointTint: null,
+    pathScatter: linc(0xebb532), // 步道零星银杏金叶
     bank: linc(0x968f82),
     bankDark: linc(0x787268),
     plaza1: linc(0xd9cfb8),
@@ -231,28 +274,35 @@ export const SEASON_PALETTES = {
     pebble: linc(0x859188),
     dirt: linc(0x785c3e),
     willowLeaf: [0xe6a129, 0xd96226, 0xf2c037],
-    lotusLeaf: [0x8c7b38, 0x786830, 0x9c8b42],
-    lotusFlower: [0xffcad4, 0xf5ebe0],
+    lotusLeaf: [0x827e3b, 0x6f6b32, 0x9c8840],
+    lotusFlower: [0xf7d0d8, 0xf5ebe0],
     showLotus: true,
     snow: false,
   },
   winter: {
     name: '大明雪韵',
     icon: '❄️',
-    grass1: linc(0xeef5fc),
-    grass2: linc(0xdfeaf5),
-    grass3: linc(0xf7fbff),
-    path1: linc(0xd8e2ed),
-    path2: linc(0xc8d4e0),
-    bank: linc(0xa8b4c2),
-    bankDark: linc(0x8894a3),
-    plaza1: linc(0xe8eff7),
-    plaza2: linc(0xd7e1ec),
-    mud: linc(0x6b8294),
-    pebble: linc(0x9cb0c2),
-    dirt: linc(0x8a8a94),
+    // 雪后初晴：清雅素雪草坡带淡淡晴空冷蓝阴影 + 「雪中清径」深青石步道强对比！
+    grass1: linc(0xf0f6fc),
+    grass2: linc(0xdde8f5),
+    grass3: linc(0xf9fcff),
+    groundAccent: [linc(0xd2e1f2), linc(0xffffff)],
+    groundAccentChance: 0.22,
+    groundAccentMix: 0.36,
+    path1: linc(0x7c8a9b),
+    path2: linc(0x6b788a),
+    pathJointTint: linc(0xeef5fc), // 清扫后深青石板缝间残留细雪
+    pathJointMix: 0.42,
+    pathScatter: linc(0xf2f8ff),
+    bank: linc(0x94a1b0),
+    bankDark: linc(0x758291),
+    plaza1: linc(0x9aa7b8),
+    plaza2: linc(0x8896a8),
+    mud: linc(0x537380),
+    pebble: linc(0x839ca8),
+    dirt: linc(0x7a7f8a),
     willowLeaf: [0xeaf4ff, 0xd5e6f7, 0x9eb2c4],
-    lotusLeaf: [0xdde8f2],
+    lotusLeaf: [0x8a7d68],
     lotusFlower: [0xffffff],
     showLotus: false,
     snow: true,
@@ -403,9 +453,13 @@ export class ChunkWorld {
       if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
       if (type === TERRAIN.WALKWAY) return pathAt(P, wx, wz);
       if (type === TERRAIN.ROAD) {
-        if (P.snow) return pathAt(P, wx, wz);
         const t = hash(Math.floor(wx / 3), Math.floor(wz / 3), 29);
-        return mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
+        const baseRoad = mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
+        // 冬季主环湖路保持清扫露出的深青石沥青（雪中清径），仅在零星处带薄霜微白
+        if (P.snow) {
+          return hash(wx, wz, 71) > 0.9 ? mixRGB(baseRoad, linc(0xdbe8f6), 0.35) : baseRoad;
+        }
+        return baseRoad;
       }
       if (type === TERRAIN.PLAZA) {
         // 西南门广场：4m×3m 条石错缝
@@ -679,9 +733,9 @@ export class ChunkWorld {
     }
   }
 
-  setNightFactor(nightFactor) {
-    this.lampMat.emissiveIntensity = 0.12 + nightFactor * 2.1;
-    this.lotusGlowMat.emissiveIntensity = 0.1 + nightFactor * 0.45;
+  setNightFactor(nightFactor, lampFactor = nightFactor) {
+    this.lampMat.emissiveIntensity = 0.12 + lampFactor * 2.1;
+    this.lotusGlowMat.emissiveIntensity = 0.06 + nightFactor * 0.22;
   }
 
   // 每帧更新 3D 荷叶与荷花宝座的随波轻晃 & 团团踩/坐时的真实弹性下沉！
@@ -855,9 +909,13 @@ export class ChunkWorld {
       if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
       if (type === TERRAIN.WALKWAY) return pathAt(P, wx, wz);
       if (type === TERRAIN.ROAD) {
-        if (P.snow) return pathAt(P, wx, wz);
         const t = hash(Math.floor(wx / 3), Math.floor(wz / 3), 29);
-        return mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
+        const baseRoad = mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
+        // 冬季主环湖路保持清扫露出的深青石沥青（雪中清径），仅在零星处带薄霜微白
+        if (P.snow) {
+          return hash(wx, wz, 71) > 0.9 ? mixRGB(baseRoad, linc(0xdbe8f6), 0.35) : baseRoad;
+        }
+        return baseRoad;
       }
       if (type === TERRAIN.PLAZA) {
         // 西南门广场：与远景保持一致的 4m×3m 条石错缝
@@ -1126,42 +1184,51 @@ export class ChunkWorld {
           continue;
         }
         if (roll < 0.27) {
-          const flowers = P.snow ? [0xf2f8ff, 0xe2eef8] : [0xff5c8a, 0xffd166, 0xc084fc, 0xff8fab];
-          addBox(jx - 1, baseY, jz - 1, jx + 1, baseY, jz + 1, P.snow ? 0xdde8f2 : 0x3b8c3f);
+          // 四季特色花坛：春连翘海棠 / 夏盛放花簇 / 秋明湖菊展 / 冬踏雪红梅蜡梅
+          const flowers = this.season === 'spring'
+            ? [0xf7d046, 0xffdf6b, 0xffc6d9, 0xfff5f8]
+            : this.season === 'autumn'
+              ? [0xf5b82e, 0xe87a24, 0xd94b64, 0xfff0b8]
+              : P.snow
+                ? [0xe0485a, 0xf6d468, 0xf2f8ff, 0xe6eff8]
+                : [0xff5c8a, 0xffd166, 0xc084fc, 0xff8fab];
+          const bedBase = P.snow ? 0xdde8f2 : (this.season === 'autumn' ? 0x6b7c38 : 0x3b8c3f);
+          addBox(jx - 1, baseY, jz - 1, jx + 1, baseY, jz + 1, bedBase);
           for (const [fx, fz] of [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]]) {
             const fc = flowers[Math.floor(hash(jx + fx, jz + fz, 19) * flowers.length)];
             addBox3D(b, jx + fx + 0.15, baseY + 1, jz + fz + 0.15, 0.7, 0.65, 0.7, fc);
-            addBox3D(b, jx + fx + 0.35, baseY + 1.65, jz + fz + 0.35, 0.3, 0.22, 0.3, 0xffe066); // 金黄花蕊
+            addBox3D(b, jx + fx + 0.35, baseY + 1.65, jz + fz + 0.35, 0.3, 0.22, 0.3, P.snow ? 0xfff7d6 : 0xffe066);
           }
           continue;
         }
       }
     }
 
-    // 1.5 近岸浅滩 3D 菖蒲香蒲芦苇丛 + 水底摇曳水草 & 彩石（透过清亮翡翠水直接可见！）
+    // 1.5 近岸浅滩 3D 菖蒲香蒲芦苇丛 + 水底摇曳水草 & 彩石（冬日寒芦挂雪，映衬不冻深碧泉水！）
     for (let wz = Z0 + 2; wz < Z0 + S; wz += 6) {
       for (let wx = X0 + 2; wx < X0 + S; wx += 6) {
         const t = sampleTerrain(wx, wz);
         if (!t.isWater) continue;
         const wd = getWaterSignedDist(wx, wz);
-        if (wd > 0.6 && wd < 3.2 && !P.snow && hash(wx, wz, 41) < 0.34) {
-          // 岸畔立体翠绿香蒲丛 + 棕褐蒲棒（3D 体素茎秆）
-          const reedC = this.season === 'autumn' ? 0xc29b48 : 0x43a047;
-          addBox3D(b, wx + 0.1, -1.0, wz + 0.1, 0.24, 2.5, 0.24, reedC);
-          addBox3D(b, wx + 0.65, -1.0, wz + 0.45, 0.22, 2.9, 0.22, reedC);
-          addBox3D(b, wx + 0.6, 1.45, wz + 0.4, 0.32, 0.55, 0.32, 0x6d4527); // 立体香蒲棒！
-          addBox3D(b, wx - 0.3, -1.0, wz + 0.55, 0.22, 2.1, 0.22, 0x56b858);
-        } else if (wd >= 1.5 && wd < 11.0 && hash(wx, wz, 43) < 0.38) {
-          // 浅水底立体水草与青灰礁石点缀（复刻参考海报清澈水底细节！）
-          addBox3D(b, wx, -1.2, wz, 1.1, 0.55, 0.9, 0x607d78);
-          if (!P.snow) {
-            addBox3D(b, wx + 0.3, -1.0, wz + 0.2, 0.25, 0.75, 0.25, 0x2c8a56);
+        if (wd > 0.6 && wd < 3.2 && hash(wx, wz, 41) < (P.snow ? 0.24 : 0.34)) {
+          const reedC = P.snow ? 0xb5a488 : (this.season === 'autumn' ? 0xc29b48 : (this.season === 'spring' ? 0x5cc458 : 0x43a047));
+          addBox3D(b, wx + 0.1, -1.0, wz + 0.1, 0.24, P.snow ? 2.0 : 2.5, 0.24, reedC);
+          addBox3D(b, wx + 0.65, -1.0, wz + 0.45, 0.22, P.snow ? 2.3 : 2.9, 0.22, reedC);
+          if (P.snow) {
+            addBox3D(b, wx + 0.58, 1.32, wz + 0.38, 0.36, 0.22, 0.36, 0xf2f8ff); // 寒芦挂薄雪
+          } else {
+            addBox3D(b, wx + 0.6, 1.45, wz + 0.4, 0.32, 0.55, 0.32, 0x6d4527); // 立体香蒲棒
+            addBox3D(b, wx - 0.3, -1.0, wz + 0.55, 0.22, 2.1, 0.22, this.season === 'autumn' ? 0xd2b360 : 0x56b858);
           }
+        } else if (wd >= 1.5 && wd < 11.0 && hash(wx, wz, 43) < 0.38) {
+          // 浅水底立体水草与青灰礁石点缀（泉水清澈见底，四季可见！）
+          addBox3D(b, wx, -1.2, wz, 1.1, 0.55, 0.9, 0x607d78);
+          addBox3D(b, wx + 0.3, -1.0, wz + 0.2, 0.25, 0.75, 0.25, P.snow ? 0x266e4e : 0x2c8a56);
         }
       }
     }
 
-    // 2. 100% 全 3D 立体荷花池（彻底清除 2D 薄片！带水下荷梗、厚实缺口荷叶、微翘卷边、露珠、双层立体花瓣与金黄莲蓬，大荷叶可真实踩踏！）
+    // 2. 100% 全 3D 立体荷花池（夏盛放荷浪 / 秋残荷莲蓬 / 冬水墨枯梗覆薄雪，春开阔镜水留白！）
     if (P.showLotus) {
       for (const lz of LOTUS_ZONES) {
         if (lz.x + lz.r < X0 || lz.x - lz.r > X0 + S || lz.z + lz.r < Z0 || lz.z - lz.r > Z0 + S) continue;
@@ -1171,7 +1238,6 @@ export class ChunkWorld {
           for (let wx = X0 + 2; wx < X0 + S; wx += step) {
             const d = Math.hypot(wx - lz.x, wz - lz.z);
             if (d > lz.r) continue;
-            // 避开精选独立英雄王莲/荷花宝座坐标防重叠
             if (HERO_LOTUS_SPOTS.some((hs) => Math.hypot(wx - hs.x, wz - hs.z) < 4.5)) continue;
             const density = 1 - d / lz.r;
             if (hash(wx, wz, 21) > density * (lz.smallPond ? 0.85 : 0.76)) continue;
@@ -1182,27 +1248,22 @@ export class ChunkWorld {
             const isTall = !lz.smallPond && hash(wx, wz, 26) < 0.38;
             const padY = lz.smallPond ? 0.06 : (isTall ? 0.65 : 0.14);
 
-            // 水下立体青绿荷梗（从水底 y=-1.5 一直长到荷叶底面！）
-            addBox3D(b, wx + 0.36, -1.4, wz + 0.36, 0.24, padY + 1.45, 0.24, 0x2a6e32);
+            addBox3D(b, wx + 0.36, -1.4, wz + 0.36, 0.24, padY + 1.45, 0.24, this.season === 'autumn' ? 0x625a34 : 0x2a6e32);
 
             if (lz.smallPond) {
-              // 遐园小荷塘精致浮水睡莲叶（1.4m 径贴水片群，还原 10/13 号实景）
               addBox3D(b, wx - 0.55, padY, wz - 0.30, 1.5, 0.14, 1.05, leafC);
               addBox3D(b, wx - 0.30, padY, wz - 0.55, 1.05, 0.14, 1.5, leafC);
             } else {
-              // 3D 立体十字圆盘荷叶（厚 0.24m + 微翘立体叶缘 + V 形缺口 + 晶莹露珠！）
               addBox3D(b, wx - 0.85, padY, wz - 0.45, 2.7, 0.24, 1.9, leafC);
               addBox3D(b, wx - 0.45, padY, wz - 0.85, 1.9, 0.24, 2.7, leafC);
-              // 荷叶边缘微翘立体卷边（留出一侧经典 V 形缺口）
               addBox3D(b, wx - 0.85, padY + 0.2, wz - 0.45, 0.28, 0.14, 1.9, rimC);
               addBox3D(b, wx + 1.57, padY + 0.2, wz - 0.45, 0.28, 0.14, 1.9, rimC);
               addBox3D(b, wx - 0.45, padY + 0.2, wz - 0.85, 1.9, 0.14, 0.28, rimC);
-              if (hash(wx, wz, 29) < 0.5) {
-                addBox3D(b, wx + 0.55, padY + 0.24, wz + 0.45, 0.24, 0.18, 0.24, 0xe0f8ff); // 3D 露珠
+              if (this.season === 'summer' && hash(wx, wz, 29) < 0.5) {
+                addBox3D(b, wx + 0.55, padY + 0.24, wz + 0.45, 0.24, 0.18, 0.24, 0xe0f8ff);
               }
             }
 
-            // 注册这片 3D 荷叶为可踩踏平台（团团在任何荷塘都能踩着荷叶轻功水上漂！）
             if (this.collider) {
               const pid = `chunk_pad_${wx}_${wz}`;
               this.collider.addLotusPad({
@@ -1216,20 +1277,44 @@ export class ChunkWorld {
               padIds.push(pid);
             }
 
-            // 3D 多层立体盛放荷花（立体花托 + 外层舒展花瓣 + 内层抱合花瓣 + 金黄莲蓬花蕊）
-            if (hash(wx, wz, 24) < 0.38) {
+            // 盛夏荷花满塘盛放；秋季以金褐莲蓬为主、零星晚莲点缀
+            const flowerRoll = hash(wx, wz, 24);
+            if (this.season === 'autumn' && flowerRoll < 0.34) {
+              const fx = wx + 1.35, fz = wz + 0.85;
+              const fy = padY + 0.72;
+              addBox3D(b, fx + 0.38, -1.4, fz + 0.38, 0.2, fy + 1.45, 0.2, 0x6b5c34);
+              addBox3D(b, fx + 0.16, fy, fz + 0.16, 0.64, 0.28, 0.64, 0x8f7438); // 秋日饱满莲蓬
+              addBox3D(b, fx + 0.26, fy + 0.26, fz + 0.26, 0.44, 0.14, 0.44, 0xd4a438);
+            } else if (flowerRoll < (this.season === 'autumn' ? 0.42 : 0.38)) {
               const fHex = P.lotusFlower[Math.floor(hash(wx, wz, 25) * P.lotusFlower.length)];
               const fx = wx + 1.35, fz = wz + 0.85;
               const fy = padY + 0.55;
-              addBox3D(b, fx + 0.38, -1.4, fz + 0.38, 0.24, fy + 1.45, 0.24, 0x2f7d38); // 独立花茎
-              addBox3D(b, fx + 0.15, fy - 0.12, fz + 0.15, 0.7, 0.18, 0.7, 0x4ca84c);   // 绿色花萼托
-              // 外层十字立体花瓣
+              addBox3D(b, fx + 0.38, -1.4, fz + 0.38, 0.24, fy + 1.45, 0.24, 0x2f7d38);
+              addBox3D(b, fx + 0.15, fy - 0.12, fz + 0.15, 0.7, 0.18, 0.7, 0x4ca84c);
               addBox3D(b, fx - 0.25, fy, fz + 0.1, 1.5, 0.36, 0.8, fHex);
               addBox3D(b, fx + 0.1, fy, fz - 0.25, 0.8, 0.36, 1.5, fHex);
-              // 内层高耸花瓣与金黄莲蓬蕊
               addBox3D(b, fx + 0.05, fy + 0.32, fz + 0.05, 0.9, 0.42, 0.9, 0xfff3f7);
               addBox3D(b, fx + 0.28, fy + 0.72, fz + 0.28, 0.44, 0.24, 0.44, 0xffcf38);
             }
+          }
+        }
+      }
+    } else if (P.snow) {
+      // 2.5 冬日大明湖水墨「残荷」：不冻碧波中稀疏挺立的枯褐折梗与覆薄雪残蓬（纯写意布景，不注册踩踏碰撞）
+      for (const lz of LOTUS_ZONES) {
+        if (lz.x + lz.r < X0 || lz.x - lz.r > X0 + S || lz.z + lz.r < Z0 || lz.z - lz.r > Z0 + S) continue;
+        const step = lz.smallPond ? 5 : 7;
+        for (let wz = Z0 + 2; wz < Z0 + S; wz += step) {
+          for (let wx = X0 + 2; wx < X0 + S; wx += step) {
+            const d = Math.hypot(wx - lz.x, wz - lz.z);
+            if (d > lz.r) continue;
+            if (hash(wx, wz, 79) > (1 - d / lz.r) * 0.48) continue;
+            if (getWaterSignedDist(wx, wz) < 1.5) continue;
+            const stemH = 0.75 + hash(wx, wz, 83) * 0.85;
+            addBox3D(b, wx + 0.38, -0.8, wz + 0.38, 0.18, stemH + 0.85, 0.18, 0x6e5b44);
+            // 折垂枯叶/残蓬覆一小撮白雪
+            addBox3D(b, wx + 0.12, stemH, wz + 0.16, 0.68, 0.18, 0.56, 0x7d6a50);
+            addBox3D(b, wx + 0.18, stemH + 0.16, wz + 0.22, 0.54, 0.12, 0.44, 0xeef6ff);
           }
         }
       }

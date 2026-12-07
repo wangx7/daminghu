@@ -10,10 +10,15 @@ import {
 import type { TabletopHudSnapshot } from '@daminghu/engine-core';
 import {
   DEFAULT_ROOM_CONFIG,
+  FESTIVAL_LABELS,
   SEASON_LABELS,
   TIME_PERIOD_LABELS,
+  WEATHER_LABELS,
+  computeJinanAstronomy,
+  detectCurrentFestival,
   detectCurrentSeason,
   detectCurrentTimePeriod,
+  formatDurationHM,
   getSkinForSeason,
   isValidAvatarPreset,
   isValidCustomAvatarDataUrl,
@@ -50,9 +55,12 @@ const DIVINATION_STORAGE_KEY = STORAGE_KEYS.divination;
 const PREFS_STORAGE_KEY = STORAGE_KEYS.prefs;
 
 export const useGameStore = defineStore('game', () => {
-  const initialSeason = detectCurrentSeason();
+  const now = new Date();
+  const initialAstro = computeJinanAstronomy(now);
+  const initialSeason = detectCurrentSeason(now);
   const initialSkinId = getSkinForSeason(initialSeason);
-  const initialTimePeriod = detectCurrentTimePeriod();
+  const initialTimePeriod = detectCurrentTimePeriod(now, initialAstro);
+  const initialFestival = detectCurrentFestival(now);
   const saved = loadGameUnlocks(initialSkinId);
   const savedPrefs = loadGamePreferences();
 
@@ -92,13 +100,28 @@ export const useGameStore = defineStore('game', () => {
     fireworkId: null,
     sittingAnywhere: false,
     activeEmote: null,
-    isNightView: initialTimePeriod === 'night' || initialTimePeriod === 'sunset',
+    isNightView:
+      initialTimePeriod === 'evening' ||
+      initialTimePeriod === 'midnight' ||
+      initialTimePeriod === 'sunset',
     weaponCooldownRatio: 0,
     aimTarget: null,
     season: initialSeason,
     seasonLabel: SEASON_LABELS[initialSeason],
+    timePeriod: initialTimePeriod,
     timeLabel: TIME_PERIOD_LABELS[initialTimePeriod],
-    chaoranLit: initialTimePeriod === 'night',
+    weather: 'clear',
+    weatherLabel: WEATHER_LABELS.clear,
+    festival: initialFestival,
+    festivalLabel: FESTIVAL_LABELS[initialFestival],
+    scenePresetId: null,
+    liveEnvironment: true,
+    manualMoonPhase: null,
+    moonPhaseKey: initialAstro.moonPhaseKey,
+    moonPhaseLabel: initialAstro.moonPhaseLabel,
+    solarTerm: initialAstro.solarTerm,
+    dayLengthLabel: formatDurationHM(initialAstro.dayLengthHours),
+    chaoranLit: initialTimePeriod === 'evening',
     minghuShowActive: false,
     directorActive: false,
     bgmScene: 'day',

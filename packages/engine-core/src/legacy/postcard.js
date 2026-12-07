@@ -111,14 +111,20 @@ export function capturePostcard({ renderer, renderScene, player, sky, sound, cre
   ctx.font = '21px WK, "PingFang SC", serif';
   ctx.fillText(lm.poem || '四面荷花三面柳，一城山色半城湖。', 44, 782, W - 460);
 
-  // 右侧落款日期与时辰
+  // 右侧落款日期与时辰、节气月相（优先读取当前生效的覆盖月相，确保所拍即所写）
+  const astro = sky?.astronomy;
+  const activeMoonLabel = sky?.getMoonPhaseLabel ? sky.getMoonPhaseLabel() : astro?.moonPhaseLabel;
+  const subParts = [];
+  if (astro?.solarTerm) subParts.push(astro.solarTerm);
+  if (activeMoonLabel) subParts.push(activeMoonLabel);
+  const subInscription = subParts.length > 0 ? `${subParts.join(' · ')} · 团团泉城数字体素游记` : '团团泉城数字体素游记';
   ctx.textAlign = 'right';
   ctx.fillStyle = '#6f5e48';
   ctx.font = '18px WK, "PingFang SC", sans-serif';
   ctx.fillText(`拍摄于 ${dateStr} · ${timeName}`, W - 126, 744);
   ctx.fillStyle = '#8b7a62';
   ctx.font = '16px WK, "PingFang SC", sans-serif';
-  ctx.fillText('团团泉城数字体素游记', W - 126, 776);
+  ctx.fillText(subInscription, W - 126, 776);
 
   // 右下角朱砂方印「游历明湖」
   const sealX = W - 106, sealY = 716, sealS = 64;

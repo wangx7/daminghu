@@ -76,7 +76,7 @@ declare module './legacy/world.js' {
     update(px: number, pz: number, maxBuildPerFrame?: number, budgetMs?: number): void;
     primeAround(px: number, pz: number, radius?: number): void;
     updateHeroLotuses(elapsed: number, dt: number, player: unknown): void;
-    setNightFactor(nightFactor: number): void;
+    setNightFactor(nightFactor: number, lampFactor?: number): void;
     dispose(): void;
   }
 }
@@ -134,8 +134,12 @@ declare module './legacy/sky.js' {
   export class SkyAndLighting {
     mode: string;
     nightFactor: number;
+    lampFactor: number;
     chaoranLit: boolean;
     chaoranGlowVal: number;
+    season: string;
+    liveAstronomy: boolean;
+    astronomy: any;
     constructor(
       scene: THREE.Scene,
       renderer: THREE.WebGLRenderer,
@@ -147,7 +151,18 @@ declare module './legacy/sky.js' {
     );
     resize(w: number, h: number): void;
     getModeName(): string;
-    setMode(mode: string): void;
+    getMoonPhaseLabel(): string;
+    syncAstronomy(opts?: {
+      season?: string;
+      date?: Date;
+      liveAstronomy?: boolean;
+      manualMoonPhase?: string | null;
+      moonScaleBoost?: number;
+      moonWarmTint?: number;
+    }): any;
+    setMode(mode: string, opts?: { preserveLive?: boolean; season?: string; date?: Date }): void;
+    setWeather(weather: string): void;
+    triggerLightningFlash(strength?: number): void;
     cycleMode(): string;
     setChaoranLit(lit: boolean): void;
     setQuality(level: 'low' | 'medium' | 'high'): void;
@@ -166,6 +181,8 @@ declare module './legacy/audio.js' {
     enabled: boolean;
     unlock(sharedCtx?: AudioContext | null): void;
     toggleMute(): boolean;
+    setWeather(weather: string): void;
+    playThunder(intensity?: number): void;
     playChime(): void;
     playShutter(): void;
     playSplash(): void;

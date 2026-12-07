@@ -909,9 +909,9 @@ export function buildLakeWallsAndScenery(scene, solidMat, collider, snowMeshes) 
 
   return {
     waterPosts,
-    update(_t, nightFactor) {
-      glowMat.emissiveIntensity = 0.2 + nightFactor * 1.65;
-      mountains.uniforms.uNight.value = nightFactor;
+    update(_t, lampFactor, skyNightFactor = lampFactor) {
+      glowMat.emissiveIntensity = 0.2 + lampFactor * 1.65;
+      mountains.uniforms.uNight.value = skyNightFactor;
     },
   };
 }

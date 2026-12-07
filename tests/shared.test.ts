@@ -3,36 +3,52 @@ import test from 'node:test';
 import {
   AVATAR_PRESETS,
   AVATAR_PRESET_MAP,
+  FESTIVAL_LABELS,
+  FESTIVAL_ORDER,
   FIREWORK_TOOLS,
   HEXAGRAMS_64,
+  MOON_PHASE_LABELS,
   PLAYER_ACTIONS,
   PLAYER_ACTION_MAP,
   PLAYER_TITLE_PRESETS,
+  SCENE_PRESETS,
   SEASON_LABELS,
   SEASON_ORDER,
   SEASON_SKINS,
   SKIN_MAP,
   TIME_PERIOD_LABELS,
   TIME_PERIOD_ORDER,
+  WEATHER_LABELS,
+  WEATHER_ORDER,
   WEAPON_CATALOG,
   WEAPON_MAP,
   answerFollowUpQuestion,
+  buildShowcaseMoonVectors,
   castBaZi,
   castCeZi,
   castLiuYao,
   castMeiHua,
   castXiaoLiuRen,
+  computeJinanAstronomy,
+  detectCurrentFestival,
   detectCurrentSeason,
   detectCurrentTimePeriod,
   detectDefaultSkinId,
   detectTopicFromQuestion,
   evaluateTiYong,
+  formatDurationHM,
+  formatHourHM,
   getHexagramByTrigrams,
   getSkinForSeason,
+  gregorianToLunar,
   isValidAvatarPreset,
   isValidCustomAvatarDataUrl,
+  normalizeTimePeriod,
   pickQuizQuestion,
   pickRandomNickname,
+  resolveLivingActivity,
+  resolveSeasonForWeather,
+  resolveWeatherForSeason,
   sanitizeNickname,
   sanitizeProfileBio,
   sanitizeProfileTitle,
@@ -182,15 +198,22 @@ test('divination & quiz fixes: moving-line topicAdvice consistency, BaZi date cl
   assert.equal(picked.id, 'p12');
 });
 
-test('environment defaults: detectCurrentSeason and detectCurrentTimePeriod follow real calendar and clock', () => {
+test('environment defaults: detectCurrentSeason and detectCurrentTimePeriod follow Jinan real calendar and astronomy', () => {
   assert.deepEqual(SEASON_ORDER, ['spring', 'summer', 'autumn', 'winter']);
   for (const s of SEASON_ORDER) {
     assert.ok(SEASON_LABELS[s].length > 0);
   }
-  assert.deepEqual(TIME_PERIOD_ORDER, ['dawn', 'morning', 'noon', 'afternoon', 'sunset', 'night']);
+  assert.deepEqual(TIME_PERIOD_ORDER, ['dawn', 'morning', 'noon', 'sunset', 'evening', 'midnight']);
   for (const tp of TIME_PERIOD_ORDER) {
     assert.ok(TIME_PERIOD_LABELS[tp].length > 0);
   }
+  assert.equal(normalizeTimePeriod('afternoon'), 'noon');
+  assert.equal(normalizeTimePeriod('night'), 'evening');
+  assert.equal(WEATHER_ORDER.length, 5);
+  for (const w of WEATHER_ORDER) assert.ok(WEATHER_LABELS[w].length > 0);
+  assert.equal(FESTIVAL_ORDER.length, 6);
+  for (const f of FESTIVAL_ORDER) assert.ok(FESTIVAL_LABELS[f].length > 0);
+  assert.equal(SCENE_PRESETS.length, 8);
 
   // 全年 12 个月按北半球气象四季映射：3-5 春、6-8 夏、9-11 秋、12-2 冬
   const expectedByMonth = [
@@ -208,14 +231,19 @@ test('environment defaults: detectCurrentSeason and detectCurrentTimePeriod foll
     );
   }
 
-  // 6 大时辰边界核验
-  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 6, 0)), 'dawn');
-  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 9, 0)), 'morning');
-  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 12, 30)), 'noon');
-  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 15, 30)), 'afternoon');
-  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 18, 33)), 'sunset');
-  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 21, 0)), 'night');
-  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 6, 3, 0)), 'night');
+  // 冬至（昼短夜长：~07:23 日出、~17:01 日落）6 大精华时相边界核验
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 21, 7, 15)), 'dawn');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 21, 9, 30)), 'morning');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 21, 12, 30)), 'noon');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 21, 16, 30)), 'sunset');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 21, 18, 0)), 'evening'); // 冬天 18:00 已华灯初上
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 21, 22, 30)), 'midnight');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 11, 21, 3, 0)), 'midnight');
+
+  // 夏至（昼长夜短：~04:53 日出、~19:34 日落）19:00 仍在夕阳晚照，20:30 才入华灯夜
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 5, 21, 5, 0)), 'dawn');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 5, 21, 19, 0)), 'sunset');
+  assert.equal(detectCurrentTimePeriod(new Date(2026, 5, 21, 20, 30)), 'evening');
 
   // 四季默认华服映射
   assert.equal(getSkinForSeason('spring'), 'spring_willow');
@@ -226,6 +254,75 @@ test('environment defaults: detectCurrentSeason and detectCurrentTimePeriod foll
   assert.equal(detectDefaultSkinId(new Date(2026, 6, 15)), 'summer_lotus');
   assert.equal(detectDefaultSkinId(new Date(2026, 9, 15)), 'autumn_maple');
   assert.equal(detectDefaultSkinId(new Date(2026, 11, 6)), 'winter_snow');
+});
+
+test('Jinan astronomy: day length, solar altitude, lunar phases, Chinese lunar calendar, festivals & living activity', () => {
+  // 1) 夏至昼长夜短 vs 冬至昼短夜长（济南 36.67°N, 117.02°E）
+  const summerSolstice = computeJinanAstronomy(new Date(2026, 5, 22, 12, 14));
+  const winterSolstice = computeJinanAstronomy(new Date(2026, 11, 22, 12, 10));
+  assert.ok(summerSolstice.dayLengthHours > 14.4 && summerSolstice.dayLengthHours < 14.9, `summer dayLength=${summerSolstice.dayLengthHours}`);
+  assert.ok(winterSolstice.dayLengthHours > 9.4 && winterSolstice.dayLengthHours < 9.9, `winter dayLength=${winterSolstice.dayLengthHours}`);
+  assert.ok(summerSolstice.dayLengthHours - winterSolstice.dayLengthHours > 4.8);
+  assert.ok(summerSolstice.sunAltitudeDeg > 75 && summerSolstice.sunAltitudeDeg < 78);
+  assert.ok(winterSolstice.sunAltitudeDeg > 28.5 && winterSolstice.sunAltitudeDeg < 31.5);
+  assert.ok(summerSolstice.sunsetHour > 19.3 && summerSolstice.sunsetHour < 19.8);
+  assert.ok(winterSolstice.sunsetHour > 16.8 && winterSolstice.sunsetHour < 17.3);
+  assert.equal(summerSolstice.solarTerm, '夏至');
+  assert.equal(winterSolstice.solarTerm, '冬至');
+  assert.equal(formatHourHM(17.5), '17:30');
+  assert.equal(formatDurationHM(9.65), '9时39分');
+
+  // 2) 1990–2060 压缩农历表与 5 大节庆精确校验
+  const springFest2026 = gregorianToLunar(new Date(2026, 1, 17));
+  assert.equal(springFest2026.month, 1);
+  assert.equal(springFest2026.day, 1);
+  assert.equal(springFest2026.label, '正月初一');
+  assert.equal(detectCurrentFestival(new Date(2026, 1, 17)), 'spring_festival');
+
+  const dragonBoat2026 = gregorianToLunar(new Date(2026, 5, 19));
+  assert.equal(dragonBoat2026.label, '五月初五');
+  assert.equal(detectCurrentFestival(new Date(2026, 5, 19)), 'dragon_boat');
+
+  const midAutumn2026 = gregorianToLunar(new Date(2026, 8, 25));
+  assert.equal(midAutumn2026.label, '八月十五');
+  assert.equal(detectCurrentFestival(new Date(2026, 8, 25)), 'mid_autumn');
+
+  assert.equal(detectCurrentFestival(new Date(2026, 0, 1)), 'new_year');
+  assert.equal(detectCurrentFestival(new Date(2026, 9, 1)), 'national_day');
+  assert.equal(detectCurrentFestival(new Date(2026, 3, 12)), 'none');
+
+  // 3) 月相圆缺：正月初一近新月、中秋八月十五近满月
+  const newMoonSnap = computeJinanAstronomy(new Date(2026, 1, 17, 20, 0));
+  const fullMoonSnap = computeJinanAstronomy(new Date(2026, 8, 25, 22, 0));
+  assert.ok(newMoonSnap.moonIllumination < 0.05, `new moon illum=${newMoonSnap.moonIllumination}`);
+  assert.equal(newMoonSnap.moonPhaseKey, 'new');
+  assert.ok(fullMoonSnap.moonIllumination > 0.95, `full moon illum=${fullMoonSnap.moonIllumination}`);
+  assert.equal(fullMoonSnap.moonPhaseKey, 'full');
+  assert.equal(MOON_PHASE_LABELS[fullMoonSnap.moonPhaseKey], '满月');
+
+  // 展示月相向量物理一致性（满月光源指向 -moonDir，新月指向 +moonDir）
+  const fullVec = buildShowcaseMoonVectors('full');
+  const fullDot =
+    fullVec.moonDir[0] * fullVec.moonLightDir[0] +
+    fullVec.moonDir[1] * fullVec.moonLightDir[1] +
+    fullVec.moonDir[2] * fullVec.moonLightDir[2];
+  assert.ok(fullDot < -0.99, `full moon dot=${fullDot}`);
+
+  // 4) 活体生态作息（华灯夜热闹亮灯 vs 深夜归寝熄灯）与防穿帮联动
+  const eveningAct = resolveLivingActivity('evening', 'clear');
+  const midnightAct = resolveLivingActivity('midnight', 'clear');
+  assert.equal(eveningAct.defaultChaoranLit, true);
+  assert.equal(eveningAct.busActive, true);
+  assert.ok(eveningAct.pedestrianRatio >= 0.8);
+  assert.equal(eveningAct.lampIntensity, 1.0);
+  assert.equal(midnightAct.defaultChaoranLit, false);
+  assert.equal(midnightAct.busActive, false);
+  assert.ok(midnightAct.pedestrianRatio <= 0.05);
+  assert.ok(midnightAct.lampIntensity <= 0.25);
+
+  assert.equal(resolveSeasonForWeather('summer', 'heavy_snow'), 'winter');
+  assert.equal(resolveWeatherForSeason('summer', 'heavy_snow'), 'clear');
+  assert.equal(resolveWeatherForSeason('winter', 'thunderstorm'), 'heavy_snow');
 });
 
 test('player profile: presets, sanitizers and avatar validation', () => {

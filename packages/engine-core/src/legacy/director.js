@@ -32,7 +32,7 @@ const TOUR_SHOTS = [
     lookFrom: [-185, 5, 118],
     lookTo: [-218, 5, 145],
     duration: 7.0,
-    timeMode: 'afternoon',
+    timeMode: 'morning',
     chaoranLit: false,
   },
   {
@@ -43,7 +43,7 @@ const TOUR_SHOTS = [
     lookFrom: [512, 24, -70],
     lookTo: [512, 28, -70],
     duration: 8.5,
-    timeMode: 'night',
+    timeMode: 'evening',
     chaoranLit: true,
   },
   {
