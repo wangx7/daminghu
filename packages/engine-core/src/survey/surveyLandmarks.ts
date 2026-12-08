@@ -4,7 +4,6 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { WorldCollider } from '../legacy/collider.js';
 import { disposeObject3D } from '../threeDispose';
-import { FineVox } from '../legacy/fine_vox.js';
 import {
   parseLandmarkManifest,
   transformColliderBox,
@@ -14,100 +13,46 @@ import {
 const SURVEY_COLLIDER_SCOPE = 'survey_landmarks';
 const DEFAULT_LOAD_CONCURRENCY = 6;
 const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
-// 遐园实测模型：提亮烘焙过暗的瓦面/青砖、将讲堂前石桥与玉佩桥的纯白高光调回青石，并补足望柱与石凳
-function refineXiayuan(obj: THREE.Object3D): Array<[number, number, number, number, number, number]> {
-  const extraColliders: Array<[number, number, number, number, number, number]> = [];
-  obj.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
-  const toObj = new THREE.Matrix4();
-  const v = new THREE.Vector3();
+// 遐园实测模型：注入昼夜自适应柔和漫反射环境补光（解决朝东/朝北背光面黑成剪影的问题），并保留极暗阴角温和提亮
+function refineXiayuan(
+  obj: THREE.Object3D,
+  fillUniform: { value: number },
+): Array<[number, number, number, number, number, number]> {
+  const seenMats = new Set<THREE.Material>();
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const geo = mesh.geometry as THREE.BufferGeometry;
-    const col = geo?.attributes?.color as THREE.BufferAttribute | undefined;
-    const pos = geo?.attributes?.position as THREE.BufferAttribute | undefined;
-    if (!col || !pos) return;
-    // 雪帽与自发光窗纸不动
     if (mesh.name.startsWith('snow-cap') || mesh.name.includes('glow')) return;
-    toObj.copy(inv).multiply(mesh.matrixWorld);
-    let changed = 0;
-    for (let i = 0; i < col.count; i++) {
-      const r = col.getX(i), g = col.getY(i), b = col.getZ(i);
-      // 只处理模型里烘死成近黑的屋面/墙体，换成灰瓦、青砖可读的明度
-      if (Math.max(r, g, b) >= 0.16) continue;
-      v.fromBufferAttribute(pos, i).applyMatrix4(toObj);
-      const n = 0.28 + (((Math.floor(v.x * 2) + Math.floor(v.z * 2)) & 3) * 0.01);
-      col.setXYZ(i, n, n + 0.01, n + 0.03);
-      changed++;
-    }
-    if (changed > 0) col.needsUpdate = true;
-  });
-
-  // 讲堂前宽阶与玉佩桥：模型烘成纯白，远看像扶梯/塑料；改青石并补望柱、石凳
-  const stone = new THREE.Color(0x8f897e);
-  const boxes: Array<[number, number, number, number, number, number]> = [
-    [-373.6, 2.2, 161, -365.4, 6.4, 172.6],  // 讲堂前中轴石桥（跨玉带河，两端踏步）
-    [-396, 1.9, 164, -380, 6.6, 176],        // 玉佩桥
-  ];
-  obj.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const geo = mesh.geometry as THREE.BufferGeometry;
-    const col = geo?.attributes?.color as THREE.BufferAttribute | undefined;
-    const pos = geo?.attributes?.position as THREE.BufferAttribute | undefined;
-    if (!col || !pos || mesh.name.startsWith('snow-cap')) return;
-    toObj.copy(inv).multiply(mesh.matrixWorld);
-    for (let i = 0; i < col.count; i++) {
-      if (Math.max(col.getX(i), col.getY(i), col.getZ(i)) < 0.45) continue;
-      v.fromBufferAttribute(pos, i).applyMatrix4(toObj);
-      const wx = v.x + obj.position.x;
-      const wy = v.y + obj.position.y;
-      const wz = v.z + obj.position.z;
-      for (const b of boxes) {
-        if (wx > b[0] && wx < b[3] && wy > b[1] && wy < b[4] && wz > b[2] && wz < b[5]) {
-          col.setXYZ(i, stone.r, stone.g, stone.b);
-          break;
-        }
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (!mat || seenMats.has(mat)) continue;
+      seenMats.add(mat);
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        // 避免触碰自发光暖灯材质（仅对建筑漫反射/牌匾材质加柔和天光间接补光）
+        const isPureGlow = !mat.map && mat.emissiveIntensity > 0.05 && mat.emissive.r > 0.5;
+        if (isPureGlow) continue;
+        mat.roughness = Math.max(mat.roughness, 0.84);
+        mat.metalness = Math.min(mat.metalness, 0.02);
+        const prevCompile = mat.onBeforeCompile;
+        mat.customProgramCacheKey = () => 'xiayuan_ambient_fill_v1';
+        mat.onBeforeCompile = (shader, renderer) => {
+          prevCompile?.call(mat, shader, renderer);
+          shader.uniforms.uXiayuanFill = fillUniform;
+          shader.fragmentShader = shader.fragmentShader
+            .replace(
+              '#include <common>',
+              '#include <common>\nuniform float uXiayuanFill;',
+            )
+            .replace(
+              '#include <emissivemap_fragment>',
+              '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uXiayuanFill;',
+            );
+        };
+        mat.needsUpdate = true;
       }
     }
-    col.needsUpdate = true;
   });
-
-  // 望柱与抱鼓石（体素）
-  const stoneMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
-  const v2 = new FineVox(0.25);
-  const ox = obj.position.x, oy = obj.position.y, oz = obj.position.z;
-  const post = (wx: number, wz: number, y0: number, h: number) => {
-    const lx = wx - ox, lz = wz - oz;
-    v2.mBox(lx - 0.16, y0 - oy, lz - 0.16, lx + 0.16, y0 - oy + h, lz + 0.16, 0x7f7a70);
-    extraColliders.push([wx - 0.16, y0, wz - 0.16, wx + 0.16, y0 + h, wz + 0.16]);
-  };
-  post(-375.2, 158.6, 5.2, 1.0); post(-362.8, 158.6, 5.2, 1.0);
-  post(-375.2, 172.2, 2.0, 1.0); post(-362.8, 172.2, 2.0, 1.0);
-  for (const [wx, wz] of [[-375.2, 172.2], [-362.8, 172.2]]) {
-    const lx = wx - ox, lz = wz - oz;
-    v2.mBox(lx - 0.45, 2.0 - oy, lz - 0.3, lx + 0.45, 2.72 - oy, lz + 0.3, 0x827d73);
-    extraColliders.push([wx - 0.45, 2.0, wz - 0.3, wx + 0.45, 2.72, wz + 0.3]);
-  }
-  // 读书堂遗址四周石凳
-  const bench = (cx: number, cz: number, alongX: boolean) => {
-    const lx = cx - ox, lz = cz - oz;
-    const half = 0.85, dep = 0.28;
-    const x0 = alongX ? lx - half : lx - dep, x1 = alongX ? lx + half : lx + dep;
-    const z0 = alongX ? lz - dep : lz - half, z1 = alongX ? lz + dep : lz + half;
-    v2.mBox(x0, 2.0 - oy, z0, x1, 2.42 - oy, z1, 0xa39b8d);
-    v2.mBox(x0 + 0.15, 2.0 - oy, z0 + 0.1, x0 + 0.35, 2.0 - oy + 0.42, z1 - 0.1, 0x8d887c);
-    v2.mBox(x1 - 0.35, 2.0 - oy, z0 + 0.1, x1 - 0.15, 2.0 - oy + 0.42, z1 - 0.1, 0x8d887c);
-    extraColliders.push([x0 + ox, 2.0, z0 + oz, x1 + ox, 2.42, z1 + oz]);
-  };
-  bench(-365, 175.2, true); bench(-365, 186.8, true);
-  bench(-358.8, 181, false); bench(-371.2, 181, false);
-
-  const bm = v2.mesh(stoneMat, 0.01, null, 'xiayuan-stone');
-  if (bm) { bm.castShadow = true; bm.receiveShadow = true; obj.add(bm); }
-
-  return extraColliders;
+  return [];
 }
 
 type EmissiveControlKind = 'chaoran' | 'lixia_window' | 'yuhe' | 'generic';
@@ -167,6 +112,7 @@ export class SurveyLandmarkLoader {
   private manifestFile: string;
   private emissiveControls: EmissiveControl[] = [];
   private snowCapMeshes: THREE.Object3D[] = [];
+  private xiayuanFillUniform = { value: 0.24 };
   private isWinter = false;
   private lastNightFactor = 0;
   private lastChaoranGlowVal = 0;
@@ -328,7 +274,7 @@ export class SurveyLandmarkLoader {
         }
       });
       obj.updateMatrixWorld(true);
-      const extraColliders = entry.id === 'xiayuan' ? refineXiayuan(obj) : [];
+      const extraColliders = entry.id === 'xiayuan' ? refineXiayuan(obj, this.xiayuanFillUniform) : [];
       this.registerEmissiveMaterials(entry, obj);
       this.group.add(obj);
       obj.updateMatrixWorld(true);
@@ -437,6 +383,9 @@ export class SurveyLandmarkLoader {
   updateLighting(nightFactor: number, chaoranGlowVal = 0): void {
     this.lastNightFactor = nightFactor;
     this.lastChaoranGlowVal = chaoranGlowVal;
+    // 遐园天光环境补光：白天柔和抬亮背光立面/黛瓦/太湖石，夜晚自然收敛凸显灯火
+    const nf = Math.max(0, Math.min(1, nightFactor));
+    this.xiayuanFillUniform.value = 0.26 * (1 - nf) + 0.03 * nf;
     if (this.disposed || this.emissiveControls.length === 0) return;
 
     const windowWeight = nightFactor > 0.05 ? Math.pow(nightFactor, 1.35) : 0;

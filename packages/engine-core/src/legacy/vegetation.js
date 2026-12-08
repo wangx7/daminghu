@@ -37,14 +37,20 @@ export const ANCIENT_TREES = [
   { id: 'JX-G1', name: '稼轩祠西古银杏', species: 'ginkgo', x: -541, z: 100, height: 13.5, yaw: 0.6 },
   { id: 'JX-G2', name: '稼轩祠东古银杏', species: 'ginkgo', x: -509, z: 100, height: 13.8, yaw: 2.4 },
   { id: 'XY-C1', name: '遐园古桧柏', species: 'conifer', x: -344, z: 178, height: 11.2, yaw: 1.1 },
-  // 遐园实景定景古树群（对照 01/02/13/14/15 实景照：读书堂树池双法桐、东门斜柳、荷塘垂柳、抱璧堂前白杨、玉带河岸柳、浩然亭侧松）
-  { id: 'XY-P1', name: '遐园树池西法桐', species: 'broadleaf', x: -374, z: 204, height: 15.0, yaw: 0.4 },
-  { id: 'XY-P2', name: '遐园树池东法桐', species: 'broadleaf', x: -362, z: 204, height: 13.8, yaw: 1.9 },
-  { id: 'XY-W1', name: '遐园东门古柳', species: 'willow', x: -309.5, z: 199.5, height: 9.4, yaw: 1.35 },
-  { id: 'XY-W2', name: '遐园荷塘东北垂柳', species: 'willow', x: -347, z: 213, height: 9.5, yaw: 3.1 },
+  // 遐园实景定景古树与曲径花木群（对照 01/02/13/14/15/18 实景照：读书堂双法桐、东门南侧框景斜柳、荷塘环池垂柳与春花、抱璧堂双杨、玉带河岸柳、浩然亭侧松）
+  { id: 'XY-P1', name: '遐园树池西法桐', species: 'broadleaf', x: -374, z: 204, height: 14.5, yaw: 0.4 },
+  { id: 'XY-P2', name: '遐园树池东法桐', species: 'broadleaf', x: -362, z: 204, height: 13.5, yaw: 1.9 },
+  { id: 'XY-W1', name: '遐园东门南斜柳', species: 'willow', x: -308.0, z: 203.2, height: 9.2, yaw: 1.35 },
+  { id: 'XY-W2', name: '遐园荷塘东北垂柳', species: 'willow', x: -346, z: 213, height: 9.5, yaw: 3.1 },
   { id: 'XY-W3', name: '遐园荷塘西北垂柳', species: 'willow', x: -376, z: 214, height: 9.8, yaw: 2.7 },
-  { id: 'XY-W4', name: '遐园荷塘南岸垂柳', species: 'willow', x: -355, z: 234, height: 9.2, yaw: 0.1 },
+  { id: 'XY-W4', name: '遐园荷塘南岸垂柳', species: 'willow', x: -355, z: 235, height: 9.4, yaw: 0.1 },
   { id: 'XY-W5', name: '遐园金丝榭岸柳', species: 'willow', x: -392, z: 185, height: 8.8, yaw: 1.55 },
+  { id: 'XY-W6', name: '遐园明漪舫西垂柳', species: 'willow', x: -396, z: 224, height: 9.0, yaw: 0.9 },
+  { id: 'XY-F1', name: '遐园迎门山南海棠', species: 'blossom', x: -328, z: 206, height: 6.2, yaw: 0.7 },
+  { id: 'XY-F2', name: '遐园迎门山北玉兰', species: 'blossom', x: -332, z: 182, height: 6.4, yaw: 2.1 },
+  { id: 'XY-F3', name: '遐园曲径东碧桃', species: 'blossom', x: -350, z: 199, height: 5.8, yaw: 1.4 },
+  { id: 'XY-F4', name: '遐园玉佩桥畔海棠', species: 'blossom', x: -380, z: 179, height: 6.0, yaw: 2.8 },
+  { id: 'XY-G1', name: '遐园中庭古银杏', species: 'ginkgo', x: -354, z: 179, height: 11.8, yaw: 1.6 },
   { id: 'XY-B1', name: '抱璧堂东侧高杨', species: 'broadleaf', x: -356.5, z: 158, height: 13.5, yaw: 0.8 },
   { id: 'XY-B2', name: '抱璧堂西侧高杨', species: 'broadleaf', x: -381.5, z: 158, height: 12.8, yaw: 2.3 },
   { id: 'XY-C2', name: '浩然亭侧古松', species: 'conifer', x: -327, z: 161, height: 10.2, yaw: 0.5 },
@@ -1562,7 +1568,7 @@ export class VegetationSystem {
         const inEastEco = jx >= 600 && jx <= 865 && jz >= -240 && jz <= 145;
 
         const prob = inXiayuan
-          ? 0.13
+          ? 0.24
           : ((inMinghuCedar || inNanfengGrove || inLongquanPine || inQiuliu || inEastEco)
             ? 0.64
             : (inPark ? 0.50 : 0.24));

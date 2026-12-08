@@ -105,8 +105,8 @@ export class FineVox {
     return this;
   }
 
-  /** 米制实心圆柱 / 多边形柱（sides=0 为圆形，sides=6 为六角形） */
-  mCylinder(cx, y0, cz, rBot, rTop, h, hex, sides = 0) {
+  /** 米制实心圆柱 / 多边形柱（sides=0 为圆形，sides=6 为六角形，支持 hex 或 (ix,iy,iz)=>hex 回调） */
+  mCylinder(cx, y0, cz, rBot, rTop, h, hexOrFn, sides = 0) {
     const u = this.unit;
     const iy0 = this.toIdx(y0);
     const iy1 = Math.max(iy0, this.toIdx(y0 + h) - 1);
@@ -114,6 +114,7 @@ export class FineVox {
     const rCells = Math.ceil(maxR / u) + 1;
     const icx = this.toIdx(cx), icz = this.toIdx(cz);
     const steps = Math.max(1, iy1 - iy0 + 1);
+    const isFn = typeof hexOrFn === 'function';
 
     for (let iy = iy0; iy <= iy1; iy++) {
       const t = steps > 1 ? (iy - iy0) / (steps - 1) : 0;
@@ -129,7 +130,10 @@ export class FineVox {
           } else {
             inside = Math.hypot(wx, wz) <= r + u * 0.12;
           }
-          if (inside) this.set(icx + dx, iy, icz + dz, hex);
+          if (inside) {
+            const c = isFn ? hexOrFn(icx + dx, iy, icz + dz) : hexOrFn;
+            if (c != null) this.set(icx + dx, iy, icz + dz, c);
+          }
         }
       }
     }
@@ -710,6 +714,422 @@ export class FineVox {
 
   mesh(material, jitter = 0.015, excludeVox = null, name = 'fine-vox') {
     const geo = this.geometry(jitter, excludeVox);
+    if (!geo) return null;
+    const m = new THREE.Mesh(geo, material);
+    m.name = name;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  }
+}
+
+/**
+ * 轻量精细装饰几何合并器（精确米制/厘米级细件，100% 兼容引擎顶点色、GLB 量化管线与静态合批）
+ * 专用于 0.25~0.35m 体素无法表达的纤巧构件：步步锦花窗棂条、镂空几何挂落、雀替、细红木桥栏、
+ * 落地玻璃格扇、异形漏窗、石灯笼、廊下宫灯、竹丛与修剪灌木球。
+ */
+export class DecorBuilder {
+  constructor() {
+    this.pos = [];
+    this.nor = [];
+    this.col = [];
+    this.idx = [];
+    this.vc = 0;
+    this._colorCache = new Map();
+  }
+
+  _rgb(hex) {
+    let rgb = this._colorCache.get(hex);
+    if (!rgb) {
+      _col.setHex(hex);
+      rgb = [_col.r, _col.g, _col.b];
+      this._colorCache.set(hex, rgb);
+    }
+    return rgb;
+  }
+
+  /** 添加一个带方向面明暗的精细轴对齐长方体（默认剔除底面 -Y，悬空件可通过 withBottom=true 保留） */
+  box(x0, y0, z0, x1, y1, z1, hex, jitter = 0.0, withBottom = false) {
+    const ax0 = Math.min(x0, x1), ax1 = Math.max(x0, x1);
+    const ay0 = Math.min(y0, y1), ay1 = Math.max(y0, y1);
+    const az0 = Math.min(z0, z1), az1 = Math.max(z0, z1);
+    if (ax1 - ax0 < 1e-4 || ay1 - ay0 < 1e-4 || az1 - az0 < 1e-4) return this;
+    const rgb = this._rgb(hex);
+    const j = jitter > 0 ? 1 + (hash(ax0 * 11.3 + ay0 * 5.7, az0 * 13.1) - 0.5) * 2 * jitter : 1;
+    const faces = [
+      // +X
+      [[ax1, ay0, az1], [ax1, ay0, az0], [ax1, ay1, az0], [ax1, ay1, az1], 1, 0, 0, FACE_SHADE[0]],
+      // -X
+      [[ax0, ay0, az0], [ax0, ay0, az1], [ax0, ay1, az1], [ax0, ay1, az0], -1, 0, 0, FACE_SHADE[1]],
+      // +Y
+      [[ax0, ay1, az1], [ax1, ay1, az1], [ax1, ay1, az0], [ax0, ay1, az0], 0, 1, 0, FACE_SHADE[2]],
+      // +Z
+      [[ax0, ay0, az1], [ax1, ay0, az1], [ax1, ay1, az1], [ax0, ay1, az1], 0, 0, 1, FACE_SHADE[4]],
+      // -Z
+      [[ax1, ay0, az0], [ax0, ay0, az0], [ax0, ay1, az0], [ax1, ay1, az0], 0, 0, -1, FACE_SHADE[5]],
+    ];
+    if (withBottom) {
+      faces.push([[ax0, ay0, az0], [ax1, ay0, az0], [ax1, ay0, az1], [ax0, ay0, az1], 0, -1, 0, FACE_SHADE[3]]);
+    }
+    for (const f of faces) {
+      const base = this.vc;
+      const gain = f[7] * j;
+      const r = Math.min(1, rgb[0] * gain);
+      const g = Math.min(1, rgb[1] * gain);
+      const b = Math.min(1, rgb[2] * gain);
+      for (let i = 0; i < 4; i++) {
+        const p = f[i];
+        this.pos.push(p[0], p[1], p[2]);
+        this.nor.push(f[4], f[5], f[6]);
+        this.col.push(r, g, b);
+      }
+      this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      this.vc += 4;
+    }
+    return this;
+  }
+
+  /** 添加任意两点间的棱柱细杆（超细杆自动 3 棱省 25% 顶点，粗杆保持 4 棱） */
+  rod(p0, p1, radius, hex, sides = 4) {
+    const useSides = (radius <= 0.048 && sides >= 4) ? 3 : sides;
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return this;
+    const ux = dx / len, uy = dy / len, uz = dz / len;
+    let ax = 0, ay = 1, az = 0;
+    if (Math.abs(uy) > 0.92) { ax = 1; ay = 0; az = 0; }
+    let vx = uy * az - uz * ay, vy = uz * ax - ux * az, vz = ux * ay - uy * ax;
+    const vl = Math.hypot(vx, vy, vz) || 1;
+    vx /= vl; vy /= vl; vz /= vl;
+    const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;
+
+    const rgb = this._rgb(hex);
+    const ring0 = [], ring1 = [];
+    for (let i = 0; i < useSides; i++) {
+      const a = (i / useSides) * Math.PI * 2 + Math.PI / useSides;
+      const ca = Math.cos(a) * radius, sa = Math.sin(a) * radius;
+      const ox = vx * ca + wx * sa, oy = vy * ca + wy * sa, oz = vz * ca + wz * sa;
+      ring0.push([p0[0] + ox, p0[1] + oy, p0[2] + oz]);
+      ring1.push([p1[0] + ox, p1[1] + oy, p1[2] + oz]);
+    }
+    for (let i = 0; i < useSides; i++) {
+      const j = (i + 1) % useSides;
+      const a0 = ring0[i], a1 = ring0[j], b1 = ring1[j], b0 = ring1[i];
+      const e1x = a1[0] - a0[0], e1y = a1[1] - a0[1], e1z = a1[2] - a0[2];
+      const e2x = b0[0] - a0[0], e2y = b0[1] - a0[1], e2z = b0[2] - a0[2];
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const shade = 0.88 + 0.14 * Math.max(0, ny) + 0.04 * nx;
+      const base = this.vc;
+      for (const p of [a0, a1, b1, b0]) {
+        this.pos.push(p[0], p[1], p[2]);
+        this.nor.push(nx, ny, nz);
+        this.col.push(
+          Math.min(1, rgb[0] * shade),
+          Math.min(1, rgb[1] * shade),
+          Math.min(1, rgb[2] * shade),
+        );
+      }
+      this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      this.vc += 4;
+    }
+    return this;
+  }
+
+  /** 添加竖直多棱圆柱/圆台（用于纤细廊柱、石柱础、石灯笼、宝顶） */
+  cylinder(cx, y0, cz, rBot, rTop, h, hex, sides = 8) {
+    if (h < 1e-4) return this;
+    const rgb = this._rgb(hex);
+    const y1 = y0 + h;
+    const bot = [], top = [];
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      bot.push([cx + ca * rBot, y0, cz + sa * rBot]);
+      top.push([cx + ca * rTop, y1, cz + sa * rTop]);
+    }
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      const a0 = bot[i], a1 = bot[j], b1 = top[j], b0 = top[i];
+      const midA = ((i + 0.5) / sides) * Math.PI * 2;
+      const nx = Math.cos(midA), nz = Math.sin(midA);
+      const shade = 0.90 + 0.06 * nx + 0.05 * nz;
+      const base = this.vc;
+      for (const p of [a0, a1, b1, b0]) {
+        this.pos.push(p[0], p[1], p[2]);
+        this.nor.push(nx, 0, nz);
+        this.col.push(
+          Math.min(1, rgb[0] * shade),
+          Math.min(1, rgb[1] * shade),
+          Math.min(1, rgb[2] * shade),
+        );
+      }
+      this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      this.vc += 4;
+    }
+    // 顶盖
+    if (rTop > 1e-3) {
+      const cIdx = this.vc;
+      const sTop = FACE_SHADE[2];
+      this.pos.push(cx, y1, cz);
+      this.nor.push(0, 1, 0);
+      this.col.push(Math.min(1, rgb[0] * sTop), Math.min(1, rgb[1] * sTop), Math.min(1, rgb[2] * sTop));
+      this.vc++;
+      for (let i = 0; i < sides; i++) {
+        this.pos.push(top[i][0], top[i][1], top[i][2]);
+        this.nor.push(0, 1, 0);
+        this.col.push(Math.min(1, rgb[0] * sTop), Math.min(1, rgb[1] * sTop), Math.min(1, rgb[2] * sTop));
+        this.vc++;
+      }
+      for (let i = 0; i < sides; i++) {
+        this.idx.push(cIdx, cIdx + 1 + ((i + 1) % sides), cIdx + 1 + i);
+      }
+    }
+    return this;
+  }
+
+  /**
+   * 精致透空步步锦红木花窗（对照东门 01/02 实景：折角青砖外框 + 纤细 3.5cm 红木回字步步锦棂条）
+   */
+  stepWindow({
+    x, z, y0, y1, span,
+    axis = 'z',
+    frameHex = 0x5d646b,
+    muntinHex = 0x7e211c,
+    depth = 0.24,
+    muntinThick = 0.058,
+  }) {
+    const half = span * 0.5;
+    const h = y1 - y0;
+    const cy = (y0 + y1) * 0.5;
+    const ft = 0.095;             // 青砖外框宽度
+    const mt = muntinThick;       // 清晰可读的朱红木棂厚度（不再细成黑丝）
+    const md = Math.max(0.08, depth * 0.42); // 红木棂条进深，正侧面都能显色
+    const put = (u0, v0, u1, v1, thickD, hex) => {
+      if (axis === 'z') {
+        this.box(x - thickD * 0.5, v0, z + u0, x + thickD * 0.5, v1, z + u1, hex);
+      } else {
+        this.box(x + u0, v0, z - thickD * 0.5, x + u1, v1, z + thickD * 0.5, hex);
+      }
+    };
+    // 四边青砖外框（精准紧凑，省去多余角块）
+    put(-half, y0, half, y0 + ft, depth, frameHex);
+    put(-half, y1 - ft, half, y1, depth, frameHex);
+    put(-half, y0, -half + ft, y1, depth, frameHex);
+    put(half - ft, y0, half, y1, depth, frameHex);
+    // 内圈红木套框
+    const iu = half - ft - 0.02;
+    const iy0 = y0 + ft + 0.02;
+    const iy1 = y1 - ft - 0.02;
+    put(-iu, iy0, iu, iy0 + mt, md, muntinHex);
+    put(-iu, iy1 - mt, iu, iy1, md, muntinHex);
+    put(-iu, iy0, -iu + mt, iy1, md, muntinHex);
+    put(iu - mt, iy0, iu, iy1, md, muntinHex);
+    // 步步锦纵横主棂（三竖两横，清晰通透且仅 13 盒/窗）
+    const uStep = iu * 0.46;
+    const vStep = (iy1 - iy0) * 0.28;
+    for (const u of [-uStep, 0, uStep]) {
+      put(u - mt * 0.5, iy0, u + mt * 0.5, iy1, md, muntinHex);
+    }
+    for (const v of [cy - vStep, cy + vStep]) {
+      put(-iu, v - mt * 0.5, iu, v + mt * 0.5, md, muntinHex);
+    }
+    void h;
+    return this;
+  }
+
+  /**
+   * 镂空几何挂落 + 柱头雀替（通长横框 + 按开间镂空细竖棂，极省三角面且透空感十足）
+   */
+  gualuo({
+    x0, z0, x1, z1, y0, y1,
+    axis = 'z',
+    frameHex = 0x761e19,
+    accentHex = 0x267458,
+    bayStep = 2.4,
+    skipFn = null,
+  }) {
+    const len = axis === 'z' ? Math.abs(z1 - z0) : Math.abs(x1 - x0);
+    const start = axis === 'z' ? Math.min(z0, z1) : Math.min(x0, x1);
+    const end = start + len;
+    const fixed = axis === 'z' ? (x0 + x1) * 0.5 : (z0 + z1) * 0.5;
+    const bays = Math.max(1, Math.round(len / bayStep));
+    const t = 0.036;
+    const d = 0.055;
+    const put = (u0, v0, u1, v1, hex) => {
+      if (axis === 'z') this.box(fixed - d * 0.5, v0, u0, fixed + d * 0.5, v1, u1, hex);
+      else this.box(u0, v0, fixed - d * 0.5, u1, v1, fixed + d * 0.5, hex);
+    };
+    const my = (y0 + y1) * 0.5;
+    if (!skipFn) {
+      put(start + 0.08, y1 - t, end - 0.08, y1, frameHex);
+      put(start + 0.08, y0, end - 0.08, y0 + t, accentHex);
+      put(start + 0.08, my - t * 0.45, end - 0.08, my + t * 0.45, accentHex);
+    }
+    for (let i = 0; i < bays; i++) {
+      const a = start + (len * i) / bays + 0.10;
+      const b = start + (len * (i + 1)) / bays - 0.10;
+      const mid = (a + b) * 0.5;
+      if (skipFn && skipFn(mid)) continue;
+      if (b - a < 0.25) continue;
+      if (skipFn) {
+        put(a, y1 - t, b, y1, frameHex);
+        put(a, y0, b, y0 + t, accentHex);
+        put(a + 0.06, my - t * 0.45, b - 0.06, my + t * 0.45, accentHex);
+      }
+      // 每开间居中细竖棂（与通长上下框、中横筋组成疏朗优雅的镂空花格）
+      put(mid - t * 0.45, y0, mid + t * 0.45, y1, accentHex);
+    }
+    return this;
+  }
+
+  /**
+   * 精致镂空汉白玉雕花栏杆（地栿 + 寻杖 + 柱头方望柱 + 镂空卡子花）
+   */
+  marbleRail({
+    x0, z0, x1, z1, y0,
+    height = 0.72,
+    postStep = 2.0,
+    stoneHex = 0xe8e3d8,
+    shadowHex = 0xc9c2b4,
+    gapRange = null,
+  }) {
+    const dx = x1 - x0, dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.2) return this;
+    const ux = dx / len, uz = dz / len;
+    const bays = Math.max(1, Math.round(len / postStep));
+    for (let i = 0; i <= bays; i++) {
+      const t = i / bays;
+      if (gapRange && t > gapRange[0] + 0.01 && t < gapRange[1] - 0.01) continue;
+      const px = x0 + dx * t, pz = z0 + dz * t;
+      // 望柱柱身 + 柱头
+      this.box(px - 0.085, y0, pz - 0.085, px + 0.085, y0 + height + 0.08, pz + 0.085, stoneHex);
+      this.box(px - 0.07, y0 + height + 0.08, pz - 0.07, px + 0.07, y0 + height + 0.18, pz + 0.07, shadowHex);
+    }
+    for (let i = 0; i < bays; i++) {
+      const t0 = i / bays, t1 = (i + 1) / bays;
+      const tm = (t0 + t1) * 0.5;
+      if (gapRange && tm >= gapRange[0] && tm <= gapRange[1]) continue;
+      const ax = x0 + dx * t0 + ux * 0.08, az = z0 + dz * t0 + uz * 0.08;
+      const bx = x0 + dx * t1 - ux * 0.08, bz = z0 + dz * t1 - uz * 0.08;
+      // 地栿 + 寻杖扶手 + 中腰横枋
+      this.rod([ax, y0 + 0.07, az], [bx, y0 + 0.07, bz], 0.052, shadowHex, 4);
+      this.rod([ax, y0 + height - 0.03, az], [bx, y0 + height - 0.03, bz], 0.048, stoneHex, 4);
+      this.rod([ax, y0 + height * 0.50, az], [bx, y0 + height * 0.50, bz], 0.028, stoneHex, 4);
+      // 对称镂空竖棂
+      for (const f of [0.33, 0.67]) {
+        const sx = ax + (bx - ax) * f, sz = az + (bz - az) * f;
+        this.box(sx - 0.03, y0 + 0.08, sz - 0.03, sx + 0.03, y0 + height - 0.04, sz + 0.03, stoneHex);
+      }
+    }
+    return this;
+  }
+
+  /**
+   * 异形粉墙漏窗（紧凑六角/海棠/扇形青砖花框 + 十字细石棂，用于金丝榭西墙）
+   */
+  ornateWindow({ x, z, cy, r = 0.46, axis = 'z', frameHex = 0x565c63, innerHex = 0x878d94, shape = 'octagon' }) {
+    const segs = shape === 'fan' ? 5 : 6;
+    const pts = [];
+    for (let i = 0; i < segs; i++) {
+      const a = shape === 'fan'
+        ? (-Math.PI * 0.12 + (i / (segs - 1)) * Math.PI * 1.24)
+        : ((i / segs) * Math.PI * 2 + Math.PI / segs);
+      const rad = shape === 'begonia' ? r * (0.86 + 0.16 * Math.cos(4 * a)) : r;
+      const du = Math.cos(a) * rad, dv = Math.sin(a) * rad * 0.88;
+      pts.push(axis === 'z' ? [x, cy + dv, z + du] : [x + du, cy + dv, z]);
+    }
+    const loopCount = shape === 'fan' ? segs - 1 : segs;
+    for (let i = 0; i < loopCount; i++) {
+      this.rod(pts[i], pts[(i + 1) % segs], 0.042, frameHex, 4);
+    }
+    // 十字中心石棂（仅 2 杆，清晰雅致）
+    if (axis === 'z') {
+      this.rod([x, cy - r * 0.72, z], [x, cy + r * 0.72, z], 0.022, innerHex, 4);
+      this.rod([x, cy, z - r * 0.72], [x, cy, z + r * 0.72], 0.022, innerHex, 4);
+    } else {
+      this.rod([x, cy - r * 0.72, z], [x, cy + r * 0.72, z], 0.022, innerHex, 4);
+      this.rod([x - r * 0.72, cy, z], [x + r * 0.72, cy, z], 0.022, innerHex, 4);
+    }
+    return this;
+  }
+
+  /** 古雅青石庭院石灯笼（紧凑 5 盒 + 夜游暖灯芯） */
+  stoneLantern(cx, y0, cz, glowDecor = null, scale = 1.0) {
+    const s = scale;
+    this.box(cx - 0.25 * s, y0, cz - 0.25 * s, cx + 0.25 * s, y0 + 0.16 * s, cz + 0.25 * s, 0x8d887c);
+    this.box(cx - 0.10 * s, y0 + 0.16 * s, cz - 0.10 * s, cx + 0.10 * s, y0 + 0.92 * s, cz + 0.10 * s, 0xa8a194);
+    this.box(cx - 0.23 * s, y0 + 0.92 * s, cz - 0.23 * s, cx + 0.23 * s, y0 + 1.03 * s, cz + 0.23 * s, 0x9b9588);
+    if (glowDecor) {
+      glowDecor.box(cx - 0.11 * s, y0 + 1.04 * s, cz - 0.11 * s, cx + 0.11 * s, y0 + 1.35 * s, cz + 0.11 * s, 0xffd27d);
+    }
+    this.cylinder(cx, y0 + 1.36 * s, cz, 0.35 * s, 0.06 * s, 0.26 * s, 0x7e796e, 4);
+    return this;
+  }
+
+  /** 廊下精致红木仿古宫灯（紧凑 4 盒 + 暖金灯芯） */
+  palaceLantern(cx, yTop, cz, glowDecor = null) {
+    this.box(cx - 0.02, yTop - 0.24, cz - 0.02, cx + 0.02, yTop, cz + 0.02, 0x4a241b);
+    this.box(cx - 0.17, yTop - 0.30, cz - 0.17, cx + 0.17, yTop - 0.24, cz + 0.17, 0x6e1e18);
+    this.box(cx - 0.15, yTop - 0.68, cz - 0.15, cx + 0.15, yTop - 0.62, cz + 0.15, 0x6e1e18);
+    if (glowDecor) {
+      glowDecor.box(cx - 0.11, yTop - 0.62, cz - 0.11, cx + 0.11, yTop - 0.30, cz + 0.11, 0xffd06e);
+    }
+    this.box(cx - 0.025, yTop - 0.82, cz - 0.025, cx + 0.025, yTop - 0.68, cz + 0.025, 0x9b241d);
+    return this;
+  }
+
+  /** 优雅翠竹丛（3 根微倾细竹竿 + 2 簇竹叶，极轻省面） */
+  bambooClump(cx, y0, cz, seed = 11, count = 3, maxH = 3.8) {
+    const stemPal = [0x4c7c3e, 0x5c8f48, 0x3f6b35];
+    const leafPal = [0x3d7a3b, 0x4f9147, 0x2f6430];
+    const n = Math.min(count, 3);
+    for (let i = 0; i < n; i++) {
+      const a = hash(cx + i * 3.1, cz, seed) * Math.PI * 2;
+      const dist = 0.15 + hash(cz, cx + i * 7.3, seed + 1) * 0.65;
+      const bx = cx + Math.cos(a) * dist;
+      const bz = cz + Math.sin(a) * dist;
+      const h = maxH * (0.65 + hash(i, cx + cz, seed + 2) * 0.42);
+      const leanX = Math.cos(a) * (0.28 + hash(i, seed, 3) * 0.42);
+      const leanZ = Math.sin(a) * (0.28 + hash(i, seed, 4) * 0.42);
+      this.rod([bx, y0, bz], [bx + leanX, y0 + h, bz + leanZ], 0.032, stemPal[i % stemPal.length], 4);
+      for (let k = 0; k < 2; k++) {
+        const f = 0.58 + k * 0.32;
+        const lx = bx + leanX * f + (hash(i, k, seed + 5) - 0.5) * 0.34;
+        const ly = y0 + h * f + (hash(k, i, seed + 6) - 0.5) * 0.16;
+        const lz = bz + leanZ * f + (hash(i + k, seed, 7) - 0.5) * 0.34;
+        const lr = 0.30 + hash(i * 2, k, seed + 8) * 0.16;
+        this.box(lx - lr, ly - 0.08, lz - lr * 0.78, lx + lr, ly + 0.08, lz + lr * 0.78, leafPal[(i + k) % leafPal.length], 0.04);
+      }
+    }
+    return this;
+  }
+
+  /** 修剪圆润的园林灌木球 / 假山缝隙绿植（紧凑 2 盒叠加，造型自然） */
+  shrubBall(cx, y0, cz, rx = 0.55, ry = 0.48, rz = 0.55, hexA = 0x356c38, hexB = 0x4a8749) {
+    this.box(cx - rx * 0.85, y0, cz - rz * 0.85, cx + rx * 0.85, y0 + ry * 0.62, cz + rz * 0.85, hexA);
+    this.box(cx - rx * 0.58, y0 + ry * 0.58, cz - rz * 0.58, cx + rx * 0.58, y0 + ry, cz + rz * 0.58, hexB);
+    return this;
+  }
+
+  geometry() {
+    if (this.vc === 0) return null;
+    const gOut = new THREE.BufferGeometry();
+    gOut.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    gOut.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    gOut.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    const idxOut = this.vc <= 65535 ? new Uint16Array(this.idx) : new Uint32Array(this.idx);
+    gOut.setIndex(new THREE.BufferAttribute(idxOut, 1));
+    gOut.computeBoundingSphere();
+    return gOut;
+  }
+
+  mesh(material, name = 'decor-mesh') {
+    const geo = this.geometry();
     if (!geo) return null;
     const m = new THREE.Mesh(geo, material);
     m.name = name;

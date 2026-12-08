@@ -758,6 +758,8 @@ export function createSignboard({
   // 分级分辨率：旗舰大匾/景泰蓝铜匾用 0.50x（512×192 / 128×512），常规名亭/石碑用 0.32x（328×123 / 82×328），
   // 配合 4× 各向异性过滤与分架打包，全图 227 块牌匾仅需 3~4 页共享图集，显存较优化前直降 >50% 且近看锐利！
   const isCloisonne = craft === 'cloisonne';
+  const isStele = craft === 'stele';
+  const isFrieze = craft === 'frieze';
   const isHero = width >= 6.4 || height >= 4.4 || isCloisonne;
   const scale = isHero ? 0.50 : 0.32;
   const cacheKey = `${title}|${subtitle}|${bgColor}|${borderColor}|${textColor}|${vertical ? 1 : 0}|${seal}|${craft}|${isHero ? 1 : 0}`;
@@ -778,6 +780,65 @@ export function createSignboard({
     } else {
       ctx.translate(px, py);
       ctx.scale(scale, scale);
+    }
+
+    if (isStele) {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#363c42');
+      grad.addColorStop(1, '#262b31');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(200, 206, 200, 0.06)';
+      for (let y = 12; y < H - 12; y += 10) ctx.fillRect(16, y, W - 32, 2);
+      ctx.strokeStyle = '#9aa09e';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(14, 14, W - 28, H - 28);
+      ctx.strokeStyle = 'rgba(182, 188, 184, 0.72)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(28, 28, W - 56, H - 56);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#e0e2da';
+      ctx.font = 'bold 64px WK, "KaiTi", serif';
+      ctx.fillText(title, W / 2, 74);
+      const body = subtitle || '济南第一庭院遐园宣统元年构筑泉石清华书香绵延';
+      const chars = [...body];
+      ctx.font = 'bold 34px WK, "KaiTi", serif';
+      ctx.fillStyle = 'rgba(210, 214, 206, 0.88)';
+      const cols = 12, rows = 4;
+      const sx = (W - 140) / (cols - 1), sy = (H - 180) / (rows - 1);
+      for (let i = 0; i < Math.min(chars.length, cols * rows); i++) {
+        const ci = Math.floor(i / rows), ri = i % rows;
+        ctx.fillText(chars[i], W - 70 - ci * sx, 138 + ri * sy);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (isFrieze) {
+      const grad = ctx.createLinearGradient(0, 0, W, 0);
+      grad.addColorStop(0, '#166856');
+      grad.addColorStop(0.5, '#184880');
+      grad.addColorStop(1, '#166856');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#dab65c';
+      ctx.lineWidth = 12;
+      ctx.strokeRect(12, 14, W - 24, H - 28);
+      ctx.fillStyle = '#e0e8e2';
+      ctx.fillRect(240, 52, W - 480, H - 104);
+      ctx.strokeStyle = '#d8b256';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(240, 52, W - 480, H - 104);
+      if (title) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#22364a';
+        ctx.font = 'bold 88px WK, "KaiTi", serif';
+        ctx.fillText(title, W / 2, H / 2);
+      }
+      ctx.restore();
+      return;
     }
 
     // 1. 细腻实木大漆 / 掐丝景泰蓝青金石 / 汉白玉青石碑刻渐变底色 + 微纹理

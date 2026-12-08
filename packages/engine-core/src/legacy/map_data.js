@@ -57,6 +57,61 @@ GRID.fill(TERRAIN.GRASS);
   }
 }
 
+// 遐园院内“还绿于园”：清除 OSM 原生把整个庭院标成的大片浅白水泥广场，改以绿草浓荫与蜿蜒曲径通幽小径串联各景
+{
+  const xMin = Math.max(0, -416 - GRID_MIN_X);
+  const xMax = Math.min(W - 1, -315 - GRID_MIN_X);
+  const zMin = Math.max(0, 151 - GRID_MIN_Z);
+  const zMax = Math.min(H - 1, 246 - GRID_MIN_Z);
+  for (let gz = zMin; gz <= zMax; gz++) {
+    const row = gz * W;
+    for (let gx = xMin; gx <= xMax; gx++) {
+      const t = GRID[row + gx];
+      if (t === TERRAIN.PLAZA || t === TERRAIN.WALKWAY) {
+        GRID[row + gx] = TERRAIN.GRASS;
+      }
+    }
+  }
+  // 勾勒曲径通幽青石小径（1.4~1.8m 宽，自然婉转避让假山与水面，四季自动随地形贴图换装）
+  const paintGardenPath = (pts, hw = 1.35) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, z1] = pts[i];
+      const [x2, z2] = pts[i + 1];
+      const dx = x2 - x1, dz = z2 - z1;
+      const len2 = dx * dx + dz * dz || 1;
+      const minX = Math.max(0, Math.floor(Math.min(x1, x2) - hw - 1) - GRID_MIN_X);
+      const maxX = Math.min(W - 1, Math.ceil(Math.max(x1, x2) + hw + 1) - GRID_MIN_X);
+      const minZ = Math.max(0, Math.floor(Math.min(z1, z2) - hw - 1) - GRID_MIN_Z);
+      const maxZ = Math.min(H - 1, Math.ceil(Math.max(z1, z2) + hw + 1) - GRID_MIN_Z);
+      for (let gz = minZ; gz <= maxZ; gz++) {
+        const wz = gz + GRID_MIN_Z + 0.5;
+        const row = gz * W;
+        for (let gx = minX; gx <= maxX; gx++) {
+          if (GRID[row + gx] !== TERRAIN.GRASS) continue;
+          const wx = gx + GRID_MIN_X + 0.5;
+          const t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wz - z1) * dz) / len2));
+          const d = Math.hypot(wx - (x1 + t * dx), wz - (z1 + t * dz));
+          if (d <= hw) GRID[row + gx] = TERRAIN.WALKWAY;
+        }
+      }
+    }
+  };
+  // 东门绕迎门假山南北双幽径 → 读书堂中庭
+  paintGardenPath([[-315, 194], [-320, 193], [-324, 187.5], [-334, 188.5], [-348, 192.5], [-363, 192]], 1.35);
+  paintGardenPath([[-320, 195.5], [-323, 202.5], [-335, 204], [-348, 200], [-362, 195]], 1.25);
+  // 读书堂中庭 → 荷塘亲水台、苍碧亭山径与明漪舫石板桥
+  paintGardenPath([[-369, 198], [-368, 206], [-364, 212], [-359, 215.5]], 1.35);
+  paintGardenPath([[-354, 215.5], [-346, 216], [-340, 222], [-344, 227]], 1.2);
+  paintGardenPath([[-365, 214], [-375, 215], [-382, 219], [-388, 221]], 1.25);
+  // 读书堂中庭 → 风雅月洞门平拱桥 & 玉佩桥东岸
+  paintGardenPath([[-374, 195], [-378, 201], [-383, 204.5]], 1.25);
+  paintGardenPath([[-371, 186], [-374, 179], [-382.5, 174.5]], 1.25);
+  // 读书堂中庭 → 抱璧堂中轴石桥 & 北门（直连北侧沿湖主步道）与浩然亭曲径
+  paintGardenPath([[-369, 186], [-369, 171]], 1.45);
+  paintGardenPath([[-369, 162], [-357, 159.5], [-344.5, 158.5], [-344.5, 141.5]], 1.45);
+  paintGardenPath([[-344.5, 158.5], [-333, 159.5], [-324, 157.5]], 1.25);
+}
+
 // 补通真实细支流水道 + 大明湖外围西/北/东三面护城河（坐标严格对齐 OpenStreetMap 实景矢量）
 const EXTRA_CANALS = [
   { pts: [[-408, -271], [-406.6, -284.6], [-400, -302], [-390.1, -318.5], [-388, -324]], hw: 2.6 }, // 双桥引水溪
