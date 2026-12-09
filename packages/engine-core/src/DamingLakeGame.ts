@@ -285,6 +285,7 @@ export class DamingLakeGame {
   private surveyLandmarks: SurveyLandmarkLoader | null = null;
   private surveyStreaming: SurveyLandmarkStreaming | null = null;
   private inputController: GameInputController | null = null;
+  private loadingPreviewLights: THREE.Group | null = null;
 
   private boundUnlockAudio = () => {
     const sharedCtx = this.bgm.unlock();
@@ -317,20 +318,40 @@ export class DamingLakeGame {
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
       const terrain = prepareTerrain(SEASONS[game.seasonIdx], signal);
+      let preparedTerrain: Awaited<typeof terrain> | null = null;
+      let macroBuilt = false;
+      void terrain.then((data) => {
+        preparedTerrain = data;
+      }).catch(() => {});
+      const flushMacroTerrainIfReady = () => {
+        if (macroBuilt || !preparedTerrain) return;
+        game.world._buildMacroTerrain(preparedTerrain);
+        macroBuilt = true;
+      };
+
       await startStage(16, '点燃光影画卷，铺展明湖碧波…');
       await game.initStageRendererAndTerrainAsync(startStage);
+      flushMacroTerrainIfReady();
+      game.renderLoadingPreview();
       await game.initStageSurveyPreload(options, onProgress);
+      flushMacroTerrainIfReady();
+      game.renderLoadingPreview();
 
       await startStage(35, '筑起超然楼、历下亭与古城地标…');
       await game.initStageDistrictsAsync(startStage);
-      const prepared = await terrain;
-      signal?.throwIfAborted();
-      game.world._buildMacroTerrain(prepared);
+      if (!macroBuilt) {
+        const prepared = await terrain;
+        signal?.throwIfAborted();
+        game.world._buildMacroTerrain(prepared);
+        macroBuilt = true;
+      }
+      game.renderLoadingPreview();
       await startStage(57, '合批建筑网格，优化全湖光影…');
       await game.initStageStaticBatchesAsync(onProgress, signal);
 
       await startStage(73, '唤醒游乐场、叮铛车与满湖垂柳…');
       await game.initStageWorldEntitiesAsync(startStage);
+      game.renderLoadingPreview();
 
       await startStage(86, '请出团团与烟花天光、湖心棋牌…');
       game.initStagePlayerAndSystems(options);
@@ -473,7 +494,41 @@ export class DamingLakeGame {
     this.water = createLakeWater(this.scene);
   }
 
+  private renderLoadingPreview() {
+    if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
+    const vp = this.platform.getViewportSize?.();
+    const w = this.container.clientWidth || vp?.width || 1280;
+    const h = this.container.clientHeight || vp?.height || 720;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+    if (!this.sky && !this.loadingPreviewLights) {
+      this.scene.background = new THREE.Color(0x9ecce8);
+      this.scene.fog = new THREE.FogExp2(0xcde2ee, 0.0014);
+      const group = new THREE.Group();
+      group.name = 'LoadingPreviewLights';
+      const hemi = new THREE.HemisphereLight(0xe4f3ff, 0x7c8e6c, 1.25);
+      const sun = new THREE.DirectionalLight(0xfff5e4, 1.1);
+      sun.position.set(140, 200, 110);
+      group.add(hemi, sun);
+      this.scene.add(group);
+      this.loadingPreviewLights = group;
+    }
+    this.camera.position.set(-217, 15, 316);
+    this.camera.lookAt(-217, 7, 278);
+    this.renderer.render(this.scene, this.camera);
+    // 首帧绘出后再显示画布，既避免初始化黑屏，又在 17.5% 即可透出实时大明湖碧波
+    this.renderer.domElement.style.visibility = '';
+  }
+
+  private clearLoadingPreviewLights() {
+    if (!this.loadingPreviewLights) return;
+    this.scene?.remove(this.loadingPreviewLights);
+    this.loadingPreviewLights = null;
+  }
+
   private initSky(period = this.initialTimePeriod) {
+    this.clearLoadingPreviewLights();
     this.sky = new SkyAndLighting(
       this.scene,
       this.renderer,
