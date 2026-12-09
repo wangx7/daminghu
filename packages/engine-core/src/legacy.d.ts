@@ -10,6 +10,7 @@ declare module './legacy/collider.js' {
   export class WorldCollider {
     beginScope(scopeId: string): void;
     endScope(): void;
+    withScope<T>(scopeId: string, run: () => T): T;
     clearScope(scopeId: string): void;
     addBoxVolume(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): void;
     addOrientedBoxVolume?(

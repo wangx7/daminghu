@@ -10,22 +10,7 @@ import { buildSprings } from '../springs.js';
 
 export const DISTRICT_ID = 'daming';
 
-export function mount({ scene, voxelMat, collider, snowMeshes, replacedLandmarkIds }) {
-  const districtGroup = new THREE.Group();
-  districtGroup.name = 'district_daming';
-  scene.add(districtGroup);
-
-  const replaced = replacedLandmarkIds ? new Set(replacedLandmarkIds) : null;
-
-  collider.beginScope?.(DISTRICT_ID);
-  const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
-  const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
-  const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes, replaced);
-  const westNorth = buildWestNorthLandmarks(districtGroup, voxelMat, collider, snowMeshes);
-  const wallsAndScenery = buildLakeWallsAndScenery(districtGroup, voxelMat, collider, snowMeshes);
-  const springs = buildSprings(districtGroup, voxelMat, collider, snowMeshes);
-  collider.endScope?.();
-
+function createDistrictResult(districtGroup, collider, landmarks, extraLandmarks, fullBuildings, westNorth, wallsAndScenery, springs) {
   return {
     refs: {
       chaoran: landmarks.chaoran,
@@ -45,8 +30,77 @@ export function mount({ scene, voxelMat, collider, snowMeshes, replacedLandmarkI
       springs.update(elapsed);
     },
     unmount() {
-      scene.remove(districtGroup);
+      districtGroup.parent?.remove(districtGroup);
       collider.clearScope?.(DISTRICT_ID);
     },
   };
+}
+
+export function mount({ scene, voxelMat, collider, snowMeshes, replacedLandmarkIds, addSurveyFallback }) {
+  const districtGroup = new THREE.Group();
+  districtGroup.name = 'district_daming';
+  scene.add(districtGroup);
+
+  const replaced = replacedLandmarkIds ? new Set(replacedLandmarkIds) : null;
+
+  collider.beginScope?.(DISTRICT_ID);
+  const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
+  const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
+  const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
+  const westNorth = buildWestNorthLandmarks(districtGroup, voxelMat, collider, snowMeshes);
+  const wallsAndScenery = buildLakeWallsAndScenery(districtGroup, voxelMat, collider, snowMeshes);
+  const springs = buildSprings(districtGroup, voxelMat, collider, snowMeshes);
+  collider.endScope?.();
+
+  return createDistrictResult(
+    districtGroup,
+    collider,
+    landmarks,
+    extraLandmarks,
+    fullBuildings,
+    westNorth,
+    wallsAndScenery,
+    springs,
+  );
+}
+
+/** 分片异步挂载大明湖核心片区：在各子建筑群构建间隙让出主线程，保持首屏加载环丝滑连贯 */
+export async function mountAsync(
+  { scene, voxelMat, collider, snowMeshes, replacedLandmarkIds, addSurveyFallback },
+  onStep,
+) {
+  const districtGroup = new THREE.Group();
+  districtGroup.name = 'district_daming';
+  scene.add(districtGroup);
+
+  const replaced = replacedLandmarkIds ? new Set(replacedLandmarkIds) : null;
+
+  collider.beginScope?.(DISTRICT_ID);
+  try {
+    const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
+    if (onStep) await onStep(1, 6);
+    const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
+    if (onStep) await onStep(2, 6);
+    const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
+    if (onStep) await onStep(3, 6);
+    const westNorth = buildWestNorthLandmarks(districtGroup, voxelMat, collider, snowMeshes);
+    if (onStep) await onStep(4, 6);
+    const wallsAndScenery = buildLakeWallsAndScenery(districtGroup, voxelMat, collider, snowMeshes);
+    if (onStep) await onStep(5, 6);
+    const springs = buildSprings(districtGroup, voxelMat, collider, snowMeshes);
+    if (onStep) await onStep(6, 6);
+
+    return createDistrictResult(
+      districtGroup,
+      collider,
+      landmarks,
+      extraLandmarks,
+      fullBuildings,
+      westNorth,
+      wallsAndScenery,
+      springs,
+    );
+  } finally {
+    collider.endScope?.();
+  }
 }

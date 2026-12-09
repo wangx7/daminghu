@@ -88,6 +88,21 @@ export class DistrictManager {
     return primaryRefs;
   }
 
+  // 启动时分片异步挂载核心片区，避免单帧阻塞主线程
+  async mountCoreAsync(onStep) {
+    let primaryRefs = {};
+    for (const d of DISTRICTS) {
+      if (d.status === 'ready' && d.persistent && d.syncModule) {
+        const inst = d.syncModule.mountAsync
+          ? await d.syncModule.mountAsync(this.ctx, onStep)
+          : d.syncModule.mount(this.ctx);
+        this.mounted.set(d.id, inst);
+        if (d.id === 'daming') primaryRefs = inst.refs || {};
+      }
+    }
+    return primaryRefs;
+  }
+
   async ensureLoaded(id) {
     if (this.mounted.has(id)) return this.mounted.get(id);
     const meta = DISTRICTS.find((d) => d.id === id);

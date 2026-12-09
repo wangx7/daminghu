@@ -83,7 +83,6 @@ export class HuxinMagicCube {
   private velYaw = 0;
   private autoAligning = true;
   private manualSpinCooldown = 0;
-  private lastFront: BoardGameKind = 'jungle';
 
   private static readonly RING_R = 1.12;
 
@@ -322,7 +321,6 @@ export class HuxinMagicCube {
       this.ringYaw = target;
       this.gemRing.rotation.y = this.ringYaw;
     }
-    this.lastFront = kind;
     this.applyTint(BOARD_GAME_MAP[kind].sweepColor);
   }
 
@@ -401,7 +399,6 @@ export class HuxinMagicCube {
       const front = this.getFrontFacingGame();
       if (currentSelected && front !== currentSelected) {
         this.applyTint(BOARD_GAME_MAP[front].sweepColor);
-        this.lastFront = front;
         onAutoFocusChanged?.(front);
       }
       if (Math.abs(this.velYaw) <= 0.9) {

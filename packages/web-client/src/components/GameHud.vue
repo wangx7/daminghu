@@ -1,22 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-  FESTIVAL_LABELS,
-  FESTIVAL_ORDER,
   FIREWORK_TOOLS,
   FIREWORK_TOOL_MAP,
   PLAYER_ACTIONS,
   QUICK_CHAT_PHRASES,
   ROOFTOP_VIEWPOINTS,
-  SCENE_PRESETS,
-  SEASON_LABELS,
-  SEASON_ORDER,
   SEASON_SKINS,
   SKIN_MAP,
-  TIME_PERIOD_LABELS,
-  TIME_PERIOD_ORDER,
-  WEATHER_LABELS,
-  WEATHER_ORDER,
   WEAPON_CATALOG,
   WEAPON_MAP,
   detectDefaultSkinId,
@@ -25,7 +16,6 @@ import {
   type EquippedWeaponId,
   type GameMode,
   type GraphicsQuality,
-  type MoonPhaseKey,
   type PerfStats,
   type PlayerActionId,
   type QuizCategory,
@@ -38,6 +28,8 @@ import { useMinimap } from '../composables/useMinimap';
 import MobileControls from './MobileControls.vue';
 import HudIcon from './HudIcon.vue';
 import PlayerAvatar from './PlayerAvatar.vue';
+import SceneControlPanel from './SceneControlPanel.vue';
+import FloatingSceneBar from './FloatingSceneBar.vue';
 import {
   FIREWORK_ICON_MAP,
   PLAYER_ACTION_ICON_MAP,
@@ -66,14 +58,6 @@ const {
   handleFullMapMove,
   handleFullMapClick,
 } = useMinimap(() => props.game, store);
-
-const MOON_QUICK_OPTIONS: Array<{ key: MoonPhaseKey | null; label: string }> = [
-  { key: null, label: '真实月相' },
-  { key: 'waxing_crescent', label: '蛾眉月' },
-  { key: 'first_quarter', label: '上弦月' },
-  { key: 'full', label: '满月' },
-  { key: 'new', label: '新月星河' },
-];
 
 const bgmVol = ref(26);
 bgmVol.value = readNumber(STORAGE_KEYS.bgmVolume, 0, 100) ?? bgmVol.value;
@@ -222,6 +206,20 @@ const equippedWeapon = computed(() => (store.hud.weaponId ? WEAPON_MAP[store.hud
 const hpPercent = computed(() =>
   Math.round(Math.max(0, Math.min(1, store.hud.hp / Math.max(1, store.hud.maxHp))) * 100),
 );
+
+const showHpBlade = computed(
+  () =>
+    !!equippedWeapon.value ||
+    store.hud.scoreboard.mode !== 'roam' ||
+    isOnlinePlaying.value ||
+    store.hud.hp < store.hud.maxHp,
+);
+
+const tlStatusTag = computed(() => {
+  if (equippedWeapon.value) return equippedWeapon.value.name.slice(0, 4);
+  if (store.playerTitle) return store.playerTitle;
+  return '';
+});
 
 const showCrosshair = computed(
   () =>
@@ -375,6 +373,10 @@ function handleGlobalEsc(e: KeyboardEvent) {
   }
   if (store.garageOpen) {
     store.garageOpen = false;
+    return;
+  }
+  if (store.sceneBarOpen) {
+    store.sceneBarOpen = false;
   }
 }
 
@@ -415,9 +417,22 @@ onBeforeUnmount(() => {
 function openGarage(tab: GarageTab = 'modes') {
   previewSkinId.value = store.hud.skinId;
   previewWeaponId.value = store.hud.weaponId;
+  store.sceneBarOpen = false;
   store.garageTab = tab;
   store.garageOpen = true;
 }
+
+function openFloatingSceneBar() {
+  store.garageOpen = false;
+  store.sceneBarOpen = true;
+}
+
+const hasTopScoreboard = computed(
+  () =>
+    (isOnlinePlaying.value &&
+      (store.room.config.mode === 'team' || store.room.config.mode === 'ffa')) ||
+    store.hud.scoreboard.mode !== 'roam',
+);
 
 function handleSkinAction(id: SkinId) {
   previewSkinId.value = id;
@@ -612,28 +627,46 @@ function downloadPostcard() {
       </div>
     </div>
 
-    <!-- 左上角：王者荣耀召唤师铭牌 + 生命条 + 一键多玩法秒切条 -->
+    <!-- 左上角：无框水墨破界角色落款 + 智能血刃 + 无框轻盈模式条 -->
     <div class="hud-tl-stack">
       <div class="hud-tl interactive" title="点击编辑个人名帖与头像" @click="openGarage('profile')">
-        <PlayerAvatar
-          :nickname="store.playerNickname"
-          :preset="store.playerAvatarPreset"
-          :custom-data-url="store.playerCustomAvatar"
-          size="md"
-        />
+        <div class="tl-avatar-halo" :class="{ combat: showHpBlade, low: store.hud.hp <= 35 }">
+          <PlayerAvatar
+            :nickname="store.playerNickname"
+            :preset="store.playerAvatarPreset"
+            :custom-data-url="store.playerCustomAvatar"
+            size="md"
+          />
+        </div>
         <div class="player-meta">
           <div class="player-name-row">
             <span class="player-nick">{{ store.playerNickname }}</span>
-            <span class="skin-pill">{{ store.playerTitle || (equippedWeapon ? equippedWeapon.name.slice(0, 4) : currentSkin.name) }}</span>
+            <span v-if="tlStatusTag" class="tl-micro-tag">{{ tlStatusTag }}</span>
           </div>
-          <div class="tl-hp-row">
+          <div v-if="showHpBlade" class="tl-hp-row">
             <div class="tl-hp-track" :class="{ low: store.hud.hp <= 35 }">
               <i :style="{ width: `${hpPercent}%` }" />
             </div>
-            <span class="coord-line">
-              {{ store.hud.hp }}HP · 印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}
-            </span>
+            <button
+              type="button"
+              class="tl-stamp-chip"
+              title="查看大明湖打卡印章与全景舆图"
+              @click.stop="store.landmarksOpen = true"
+            >
+              <i class="tl-cinnabar-seal">印</i>
+              <span>{{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
+            </button>
           </div>
+          <button
+            v-else
+            type="button"
+            class="tl-stamp-chip roam-only"
+            title="点击展开大明湖全景舆图与印章打卡"
+            @click.stop="store.landmarksOpen = true"
+          >
+            <i class="tl-cinnabar-seal">印</i>
+            <span>游历 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
+          </button>
         </div>
       </div>
 
@@ -828,6 +861,9 @@ function downloadPostcard() {
       </div>
     </div>
 
+    <!-- 局内悬浮「天象玉印」（大巧不工，不遮挡 3D 湖面，边看景边变天） -->
+    <FloatingSceneBar :game="game" :offset-for-scoreboard="hasTopScoreboard" />
+
     <!-- 自由打字头顶冒泡聊天条 -->
     <div
       v-if="store.chatOpen"
@@ -932,83 +968,102 @@ function downloadPostcard() {
       </button>
     </div>
 
-    <!-- 右下角桌面端技能与武器快捷切换栏（移动端隐藏并交由 MobileControls 王者轮盘接管） -->
+    <!-- 右下角桌面端无框浮空技能印槽（移动端隐藏并交由 MobileControls 接管） -->
     <div class="hud-br desktop-only-actions">
-      <div class="armed-pill interactive">
+      <div v-if="equippedWeapon" class="quick-weapon-slots interactive">
+        <button
+          v-for="w in WEAPON_CATALOG"
+          :key="w.id"
+          class="slot-chip"
+          :class="{ active: store.hud.weaponId === w.id, locked: !store.unlockedWeapons.includes(w.id) }"
+          :title="`${w.name}（快捷键 ${w.slot}）`"
+          @click="handleWeaponAction(w.id)"
+        >
+          <b>{{ w.slot }}</b>
+          <span>{{ w.name.slice(0, 2) }}</span>
+        </button>
+      </div>
+
+      <div class="action-cluster interactive">
         <template v-if="equippedWeapon">
-          <div class="quick-weapon-slots">
-            <button
-              v-for="w in WEAPON_CATALOG"
-              :key="w.id"
-              class="slot-chip"
-              :class="{ active: store.hud.weaponId === w.id, locked: !store.unlockedWeapons.includes(w.id) }"
-              :title="`${w.name}（快捷键 ${w.slot}）`"
-              @click="handleWeaponAction(w.id)"
-            >
-              <b>{{ w.slot }}</b>
-              <span>{{ w.name.slice(0, 2) }}</span>
-            </button>
-          </div>
-          <button class="unequip-btn" title="切换随身烟花 (B)" @click="game?.cycleFireworkTool(false)">
-            <HudIcon name="firework" size="xs" />
-            <span>烟花</span>
+          <button class="desk-seal" title="收起兵器 (0)" @click="handleWeaponAction(null)">
+            <span class="desk-seal-orb"><HudIcon name="stow" size="sm" /></span>
+            <span class="desk-seal-label">收枪</span>
           </button>
-          <button class="unequip-btn" @click="handleWeaponAction(null)">收枪</button>
+          <button class="desk-seal warm" title="切换随身烟花 (B)" @click="game?.cycleFireworkTool(false)">
+            <span class="desk-seal-orb"><HudIcon name="firework" size="sm" /></span>
+            <span class="desk-seal-label">烟花</span>
+          </button>
+          <button class="desk-seal jade" title="轻功跳跃 (Space)" @click="game?.triggerJump()">
+            <span class="desk-seal-orb"><HudIcon name="bolt" size="sm" /></span>
+            <span class="desk-seal-label">轻功</span>
+          </button>
+          <button
+            class="circle-btn fire"
+            :class="{ cooling: store.hud.weaponCooldownRatio > 0.02 }"
+            :style="{ '--cd-deg': `${Math.round(store.hud.weaponCooldownRatio * 360)}deg` }"
+            @pointerdown="startDesktopFire"
+            @pointerup="stopDesktopFire"
+            @pointerleave="stopDesktopFire"
+            @pointercancel="stopDesktopFire"
+          >
+            <HudIcon name="crosshair" size="sm" />
+            <span>开火</span>
+          </button>
         </template>
+
         <template v-else-if="equippedFirework">
-          <button class="unequip-btn combat-switch" @click="quickDrawCombatWeapon">
-            <HudIcon name="swords" size="xs" />
-            <span>切战拔枪</span>
-          </button>
-          <button class="unequip-btn" title="切换烟花款式 (B)" @click="game?.cycleFireworkTool(false)">
-            <HudIcon :name="FIREWORK_ICON_MAP[equippedFirework.id]" size="xs" />
-            <span>{{ equippedFirework.shortName }} · 换款</span>
+          <button class="desk-seal" title="收起烟花" @click="game?.setFireworkTool(null)">
+            <span class="desk-seal-orb"><HudIcon name="stow" size="sm" /></span>
+            <span class="desk-seal-label">收起</span>
           </button>
           <button
             v-if="!store.hud.isNightView"
-            class="unequip-btn night-shortcut"
+            class="desk-seal night"
+            title="切至星夜赏烟花"
             @click="game?.switchToNightView()"
           >
-            <HudIcon name="moon" size="xs" />
-            <span>夜景</span>
+            <span class="desk-seal-orb"><HudIcon name="moon" size="sm" /></span>
+            <span class="desk-seal-label">夜景</span>
           </button>
-          <button class="unequip-btn" @click="game?.setFireworkTool(null)">收起</button>
+          <button class="desk-seal warm" title="切换烟花款式 (B)" @click="game?.cycleFireworkTool(false)">
+            <span class="desk-seal-orb"><HudIcon :name="FIREWORK_ICON_MAP[equippedFirework.id]" size="sm" /></span>
+            <span class="desk-seal-label">{{ equippedFirework.shortName }}</span>
+          </button>
+          <button class="desk-seal crimson" title="秒切主武器迎战" @click="quickDrawCombatWeapon">
+            <span class="desk-seal-orb"><HudIcon name="swords" size="sm" /></span>
+            <span class="desk-seal-label">切战</span>
+          </button>
+          <button class="desk-seal jade" title="轻功跳跃 (Space)" @click="game?.triggerJump()">
+            <span class="desk-seal-orb"><HudIcon name="bolt" size="sm" /></span>
+            <span class="desk-seal-label">轻功</span>
+          </button>
+          <button
+            class="circle-btn fire fw-fire"
+            @pointerdown="startDesktopFire"
+            @pointerup="stopDesktopFire"
+            @pointerleave="stopDesktopFire"
+            @pointercancel="stopDesktopFire"
+          >
+            <HudIcon :name="FIREWORK_ICON_MAP[equippedFirework.id]" size="sm" />
+            <span>{{ equippedFirework.holdToFire ? '连发' : '燃放' }}</span>
+          </button>
         </template>
+
         <template v-else>
-          <button class="unequip-btn combat-switch" @click="quickDrawCombatWeapon">
-            <HudIcon name="swords" size="xs" />
-            <span>拔枪备战</span>
+          <button class="desk-seal crimson" title="一键拔枪备战" @click="quickDrawCombatWeapon">
+            <span class="desk-seal-orb"><HudIcon name="swords" size="sm" /></span>
+            <span class="desk-seal-label">拔枪</span>
           </button>
-          <button class="unequip-btn" @click="game?.cycleFireworkTool(false)">
-            <HudIcon name="firework" size="xs" />
-            <span>随身烟花</span>
+          <button class="desk-seal warm" title="掏出随身烟花 (B)" @click="game?.cycleFireworkTool(false)">
+            <span class="desk-seal-orb"><HudIcon name="firework" size="sm" /></span>
+            <span class="desk-seal-label">烟花</span>
+          </button>
+          <button class="circle-btn jump" title="三段轻功 (Space)" @click="game?.triggerJump()">
+            <HudIcon name="bolt" size="sm" />
+            <span>轻功</span>
           </button>
         </template>
-      </div>
-      <div class="action-cluster">
-        <button class="circle-btn jump" @click="game?.triggerJump()">轻功</button>
-        <button
-          v-if="equippedFirework"
-          class="circle-btn fire fw-fire"
-          @pointerdown="startDesktopFire"
-          @pointerup="stopDesktopFire"
-          @pointerleave="stopDesktopFire"
-          @pointercancel="stopDesktopFire"
-        >
-          <span>{{ equippedFirework.holdToFire ? '连发' : '燃放' }}</span>
-        </button>
-        <button
-          v-else-if="equippedWeapon"
-          class="circle-btn fire"
-          :class="{ cooling: store.hud.weaponCooldownRatio > 0.02 }"
-          :style="{ '--cd-deg': `${Math.round(store.hud.weaponCooldownRatio * 360)}deg` }"
-          @pointerdown="startDesktopFire"
-          @pointerup="stopDesktopFire"
-          @pointerleave="stopDesktopFire"
-          @pointercancel="stopDesktopFire"
-        >
-          <span>开火</span>
-        </button>
       </div>
     </div>
 
@@ -1439,118 +1494,11 @@ function downloadPostcard() {
               </button>
             </div>
 
-            <div class="section-label" style="margin-top: 16px">
-              <HudIcon name="lantern" size="xs" />
-              <span>明湖八景 · 一键赏精华</span>
-            </div>
-            <div class="btn-wrap" style="margin-bottom: 10px">
-              <button
-                class="guofeng-btn"
-                :class="{ active: store.hud.liveEnvironment }"
-                @click="game?.resetToLiveEnvironment()"
-              >
-                <HudIcon name="sun" size="sm" />
-                <span>此刻大明湖（实时）</span>
-              </button>
-              <span class="hok-tag cyan" style="align-self: center">
-                {{ store.hud.solarTerm || '明湖' }} · 昼{{ store.hud.dayLengthLabel || '12时' }} · {{ store.hud.moonPhaseLabel || '明月' }}
-              </span>
-            </div>
-            <div class="hok-quality-grid" style="margin-bottom: 12px">
-              <button
-                v-for="preset in SCENE_PRESETS"
-                :key="preset.id"
-                class="hok-quality-card"
-                :class="{ active: store.hud.scenePresetId === preset.id }"
-                @click="game?.applyScenePreset(preset.id)"
-              >
-                <div class="weapon-head">
-                  <strong>{{ preset.name }}</strong>
-                  <span class="hok-tag" :class="store.hud.scenePresetId === preset.id ? 'gold' : 'cyan'">
-                    {{ TIME_PERIOD_LABELS[preset.timePeriod].split(' · ')[1] }}
-                  </span>
-                </div>
-                <span class="card-desc">{{ preset.subtitle }}</span>
-              </button>
-            </div>
-
-            <div class="section-label" style="margin-top: 14px">
-              <HudIcon name="lotus" size="xs" />
-              <span>自由调景台与大明湖灯光秀</span>
-            </div>
-            <div class="btn-wrap">
-              <button
-                v-for="s in SEASON_ORDER"
-                :key="s"
-                class="guofeng-btn"
-                :class="{ active: store.hud.season === s }"
-                @click="game?.setSeason(s)"
-              >
-                <span>{{ SEASON_LABELS[s] }}</span>
-              </button>
-            </div>
-            <div class="btn-wrap" style="margin-top: 8px">
-              <button
-                v-for="tp in TIME_PERIOD_ORDER"
-                :key="tp"
-                class="guofeng-btn"
-                :class="{ active: store.hud.timePeriod === tp }"
-                @click="game?.setTimeMode(tp)"
-              >
-                <span>{{ TIME_PERIOD_LABELS[tp] }}</span>
-              </button>
-            </div>
-            <div class="btn-wrap" style="margin-top: 8px">
-              <button
-                v-for="w in WEATHER_ORDER"
-                :key="w"
-                class="guofeng-btn"
-                :class="{ active: (store.hud.weather || 'clear') === w }"
-                @click="game?.setWeather(w)"
-              >
-                <span>{{ WEATHER_LABELS[w] }}</span>
-              </button>
-            </div>
-            <div class="btn-wrap" style="margin-top: 8px">
-              <button
-                v-for="f in FESTIVAL_ORDER"
-                :key="f"
-                class="guofeng-btn"
-                :class="{ active: (store.hud.festival || 'none') === f }"
-                @click="game?.setFestival(f)"
-              >
-                <span>{{ FESTIVAL_LABELS[f] }}</span>
-              </button>
-            </div>
-            <div class="btn-wrap" style="margin-top: 8px">
-              <button
-                v-for="m in MOON_QUICK_OPTIONS"
-                :key="m.label"
-                class="guofeng-btn"
-                :class="{ active: m.key === null ? !store.hud.manualMoonPhase : store.hud.manualMoonPhase === m.key }"
-                @click="game?.setMoonPhase(m.key)"
-              >
-                <span>{{ m.label }}</span>
-              </button>
-            </div>
-            <div class="btn-wrap" style="margin-top: 10px">
-              <button class="guofeng-btn" :class="{ active: store.hud.chaoranLit }" @click="game?.toggleChaoranLight()">
-                <HudIcon name="lantern" size="sm" />
-                <span>超然楼亮灯</span>
-              </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.chaoranFireworksActive }" @click="game?.toggleChaoranFireworks(); store.garageOpen = false">
-                <HudIcon name="firework" size="sm" />
-                <span>超然楼无人机烟花秀</span>
-              </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.minghuShowActive }" @click="game?.toggleMinghuShow(); store.garageOpen = false">
-                <HudIcon name="waves" size="sm" />
-                <span>明湖秀水幕大秀</span>
-              </button>
-              <button class="guofeng-btn" :class="{ active: store.hud.directorActive }" @click="game?.toggleDirector(); store.garageOpen = false">
-                <HudIcon name="film" size="sm" />
-                <span>全景巡游运镜</span>
-              </button>
-            </div>
+            <SceneControlPanel
+              :game="game"
+              @close-garage="store.garageOpen = false"
+              @open-floating-bar="openFloatingSceneBar"
+            />
 
             <div class="section-label" style="margin-top: 16px">
               <HudIcon name="music" size="xs" />

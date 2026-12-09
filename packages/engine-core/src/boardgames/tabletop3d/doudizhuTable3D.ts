@@ -26,8 +26,8 @@ import {
   getCardTableFeltTexture,
   getPokerBackTexture,
   getPokerCardTexture,
-  getTableBadgeTexture,
-} from './tileTextures';
+} from './cardTextures';
+import { getTableBadgeTexture } from './tableStatusTextures';
 import {
   VOX_CARD_AI_GEO,
   VOX_CARD_FLAT_GEO,

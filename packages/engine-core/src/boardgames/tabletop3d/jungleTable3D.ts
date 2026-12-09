@@ -27,7 +27,8 @@ import {
   type PieceHopTween,
   type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getJungleMysteryBackTexture, getJunglePieceTexture, getTableBadgeTexture } from './tileTextures';
+import { getJungleMysteryBackTexture, getJunglePieceTexture } from './boardTextures';
+import { getTableBadgeTexture } from './tableStatusTextures';
 import { VOX_JUNGLE_BLOCK_GEO, VOX_JUNGLE_DEAD_GEO, VOX_JUNGLE_SHELL_MAT } from './voxelCardGeo';
 import type {
   ITabletop3DGame,

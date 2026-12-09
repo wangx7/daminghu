@@ -11,6 +11,8 @@ export interface SurveyLandmarkEntry {
   id: string;
   name?: string;
   model: string;
+  /** 生产构建生成的无损 gzip 模型副本。 */
+  gzipModel?: string;
   lat?: number;
   lng?: number;
   x?: number;
@@ -166,6 +168,7 @@ export function parseLandmarkManifest(json: unknown): {
       id,
       name: typeof item.name === 'string' ? item.name : undefined,
       model,
+      gzipModel: typeof item.gzipModel === 'string' && item.gzipModel.trim() ? item.gzipModel.trim() : undefined,
       lat: isFiniteNum(item.lat) ? item.lat : undefined,
       lng: isFiniteNum(item.lng) ? item.lng : undefined,
       x,

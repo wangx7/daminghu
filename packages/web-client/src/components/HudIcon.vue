@@ -335,5 +335,33 @@ withDefaults(
       v-else-if="name === 'upload'"
       d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 15V4m-4.5 4.5L12 4l4.5 4.5"
     />
+    <path
+      v-else-if="name === 'shuffle'"
+      d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"
+    />
+    <path
+      v-else-if="name === 'cloud-rain'"
+      d="M4 14.5A4.5 4.5 0 0 1 8 6.3a5.5 5.5 0 0 1 10.6 1.7A3.8 3.8 0 0 1 18.2 15H6.5M8.5 17.5l-1 3m4.5-3l-1 3m4.5-3l-1 3"
+    />
+    <path
+      v-else-if="name === 'cloud-storm'"
+      d="M4 14.5A4.5 4.5 0 0 1 8 6.3a5.5 5.5 0 0 1 10.6 1.7A3.8 3.8 0 0 1 18.2 15H16M13 12l-2.5 4.5H14L11.5 21"
+    />
+    <path
+      v-else-if="name === 'snowflake'"
+      d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5M4.5 11.2L7.7 9.5 7.5 6M19.5 12.8l-3.2 1.7.2 3.5"
+    />
+    <path
+      v-else-if="name === 'sprout'"
+      d="M12 21v-9m0 0C12 7 15.5 4 20 4c0 4.5-3 8-8 8zm0 2c0-4-3-6.5-7-6.5 0 4 2.5 6.5 7 6.5z"
+    />
+    <path
+      v-else-if="name === 'maple'"
+      d="M12 21v-5m0 0l-6-1 1.5-2.5L4 10l3.5-.5L9 6l3 2.5L15 6l1.5 3.5L20 10l-3.5 2.5L18 15l-6 1z"
+    />
+    <template v-else-if="name === 'eye'">
+      <path d="M2.5 12s3.6-6.5 9.5-6.5S21.5 12 21.5 12s-3.6 6.5-9.5 6.5S2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </template>
   </svg>
 </template>

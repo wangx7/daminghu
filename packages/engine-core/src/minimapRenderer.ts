@@ -75,10 +75,9 @@ export function bindMinimapResizeCallback(canvas: HTMLCanvasElement, cb: (() => 
       CANVAS_OBSERVED.add(canvas);
       CANVAS_RESIZE_OBS.observe(canvas);
     }
-  } else {
-    CANVAS_RESIZE_CB.delete(canvas);
-    CANVAS_RESIZE_OBS?.unobserve(canvas);
-    CANVAS_OBSERVED.delete(canvas);
+  } else if (CANVAS_RESIZE_CB.delete(canvas)) {
+    if (CANVAS_OBSERVED.delete(canvas)) CANVAS_RESIZE_OBS?.unobserve(canvas);
+    CANVAS_CSS_SIZE.delete(canvas);
   }
 }
 
@@ -312,17 +311,14 @@ export function renderDamingMinimap(
 
   // 自适应 Retina 高分屏 DPR（优先读 ResizeObserver 缓存，避免 15Hz 强制同步布局回流）
   const dpr = Math.min(getDefaultPlatformAdapter().getDevicePixelRatio() || 1, 2.5);
-  if (CANVAS_RESIZE_OBS && typeof Element !== 'undefined' && canvas instanceof Element && !CANVAS_OBSERVED.has(canvas)) {
-    CANVAS_OBSERVED.add(canvas);
-    CANVAS_RESIZE_OBS.observe(canvas);
-  }
-  let cachedCss = CANVAS_CSS_SIZE.get(canvas);
+  const observed = CANVAS_OBSERVED.has(canvas);
+  let cachedCss = observed ? CANVAS_CSS_SIZE.get(canvas) : undefined;
   if (!cachedCss) {
     const rawW = (canvas as { clientWidth?: number }).clientWidth ?? 0;
     const rawH = (canvas as { clientHeight?: number }).clientHeight ?? 0;
     if (rawW > 0 && rawH > 0) {
       cachedCss = { w: rawW, h: rawH };
-      CANVAS_CSS_SIZE.set(canvas, cachedCss);
+      if (observed) CANVAS_CSS_SIZE.set(canvas, cachedCss);
     }
   }
   const cssW = cachedCss?.w ?? 0;
@@ -377,9 +373,7 @@ export function renderDamingMinimap(
   }
 
   // 5. 景点圆点（已集印章鎏金点亮，悬停地标高亮光圈）
-  const lmById = new Map<string, { id: string; name: string; x: number; z: number }>();
-  for (const lm of LANDMARKS as Array<{ id: string; name: string; x: number; z: number }>) {
-    lmById.set(lm.id, lm);
+  for (const lm of LANDMARKS) {
     const visited = visitedIds.has(lm.id);
     const isHovered = isDetailed && highlightedLandmarkId === lm.id;
     const lx = toX(lm.x);
@@ -415,6 +409,7 @@ export function renderDamingMinimap(
 
   // 6. 全景导览模式：精选核心景点胶囊铭牌（清爽通透，不叠字不杂乱）
   if (isDetailed) {
+    const lmById = new Map(LANDMARKS.map((lm) => [lm.id, lm]));
     const compact = w < 540;
     const fontPx = compact ? 9.5 : 10.5;
     const placed: Array<[number, number, number, number]> = [];

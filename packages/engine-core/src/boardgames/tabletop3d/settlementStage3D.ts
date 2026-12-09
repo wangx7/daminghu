@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSettlementPlaqueTexture } from './tileTextures';
+import { createSettlementPlaqueTexture } from './tableStatusTextures';
 import type { TabletopSettlementSummary } from './types';
 
 const CONFETTI_COLORS = [0xfacc15, 0x22d3ee, 0xf43f5e, 0xa3e635, 0xc084fc, 0xfb923c];

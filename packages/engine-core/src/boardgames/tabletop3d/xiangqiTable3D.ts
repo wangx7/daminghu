@@ -27,7 +27,7 @@ import {
   getXiangqiBoardTexture,
   getXiangqiCheckSealTexture,
   getXiangqiPieceTexture,
-} from './tileTextures';
+} from './boardTextures';
 import type {
   ITabletop3DGame,
   TabletopCallbacks,

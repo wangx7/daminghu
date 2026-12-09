@@ -273,7 +273,6 @@ export class CombatSystem {
   private projGeoCache = new Map<string, THREE.BufferGeometry>();
   private projMatCache = new Map<string, THREE.MeshBasicMaterial>();
   private _tmpLook = new THREE.Vector3();
-  private _tmpBotCenter = new THREE.Vector3();
   private _tmpPush = new THREE.Vector3();
   public onKillFeed?: (item: KillFeedItem) => void;
   public onHitFeedback?: (event: HitFeedbackEvent) => void;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import {
   GEO_ORIGIN,
@@ -19,6 +20,7 @@ import {
   transformColliderBox,
 } from '../packages/engine-core/src/survey/surveyManifest.ts';
 import { SurveyLandmarkLoader } from '../packages/engine-core/src/survey/surveyLandmarks.ts';
+import { canStreamSurveyLandmark, SurveyLandmarkStreaming } from '../packages/engine-core/src/survey/surveyStreaming.ts';
 import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
@@ -836,5 +838,129 @@ test('SurveyLandmarkLoader.loadAll: mid-flight dispose cleans up already-loaded 
   } finally {
     globalThis.fetch = prevFetch;
     loader.dispose();
+  }
+});
+
+test('survey loader decodes the packed model and retries the original GLB when the packed copy is unusable', async () => {
+  const { landmarks: [entry] } = parseLandmarkManifest([
+    { id: 'hall', x: 0, z: 0, model: 'models/hall.glb', gzipModel: 'models/hall.glb.gz' },
+  ]);
+  const original = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0]);
+  const packed = new Uint8Array(gzipSync(original));
+  let packedBody = packed;
+  let transportGzip = false;
+  const requests: string[] = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    requests.push(String(input));
+    return new Response(packedBody, {
+      headers: transportGzip ? { 'Content-Encoding': 'gzip' } : {},
+    });
+  };
+  const loader = new SurveyLandmarkLoader(new THREE.Scene(), new WorldCollider(), '/survey/');
+  let decoded = 0;
+  Object.assign(loader, {
+    loader: {
+      parseAsync: async (buffer: ArrayBuffer, base: string) => {
+        assert.deepEqual(new Uint8Array(buffer), original);
+        assert.equal(base, '/survey/models/');
+        decoded++;
+        return { scene: new THREE.Group() };
+      },
+      loadAsync: async (url: string) => {
+        requests.push(url);
+        return { scene: new THREE.Group() };
+      },
+    },
+  });
+
+  try {
+    // 1. 原始 .glb.gz（无 Content-Encoding）
+    assert.ok(await loader.fetchLandmark(entry));
+    assert.equal(decoded, 1);
+    assert.deepEqual(requests, ['/survey/models/hall.glb.gz']);
+    // 2. Vite preview 等已由浏览器解压为 GLB（带 Content-Encoding: gzip）
+    packedBody = original;
+    transportGzip = true;
+    assert.ok(await loader.fetchLandmark(entry));
+    assert.equal(decoded, 2);
+    // 3. CDN 二次 gzip 压缩后浏览器仅解外层，载荷仍为 gzip（带 Content-Encoding: gzip）
+    packedBody = packed;
+    transportGzip = true;
+    assert.ok(await loader.fetchLandmark(entry));
+    assert.equal(decoded, 3);
+    // 4. 非法载荷（如 HTML 404 回退页）时自动回退原始 .glb
+    packedBody = new TextEncoder().encode('<!doctype html>');
+    transportGzip = false;
+    assert.ok(await loader.fetchLandmark(entry));
+    assert.equal(decoded, 3);
+    assert.deepEqual(requests.slice(1), [
+      '/survey/models/hall.glb.gz',
+      '/survey/models/hall.glb.gz',
+      '/survey/models/hall.glb.gz',
+      '/survey/models/hall.glb',
+    ]);
+  } finally {
+    loader.dispose();
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('survey streaming swaps only an unoccupied fallback and leaves unrelated collision and shared materials intact', async () => {
+  const { landmarks: [entry] } = parseLandmarkManifest([
+    {
+      id: 'zhenhulou', x: 105, z: 100, y: 10, model: 'hall.glb',
+      colliders: [{ min: [0, 0, 0], max: [3, 3, 3] }],
+    },
+  ]);
+  assert.equal(canStreamSurveyLandmark(entry), true);
+  assert.equal(canStreamSurveyLandmark({ ...entry, replaceId: 'lixia', autoCollider: true }), false);
+  const world = new WorldCollider();
+  const scene = new THREE.Scene();
+  const loader = new SurveyLandmarkLoader(scene, world);
+  const snowMeshes: THREE.Object3D[] = [];
+  const originalSnow = new THREE.Group();
+  const shared = new THREE.MeshBasicMaterial();
+  let disposedShared = false;
+  shared.addEventListener('dispose', () => { disposedShared = true; });
+  Object.assign(loader, { loader: { loadAsync: async () => ({ scene: new THREE.Group() }) } });
+  const streaming = new SurveyLandmarkStreaming([entry], loader, world, snowMeshes);
+  world.withScope('district', () => {
+    streaming.addFallback(scene, entry.id, (snow) => {
+      world.addBoxVolume(100, 10, 100, 104, 13, 103);
+      const fallback = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 3), shared);
+      fallback.position.set(102, 11.5, 101.5);
+      fallback.add(originalSnow);
+      snow.push(originalSnow);
+      return fallback;
+    }, [shared]);
+    world.addBoxVolume(150, 10, 150, 152, 13, 152);
+  });
+
+  try {
+    const nearby = { x: 102, z: 101 };
+    const far = { x: 200, z: 200 };
+    assert.equal(streaming.update(nearby, () => []), false);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(streaming.update(nearby, () => []), false);
+    assert.equal(streaming.update(far, () => [nearby]), false);
+    assert.equal(world.isSolid(102, 11, 101), true);
+    assert.equal(world.isSolid(106, 11, 101), false);
+    assert.deepEqual(snowMeshes, [originalSnow]);
+
+    assert.equal(streaming.update(far, () => []), true);
+    assert.equal(loader.group.children[0].name, 'survey_zhenhulou');
+    assert.equal(world.isSolid(102, 11, 101), false);
+    assert.equal(world.isSolid(106, 11, 101), true);
+    assert.equal(world.isSolid(151, 11, 151), true);
+    assert.deepEqual(snowMeshes, []);
+    assert.equal(disposedShared, false);
+    world.clearScope('district');
+    assert.equal(world.isSolid(151, 11, 151), false);
+    assert.equal(world.isSolid(106, 11, 101), true);
+  } finally {
+    streaming.dispose();
+    loader.dispose();
+    shared.dispose();
   }
 });

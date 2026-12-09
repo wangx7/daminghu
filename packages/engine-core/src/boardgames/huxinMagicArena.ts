@@ -10,7 +10,6 @@ import { loadTabletopFactory, type TabletopFactory } from './tabletop3d/loader';
 import type {
   ArenaViewStage,
   ITabletop3DGame,
-  TabletopCallbacks,
   TabletopCameraMode,
   TabletopHudSnapshot,
   TabletopMultiplayerContext,
@@ -90,7 +89,6 @@ export class HuxinMagicArena {
   private settlementStage = new SettlementStage3D();
   private settledKey: string | null = null;
   private settlementHidden = false;
-  private settleTimer = 0;
   private lastCamPos = new THREE.Vector3();
   private lastAspect = 16 / 9;
   private lastViewportHeight = 900;
@@ -1027,14 +1025,12 @@ export class HuxinMagicArena {
     if (this.settledKey === s.matchKey) return;
     this.settledKey = s.matchKey;
     this.settlementHidden = false;
-    this.settleTimer = SETTLEMENT_SECONDS;
     this.settlementStage.show(s, SETTLEMENT_SECONDS);
   }
 
   private hideSettlement() {
     this.settlementStage.hide();
     this.settlementHidden = false;
-    this.settleTimer = 0;
   }
 
   /**
@@ -1409,7 +1405,6 @@ export class HuxinMagicArena {
     // 3.5 3D 结算舞台更新（仅在 SETTLEMENT_SECONDS > 0 时才自动退回）
     if (this.settlementStage.active) {
       const left = this.settlementStage.update(safeDt, elapsed, this.lastCamPos);
-      this.settleTimer = left;
       if (SETTLEMENT_SECONDS > 0 && left <= 0) {
         this.hideSettlement();
         const mp = this.mpContext;

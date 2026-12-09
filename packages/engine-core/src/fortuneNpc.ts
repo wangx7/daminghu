@@ -269,7 +269,7 @@ function buildDaoistMaster(solidMat: THREE.Material): {
   whiskVox.box(0, 0, 0, 0, 7, 0, 0x5c2c16); // 紫檀木柄
   whiskVox.set(0, 7, 0, GOLD);              // 金箍
   whiskVox.box(-1, 8, -1, 1, 13, 1, WHITE);
-  whiskVox.box(-2, 10, 0, 2, 14, 1, (x: number, y: number) => (y % 2 === 0 ? WHITE : HAIR_S));
+  whiskVox.box(-2, 10, 0, 2, 14, 1, (_x: number, y: number) => (y % 2 === 0 ? WHITE : HAIR_S));
   whiskVox.box(-1, 14, 0, 1, 16, 1, WHITE);
   whiskVox.set(0, 17, 1, WHITE).set(-1, 15, 2, WHITE).set(1, 15, 2, WHITE);
   const whisk = whiskVox.mesh(solidMat, 0.015);
@@ -366,7 +366,7 @@ function buildDivinationStall(solidMat: THREE.Material, platform: PlatformAdapte
   }
   v.box(-8, 7, -4, 8, 7, 4, WOOD);
   // 桌布垂边
-  v.box(-7, 4, 4, 7, 6, 4, (x: number, y: number) => (y === 4 ? CLOTH_TRIM : CLOTH));
+  v.box(-7, 4, 4, 7, 6, 4, (_x: number, y: number) => (y === 4 ? CLOTH_TRIM : CLOTH));
   v.box(-1, 5, 4, 1, 6, 4, 0x1e293b); // 桌布正中太极印
   // 桌案竹签筒挪至最左前角并收矮，避免遮挡青云道长身姿与长须
   v.box(-7, 8, -2, -6, 9, -1, BAMBOO);

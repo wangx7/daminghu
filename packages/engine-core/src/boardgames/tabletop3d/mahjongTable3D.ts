@@ -28,8 +28,8 @@ import {
   getMahjongCompassBaseTexture,
   getMahjongTileTexture,
   getMahjongWoodTableTexture,
-  getTableBadgeTexture,
-} from './tileTextures';
+} from './mahjongTextures';
+import { getTableBadgeTexture } from './tableStatusTextures';
 import {
   VOX_DICE_GEO,
   VOX_DICE_MAT,

@@ -2577,7 +2577,7 @@ export function buildQuehuaju(solidMat, glowMat, collider, snowMeshes) {
 }
 
 // 8. 东扩新区六大地标（超然楼以东一直到黑虎泉北路东门！）
-function buildEastExpansion(solidMat, glowMat, collider, snowMeshes, replacedIds = null) {
+function buildEastExpansion(solidMat, glowMat, collider, snowMeshes, replacedIds, addLandmark) {
   const all = new THREE.Group();
   const has = (...keys) => !!(replacedIds && keys.some((k) => replacedIds.has(k)));
 
@@ -2593,7 +2593,7 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes, replacedIds
 
   // C) 水云居滨水大庭院 (766, 2, -155)
   if (!has('shuiyunju', '水云居')) {
-    all.add(buildShuiyunju(solidMat, glowMat, collider, snowMeshes));
+    addLandmark(all, 'shuiyunju', (snow) => buildShuiyunju(solidMat, glowMat, collider, snow));
   }
 
   // D) 老舍与济南陈列馆 · 老舍纪念馆 (235, 2, 142)
@@ -2608,7 +2608,7 @@ function buildEastExpansion(solidMat, glowMat, collider, snowMeshes, replacedIds
 
   // F) 鹊华居滨水园林院落 (680, 2, 92)
   if (!has('quehuaju', '鹊华居')) {
-    all.add(buildQuehuaju(solidMat, glowMat, collider, snowMeshes));
+    addLandmark(all, 'quehuaju', (snow) => buildQuehuaju(solidMat, glowMat, collider, snow));
   }
 
   return all;
@@ -2647,12 +2647,16 @@ function buildBirds(scene) {
   };
 }
 
-export function buildExtraLandmarks(scene, solidMat, collider, snowMeshes, replacedIds = null) {
+export function buildExtraLandmarks(scene, solidMat, collider, snowMeshes, replacedIds = null, addSurveyFallback) {
   const glowMat = makeGlowMat();
+  const addLandmark = (parent, id, build) => {
+    if (addSurveyFallback) addSurveyFallback(parent, id, build, [solidMat, glowMat]);
+    else parent.add(build(snowMeshes));
+  };
   const has = (...keys) => !!(replacedIds && keys.some((k) => replacedIds.has(k)));
   if (!has('beijige', '北极阁')) scene.add(buildBeijige(solidMat, glowMat, collider, snowMeshes));
-  if (!has('tiegongci', '铁公祠')) scene.add(buildTiegongci(solidMat, glowMat, collider, snowMeshes));
-  if (!has('jiaxuan', '稼轩祠')) scene.add(buildJiaxuan(solidMat, glowMat, collider, snowMeshes));
+  if (!has('tiegongci', '铁公祠')) addLandmark(scene, 'tiegongci', (snow) => buildTiegongci(solidMat, glowMat, collider, snow));
+  if (!has('jiaxuan', '稼轩祠')) addLandmark(scene, 'jiaxuan', (snow) => buildJiaxuan(solidMat, glowMat, collider, snow));
   if (!has('nanfengci', '南丰祠')) scene.add(buildNanfengciMain(solidMat, glowMat, collider, snowMeshes));
   if (!has('oushenci', '藕神祠')) scene.add(buildOushenci(solidMat, glowMat, collider, snowMeshes));
   if (!has('huibolou', '汇波楼')) scene.add(buildHuibolou(solidMat, glowMat, collider, snowMeshes));
@@ -2660,7 +2664,7 @@ export function buildExtraLandmarks(scene, solidMat, collider, snowMeshes, repla
   if (!has('mingchang_stele', '明昌晨钟')) scene.add(buildMingchangStele(solidMat, glowMat, collider, snowMeshes));
   if (!has('xiayuan', '遐园')) scene.add(buildXiayuan(solidMat, glowMat, collider, snowMeshes));
   if (!has('kuixu', '奎虚书藏')) scene.add(buildKuixu(solidMat, glowMat, collider, snowMeshes));
-  scene.add(buildEastExpansion(solidMat, glowMat, collider, snowMeshes, replacedIds));
+  scene.add(buildEastExpansion(solidMat, glowMat, collider, snowMeshes, replacedIds, addLandmark));
   const updateBirds = buildBirds(scene);
   return {
     update(t, nightFactor) {

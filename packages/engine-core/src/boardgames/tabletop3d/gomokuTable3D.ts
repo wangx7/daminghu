@@ -17,7 +17,7 @@ import {
   type PieceHopTween,
   type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getGomokuBoardTexture } from './tileTextures';
+import { getGomokuBoardTexture } from './boardTextures';
 import { getDefaultPlatformAdapter } from '../../platformAdapter';
 import { disposeObject3D } from '../../threeDispose';
 import type {

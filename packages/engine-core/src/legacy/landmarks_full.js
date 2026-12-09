@@ -1902,7 +1902,7 @@ function buildFeaturedDocks(solidMat, glowMat, collider, snowMeshes) {
   return grp;
 }
 
-export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, replacedIds = null) {
+export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, replacedIds = null, addSurveyFallback) {
   const has = (...keys) => !!(replacedIds && keys.some((k) => replacedIds.has(k)));
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -1957,7 +1957,9 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, re
   for (const [name, x, z, rotY, two, rx, rz] of halls) {
     const alias = HALL_ALIASES[name];
     if (has(name, ...(alias ? [alias] : []))) continue;
-    scene.add(buildClassicHall(name, x, z, rotY, two, solidMat, glowMat, collider, snowMeshes, rx, rz));
+    const build = (snow) => buildClassicHall(name, x, z, rotY, two, solidMat, glowMat, collider, snow, rx, rz);
+    if (addSurveyFallback && alias) addSurveyFallback(scene, alias, build, [solidMat, glowMat]);
+    else scene.add(build(snowMeshes));
   }
 
   // 4. 湖心 & 环湖 14 座名亭（按真实形制差异化构建）

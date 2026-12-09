@@ -484,6 +484,197 @@ export function bakeStaticBatches(root: THREE.Object3D, cellSize = 256): { merge
 }
 
 /**
+ * 分片异步版本的静态网格合批：按时间片（默认 ~22ms）让出主线程并回调合批进度，
+ * 避免首屏合批阶段造成数百毫秒的主线程卡顿。
+ */
+export async function bakeStaticBatchesAsync(
+  root: THREE.Object3D,
+  cellSize = 256,
+  yieldFrame?: () => Promise<void>,
+  onProgress?: (fraction: number) => void,
+): Promise<{ mergedMeshes: number; createdBatches: number }> {
+  root.updateMatrixWorld(true);
+  _invRoot.copy(root.matrixWorld).invert();
+
+  const buckets = new Map<string, BatchBucket>();
+  const candidateMeshes: THREE.Mesh[] = [];
+  const meshToParts = new Map<THREE.Mesh, string[]>();
+  const skippedSubtrees = new Set<THREE.Object3D>();
+
+  const collect = (node: THREE.Object3D) => {
+    if (!node.visible || node.userData?.noStaticBatch) {
+      skippedSubtrees.add(node);
+      return;
+    }
+    const mesh = node as THREE.Mesh;
+    if (
+      mesh.isMesh &&
+      !(mesh as THREE.InstancedMesh).isInstancedMesh &&
+      !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+      mesh.geometry &&
+      mesh.geometry.attributes.position &&
+      mesh.geometry.attributes.normal
+    ) {
+      const geo = mesh.geometry;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const allBatchable = mats.length > 0 && mats.every((m) => isBatchableMaterial(m));
+      if (allBatchable) {
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        if (geo.boundingBox && !geo.boundingBox.isEmpty()) {
+          _box.copy(geo.boundingBox).applyMatrix4(mesh.matrixWorld);
+          _box.getCenter(_center);
+          const gx = Math.floor(_center.x / cellSize);
+          const gz = Math.floor(_center.z / cellSize);
+          const hasColor = !!geo.attributes.color;
+          const hasUv = !!geo.attributes.uv;
+          const relMat = new THREE.Matrix4().multiplyMatrices(_invRoot, mesh.matrixWorld);
+          const bucketKeys: string[] = [];
+
+          if (Array.isArray(mesh.material) && geo.groups.length > 0) {
+            for (const grp of geo.groups) {
+              const mat = mesh.material[grp.materialIndex ?? 0];
+              if (!mat || grp.count <= 0) continue;
+              const useColor = hasColor && !!(mat as THREE.MeshStandardMaterial).vertexColors;
+              const useUv = hasUv && !!(mat as THREE.MeshStandardMaterial).map;
+              const key = `${gx},${gz}|${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${useColor ? 1 : 0}|${useUv ? 1 : 0}`;
+              let bucket = buckets.get(key);
+              if (!bucket) {
+                bucket = {
+                  material: mat,
+                  castShadow: mesh.castShadow,
+                  receiveShadow: mesh.receiveShadow,
+                  hasColor: useColor,
+                  hasUv: useUv,
+                  parts: [],
+                };
+                buckets.set(key, bucket);
+              }
+              bucket.parts.push({ mesh, geo, start: grp.start, count: grp.count, matrix: relMat });
+              bucketKeys.push(key);
+            }
+          } else {
+            const mat = mats[0];
+            const total = geo.index ? geo.index.count : geo.attributes.position.count;
+            if (total > 0) {
+              const useColor = hasColor && !!(mat as THREE.MeshStandardMaterial).vertexColors;
+              const useUv = hasUv && !!(mat as THREE.MeshStandardMaterial).map;
+              const key = `${gx},${gz}|${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${useColor ? 1 : 0}|${useUv ? 1 : 0}`;
+              let bucket = buckets.get(key);
+              if (!bucket) {
+                bucket = {
+                  material: mat,
+                  castShadow: mesh.castShadow,
+                  receiveShadow: mesh.receiveShadow,
+                  hasColor: useColor,
+                  hasUv: useUv,
+                  parts: [],
+                };
+                buckets.set(key, bucket);
+              }
+              bucket.parts.push({ mesh, geo, start: 0, count: total, matrix: relMat });
+              bucketKeys.push(key);
+            }
+          }
+
+          if (bucketKeys.length > 0) {
+            candidateMeshes.push(mesh);
+            meshToParts.set(mesh, bucketKeys);
+          }
+        }
+      }
+    }
+    for (let i = 0; i < node.children.length; i++) {
+      collect(node.children[i]);
+    }
+  };
+  collect(root);
+
+  const multiBuckets = new Set<string>();
+  for (const [key, bucket] of buckets) {
+    if (bucket.parts.length >= 2) multiBuckets.add(key);
+  }
+  const meshesToRemove = new Set<THREE.Mesh>();
+  const activeBuckets = new Set<string>();
+  for (const mesh of candidateMeshes) {
+    const keys = meshToParts.get(mesh)!;
+    if (keys.some((k) => multiBuckets.has(k))) {
+      meshesToRemove.add(mesh);
+      for (let i = 0; i < keys.length; i++) activeBuckets.add(keys[i]);
+    }
+  }
+  for (const key of activeBuckets) {
+    const bucket = buckets.get(key)!;
+    bucket.parts = bucket.parts.filter((p) => meshesToRemove.has(p.mesh));
+  }
+
+  onProgress?.(0.15);
+  if (yieldFrame) await yieldFrame();
+
+  let createdBatches = 0;
+  const batchGroup = new THREE.Group();
+  batchGroup.name = 'StaticBatchedMeshes';
+
+  const activeKeys = Array.from(activeBuckets);
+  const totalKeys = activeKeys.length;
+  let sliceStart = performance.now();
+
+  for (let i = 0; i < totalKeys; i++) {
+    const bucket = buckets.get(activeKeys[i])!;
+    const mergedGeo = mergeSubParts(bucket);
+    if (mergedGeo) {
+      const batchMesh = new THREE.Mesh(mergedGeo, bucket.material);
+      batchMesh.castShadow = bucket.castShadow;
+      batchMesh.receiveShadow = bucket.receiveShadow;
+      batchMesh.frustumCulled = true;
+      batchMesh.matrixAutoUpdate = false;
+      batchMesh.updateMatrix();
+      batchGroup.add(batchMesh);
+      createdBatches++;
+    }
+    if (yieldFrame && i + 1 < totalKeys && performance.now() - sliceStart >= 22) {
+      onProgress?.(0.15 + ((i + 1) / totalKeys) * 0.72);
+      await yieldFrame();
+      sliceStart = performance.now();
+    }
+  }
+
+  if (createdBatches > 0) {
+    const keptGeos = new Set<THREE.BufferGeometry>();
+    root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh && !meshesToRemove.has(m) && m.geometry) {
+        keptGeos.add(m.geometry);
+      }
+    });
+
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    for (const mesh of meshesToRemove) {
+      mesh.parent?.remove(mesh);
+      if (mesh.geometry && !keptGeos.has(mesh.geometry) && !disposedGeos.has(mesh.geometry)) {
+        disposedGeos.add(mesh.geometry);
+        mesh.geometry.dispose();
+      }
+    }
+    batchGroup.matrixAutoUpdate = false;
+    batchGroup.updateMatrix();
+    root.add(batchGroup);
+  }
+
+  const freezeStatic = (node: THREE.Object3D) => {
+    if (skippedSubtrees.has(node) || node.userData?.noStaticBatch) return;
+    node.updateMatrix();
+    node.matrixAutoUpdate = false;
+    for (let i = 0; i < node.children.length; i++) {
+      freezeStatic(node.children[i]);
+    }
+  };
+  freezeStatic(root);
+  onProgress?.(1);
+
+  return { mergedMeshes: meshesToRemove.size, createdBatches };
+}
+
+/**
  * 首次切换冬季并执行 ensureSnowMeshesBuilt 后，将核心片区内 160+ 块惰性生成的静态屋顶积雪网格
  * 按 256m 空间格子合批为 ~12~16 个网格，原地更新 snowMeshes 数组以兼容季节显隐切换，
  * 使冬季建筑密集视角 DrawCall 降低约 140~160 且视觉 100% 等价。

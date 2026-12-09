@@ -42,6 +42,16 @@ export class WorldCollider {
     this._currentScope = null;
   }
 
+  withScope(scopeId, run) {
+    const previousScope = this._currentScope;
+    this.beginScope(scopeId);
+    try {
+      return run();
+    } finally {
+      this._currentScope = previousScope;
+    }
+  }
+
   clearScope(scopeId) {
     const rec = this._scopes.get(scopeId);
     if (!rec) return;

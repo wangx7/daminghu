@@ -4,11 +4,20 @@ import * as THREE from 'three';
  * 递归释放 Object3D 子树下的全部 BufferGeometry、Material 与 Canvas/Data Texture，
  * 避免切换皮肤、武器、模式或销毁场景时产生 WebGL 显存泄漏。
  */
-export function disposeObject3D(root: THREE.Object3D | null | undefined, options?: { disposeTextures?: boolean }) {
+export function disposeObject3D(
+  root: THREE.Object3D | null | undefined,
+  options?: { disposeTextures?: boolean; sharedMaterials?: readonly THREE.Material[] },
+) {
   if (!root) return;
   const disposeTextures = options?.disposeTextures ?? false;
   const seenGeos = new Set<THREE.BufferGeometry>();
   const seenMats = new Set<THREE.Material>();
+  const seenTextures = new Set<THREE.Texture>();
+  const disposeTexture = (texture: unknown) => {
+    if (!(texture instanceof THREE.Texture) || texture.userData?.keepAlive || seenTextures.has(texture)) return;
+    seenTextures.add(texture);
+    texture.dispose();
+  };
 
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
@@ -25,22 +34,17 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined, options
       for (const mat of mats) {
         if (!mat || seenMats.has(mat)) continue;
         seenMats.add(mat);
-        if ((mat.userData as { keepAlive?: boolean } | undefined)?.keepAlive) continue;
+        if (mat.userData?.keepAlive || options?.sharedMaterials?.includes(mat)) continue;
         if (disposeTextures) {
           const anyMat = mat as unknown as Record<string, unknown>;
           for (const key of ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap']) {
-            const tex = anyMat[key];
-            if (tex instanceof THREE.Texture) {
-              tex.dispose();
-            }
+            disposeTexture(anyMat[key]);
           }
           // 同时释放 ShaderMaterial.uniforms 中的 DataTexture / CanvasTexture（防热销毁泄漏！）
           const uniforms = anyMat.uniforms as Record<string, { value?: unknown }> | undefined;
           if (uniforms && typeof uniforms === 'object') {
             for (const u of Object.values(uniforms)) {
-              if (u && u.value instanceof THREE.Texture) {
-                u.value.dispose();
-              }
+              disposeTexture(u?.value);
             }
           }
         }

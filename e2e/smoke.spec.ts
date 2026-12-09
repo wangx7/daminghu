@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test.use({ serviceWorkers: 'block' });
+
 interface Diagnostics {
   pageErrors: string[];
   consoleErrors: string[];
@@ -34,7 +36,7 @@ function attachDiagnostics(page: Page, baseURL?: string): Diagnostics {
     if (res.status() >= 400) {
       diag.badResponses.push(`${res.status()} ${url}`);
     }
-    if (url.endsWith('.glb') && res.status() === 200) {
+    if (/\.glb(?:\.gz)?$/.test(url) && res.status() === 200) {
       diag.glbOkCount += 1;
     }
   });
@@ -65,20 +67,35 @@ async function waitForSceneReady(page: Page) {
   await expect(page.locator('.app-status-card.error')).toHaveCount(0);
 }
 
-test('boots 3D scene and loads survey GLB landmarks without runtime errors', async ({ page, baseURL }) => {
+test('boots without waiting for a streamed landmark and loads it after startup', async ({ page, baseURL }) => {
   const diag = attachDiagnostics(page, baseURL);
+  const streamedUrl = /\/zhenhulou\.glb(?:\.gz)?$/;
+  let requested = false;
+  let release!: () => void;
+  const holdModel = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(streamedUrl, async (route) => {
+    requested = true;
+    await holdModel;
+    await route.continue();
+  });
 
-  await waitForSceneReady(page);
+  const response = page.waitForResponse((res) => streamedUrl.test(res.url()) && res.ok(), { timeout: 50_000 });
+  void response.catch(() => {});
+  try {
+    await waitForSceneReady(page);
+    const canvas = page.locator('.webgl-host canvas');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+    expect(box!.width).toBeGreaterThan(300);
+    expect(box!.height).toBeGreaterThan(300);
 
-  const canvas = page.locator('.webgl-host canvas');
-  await expect(canvas).toBeVisible();
-  const box = await canvas.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.width).toBeGreaterThan(300);
-  expect(box!.height).toBeGreaterThan(300);
-
-  await expect(page.locator('.garage-entry-btn')).toBeVisible();
-  expect(diag.glbOkCount).toBeGreaterThanOrEqual(20);
+    await expect(page.locator('.garage-entry-btn')).toBeVisible();
+    expect(diag.glbOkCount).toBeGreaterThanOrEqual(20);
+    await expect.poll(() => requested).toBe(true);
+  } finally {
+    release();
+  }
+  await response;
   assertCleanDiagnostics(diag);
 });
 
@@ -116,8 +133,29 @@ test('opens garage modal with all 8 tabs and navigates via landmark map', async 
   await tabs.filter({ hasText: '画质设置' }).click();
   await expect(tabs.filter({ hasText: '画质设置' })).toHaveClass(/active/);
 
-  await garage.locator('button[aria-label="关闭大厅"]').click();
+  // 验证大厅内「天象景致」单按钮点切磁贴 + 时辰天轨 + 一键打开局内观天条
+  const presetTile = garage.locator('button[aria-label="切换明湖八景"]');
+  const seasonTile = garage.locator('button[aria-label="切换季节"]');
+  await expect(presetTile).toBeVisible();
+  await presetTile.click();
+  await expect(presetTile).toContainText('柳岸春烟');
+  await expect(seasonTile).toContainText('春风柳絮');
+
+  await garage.locator('.sky-stop-btn', { hasText: '华灯' }).click();
+  await expect(garage.locator('.sky-stop-btn.active')).toHaveText('华灯');
+
+  // 从大厅直达局内悬浮观天条（自动收起大厅，可在湖面实时点切）
+  await garage.locator('button', { hasText: '湖面实时调景' }).click();
   await expect(garage).toBeHidden();
+
+  const floatingBar = page.locator('.floating-scene-bar');
+  await expect(floatingBar).toBeVisible();
+  await floatingBar.locator('button[aria-label="切换天气"]').click();
+  await floatingBar.locator('button[aria-label="切换月相"]').click();
+  await floatingBar.locator('button[aria-label="同步此刻实时"]').click();
+  await floatingBar.locator('button[aria-label="收起观天条"]').click();
+  await expect(floatingBar).toBeHidden();
+  await expect(page.locator('button[aria-label="打开观天调景条"]')).toBeVisible();
 
   await page.locator('.minimap-card').click();
   const mapModal = page.locator('.map-guide-modal');

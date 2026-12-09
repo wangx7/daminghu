@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { WEAPON_CATALOG } from '@daminghu/shared';
 import basisTranscoderJsUrl from 'three/addons/libs/basis/basis_transcoder.js?url';
 import basisTranscoderWasmUrl from 'three/addons/libs/basis/basis_transcoder.wasm?url';
-import GameHud from './components/GameHud.vue';
 import { getP2PNetworkOptions } from './netConfig';
 import { useGameStore } from './stores/gameStore';
 import { readQuality } from './utils/storage';
@@ -16,17 +15,24 @@ const initError = ref('');
 const loadPercent = ref(12);
 const loadLabel = ref('正在铺展泉城画卷…');
 const hasBootSplash = ref(typeof document !== 'undefined' && !!document.getElementById('boot-splash'));
+const logoUrl = `${import.meta.env.BASE_URL}icons/favicon.svg`;
+const RING_CIRCUMFERENCE = 2 * Math.PI * 48;
 const store = useGameStore();
-let mountSeq = 0;
+const loadGameHud = () => import('./components/GameHud.vue');
+const GameHud = defineAsyncComponent(loadGameHud);
+let mountController: AbortController | null = null;
 
 function updateBootSplash(percent: number, label: string) {
-  loadPercent.value = percent;
+  const clamped = Math.max(0, Math.min(100, percent));
+  loadPercent.value = clamped;
   loadLabel.value = label;
-  const fill = document.getElementById('boot-progress-fill');
+  const ring = document.getElementById('boot-progress-ring');
   const pct = document.getElementById('boot-progress-pct');
   const text = document.getElementById('boot-progress-text');
-  if (fill) fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
-  if (pct) pct.textContent = `${Math.round(percent)}%`;
+  if (ring) {
+    ring.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - clamped / 100)).toFixed(2);
+  }
+  if (pct) pct.textContent = `${Math.round(clamped)}%`;
   if (text) text.textContent = label;
 }
 
@@ -34,21 +40,26 @@ function dismissBootSplash() {
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('holdSplash')) return;
   const splash = document.getElementById('boot-splash');
   if (!splash) {
-    (window as unknown as { __stopBootSplashAnim?: () => void }).__stopBootSplashAnim?.();
     hasBootSplash.value = false;
     return;
   }
-  splash.classList.add('boot-fade-out');
+  // 等进度环顺滑闭合到 100% 且 HUD 挂载完成后再淡出，确保退场丝滑无掉帧
   window.setTimeout(() => {
-    (window as unknown as { __stopBootSplashAnim?: () => void }).__stopBootSplashAnim?.();
-    splash.remove();
-    hasBootSplash.value = false;
-  }, 540);
+    splash.classList.add('boot-fade-out');
+    window.setTimeout(() => {
+      splash.remove();
+      hasBootSplash.value = false;
+    }, 360);
+  }, 260);
 }
 
 async function mountGame() {
-  if (!stageRef.value) return;
-  const seq = ++mountSeq;
+  const stage = stageRef.value;
+  if (!stage) return;
+  mountController?.abort();
+  const controller = new AbortController();
+  mountController = controller;
+  const { signal } = controller;
   game.value?.dispose();
   game.value = null;
   initState.value = 'loading';
@@ -63,9 +74,13 @@ async function mountGame() {
         ? `landmarks.${rawLandmarksParam}.json`
         : undefined;
 
-    const { DamingLakeGame: Game } = await import('@daminghu/engine-core');
+    const [{ DamingLakeGame: Game }] = await Promise.all([
+      import('@daminghu/engine-core'),
+      loadGameHud(),
+    ]);
+    if (signal.aborted) return;
     const instance = await Game.createAsync(
-      stageRef.value,
+      stage,
       {
         onHudUpdate: (snapshot) => store.updateHud(snapshot),
         onNotice: (title, body) => store.showNotice(title, body),
@@ -114,15 +129,16 @@ async function mountGame() {
         network: getP2PNetworkOptions(),
         surveyAssetBaseUrl: `${import.meta.env.BASE_URL}assets/survey/`,
         surveyManifestFile,
+        streamSurveyLandmarks: !surveyManifestFile,
         surveyBasisTranscoder: { jsUrl: basisTranscoderJsUrl, wasmUrl: basisTranscoderWasmUrl },
         surveyOverlayOnStart: searchParams.has('satellite'),
       },
       (progress) => {
-        if (seq !== mountSeq) return;
-        updateBootSplash(progress.percent, progress.label);
+        if (!signal.aborted) updateBootSplash(progress.percent, progress.label);
       },
+      signal,
     );
-    if (seq !== mountSeq) {
+    if (signal.aborted) {
       instance.dispose();
       return;
     }
@@ -134,13 +150,12 @@ async function mountGame() {
     dismissBootSplash();
 
     // 识别分享链接或扫码 URL 中的 ?room=XXXXXX 参数，自动弹出快捷进房入口
-    const params = new URLSearchParams(window.location.search);
-    const inviteCode = params.get('room')?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const inviteCode = searchParams.get('room')?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (inviteCode && inviteCode.length >= 4) {
       store.pendingInviteCode = inviteCode;
     }
   } catch (err) {
-    if (seq !== mountSeq) return;
+    if (signal.aborted) return;
     dismissBootSplash();
     initState.value = 'error';
     initError.value =
@@ -165,7 +180,6 @@ watch(
 watch(
   () => ({
     garageOpen: store.garageOpen,
-    garageTab: store.garageTab,
     landmarksOpen: store.landmarksOpen,
     hasQuiz: !!store.activeQuiz,
     hasPostcard: !!store.postcard,
@@ -193,7 +207,8 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  mountSeq += 1;
+  mountController?.abort();
+  if (import.meta.env.DEV) delete (window as Window & { __dmhGame?: unknown }).__dmhGame;
   game.value?.dispose();
   game.value = null;
 });
@@ -203,22 +218,58 @@ onBeforeUnmount(() => {
   <div class="game-stage" :class="`quality-${store.hud.quality}`">
     <div ref="stageRef" class="webgl-host" />
     <GameHud v-if="initState === 'ready'" :game="game" />
-    <div v-else-if="initState === 'loading' && !hasBootSplash" class="modal-backdrop app-status-backdrop" role="status" aria-live="polite">
-      <div class="app-status-card">
-        <span class="app-status-kicker">MINGHU · WORLD</span>
-        <h3>大明湖画卷载入中</h3>
-        <p>{{ loadLabel }}</p>
-        <div class="app-progress-track">
-          <div class="app-progress-fill" :style="{ width: `${loadPercent}%` }" />
+    <div
+      v-else-if="initState === 'loading' && !hasBootSplash"
+      class="modal-backdrop app-status-backdrop"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="app-mini-loader">
+        <div class="app-mini-ring-wrap">
+          <svg class="app-mini-ring-svg" viewBox="0 0 104 104" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="appMiniRingGrad" x1="104" y1="52" x2="0" y2="52" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0ec698" />
+                <stop offset="55%" stop-color="#1ec6ba" />
+                <stop offset="100%" stop-color="#30a4f5" />
+              </linearGradient>
+            </defs>
+            <circle cx="52" cy="52" r="48" stroke="#eceff3" stroke-width="2.8" />
+            <circle
+              class="app-mini-ring-progress"
+              cx="52"
+              cy="52"
+              r="48"
+              stroke="url(#appMiniRingGrad)"
+              stroke-width="3"
+              stroke-linecap="round"
+              :stroke-dasharray="RING_CIRCUMFERENCE.toFixed(2)"
+              :stroke-dashoffset="(RING_CIRCUMFERENCE * (1 - loadPercent / 100)).toFixed(2)"
+            />
+          </svg>
+          <div class="app-mini-logo-disc">
+            <img class="app-mini-logo" :src="logoUrl" alt="大明湖" />
+          </div>
         </div>
-        <span class="app-progress-value">{{ Math.round(loadPercent) }}%</span>
+        <h3 class="app-mini-name">大明湖</h3>
+        <div class="app-mini-status">
+          <span class="app-mini-text">{{ loadLabel }}</span>
+          <span class="app-mini-pct">{{ Math.round(loadPercent) }}%</span>
+        </div>
       </div>
     </div>
-    <div v-else-if="initState === 'error'" class="modal-backdrop app-status-backdrop" role="alertdialog" aria-modal="true">
-      <div class="app-status-card error">
-        <span class="app-status-kicker">SCENE · OFFLINE</span>
-        <h3>3D 场景初始化失败</h3>
-        <p>{{ initError }}</p>
+    <div
+      v-else-if="initState === 'error'"
+      class="modal-backdrop app-status-backdrop"
+      role="alertdialog"
+      aria-modal="true"
+    >
+      <div class="app-mini-loader app-status-card error">
+        <div class="app-mini-logo-disc">
+          <img class="app-mini-logo" :src="logoUrl" alt="大明湖" />
+        </div>
+        <h3 class="app-mini-name">画卷暂未能开启</h3>
+        <p class="app-mini-error-msg">{{ initError }}</p>
         <button class="primary-btn" @click="mountGame">重新初始化</button>
       </div>
     </div>

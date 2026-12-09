@@ -174,6 +174,7 @@ export const useGameStore = defineStore('game', () => {
   const magicArenaOpen = ref(false);
   const tabletopHud = shallowRef<TabletopHudSnapshot | null>(null);
   const chatOpen = ref(false);
+  const sceneBarOpen = ref(false);
   const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
 
   // 玩家个人名帖（昵称 / 头像 / 称号 / 签名）与 WebRTC P2P 多人联机状态
@@ -397,6 +398,7 @@ export const useGameStore = defineStore('game', () => {
     magicArenaOpen,
     tabletopHud,
     chatOpen,
+    sceneBarOpen,
     divinationHistory,
     playerNickname,
     playerAvatarPreset,

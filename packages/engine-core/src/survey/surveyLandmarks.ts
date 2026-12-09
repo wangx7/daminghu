@@ -10,7 +10,6 @@ import {
   type ResolvedSurveyLandmark,
 } from './surveyManifest';
 
-const SURVEY_COLLIDER_SCOPE = 'survey_landmarks';
 const DEFAULT_LOAD_CONCURRENCY = 6;
 const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
 // 遐园实测模型：注入昼夜自适应柔和漫反射环境补光（解决朝东/朝北背光面黑成剪影的问题），并保留极暗阴角温和提亮
@@ -117,6 +116,8 @@ export class SurveyLandmarkLoader {
   private lastNightFactor = 0;
   private lastChaoranGlowVal = 0;
   private disposed = false;
+  private readonly requests = new AbortController();
+  private readonly mountedIds = new Set<string>();
 
   constructor(
     scene: THREE.Scene,
@@ -148,31 +149,33 @@ export class SurveyLandmarkLoader {
     }
   }
 
-  async loadAll(options: SurveyLandmarkLoadOptions = {}): Promise<SurveyLandmarkLoadResult> {
+  async readManifest(): Promise<ReturnType<typeof parseLandmarkManifest>> {
     if (this.disposed) {
-      return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+      return { landmarks: [], warnings: [] };
     }
 
     const manifestUrl = joinAssetUrl(this.assetBaseUrl, this.manifestFile);
     let rawJson: unknown;
     try {
-      const res = await fetch(manifestUrl, { cache: 'no-cache' });
+      const res = await fetch(manifestUrl, { cache: 'no-cache', signal: this.requests.signal });
       if (!res.ok) {
         if (res.status === 404) {
           console.info(`[SurveyLandmarkLoader] 未检测到 ${manifestUrl}，跳过实测地标加载`);
         } else {
           console.warn(`[SurveyLandmarkLoader] 读取 ${manifestUrl} 失败: HTTP ${res.status}`);
         }
-        return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+        return { landmarks: [], warnings: [] };
       }
       rawJson = await res.json();
     } catch (err) {
-      console.info(`[SurveyLandmarkLoader] 跳过实测地标加载 (${err instanceof Error ? err.message : String(err)})`);
-      return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+      if (!this.disposed) {
+        console.info(`[SurveyLandmarkLoader] 跳过实测地标加载 (${err instanceof Error ? err.message : String(err)})`);
+      }
+      return { landmarks: [], warnings: [] };
     }
 
     if (this.disposed) {
-      return { loaded: [], failed: [], warnings: [], replacedIds: [] };
+      return { landmarks: [], warnings: [] };
     }
 
     const { landmarks, warnings } = parseLandmarkManifest(rawJson);
@@ -180,26 +183,29 @@ export class SurveyLandmarkLoader {
       console.warn(`[SurveyLandmarkLoader] ${w}`);
     }
 
+    return { landmarks, warnings };
+  }
+
+  async loadAll(options: SurveyLandmarkLoadOptions = {}): Promise<SurveyLandmarkLoadResult> {
+    const { landmarks, warnings } = await this.readManifest();
+    const result = await this.loadEntries(landmarks, options);
+    return { ...result, warnings };
+  }
+
+  async loadEntries(
+    landmarks: readonly ResolvedSurveyLandmark[],
+    options: SurveyLandmarkLoadOptions = {},
+  ): Promise<SurveyLandmarkLoadResult> {
     const loaded: string[] = [];
     const failed: string[] = [];
     const replacedSet = new Set<string>();
-    const mountedEntries: Array<{
-      entry: ResolvedSurveyLandmark;
-      obj: THREE.Object3D;
-      extraColliders: Array<[number, number, number, number, number, number]>;
-    }> = [];
-
-    if (landmarks.length === 0) {
-      return { loaded, failed, warnings, replacedIds: [] };
-    }
-
     const rawConcurrency = options.concurrency ?? DEFAULT_LOAD_CONCURRENCY;
     const concurrency = Math.max(
       1,
       Math.min(16, Math.floor(Number.isFinite(rawConcurrency) ? rawConcurrency : DEFAULT_LOAD_CONCURRENCY)),
     );
     const workerCount = Math.min(concurrency, landmarks.length);
-    const results: Array<{ entry: ResolvedSurveyLandmark; obj?: THREE.Object3D; error?: unknown } | undefined> =
+    const results: Array<THREE.Object3D | null | undefined> =
       new Array(landmarks.length);
     let nextIndex = 0;
     let completed = 0;
@@ -211,21 +217,14 @@ export class SurveyLandmarkLoader {
         const idx = nextIndex++;
         if (idx >= landmarks.length) break;
         const entry = landmarks[idx];
-        const modelUrl = joinAssetUrl(this.assetBaseUrl, entry.model);
-        try {
-          const gltf = await this.loader.loadAsync(modelUrl);
-          if (this.disposed) {
-            disposeObject3D(gltf.scene, { disposeTextures: true });
-            break;
-          }
-          results[idx] = { entry, obj: gltf.scene };
-          loadedCount++;
-        } catch (err) {
-          if (this.disposed) break;
-          results[idx] = { entry, error: err };
-          failedCount++;
-          console.warn(`[SurveyLandmarkLoader] 地标 "${entry.id}" (${modelUrl}) 加载失败:`, err);
+        const obj = await this.fetchLandmark(entry);
+        if (this.disposed) {
+          if (obj) disposeObject3D(obj, { disposeTextures: true });
+          break;
         }
+        results[idx] = obj;
+        if (obj) loadedCount++;
+        else failedCount++;
         completed++;
         if (!this.disposed) {
           options.onProgress?.({
@@ -243,101 +242,152 @@ export class SurveyLandmarkLoader {
     await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
     if (this.disposed) {
-      for (const item of results) {
-        if (item?.obj) {
-          disposeObject3D(item.obj, { disposeTextures: true });
-        }
+      for (const obj of results) {
+        if (obj) disposeObject3D(obj, { disposeTextures: true });
       }
-      return { loaded: [], failed: [], warnings, replacedIds: [] };
+      return { loaded, failed, warnings: [], replacedIds: [] };
     }
 
-    for (const item of results) {
-      if (!item) continue;
-      const { entry, obj } = item;
-      if (!obj) {
+    for (const [index, entry] of landmarks.entries()) {
+      const obj = results[index];
+      if (!obj || !this.mountLandmark(entry, obj)) {
         failed.push(entry.id);
         continue;
       }
-      obj.name = `survey_${entry.id}`;
-      obj.position.set(entry.x, entry.y, entry.z);
-      obj.rotation.y = entry.rotationY;
-      obj.scale.setScalar(entry.scale);
-      obj.traverse((child) => {
-        const mesh = child as THREE.Mesh;
-        if (mesh.isMesh) {
-          mesh.castShadow = entry.castShadow;
-          mesh.receiveShadow = entry.receiveShadow;
-          if (mesh.name.startsWith('snow-cap') || child.parent?.name.startsWith('snow-cap')) {
-            mesh.visible = this.isWinter;
-            this.snowCapMeshes.push(mesh);
+      loaded.push(entry.id);
+      if (entry.replaceProcedural) {
+        replacedSet.add(entry.id);
+        if (entry.replaceId) replacedSet.add(entry.replaceId);
+      }
+    }
+    return { loaded, failed, warnings: [], replacedIds: Array.from(replacedSet) };
+  }
+
+  async fetchLandmark(entry: ResolvedSurveyLandmark): Promise<THREE.Object3D | null> {
+    if (this.disposed) return null;
+    const modelUrl = joinAssetUrl(this.assetBaseUrl, entry.model);
+    try {
+      const { scene } = await this.loadModel(entry, modelUrl);
+      if (!this.disposed) return scene;
+      disposeObject3D(scene, { disposeTextures: true });
+    } catch (err) {
+      if (!this.disposed) {
+        console.warn(`[SurveyLandmarkLoader] 地标 "${entry.id}" (${modelUrl}) 加载失败:`, err);
+      }
+    }
+    return null;
+  }
+
+  mountLandmark(entry: ResolvedSurveyLandmark, obj: THREE.Object3D): boolean {
+    if (this.disposed || this.mountedIds.has(entry.id)) {
+      disposeObject3D(obj, { disposeTextures: true });
+      return false;
+    }
+
+    const snowCaps: THREE.Object3D[] = [];
+    obj.name = `survey_${entry.id}`;
+    obj.position.set(entry.x, entry.y, entry.z);
+    obj.rotation.y = entry.rotationY;
+    obj.scale.setScalar(entry.scale);
+    obj.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = entry.castShadow;
+        mesh.receiveShadow = entry.receiveShadow;
+        if (mesh.name.startsWith('snow-cap') || child.parent?.name.startsWith('snow-cap')) {
+          mesh.visible = this.isWinter;
+          snowCaps.push(mesh);
+        }
+      }
+    });
+    obj.updateMatrixWorld(true);
+    const extraColliders = entry.id === 'xiayuan' ? refineXiayuan(obj, this.xiayuanFillUniform) : [];
+
+    const scope = `survey_landmark:${entry.id}`;
+    try {
+      this.collider.withScope(scope, () => {
+        if (entry.colliders) {
+          for (const box of entry.colliders) {
+            if (entry.rotationY !== 0 && typeof this.collider.addOrientedBoxVolume === 'function') {
+              const s = entry.scale;
+              this.collider.addOrientedBoxVolume(
+                box.min[0] * s,
+                box.min[1] * s + entry.y,
+                box.min[2] * s,
+                box.max[0] * s,
+                box.max[1] * s + entry.y,
+                box.max[2] * s,
+                entry.x,
+                entry.z,
+                entry.rotationY,
+              );
+            } else {
+              const aabb = transformColliderBox(box, entry);
+              this.collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+            }
+          }
+        }
+        for (const [x0, y0, z0, x1, y1, z1] of extraColliders) {
+          this.collider.addBoxVolume(x0, y0, z0, x1, y1, z1);
+        }
+        if (entry.autoCollider) {
+          const bounds = new THREE.Box3().setFromObject(obj);
+          if (!bounds.isEmpty()) {
+            this.collider.addBoxVolume(
+              bounds.min.x,
+              bounds.min.y,
+              bounds.min.z,
+              bounds.max.x,
+              bounds.max.y,
+              bounds.max.z,
+            );
           }
         }
       });
-      obj.updateMatrixWorld(true);
-      const extraColliders = entry.id === 'xiayuan' ? refineXiayuan(obj, this.xiayuanFillUniform) : [];
-      this.registerEmissiveMaterials(entry, obj);
-      this.group.add(obj);
-      obj.updateMatrixWorld(true);
-      mountedEntries.push({ entry, obj, extraColliders });
-      loaded.push(entry.id);
-      if (entry.replaceProcedural !== false) {
-        replacedSet.add(entry.id);
-        if (entry.replaceId) {
-          replacedSet.add(entry.replaceId);
-        }
-      }
+    } catch (err) {
+      this.collider.clearScope(scope);
+      disposeObject3D(obj, { disposeTextures: true });
+      console.warn(`[SurveyLandmarkLoader] 地标 "${entry.id}" 碰撞体注册失败:`, err);
+      return false;
     }
+    this.mountedIds.add(entry.id);
+    this.snowCapMeshes.push(...snowCaps);
+    this.registerEmissiveMaterials(entry, obj);
+    this.updateLighting(this.lastNightFactor, this.lastChaoranGlowVal);
+    this.group.add(obj);
+    obj.updateMatrixWorld(true);
+    return true;
+  }
 
-    if (!this.disposed && mountedEntries.length > 0) {
-      this.updateLighting(this.lastNightFactor, this.lastChaoranGlowVal);
-      this.collider.clearScope?.(SURVEY_COLLIDER_SCOPE);
-      this.collider.beginScope?.(SURVEY_COLLIDER_SCOPE);
+  private async loadModel(entry: ResolvedSurveyLandmark, modelUrl: string) {
+    if (entry.gzipModel && typeof DecompressionStream !== 'undefined') {
       try {
-        for (const { entry, obj, extraColliders } of mountedEntries) {
-          if (entry.colliders) {
-            for (const box of entry.colliders) {
-              if (entry.rotationY !== 0 && typeof this.collider.addOrientedBoxVolume === 'function') {
-                const s = entry.scale;
-                this.collider.addOrientedBoxVolume(
-                  box.min[0] * s,
-                  box.min[1] * s + entry.y,
-                  box.min[2] * s,
-                  box.max[0] * s,
-                  box.max[1] * s + entry.y,
-                  box.max[2] * s,
-                  entry.x,
-                  entry.z,
-                  entry.rotationY,
-                );
-              } else {
-                const aabb = transformColliderBox(box, entry);
-                this.collider.addBoxVolume(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
-              }
-            }
-          }
-          for (const [x0, y0, z0, x1, y1, z1] of extraColliders) {
-            this.collider.addBoxVolume(x0, y0, z0, x1, y1, z1);
-          }
-          if (entry.autoCollider) {
-            const bounds = new THREE.Box3().setFromObject(obj);
-            if (!bounds.isEmpty()) {
-              this.collider.addBoxVolume(
-                bounds.min.x,
-                bounds.min.y,
-                bounds.min.z,
-                bounds.max.x,
-                bounds.max.y,
-                bounds.max.z,
-              );
-            }
+        const signal = this.requests.signal;
+        const res = await fetch(joinAssetUrl(this.assetBaseUrl, entry.gzipModel), { signal });
+        if (res.ok) {
+          const raw = await res.arrayBuffer();
+          signal.throwIfAborted();
+          const head = new Uint8Array(raw, 0, Math.min(4, raw.byteLength));
+          // 按魔数识别 gzip (1f 8b) 与已由浏览器解压的 GLB (glTF)，兼容 Vite 预览与 CDN 二次压缩。
+          const isGzip = head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;
+          const isGlb =
+            head.length >= 4 && head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46;
+          if (isGzip || isGlb) {
+            const buffer = isGzip
+              ? await new Response(
+                  new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'), { signal }),
+                ).arrayBuffer()
+              : raw;
+            signal.throwIfAborted();
+            const basePath = modelUrl.slice(0, modelUrl.lastIndexOf('/') + 1);
+            return await this.loader.parseAsync(buffer, basePath);
           }
         }
-      } finally {
-        this.collider.endScope?.();
+      } catch {
+        this.requests.signal.throwIfAborted();
       }
     }
-
-    return { loaded, failed, warnings, replacedIds: Array.from(replacedSet) };
+    return this.loader.loadAsync(modelUrl);
   }
 
   registerEmissiveMaterials(
@@ -421,10 +471,12 @@ export class SurveyLandmarkLoader {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.requests.abort();
     this.emissiveControls = [];
     this.snowCapMeshes = [];
     this.textureLoader?.dispose();
-    this.collider.clearScope?.(SURVEY_COLLIDER_SCOPE);
+    for (const id of this.mountedIds) this.collider.clearScope(`survey_landmark:${id}`);
+    this.mountedIds.clear();
     disposeObject3D(this.group, { disposeTextures: true });
     this.scene.remove(this.group);
   }

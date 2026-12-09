@@ -1,18 +1,19 @@
-const CACHE_NAME = 'daminghu-static-v14';
+const CACHE_PREFIX = `daminghu-static:${self.registration.scope}:`;
+const CACHE_NAME = `${CACHE_PREFIX}1`;
+const SCOPE_URL = new URL(self.registration.scope);
+const INDEX_URL = new URL('index.html', SCOPE_URL).href;
 const CORE_ASSETS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './assets/LXGWWenKai-Daming.woff2',
-  './icons/favicon.svg',
-  './icons/favicon-32.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-];
+  'index.html',
+  'manifest.webmanifest',
+  'assets/LXGWWenKai-Daming.woff2',
+  'icons/favicon.svg',
+  'icons/favicon-32.png',
+  'icons/icon-192.png',
+  'icons/icon-512.png',
+].map((path) => new URL(path, SCOPE_URL).href);
 
-function isCacheableResponse(res) {
-  return !!res && res.status === 200 && res.type === 'basic';
-}
+// Vite 的 JS、CSS 和 WASM 文件名带内容哈希。
+const VERSIONED_ASSET = /^assets\/[^/]+-[\w-]{8}\.(?:js|css|wasm)$/;
 
 function offlineFallback() {
   return new Response('Offline', {
@@ -35,56 +36,49 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => /^daminghu-static-v\d+$/.test(key) || (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME))
+            .map((key) => caches.delete(key)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
+  if (request.method !== 'GET' || request.headers.has('Range') || request.cache === 'no-store') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== SCOPE_URL.origin || !url.pathname.startsWith(SCOPE_URL.pathname)) return;
 
-  // 页面导航采用 Network-First，保证版本更新及时；离线时回退缓存
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((res) => {
-          if (isCacheableResponse(res)) {
-            const copy = res.clone();
-            event.waitUntil(
-              caches
-                .open(CACHE_NAME)
-                .then((cache) => cache.put(request, copy))
-                .catch(() => {}),
-            );
-          }
-          return res;
-        })
-        .catch(() => caches.match('./index.html').then((hit) => hit || offlineFallback())),
-    );
-    return;
-  }
+  const path = url.pathname.slice(SCOPE_URL.pathname.length);
+  const isNavigation = request.mode === 'navigate';
+  if (isNavigation && path !== '' && path !== 'index.html') return;
+  if (!isNavigation && !/^(assets|icons)\//.test(path) && path !== 'manifest.webmanifest') return;
 
-  // 静态资源（JS/CSS/字体/图标）采用 Stale-While-Revalidate，跳过 206 Partial Content（如音频 Range 请求）
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((res) => {
-          if (isCacheableResponse(res)) {
-            const copy = res.clone();
-            event.waitUntil(
-              caches
-                .open(CACHE_NAME)
-                .then((cache) => cache.put(request, copy))
-                .catch(() => {}),
-            );
-          }
-          return res;
-        })
-        .catch(() => cached || offlineFallback());
-      return cached || networkFetch;
-    }),
-  );
+  // 分享链接的查询参数不影响应用壳，始终缓存到同一个入口。
+  const cacheKey = isNavigation ? INDEX_URL : request;
+  let cacheWrite;
+  const response = (async () => {
+    const cache = await caches.open(CACHE_NAME).catch(() => null);
+    const readCache = () => cache?.match(cacheKey).catch(() => undefined);
+    if (!isNavigation && VERSIONED_ASSET.test(path) && request.cache !== 'reload') {
+      const cached = await readCache();
+      if (cached) return cached;
+    }
+    try {
+      const res = await fetch(request);
+      if (cache && res.status === 200 && res.type === 'basic') {
+        cacheWrite = cache.put(cacheKey, res.clone()).catch(() => {});
+      }
+      return res;
+    } catch {
+      return (await readCache()) ?? offlineFallback();
+    }
+  })();
+
+  event.respondWith(response);
+  event.waitUntil(response.then(() => cacheWrite));
 });

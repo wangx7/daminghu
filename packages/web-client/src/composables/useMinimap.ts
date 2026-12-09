@@ -17,17 +17,23 @@ export function useMinimap(
   const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
   const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
 
-  function redrawMaps() {
-    const game = getGame();
-    if (!game) return;
-    if (minimapCanvas.value) game.renderMinimap(minimapCanvas.value, false);
-    if (store.landmarksOpen && fullMapCanvas.value) {
-      game.renderMinimap(
+  function redrawMinimap() {
+    if (minimapCanvas.value) getGame()?.renderMinimap(minimapCanvas.value, false);
+  }
+
+  function redrawFullMap() {
+    if (fullMapCanvas.value) {
+      getGame()?.renderMinimap(
         fullMapCanvas.value,
         true,
         hoveredMapLandmark.value?.id ?? null,
       );
     }
+  }
+
+  function redrawMaps() {
+    redrawMinimap();
+    redrawFullMap();
   }
 
   function handleViewportMapResize() {
@@ -64,7 +70,8 @@ export function useMinimap(
   }
 
   function handleFullMapMove(event: MouseEvent) {
-    hoveredMapLandmark.value = resolveLandmarkAtMapEvent(event);
+    const hit = resolveLandmarkAtMapEvent(event);
+    if (hit?.id !== hoveredMapLandmark.value?.id) hoveredMapLandmark.value = hit;
   }
 
   function handleFullMapClick(event: MouseEvent) {
@@ -84,25 +91,21 @@ export function useMinimap(
 
   watch(
     () => hoveredMapLandmark.value?.id ?? null,
-    redrawMaps,
+    redrawFullMap,
+    { flush: 'post' },
   );
 
   watch(
-    () => store.landmarksOpen,
-    async (open) => {
+    fullMapCanvas,
+    (canvas, previous) => {
+      if (previous) bindMinimapResizeCallback(previous, null);
       hoveredMapLandmark.value = null;
-      const canvas = fullMapCanvas.value;
-      if (!open) {
-        if (canvas) bindMinimapResizeCallback(canvas, null);
-        return;
+      if (canvas) {
+        bindMinimapResizeCallback(canvas, redrawFullMap);
+        redrawFullMap();
       }
-      await nextTick();
-      if (!fullMapCanvas.value) return;
-      bindMinimapResizeCallback(fullMapCanvas.value, redrawMaps);
-      invalidateMinimapCanvasSize(fullMapCanvas.value);
-      redrawMaps();
     },
-    { flush: 'sync' },
+    { flush: 'post' },
   );
 
   onMounted(() => {
@@ -111,7 +114,7 @@ export function useMinimap(
       passive: true,
     });
     if (minimapCanvas.value) {
-      bindMinimapResizeCallback(minimapCanvas.value, redrawMaps);
+      bindMinimapResizeCallback(minimapCanvas.value, redrawMinimap);
     }
     redrawMaps();
     void nextTick(redrawMaps);

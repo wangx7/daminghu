@@ -22,7 +22,7 @@ import {
   type PieceHopTween,
   type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getCheckersBoardTexture } from './tileTextures';
+import { getCheckersBoardTexture } from './boardTextures';
 import type {
   ITabletop3DGame,
   TabletopCallbacks,

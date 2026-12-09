@@ -2,13 +2,9 @@ import * as THREE from 'three';
 import type { BoardGameKind } from '@daminghu/shared';
 import { createPlatformCanvas } from '../platformAdapter';
 import { JUNGLE_NAMES, type JungleRank } from './engines/jungleEngine';
-import {
-  getJungleMysteryBackTexture,
-  getJunglePieceTexture,
-  getMahjongTileTexture,
-  getPokerBackTexture,
-  getPokerCardTexture,
-} from './tabletop3d/tileTextures';
+import { getJungleMysteryBackTexture, getJunglePieceTexture } from './tabletop3d/boardTextures';
+import { getPokerBackTexture, getPokerCardTexture } from './tabletop3d/cardTextures';
+import { getMahjongTileTexture } from './tabletop3d/mahjongTextures';
 import {
   VOX_CARD_HERO_GEO,
   VOX_CARD_RIM_MAT,

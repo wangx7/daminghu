@@ -46,7 +46,6 @@ export function createLakeWater(scene) {
     uBoatDir: { value: new THREE.Vector2(0, 1) },
     uBoatSpeed: { value: 0.0 },
     uBoatActive: { value: 0.0 },
-    uIceFactor: { value: 0.0 },
     uSteamFactor: { value: 0.0 },
     uRainIntensity: { value: 0.0 },
     uStormFactor: { value: 0.0 },
@@ -99,7 +98,6 @@ export function createLakeWater(scene) {
       uniform vec2 uBoatDir;
       uniform float uBoatSpeed;
       uniform float uBoatActive;
-      uniform float uIceFactor;
       uniform float uSteamFactor;
       uniform float uRainIntensity;
       uniform float uStormFactor;
@@ -175,7 +173,7 @@ export function createLakeWater(scene) {
         }
 
         // 4.5 明湖八景「佛山倒影」：北岸南望主湖面时浮现远山千佛山青黛水波倒影！
-        if (waterDist > 8.0 && viewDir.z < -0.18 && uIceFactor < 0.5) {
+        if (waterDist > 8.0 && viewDir.z < -0.18) {
           float lookSouth = smoothstep(-0.18, -0.58, viewDir.z);
           float lakeZone = smoothstep(-680.0, -560.0, xz.x) * (1.0 - smoothstep(80.0, 220.0, xz.x))
                          * smoothstep(-255.0, -200.0, xz.y) * (1.0 - smoothstep(55.0, 140.0, xz.y));
@@ -185,7 +183,7 @@ export function createLakeWater(scene) {
           float southNorm = clamp((xz.y + 230.0) / 290.0, 0.0, 1.0);
           float mtnMask = smoothstep(ridgeWave - 0.18, ridgeWave + 0.06, southNorm) * (1.0 - smoothstep(0.88, 1.0, southNorm));
           vec3 foshanTint = mix(vec3(0.08, 0.25, 0.34), vec3(0.14, 0.36, 0.42), w2);
-          baseCol = mix(baseCol, foshanTint, mtnMask * lookSouth * lakeZone * 0.38 * (1.0 - uIceFactor));
+          baseCol = mix(baseCol, foshanTint, mtnMask * lookSouth * lakeZone * 0.38);
         }
 
         // 5. 适度菲涅尔反射（抑制低视角泛白发灰，保留饱满翡翠青与宝石蓝本色！）
@@ -359,7 +357,7 @@ export function createLakeWater(scene) {
 
         // 近岸翡翠浅滩更清透（alpha 0.64 -> 深水 0.89，白沫处实心清晰），水下锦鲤与彩石一览无余！
         float baseAlpha = mix(0.64, 0.89, smoothstep(0.4, 9.5, max(0.0, waterDist)));
-        float finalAlpha = clamp(max(baseAlpha, foamMask * 0.94 + uIceFactor * 0.92), 0.0, 0.96);
+        float finalAlpha = clamp(max(baseAlpha, foamMask * 0.94), 0.0, 0.96);
         gl_FragColor = vec4(col, finalAlpha);
       }
     `,

@@ -27,7 +27,7 @@ import {
   keepAliveMat,
   type SeatedCompanionHandle,
 } from './boardHelpers';
-import { getBilliardBallTexture, getBilliardsFeltTexture } from './tileTextures';
+import { getBilliardBallTexture, getBilliardsFeltTexture } from './billiardsTextures';
 import type {
   ITabletop3DGame,
   TabletopCallbacks,
