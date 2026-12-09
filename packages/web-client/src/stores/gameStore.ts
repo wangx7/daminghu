@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef, watch } from 'vue';
-import { STORAGE_KEYS, writeJson, writeStorage } from '../utils/storage';
+import { STORAGE_KEYS, readStorage, writeJson, writeStorage } from '../utils/storage';
 import {
   loadDivinationHistory,
   loadGamePreferences,
@@ -40,7 +40,7 @@ import {
   type WeaponId,
 } from '@daminghu/shared';
 
-export type GarageTab = 'profile' | 'skins' | 'weapons' | 'actions' | 'modes' | 'multiplayer' | 'scene' | 'guardian' | 'guide';
+export type GarageTab = 'profile' | 'skins' | 'weapons' | 'actions' | 'modes' | 'multiplayer' | 'map' | 'scene' | 'guardian' | 'guide';
 
 export interface ActiveQuizRequest {
   title: string;
@@ -145,10 +145,12 @@ export const useGameStore = defineStore('game', () => {
   });
 
   const landmarks = ref<LandmarkSummary[]>([]);
+  const homeOpen = ref(true);
+  const toolWheelOpen = ref(false);
   const garageOpen = ref(false);
-  const garageTab = ref<GarageTab>('skins');
-  const landmarksOpen = ref(false);
-  const notice = ref<{ title: string; body: string } | null>(null);
+  const garageTab = ref<GarageTab>('modes');
+  const lastLandmarkId = ref<string>(readStorage(STORAGE_KEYS.lastLandmark) ?? '');
+  const notice = ref<{ title: string; body: string; count?: number } | null>(null);
   const killFeed = ref<KillFeedItem[]>([]);
   const hitFeedback = ref<HitFeedbackEvent | null>(null);
   const playerHurtFlash = ref(false);
@@ -351,21 +353,32 @@ export const useGameStore = defineStore('game', () => {
     writeJson(DIVINATION_STORAGE_KEY, divinationHistory.value);
   }
 
+  function setLastLandmark(id: string) {
+    if (!id) return;
+    lastLandmarkId.value = id;
+    writeStorage(STORAGE_KEYS.lastLandmark, id);
+  }
+
   function updateHud(snapshot: HudSnapshot) {
     hud.value = snapshot;
     if (snapshot.visitedIds.length > visitedLandmarks.value.length) {
+      const newest =
+        snapshot.visitedIds.find((id) => !visitedLandmarks.value.includes(id)) ??
+        snapshot.visitedIds[snapshot.visitedIds.length - 1];
       visitedLandmarks.value = [...snapshot.visitedIds];
+      if (newest) setLastLandmark(newest);
       persistUnlocks();
     }
   }
 
   function showNotice(title: string, body: string) {
-    notice.value = { title, body };
+    const prevCount = notice.value ? (notice.value.count ?? 1) : 0;
+    notice.value = prevCount > 0 ? { title, body, count: prevCount + 1 } : { title, body };
     if (noticeTimer !== null) globalThis.clearTimeout(noticeTimer);
     noticeTimer = globalThis.setTimeout(() => {
       noticeTimer = null;
       notice.value = null;
-    }, 3200);
+    }, 2500);
   }
 
   function pushKillFeed(item: KillFeedItem) {
@@ -378,9 +391,11 @@ export const useGameStore = defineStore('game', () => {
   return {
     hud,
     landmarks,
+    homeOpen,
+    toolWheelOpen,
     garageOpen,
     garageTab,
-    landmarksOpen,
+    lastLandmarkId,
     notice,
     killFeed,
     hitFeedback,
@@ -410,6 +425,7 @@ export const useGameStore = defineStore('game', () => {
     matchResult,
     room,
     updateHud,
+    setLastLandmark,
     showNotice,
     pushKillFeed,
     triggerHitFeedback,

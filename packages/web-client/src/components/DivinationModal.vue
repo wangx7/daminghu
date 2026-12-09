@@ -519,7 +519,7 @@ function formatTime(ts: number): string {
 </script>
 
 <template>
-  <div v-if="store.divinationOpen" class="rpg-dialogue-layer" role="dialog" aria-modal="true">
+  <div v-if="store.divinationOpen" class="rpg-dialogue-layer interactive" role="dialog" aria-modal="true" @click.self="store.closeDivination()">
     <!-- 顶部极轻电影条（含仙风道骨语音开关 + 离开） -->
     <div class="rpg-top-bar">
       <span class="rpg-scene-tag ico-inline"><HudIcon name="taiji" size="sm" /> 青云道长 · 卜算问卦</span>

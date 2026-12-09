@@ -61,10 +61,13 @@ function assertCleanDiagnostics(diag: Diagnostics) {
 
 async function waitForSceneReady(page: Page) {
   await page.goto('/');
-  await expect(page.locator('.hud-tl')).toBeVisible({ timeout: 45_000 });
-  await expect(page.locator('.minimap-card')).toBeVisible({ timeout: 45_000 });
+  await expect(page.locator('.home-overlay')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#boot-splash')).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator('.home-enter')).toBeVisible({ timeout: 45_000 });
   await expect(page.locator('.app-status-card.error')).toHaveCount(0);
+  await page.locator('.home-enter').click();
+  await expect(page.locator('.home-overlay')).toHaveCount(0);
+  await expect(page.locator('.menu-seal')).toBeVisible();
 }
 
 test('boots without waiting for a streamed landmark and loads it after startup', async ({ page, baseURL }) => {
@@ -89,7 +92,7 @@ test('boots without waiting for a streamed landmark and loads it after startup',
     expect(box!.width).toBeGreaterThan(300);
     expect(box!.height).toBeGreaterThan(300);
 
-    await expect(page.locator('.garage-entry-btn')).toBeVisible();
+    await expect(page.locator('.menu-seal')).toBeVisible();
     expect(diag.glbOkCount).toBeGreaterThanOrEqual(20);
     await expect.poll(() => requested).toBe(true);
   } finally {
@@ -99,18 +102,18 @@ test('boots without waiting for a streamed landmark and loads it after startup',
   assertCleanDiagnostics(diag);
 });
 
-test('opens garage modal with all 8 tabs and navigates via landmark map', async ({ page, baseURL }) => {
+test('opens 4-section menu and navigates via landmark map', async ({ page, baseURL }) => {
   const diag = attachDiagnostics(page, baseURL);
   await page.setViewportSize({ width: 1000, height: 780 });
 
   await waitForSceneReady(page);
 
-  await page.locator('.garage-entry-btn').click();
-  const garage = page.locator('.qq-garage');
-  await expect(garage).toBeVisible();
+  await page.locator('.menu-seal').click();
+  const menu = page.locator('.menu-sheet');
+  await expect(menu).toBeVisible();
 
-  const expectedTabs = ['个人名帖', '万象玩法', '组队开黑', '兵器备战', '英雄华服', '烟花动作', '画质设置', '书院攻略'];
-  const tabs = garage.locator('.garage-tabs > button');
+  const expectedTabs = ['玩法', '舆图', '行囊', '设置'];
+  const tabs = menu.locator('.menu-tabs > button');
   await expect(tabs).toHaveCount(expectedTabs.length);
   for (let i = 0; i < expectedTabs.length; i += 1) {
     const tab = tabs.nth(i);
@@ -118,35 +121,28 @@ test('opens garage modal with all 8 tabs and navigates via landmark map', async 
     await expect(tab).toContainText(expectedTabs[i]);
   }
 
-  // 8 个标签在窄屏下走横向滚动，因此校验「标签条容器」不压关闭按钮，并确认最后一页可滚到
-  const stripBox = await garage.locator('.garage-tabs').boundingBox();
-  const closeBox = await garage.locator('.close-btn').boundingBox();
-  expect(stripBox).not.toBeNull();
-  expect(closeBox).not.toBeNull();
-  expect(stripBox!.x + stripBox!.width).toBeLessThanOrEqual(closeBox!.x + 1);
-  await tabs.last().scrollIntoViewIfNeeded();
-  await expect(tabs.last()).toBeVisible();
+  await tabs.filter({ hasText: '行囊' }).click();
+  const weaponSubtab = menu.locator('.menu-subtabs > button', { hasText: '兵器' });
+  await weaponSubtab.click();
+  await expect(weaponSubtab).toHaveClass(/active/);
 
-  await tabs.filter({ hasText: '兵器备战' }).click();
-  await expect(tabs.filter({ hasText: '兵器备战' })).toHaveClass(/active/);
+  await tabs.filter({ hasText: '设置' }).click();
+  await expect(menu.locator('.menu-subtabs > button', { hasText: '画面与景致' })).toHaveClass(/active/);
 
-  await tabs.filter({ hasText: '画质设置' }).click();
-  await expect(tabs.filter({ hasText: '画质设置' })).toHaveClass(/active/);
-
-  // 验证大厅内「天象景致」单按钮点切磁贴 + 时辰天轨 + 一键打开局内观天条
-  const presetTile = garage.locator('button[aria-label="切换明湖八景"]');
-  const seasonTile = garage.locator('button[aria-label="切换季节"]');
+  // 验证设置内「天象景致」单按钮点切磁贴 + 时辰天轨 + 一键打开局内观天条
+  const presetTile = menu.locator('button[aria-label="切换明湖八景"]');
+  const seasonTile = menu.locator('button[aria-label="切换季节"]');
   await expect(presetTile).toBeVisible();
   await presetTile.click();
   await expect(presetTile).toContainText('柳岸春烟');
   await expect(seasonTile).toContainText('春风柳絮');
 
-  await garage.locator('.sky-stop-btn', { hasText: '华灯' }).click();
-  await expect(garage.locator('.sky-stop-btn.active')).toHaveText('华灯');
+  await menu.locator('.sky-stop-btn', { hasText: '华灯' }).click();
+  await expect(menu.locator('.sky-stop-btn.active')).toHaveText('华灯');
 
-  // 从大厅直达局内悬浮观天条（自动收起大厅，可在湖面实时点切）
-  await garage.locator('button', { hasText: '湖面实时调景' }).click();
-  await expect(garage).toBeHidden();
+  // 从菜单直达局内悬浮观天条（自动收起菜单，可在湖面实时点切）
+  await menu.locator('button', { hasText: '湖面实时调景' }).click();
+  await expect(menu).toHaveCount(0);
 
   const floatingBar = page.locator('.floating-scene-bar');
   await expect(floatingBar).toBeVisible();
@@ -154,17 +150,16 @@ test('opens garage modal with all 8 tabs and navigates via landmark map', async 
   await floatingBar.locator('button[aria-label="切换月相"]').click();
   await floatingBar.locator('button[aria-label="同步此刻实时"]').click();
   await floatingBar.locator('button[aria-label="收起观天条"]').click();
-  await expect(floatingBar).toBeHidden();
-  await expect(page.locator('button[aria-label="打开观天调景条"]')).toBeVisible();
+  await expect(floatingBar).toHaveCount(0);
 
-  await page.locator('.minimap-card').click();
-  const mapModal = page.locator('.map-guide-modal');
-  await expect(mapModal).toBeVisible();
+  await page.locator('.menu-seal').click();
+  await expect(menu).toBeVisible();
+  await menu.locator('.menu-tabs > button', { hasText: '舆图' }).click();
 
-  const landmarks = mapModal.locator('.landmark-chip');
+  const landmarks = menu.locator('.landmark-chip');
   expect(await landmarks.count()).toBeGreaterThanOrEqual(20);
   await landmarks.first().click();
-  await expect(mapModal).toBeHidden();
+  await expect(menu).toHaveCount(0);
 
   assertCleanDiagnostics(diag);
 });
@@ -174,9 +169,9 @@ test('enters Huxin Magic Arena, launches Gomoku, inspects rules/hint, and exits 
 
   await waitForSceneReady(page);
 
-  await page.locator('.garage-entry-btn').click();
-  await expect(page.locator('.qq-garage')).toBeVisible();
-  await page.locator('.hok-quick-tile', { hasText: '湖心亭魔方棋牌' }).click();
+  await page.locator('.menu-seal').click();
+  await expect(page.locator('.menu-sheet')).toBeVisible();
+  await page.locator('.menu-row', { hasText: '湖心亭魔方棋牌' }).click();
 
   const tabletopHud = page.locator('.tt-hud-root');
   await expect(tabletopHud).toBeVisible();
@@ -203,7 +198,7 @@ test('enters Huxin Magic Arena, launches Gomoku, inspects rules/hint, and exits 
 
   await tabletopHud.locator('button.tt-chip.exit').click();
   await expect(tabletopHud).toBeHidden();
-  await expect(page.locator('.minimap-card')).toBeVisible();
+  await expect(page.locator('.menu-seal')).toBeVisible();
 
   assertCleanDiagnostics(diag);
 });

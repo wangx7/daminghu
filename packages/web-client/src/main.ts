@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
+import './styles/tokens.css';
 import './styles/hud.css';
 
 // 动态注入 public/assets 下的霞鹜文楷子集字体，兼容 GitHub Pages 子路径部署并避免 Vite 静态路径警告

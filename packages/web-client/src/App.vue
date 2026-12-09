@@ -7,6 +7,7 @@ import basisTranscoderWasmUrl from 'three/addons/libs/basis/basis_transcoder.was
 import { getP2PNetworkOptions } from './netConfig';
 import { useGameStore } from './stores/gameStore';
 import { readQuality } from './utils/storage';
+import HomeOverlay from './components/HomeOverlay.vue';
 
 const stageRef = ref<HTMLElement | null>(null);
 const game = shallowRef<DamingLakeGame | null>(null);
@@ -15,8 +16,6 @@ const initError = ref('');
 const loadPercent = ref(12);
 const loadLabel = ref('正在铺展泉城画卷…');
 const hasBootSplash = ref(typeof document !== 'undefined' && !!document.getElementById('boot-splash'));
-const logoUrl = `${import.meta.env.BASE_URL}icons/favicon.svg`;
-const RING_CIRCUMFERENCE = 2 * Math.PI * 48;
 const store = useGameStore();
 const loadGameHud = () => import('./components/GameHud.vue');
 const GameHud = defineAsyncComponent(loadGameHud);
@@ -26,24 +25,26 @@ function updateBootSplash(percent: number, label: string) {
   const clamped = Math.max(0, Math.min(100, percent));
   loadPercent.value = clamped;
   loadLabel.value = label;
-  const ring = document.getElementById('boot-progress-ring');
-  const pct = document.getElementById('boot-progress-pct');
+  const line = document.getElementById('boot-progress-line');
   const text = document.getElementById('boot-progress-text');
-  if (ring) {
-    ring.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - clamped / 100)).toFixed(2);
+  if (line) {
+    line.style.transform = `scaleX(${(clamped / 100).toFixed(3)})`;
   }
-  if (pct) pct.textContent = `${Math.round(clamped)}%`;
   if (text) text.textContent = label;
 }
 
-function dismissBootSplash() {
+function dismissBootSplash(immediate = false) {
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('holdSplash')) return;
   const splash = document.getElementById('boot-splash');
   if (!splash) {
     hasBootSplash.value = false;
     return;
   }
-  // 等进度环顺滑闭合到 100% 且 HUD 挂载完成后再淡出，确保退场丝滑无掉帧
+  if (immediate) {
+    splash.remove();
+    hasBootSplash.value = false;
+    return;
+  }
   window.setTimeout(() => {
     splash.classList.add('boot-fade-out');
     window.setTimeout(() => {
@@ -51,6 +52,48 @@ function dismissBootSplash() {
       hasBootSplash.value = false;
     }, 360);
   }, 260);
+}
+
+function clearRoomQueryParam() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('room')) {
+      url.searchParams.delete('room');
+      window.history.replaceState(null, '', url.toString());
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function onHomeEnter(landmarkId?: string) {
+  store.homeOpen = false;
+  if (landmarkId) game.value?.teleportTo(landmarkId);
+}
+
+function onHomeFriends() {
+  store.homeOpen = false;
+  store.sceneBarOpen = false;
+  store.garageTab = 'multiplayer';
+  store.garageOpen = true;
+}
+
+function onHomeJoinInvite() {
+  const code = store.pendingInviteCode;
+  store.homeOpen = false;
+  if (!code) return;
+  store.pendingInviteCode = '';
+  clearRoomQueryParam();
+  game.value?.joinMultiplayerRoom(code, store.playerNickname);
+  store.sceneBarOpen = false;
+  store.garageTab = 'multiplayer';
+  store.garageOpen = true;
+}
+
+function onHomeDismissInvite() {
+  store.pendingInviteCode = '';
+  clearRoomQueryParam();
+  store.homeOpen = false;
 }
 
 async function mountGame() {
@@ -143,6 +186,7 @@ async function mountGame() {
       return;
     }
     store.landmarks = instance.getLandmarks();
+    if (searchParams.has('nohome')) store.homeOpen = false;
     game.value = instance;
     // 开发期巡检钩子：供 tools/capture-xiayuan.mjs 等脚本按实景机位截图比对
     if (import.meta.env.DEV) (window as unknown as { __dmhGame?: unknown }).__dmhGame = instance;
@@ -166,6 +210,8 @@ async function mountGame() {
 }
 
 onMounted(() => {
+  // Vue 挂载后立即撤下首屏静态底板，由透明 HomeOverlay 叠加在实时 3D 湖景上接管加载与入园过渡
+  dismissBootSplash(true);
   mountGame();
 });
 
@@ -176,11 +222,13 @@ watch(
   },
 );
 
-// 打开弹窗/车库时拦截快捷键，打开 3D 展台时暂停主场景渲染避免双 WebGL 争抢帧率
+// 打开首页/轮盘/弹窗时拦截快捷键，打开菜单时暂停主场景渲染避免双 WebGL 争抢帧率
 watch(
   () => ({
+    hasGame: !!game.value,
+    homeOpen: store.homeOpen,
+    toolWheelOpen: store.toolWheelOpen,
     garageOpen: store.garageOpen,
-    landmarksOpen: store.landmarksOpen,
     hasQuiz: !!store.activeQuiz,
     hasPostcard: !!store.postcard,
     hasResult: !!store.matchResult,
@@ -190,19 +238,20 @@ watch(
   }),
   (state) => {
     const anyModal =
+      state.homeOpen ||
+      state.toolWheelOpen ||
       state.garageOpen ||
-      state.landmarksOpen ||
       state.hasQuiz ||
       state.hasPostcard ||
       state.hasResult ||
       state.divinationOpen ||
       state.magicArenaOpen ||
       state.chatOpen;
-    // 玩法大厅全标签均挂载左侧 3D 展台，打开车库即暂停主场景渲染避免双 WebGL 争抢帧率
     const showcaseActive = state.garageOpen;
     game.value?.setInputBlocked(anyModal);
     game.value?.setRenderPaused(showcaseActive);
     game.value?.setDialogueCamera(state.divinationOpen);
+    game.value?.setHomeOrbit(state.homeOpen);
   },
 );
 
@@ -218,59 +267,28 @@ onBeforeUnmount(() => {
   <div class="game-stage" :class="`quality-${store.hud.quality}`">
     <div ref="stageRef" class="webgl-host" />
     <GameHud v-if="initState === 'ready'" :game="game" />
+    <Transition name="dmh-fade">
+      <HomeOverlay
+        v-if="!hasBootSplash && (initState === 'loading' || (initState === 'ready' && store.homeOpen))"
+        :loading="initState === 'loading'"
+        :load-percent="loadPercent"
+        :load-label="loadLabel"
+        @enter="onHomeEnter"
+        @friends="onHomeFriends"
+        @join-invite="onHomeJoinInvite"
+        @dismiss-invite="onHomeDismissInvite"
+      />
+    </Transition>
     <div
-      v-else-if="initState === 'loading' && !hasBootSplash"
-      class="modal-backdrop app-status-backdrop"
-      role="status"
-      aria-live="polite"
-    >
-      <div class="app-mini-loader">
-        <div class="app-mini-ring-wrap">
-          <svg class="app-mini-ring-svg" viewBox="0 0 104 104" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="appMiniRingGrad" x1="104" y1="52" x2="0" y2="52" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#0ec698" />
-                <stop offset="55%" stop-color="#1ec6ba" />
-                <stop offset="100%" stop-color="#30a4f5" />
-              </linearGradient>
-            </defs>
-            <circle cx="52" cy="52" r="48" stroke="#eceff3" stroke-width="2.8" />
-            <circle
-              class="app-mini-ring-progress"
-              cx="52"
-              cy="52"
-              r="48"
-              stroke="url(#appMiniRingGrad)"
-              stroke-width="3"
-              stroke-linecap="round"
-              :stroke-dasharray="RING_CIRCUMFERENCE.toFixed(2)"
-              :stroke-dashoffset="(RING_CIRCUMFERENCE * (1 - loadPercent / 100)).toFixed(2)"
-            />
-          </svg>
-          <div class="app-mini-logo-disc">
-            <img class="app-mini-logo" :src="logoUrl" alt="大明湖" />
-          </div>
-        </div>
-        <h3 class="app-mini-name">大明湖</h3>
-        <div class="app-mini-status">
-          <span class="app-mini-text">{{ loadLabel }}</span>
-          <span class="app-mini-pct">{{ Math.round(loadPercent) }}%</span>
-        </div>
-      </div>
-    </div>
-    <div
-      v-else-if="initState === 'error'"
+      v-if="initState === 'error'"
       class="modal-backdrop app-status-backdrop"
       role="alertdialog"
       aria-modal="true"
     >
       <div class="app-mini-loader app-status-card error">
-        <div class="app-mini-logo-disc">
-          <img class="app-mini-logo" :src="logoUrl" alt="大明湖" />
-        </div>
         <h3 class="app-mini-name">画卷暂未能开启</h3>
         <p class="app-mini-error-msg">{{ initError }}</p>
-        <button class="primary-btn" @click="mountGame">重新初始化</button>
+        <button class="home-enter" @click="mountGame">重新开启</button>
       </div>
     </div>
   </div>

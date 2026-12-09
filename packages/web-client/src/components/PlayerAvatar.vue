@@ -32,7 +32,39 @@ const sealStyle = computed(() => ({
       :alt="`${nickname || '玩家'}头像`"
       class="avatar-seal-img"
     />
-    <span v-else-if="preset === 'initial'" class="avatar-seal-char">{{ initialChar }}</span>
+    <!-- 默认体素团团头像：蓝顶小帽 + 白胖方块脸 + 粉嫩腮红，与 3D 角色本尊一致 -->
+    <svg
+      v-else-if="preset === 'initial'"
+      class="avatar-seal-svg avatar-tuan-voxel"
+      viewBox="0 0 40 40"
+      shape-rendering="crispEdges"
+      aria-hidden="true"
+    >
+      <!-- 顶部白色帽球 -->
+      <rect x="17" y="4" width="6" height="3" fill="#ffffff" />
+      <!-- 蓝顶阶梯小帽 -->
+      <rect x="14" y="7" width="12" height="3" fill="#60a5fa" />
+      <rect x="11" y="10" width="18" height="4" fill="#2563eb" />
+      <rect x="11" y="10" width="18" height="1.5" fill="#93c5fd" opacity="0.55" />
+      <!-- 白胖体素脸庞（带右侧微暗立体面） -->
+      <rect x="9" y="14" width="22" height="19" fill="#ffffff" />
+      <rect x="7" y="16" width="2" height="15" fill="#f1f5f9" />
+      <rect x="31" y="16" width="2" height="15" fill="#cbd5e1" />
+      <rect x="28" y="14" width="3" height="19" fill="#e2e8f0" />
+      <!-- 像素大眼睛 + 高光 -->
+      <rect x="13" y="19" width="3.5" height="5.5" fill="#1e293b" />
+      <rect x="13" y="19" width="1.5" height="1.5" fill="#ffffff" />
+      <rect x="23.5" y="19" width="3.5" height="5.5" fill="#1e293b" />
+      <rect x="23.5" y="19" width="1.5" height="1.5" fill="#ffffff" />
+      <!-- 粉嫩像素腮红 -->
+      <rect x="9.5" y="24.5" width="4" height="2.5" fill="#fda4af" />
+      <rect x="26.5" y="24.5" width="4" height="2.5" fill="#fda4af" />
+      <!-- 可爱小红嘴 -->
+      <rect x="18.5" y="25" width="3" height="2.5" fill="#f43f5e" />
+      <!-- 蓝色衣领边 -->
+      <rect x="10" y="33" width="20" height="3.5" fill="#2563eb" />
+      <rect x="13" y="36.5" width="14" height="2.5" fill="#1d4ed8" />
+    </svg>
 
     <!-- 荷风团团：盛放粉荷 + 金色莲心 -->
     <svg v-else-if="preset === 'lotus_tuan'" class="avatar-seal-svg" viewBox="0 0 40 40" aria-hidden="true">

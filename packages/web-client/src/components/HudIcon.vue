@@ -95,6 +95,40 @@ withDefaults(
       v-else-if="name === 'reset'"
       d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"
     />
+    <!-- QQ飞车手游风格驾驶图标：翼形左右转向 / 赛车甩尾漂移 / 氮气瓶喷射 / 倒车制动 / 赛车复位 -->
+    <template v-else-if="name === 'qq-left'">
+      <polygon points="13.5,5.5 6,12 13.5,18.5 11.2,12" fill="currentColor" stroke="currentColor" stroke-linejoin="round" />
+      <path d="M18 7.5L13.5 12l4.5 4.5" stroke-width="2" />
+    </template>
+    <template v-else-if="name === 'qq-right'">
+      <polygon points="10.5,5.5 18,12 10.5,18.5 12.8,12" fill="currentColor" stroke="currentColor" stroke-linejoin="round" />
+      <path d="M6 7.5L10.5 12 6 16.5" stroke-width="2" />
+    </template>
+    <template v-else-if="name === 'qq-drift'">
+      <path
+        d="M11.8 6.2l6.2-2.2a1.4 1.4 0 0 1 1.8.9l1.2 3.3a1.4 1.4 0 0 1-.8 1.8l-6.2 2.2a1.4 1.4 0 0 1-1.8-.9L11 8a1.4 1.4 0 0 1 .8-1.8z"
+        fill="currentColor"
+      />
+      <path d="M11.6 11.4C8.4 12.6 6.2 15.2 4.2 19.2" stroke-width="2.2" />
+      <path d="M15.4 12.8C12 14.3 9.8 16.8 8.4 20.2" stroke-width="2.2" />
+    </template>
+    <template v-else-if="name === 'qq-nitro'">
+      <path
+        d="M14.4 5.2l4.4 4.4-7.2 7.2-4.4-4.4 7.2-7.2z"
+        fill="currentColor"
+      />
+      <path d="M16.8 4.4l2.8 2.8M18.2 3l2.8 2.8" stroke-width="1.9" />
+      <path d="M7.6 13.8L3.8 17.6M10.2 16.4L6.4 20.2M6.2 18.8l-2.4 1.4 1.4-2.4" stroke-width="2.1" />
+    </template>
+    <template v-else-if="name === 'qq-brake'">
+      <path d="M7.5 5.5L12 10l4.5-4.5M7.5 11L12 15.5 16.5 11" stroke-width="2.1" />
+      <path d="M6 19h12" stroke-width="2.4" />
+    </template>
+    <template v-else-if="name === 'qq-reset'">
+      <path d="M4.2 12a7.8 7.8 0 1 0 2.3-5.5L4 9" stroke-width="1.8" />
+      <path d="M4 4.8V9h4.2" stroke-width="1.8" />
+      <path d="M8.6 13.5l1-2.5h4.8l1 2.5v1.8h-6.8v-1.8z" fill="currentColor" />
+    </template>
 
     <!-- 烟花与局内社交动作 -->
     <template v-else-if="name === 'firework'">

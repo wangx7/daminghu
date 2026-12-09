@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   bgmVolume: 'daminghu.bgmVol',
   aimSensitivity: 'daminghu.aimSensitivity',
   quality: 'daminghu.quality',
+  lastLandmark: 'daminghu.lastLandmark',
 } as const;
 
 const VALID_QUALITIES: ReadonlySet<string> = new Set(['low', 'medium', 'high', 'ultra']);

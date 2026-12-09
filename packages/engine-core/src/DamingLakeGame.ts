@@ -277,6 +277,7 @@ export class DamingLakeGame {
   private surveyLandmarks: SurveyLandmarkLoader | null = null;
   private surveyStreaming: SurveyLandmarkStreaming | null = null;
   private inputController: GameInputController | null = null;
+  private loadingPreviewLights: THREE.Group | null = null;
 
   private boundUnlockAudio = () => {
     const sharedCtx = this.bgm.unlock();
@@ -310,19 +311,24 @@ export class DamingLakeGame {
     try {
       await startStage(16, '点燃光影画卷，铺展明湖碧波…');
       await game.initStageRendererAndTerrainAsync(startStage);
+      game.renderLoadingPreview();
       await game.initStageSurveyPreload(options, onProgress);
+      game.renderLoadingPreview();
 
       await startStage(35, '筑起超然楼、历下亭与古城地标…');
       await game.initStageDistrictsAsync(startStage);
+      game.renderLoadingPreview();
 
       await startStage(57, '合批建筑网格，优化全湖光影…');
       await game.initStageStaticBatchesAsync(onProgress, signal);
 
       await startStage(73, '唤醒游乐场、叮铛车与满湖垂柳…');
       await game.initStageWorldEntitiesAsync(startStage);
+      game.renderLoadingPreview();
 
       await startStage(86, '请出团团与烟花天光、湖心棋牌…');
       game.initStagePlayerAndSystems(options);
+      game.renderLoadingPreview();
 
       await startStage(93, '铺就脚下荷塘，渲染首帧画卷…');
       game.initStageFinalize(options);
@@ -449,6 +455,41 @@ export class DamingLakeGame {
     this.world = new ChunkWorld(this.scene, voxelMat, this.collider, initialSeason);
     await startStage(17.5, '铺展大明湖碧波与远山天际…');
     this.water = createLakeWater(this.scene);
+  }
+
+  /**
+   * 加载阶段实时渲染一帧大明湖预览画卷，避免启动期间只看到纯色底板。
+   * 相机位与首页巡游第一幕（南门牌坊望向湖面）对齐，加载完成后无缝衔接运镜。
+   */
+  private renderLoadingPreview() {
+    if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
+    const vp = this.platform.getViewportSize?.();
+    const w = this.container.clientWidth || vp?.width || 1280;
+    const h = this.container.clientHeight || vp?.height || 720;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    if (!this.sky && !this.loadingPreviewLights) {
+      this.scene.background = new THREE.Color(0x9ecce8);
+      this.scene.fog = new THREE.FogExp2(0xcde2ee, 0.0014);
+      const group = new THREE.Group();
+      group.name = 'LoadingPreviewLights';
+      const hemi = new THREE.HemisphereLight(0xe4f3ff, 0x7c8e6c, 1.25);
+      const sun = new THREE.DirectionalLight(0xfff5e4, 1.1);
+      sun.position.set(140, 200, 110);
+      group.add(hemi, sun);
+      this.scene.add(group);
+      this.loadingPreviewLights = group;
+    }
+    this.camera.position.set(-217, 15, 316);
+    this.camera.lookAt(-217, 7, 278);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private clearLoadingPreviewLights() {
+    if (!this.loadingPreviewLights) return;
+    this.scene?.remove(this.loadingPreviewLights);
+    this.loadingPreviewLights = null;
   }
 
   private async initStageSurveyPreload(
@@ -627,6 +668,7 @@ export class DamingLakeGame {
       this.dingdangAudio.playTrampolineBoing();
     };
 
+    this.clearLoadingPreviewLights();
     this.sky = new SkyAndLighting(
       this.scene,
       this.renderer,
@@ -2320,6 +2362,18 @@ export class DamingLakeGame {
     return active;
   }
 
+  setHomeOrbit(active: boolean) {
+    if (active) {
+      if (!this.director.active && !this.room.isCombatMatch) {
+        this.director.toggleTour();
+        this.emitHud();
+      }
+    } else if (this.director.active) {
+      this.director.stopTour();
+      this.emitHud();
+    }
+  }
+
   feedFish() {
     this.boundUnlockAudio();
     const res = this.living.dropFood(this.player.pos.x, this.player.pos.z, this.player.yaw);
@@ -3049,7 +3103,6 @@ export class DamingLakeGame {
       else this.toggleSitAnywhere();
     }
     if (e.code === 'KeyT') this.cycleTime();
-    if (e.code === 'KeyQ') this.cycleSeason();
     if (e.code === 'KeyM') this.toggleMinghuShow();
     if (e.code === 'KeyK') this.toggleChaoranFireworks();
     if (e.code === 'KeyL') this.toggleChaoranLight();

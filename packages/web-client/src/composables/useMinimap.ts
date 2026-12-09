@@ -80,7 +80,8 @@ export function useMinimap(
     const hit = resolveLandmarkAtMapEvent(event);
     if (!hit) return;
     game.teleportTo(hit.id);
-    store.landmarksOpen = false;
+    store.setLastLandmark(hit.id);
+    store.garageOpen = false;
   }
 
   watch(

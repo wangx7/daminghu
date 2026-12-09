@@ -689,6 +689,8 @@ export class TuanPlayer {
       if (this.car.headLight) this.car.headLight.intensity = 0;
       this.carSpeed = 0;
       this.drifting = false;
+      this.driftTime = 0;
+      this.miniBoostTimer = 0;
       return false;
     }
     if (
@@ -1116,17 +1118,35 @@ export class TuanPlayer {
       const handbrake = keys['Space'] || keys['CarDrift'];
       const steer = (steerR ? 1 : 0) - (steerL ? 1 : 0);
 
-      const boosting = !!(boost && (gas || this.carSpeed > 2));
-      const maxFwd = boost ? 34 : 22; // 正常 ~80km/h 舒适逛园，按住 Shift/加速持续保持 ~122km/h 畅快驰骋不掉速！
+      const wasDrifting = this.drifting;
+      this.drifting = !!(handbrake && steer !== 0 && this.carSpeed > 7);
+      if (this.drifting) {
+        this.driftTime += dt;
+      } else {
+        if (wasDrifting && this.driftTime >= 0.28 && this.carSpeed > 6) {
+          this.miniBoostTimer = 0.75;
+          this.carSpeed = Math.min(35, this.carSpeed + 6.5);
+        }
+        this.driftTime = 0;
+      }
+      if (this.miniBoostTimer > 0) {
+        this.miniBoostTimer = Math.max(0, this.miniBoostTimer - dt);
+      }
+
+      const boosting = !!(boost && (gas || this.carSpeed > 2)) || this.miniBoostTimer > 0;
+      const maxFwd = boost ? 34 : this.miniBoostTimer > 0 ? 31 : 22; // 正常 ~80km/h 舒适逛园，小喷 ~112km/h，氮气 ~122km/h！
       const maxRev = -11;
-      const braking = (rev && this.carSpeed > 0.5) || handbrake;
+      const braking = (rev && this.carSpeed > 0.5) || (handbrake && !this.drifting);
       this.car.tailMat.color.setHex(braking ? 0xff1111 : 0x660000);
       this.nitroTimer = boosting ? 0.2 : 0;
 
-      if (handbrake && this.carSpeed > 2) {
+      if (this.drifting) {
+        // QQ飞车式丝滑甩尾：轻微减速保速度，不死刹
+        this.carSpeed = Math.max(10.5, this.carSpeed - 7.5 * dt);
+      } else if (handbrake && this.carSpeed > 2) {
         this.carSpeed = Math.max(0, this.carSpeed - 28 * dt);
-      } else if (gas || boost) {
-        const accel = boost ? 24 : 15;
+      } else if (gas || boosting) {
+        const accel = boost ? 24 : this.miniBoostTimer > 0 ? 22 : 15;
         if (this.carSpeed < maxFwd) this.carSpeed = Math.min(maxFwd, this.carSpeed + accel * dt);
         else this.carSpeed = THREE.MathUtils.lerp(this.carSpeed, maxFwd, dt * 3);
       } else if (rev) {
@@ -1140,12 +1160,11 @@ export class TuanPlayer {
       }
 
       // 仪表盘底部涡轮推进条：随加速与实时车速动态响应，不限制持续加速
-      const targetBar = boost ? Math.min(100, 35 + (Math.abs(this.carSpeed) / 34) * 65) : Math.min(72, (Math.abs(this.carSpeed) / 22) * 72);
+      const targetBar = boosting ? Math.min(100, 35 + (Math.abs(this.carSpeed) / 34) * 65) : Math.min(72, (Math.abs(this.carSpeed) / 22) * 72);
       this.nitro = THREE.MathUtils.lerp(this.nitro, targetBar, Math.min(1, dt * 6));
 
       // 转向（支持低速灵活倒车入库与高速稳定转向）
-      this.drifting = !!(handbrake && steer !== 0 && this.carSpeed > 8);
-      const turnRate = this.drifting ? 2.6 : (2.15 - Math.min(0.75, Math.abs(this.carSpeed) * 0.02));
+      const turnRate = this.drifting ? 2.75 : (2.15 - Math.min(0.75, Math.abs(this.carSpeed) * 0.02));
       const steerFactor = Math.min(1, Math.abs(this.carSpeed) / 2.2);
       if (steer !== 0 && steerFactor > 0.05) {
         this.yaw -= steer * turnRate * steerFactor * dt * (this.carSpeed >= 0 ? 1 : -1);

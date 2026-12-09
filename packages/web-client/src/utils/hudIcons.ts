@@ -24,6 +24,12 @@ export type HudIconName =
   | 'chevron-right'
   | 'drift'
   | 'reset'
+  | 'qq-left'
+  | 'qq-right'
+  | 'qq-drift'
+  | 'qq-nitro'
+  | 'qq-brake'
+  | 'qq-reset'
   | 'firework'
   | 'sparkle'
   | 'rocket'
@@ -145,5 +151,17 @@ export function cleanUiText(value: string | null | undefined): string {
   return value
     .replace(/[\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D]+/gu, '')
     .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/** 移动端触控提示文案：把桌面端「按 E 键」等键盘提示转换为触控友好文案 */
+export function formatContextPrompt(value: string | null | undefined, isMobileLayout: boolean): string {
+  const text = cleanUiText(value);
+  if (!text || !isMobileLayout) return text;
+  return text
+    .replace(/按\s*E\s*键?或点(?:击此处|右侧)?/g, '点击')
+    .replace(/按\s*E\s*键?/g, '点击')
+    .replace(/\s*·\s*空格跃上荷叶\/上岸\s*·\s*G\s*召直升机/g, '')
+    .replace(/，或按\s*V\s*近景围观看棋聊天！?/g, '')
     .trim();
 }
