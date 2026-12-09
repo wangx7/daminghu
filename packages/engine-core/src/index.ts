@@ -49,6 +49,7 @@ export {
 export { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFireworks';
 export { FestivalOverlay } from './festivals';
 export { OverheadChatBubble } from './overheadChatBubble';
+export { OverheadNameplate } from './overheadNameplate';
 export { HuxinMagicArena, HUXIN_ARENA_CENTER, type ArenaSeatPose } from './boardgames/huxinMagicArena';
 export {
   type ArenaViewStage,

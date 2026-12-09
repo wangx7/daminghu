@@ -146,7 +146,6 @@ export const useGameStore = defineStore('game', () => {
 
   const landmarks = ref<LandmarkSummary[]>([]);
   const homeOpen = ref(true);
-  const toolWheelOpen = ref(false);
   const garageOpen = ref(false);
   const garageTab = ref<GarageTab>('modes');
   const lastLandmarkId = ref<string>(readStorage(STORAGE_KEYS.lastLandmark) ?? '');
@@ -392,7 +391,6 @@ export const useGameStore = defineStore('game', () => {
     hud,
     landmarks,
     homeOpen,
-    toolWheelOpen,
     garageOpen,
     garageTab,
     lastLandmarkId,

@@ -75,6 +75,7 @@ import { GameInputController } from './gameInputController';
 import { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFireworks';
 import { MINIMAP_ASPECT, clearMinimapCache, renderDamingMinimap } from './minimapRenderer';
 import { OverheadChatBubble } from './overheadChatBubble';
+import { OverheadNameplate } from './overheadNameplate';
 import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
 import { createBrowserPlatformAdapter, type PlatformAdapter } from './platformAdapter';
 import { RemotePlayerManager } from './remotePlayerManager';
@@ -210,6 +211,7 @@ export class DamingLakeGame {
   private handheldFireworks!: HandheldFireworksSystem;
   private huxinArena!: HuxinMagicArena;
   private localChatBubble!: OverheadChatBubble;
+  private localNameplate!: OverheadNameplate;
   private arenaSweepCamTimer = 0;
   private director!: DirectorMode;
   private combat!: CombatSystem;
@@ -289,6 +291,7 @@ export class DamingLakeGame {
   private loadingPreviewRafId: number | null = null;
   private loadingPreviewStartMs = 0;
   private loadingPreviewElapsed = 0;
+  private loadingPreviewShotTime = 0;
   private loadingPreviewLastRenderMs = -Infinity;
   private loadingPreviewOnTick: (() => void) | null = null;
 
@@ -365,14 +368,13 @@ export class DamingLakeGame {
       game.initStageFinalize(options, false);
       await startStage(97, '点亮湖面光影，预热首帧画卷…');
       game.stopLoadingPreviewLoop();
-      // 首帧直接使用首页的相机和光照，避免先为另一种时相编译整套着色器，并无缝承接加载预览运镜进度。
+      // 首帧直接使用首页的相机和光照，精准承接加载预览的运镜位置与水面时间，零跳变自然完成加载。
       if (options.startHomeOrbit) {
         game.setHomeOrbit(true);
-        const cycle = (game.loadingPreviewElapsed % 14) / 7;
-        const seamProgress = cycle <= 1 ? cycle : 2 - cycle;
-        game.director.shotTime = Math.min(6.4, seamProgress * 7.0);
+        game.director.shotTime = game.loadingPreviewShotTime;
         game.director.update(0);
       }
+      game.elapsed = game.loadingPreviewElapsed;
       // 只预热最终合批和光照状态，等待驱动异步编译，避免首次绘制同步等待。
       await game.renderer.compileAsync(game.scene, game.camera);
       signal?.throwIfAborted();
@@ -507,6 +509,7 @@ export class DamingLakeGame {
     this.stopLoadingPreviewLoop();
     this.loadingPreviewStartMs = this.platform.now();
     this.loadingPreviewElapsed = 0;
+    this.loadingPreviewShotTime = 0;
     this.loadingPreviewLastRenderMs = -Infinity;
     this.loadingPreviewOnTick = onTick ?? null;
     this.renderLoadingPreview();
@@ -552,28 +555,31 @@ export class DamingLakeGame {
       this.scene.add(group);
       this.loadingPreviewLights = group;
     }
-    // 驱动加载期湖面波光流动与缓慢推镜，与加载完成后的首页巡游第一幕无缝衔接
+    // 驱动加载期湖面波光流动与单向柔和推镜，严格沿首页第一幕轨道推进，加载完成零跳变无缝衔接
     const elapsed = this.loadingPreviewElapsed;
     if (this.water?.uniforms?.uTime) {
       this.water.uniforms.uTime.value = elapsed;
     }
-    const cycle = (elapsed % 14) / 7;
-    const u = cycle <= 1 ? cycle : 2 - cycle;
+    const shotTime = 6.2 * (1 - Math.exp(-elapsed / 7.0));
+    this.loadingPreviewShotTime = shotTime;
+    const u = Math.min(1, shotTime / 7.0);
     const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-    const swayX = Math.sin(elapsed * 0.55) * 1.8;
     this.camera.position.set(
-      -217 + swayX,
+      -217,
       THREE.MathUtils.lerp(15, 9, e),
       THREE.MathUtils.lerp(316, 294, e),
     );
     this.camera.lookAt(-217, 7, 278);
-    this.renderer.render(this.scene, this.camera);
+    if (this.sky) {
+      this.sky.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     // 首帧绘出后再显示画布，既避免初始化黑屏，又在 17.5% 即可透出流动的大明湖碧波
     this.renderer.domElement.style.visibility = '';
   }
 
   private clearLoadingPreviewLights() {
-    this.stopLoadingPreviewLoop();
     if (!this.loadingPreviewLights) return;
     this.scene?.remove(this.loadingPreviewLights);
     this.loadingPreviewLights = null;
@@ -760,6 +766,9 @@ export class DamingLakeGame {
     this.localChatBubble = new OverheadChatBubble();
     this.player.chatBubble = this.localChatBubble;
     this.player.root.add(this.localChatBubble.sprite);
+    this.localNameplate = new OverheadNameplate();
+    this.player.nameplate = this.localNameplate;
+    this.player.root.add(this.localNameplate.sprite);
     this.player.ferrisRef = this.coreRefs.ferris;
     this.player.cruiseRef = this.coreRefs.cruise;
     this.player.cruisesRef = this.coreRefs.cruises;
@@ -1237,6 +1246,33 @@ export class DamingLakeGame {
   setPlayerName(name: string) {
     this.combat.setPlayerName(name);
     this.room.setPlayerName(name);
+    this.syncLocalNameplate();
+  }
+
+  private syncLocalNameplate() {
+    if (!this.localNameplate) return;
+    const inCombatMode =
+      this.room.isCombatMatch ||
+      this.combat.mode === 'practice_solo' ||
+      this.combat.mode === 'practice_team';
+    const visible =
+      inCombatMode &&
+      !this.homeOrbit &&
+      !this.director.active &&
+      !(this.room.isCombatMatch && !this.room.currentAlive);
+    this.localNameplate.setVisible(visible);
+    if (visible) {
+      const hp = this.room.isCombatMatch
+        ? Math.round(this.room.currentHp)
+        : Math.round(this.combat.playerHp);
+      const team = this.room.isCombatMatch ? this.room.localTeam : this.combat.playerTeam;
+      this.localNameplate.updateState(
+        this.combat.getPlayerName(),
+        team,
+        hp,
+        this.combat.playerMaxHp,
+      );
+    }
   }
 
   setRenderPaused(paused: boolean) {
@@ -3864,6 +3900,7 @@ export class DamingLakeGame {
           )
         : undefined;
     this.combat.update(dt, this.elapsed, this.player.pos, this.camera, remoteBallisticTargets);
+    this.syncLocalNameplate();
 
     if (!inDirector) {
       const chunkBudget = this.getChunkBuildBudget();
@@ -4072,6 +4109,7 @@ export class DamingLakeGame {
       () => this.huxinArena?.dispose(),
       () => this.handheldFireworks?.dispose(),
       () => this.localChatBubble?.dispose(),
+      () => this.localNameplate?.dispose(),
       () => this.chaoranFireworks?.dispose(),
       () => this.festivals?.dispose(),
       () => this.weather?.dispose(),

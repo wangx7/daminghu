@@ -554,14 +554,27 @@ export class RemotePlayerManager {
     ctx.textBaseline = 'middle';
     ctx.fillText(displayName, w / 2, 75, nw - 16);
 
-    // 血条
-    const barW = 116;
+    // 血条（与本地主角 / 对战 AI 保持一致的高对比三段色圆角血条）
+    const barW = 148;
+    const barH = 14;
     const barX = (w - barW) / 2;
+    const barY = 99;
     const ratio = Math.max(0, Math.min(1, a.hp / Math.max(1, a.maxHp)));
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-    ctx.fillRect(barX, 100, barW, 10);
-    ctx.fillStyle = ratio > 0.45 ? '#22c55e' : '#ef4444';
-    ctx.fillRect(barX + 1, 101, (barW - 2) * ratio, 8);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    drawRoundRect(barX, barY, barW, barH, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    const innerW = (barW - 4) * ratio;
+    if (innerW > 0.5) {
+      ctx.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
+      ctx.beginPath();
+      drawRoundRect(barX + 2, barY + 2, Math.max(4, innerW), barH - 4, 4);
+      ctx.fill();
+    }
 
     a.labelTex.needsUpdate = true;
     a.labelDirty = false;

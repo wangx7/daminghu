@@ -549,7 +549,7 @@ function triggerSeal(id: string, fn: () => void) {
 
   .floating-scene-bar,
   .floating-scene-bar.below-scoreboard {
-    top: calc(max(10px, env(safe-area-inset-top)) + 98px);
+    top: calc(max(10px, env(safe-area-inset-top)) + 106px);
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
     width: auto;

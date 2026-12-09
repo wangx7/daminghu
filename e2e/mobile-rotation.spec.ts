@@ -6,34 +6,26 @@ const landscape = { width: 844, height: 390 };
 const short = { width: 568, height: 260 };
 test.use({ viewport: portrait, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block' });
 
-async function checkTitle(page: Page, selector: string) {
-  const title = page.locator(selector);
-  await expect(title).toHaveText('大明湖');
-  await expect.poll(() => title.evaluate(el => {
-    const boxes = Array.from(el.children, c => c.getBoundingClientRect());
-    const center = (r: DOMRect) => r.x + r.width / 2;
-    return boxes.length === 3 && boxes.every((r, i) =>
-      Math.abs(center(r) - center(boxes[0])) < 1 && r.top >= 0 && r.bottom <= innerHeight &&
-      r.height > 0 && (!i || r.top >= boxes[i - 1].bottom));
-  })).toBe(true);
-}
-
-test('boot and loading titles keep all three characters in one column', async ({ page }) => {
+test('boot splash and ready home overlay omit vertical title and stay unobstructed', async ({ page }) => {
   let start!: () => void;
   const gate = new Promise<void>(resolve => { start = resolve; });
   await page.route('**/src/main.ts*', async route => { await gate; await route.continue(); });
   await page.route('**/*.woff2', route => route.abort());
   await page.goto('/', { waitUntil: 'commit' });
   try {
-    await checkTitle(page, '.boot-title');
+    await expect(page.locator('#boot-splash .boot-line')).toBeVisible();
+    await expect(page.locator('.boot-title')).toHaveCount(0);
     await page.setViewportSize(short);
-    await checkTitle(page, '.boot-title');
+    await expect(page.locator('#boot-splash .boot-line')).toBeVisible();
+    await expect(page.locator('.boot-title')).toHaveCount(0);
   } finally {
     start();
   }
-  await checkTitle(page, '.home-title');
+  await expect(page.locator('.home-enter')).toBeVisible({ timeout: 40_000 });
+  await expect(page.locator('.home-title')).toHaveCount(0);
   await page.setViewportSize(portrait);
-  await checkTitle(page, '.home-title');
+  await expect(page.locator('.home-enter')).toBeVisible();
+  await expect(page.locator('.home-title')).toHaveCount(0);
 });
 
 test('camera follows a late stage resize after rotation and keeps Tuantuan in frame', async ({ page }) => {
@@ -75,6 +67,5 @@ test('camera follows a late stage resize after rotation and keeps Tuantuan in fr
 async function checkTitleAfterReload(page: Page) {
   await page.reload();
   await expect(page.locator('.home-enter')).toBeVisible({ timeout: 40_000 });
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await checkTitle(page, '.home-title');
+  await expect(page.locator('.home-title')).toHaveCount(0);
 }

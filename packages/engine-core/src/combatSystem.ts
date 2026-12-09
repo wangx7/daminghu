@@ -20,6 +20,7 @@ import {
 } from './combatBallistics';
 import type { WorldCollider } from './legacy/collider.js';
 import { sampleTerrain, getWaterSignedDist } from './legacy/map_data.js';
+import { OverheadNameplate } from './overheadNameplate';
 import { disposeObject3D } from './threeDispose';
 
 interface Projectile {
@@ -59,8 +60,7 @@ interface PracticeBot {
   team: TeamId;
   root: THREE.Group;
   bodyMat: THREE.MeshStandardMaterial;
-  hpBarGroup: THREE.Group;
-  hpBarFill: THREE.Mesh;
+  nameplate: OverheadNameplate;
   pos: THREE.Vector3;
   homePos: THREE.Vector3;
   yaw: number;
@@ -132,7 +132,7 @@ export function buildWeaponMesh(weapon: WeaponConfig): THREE.Group {
   return g;
 }
 
-function buildBotMesh(team: TeamId): { root: THREE.Group; bodyMat: THREE.MeshStandardMaterial; hpBarGroup: THREE.Group; hpBarFill: THREE.Mesh } {
+function buildBotMesh(team: TeamId): { root: THREE.Group; bodyMat: THREE.MeshStandardMaterial } {
   const root = new THREE.Group();
   const primary = team === 'red' ? 0xe63946 : team === 'blue' ? 0x2563eb : 0xf59e0b;
   const bodyMat = new THREE.MeshStandardMaterial({ color: primary, roughness: 0.65 });
@@ -148,21 +148,8 @@ function buildBotMesh(team: TeamId): { root: THREE.Group; bodyMat: THREE.MeshSta
   const eyeR = eyeL.clone();
   eyeR.position.x = 0.26;
 
-  const hpBarGroup = new THREE.Group();
-  hpBarGroup.position.y = 2.95;
-  const barBg = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.7, 0.22),
-    new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide }),
-  );
-  const hpBarFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.62, 0.14),
-    new THREE.MeshBasicMaterial({ color: primary, side: THREE.DoubleSide }),
-  );
-  hpBarFill.position.z = 0.02;
-  hpBarGroup.add(barBg, hpBarFill);
-
-  root.add(body, head, eyeL, eyeR, hpBarGroup);
-  return { root, bodyMat, hpBarGroup, hpBarFill };
+  root.add(body, head, eyeL, eyeR);
+  return { root, bodyMat };
 }
 
 const SHARED_WILDLIFE_GEOS = {
@@ -499,7 +486,12 @@ export class CombatSystem {
 
   private spawnBot(id: string, name: string, team: TeamId, x: number, z: number, phase: number, avoidPos?: { x: number; z: number }) {
     const spot = this.findSafeBotSpot(x, z, avoidPos);
-    const { root, bodyMat, hpBarGroup, hpBarFill } = buildBotMesh(team);
+    const { root, bodyMat } = buildBotMesh(team);
+    const nameplate = new OverheadNameplate();
+    nameplate.setBaseHeight(3.08);
+    nameplate.setVisible(true);
+    nameplate.updateState(name, team, 100, 100);
+    root.add(nameplate.sprite);
     root.position.set(spot.x, spot.y, spot.z);
     this.scene.add(root);
     this.bots.push({
@@ -508,8 +500,7 @@ export class CombatSystem {
       team,
       root,
       bodyMat,
-      hpBarGroup,
-      hpBarFill,
+      nameplate,
       pos: new THREE.Vector3(spot.x, spot.y, spot.z),
       homePos: new THREE.Vector3(spot.x, spot.y, spot.z),
       yaw: 0,
@@ -546,6 +537,7 @@ export class CombatSystem {
 
   private clearBots() {
     for (const b of this.bots) {
+      b.nameplate.dispose();
       this.scene.remove(b.root);
       disposeObject3D(b.root);
     }
@@ -865,7 +857,7 @@ export class CombatSystem {
           bot.pos.set(safeSpot.x, safeSpot.y, safeSpot.z);
           bot.root.position.copy(bot.pos);
           bot.root.visible = true;
-          bot.hpBarFill.scale.x = 1;
+          bot.nameplate.updateState(bot.name, bot.team, bot.hp, bot.maxHp);
         }
         continue;
       }
@@ -901,7 +893,6 @@ export class CombatSystem {
       bot.yaw = Math.atan2(dx, dz);
       bot.root.position.copy(bot.pos);
       bot.root.rotation.y = bot.yaw;
-      bot.hpBarGroup.lookAt(camera.position);
 
       // 受击闪白衰减
       if (bot.hitFlashTimer > 0) {
@@ -1215,7 +1206,7 @@ export class CombatSystem {
   ) {
     if (!bot.alive) return;
     bot.hp = Math.max(0, bot.hp - dmg);
-    bot.hpBarFill.scale.x = Math.max(0.01, bot.hp / bot.maxHp);
+    bot.nameplate.updateState(bot.name, bot.team, bot.hp, bot.maxHp);
 
     // 受击闪白
     bot.hitFlashTimer = 0.14;

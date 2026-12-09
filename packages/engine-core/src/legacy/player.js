@@ -296,6 +296,7 @@ export class TuanPlayer {
     this.emoteTimer = 0;
     this.emoteElapsed = 0;
     this.chatBubble = null;
+    this.nameplate = null;
 
     this.fxBits = new Bits(110);
     scene.add(this.fxBits.mesh);
@@ -1217,16 +1218,19 @@ export class TuanPlayer {
     // 4. 《刺激战场 / 和平精英》经典载具驾驶物理：
     // 手动油门（前进 72km/h、按住加速 118km/h、松开滑行、后退顺畅倒车、X/Z 分轴滑动绝不卡死！）
     else if (this.inCar) {
-      const gas = keys['KeyW'] || keys['ArrowUp'] || keys['CarGas'];
-      const rev = keys['KeyS'] || keys['ArrowDown'] || keys['CarBrake'];
+      const joyX = joy && Math.abs(joy.joyX) > 0.08 ? joy.joyX : 0;
+      const joyY = joy && Math.abs(joy.joyY) > 0.14 ? joy.joyY : 0;
+      const gas = keys['KeyW'] || keys['ArrowUp'] || keys['CarGas'] || joyY > 0;
+      const rev = keys['KeyS'] || keys['ArrowDown'] || keys['CarBrake'] || joyY < 0;
       const steerL = keys['KeyA'] || keys['ArrowLeft'] || keys['CarLeft'];
       const steerR = keys['KeyD'] || keys['ArrowRight'] || keys['CarRight'];
       const boost = keys['ShiftLeft'] || keys['ShiftRight'] || keys['CarBoost'];
       const handbrake = keys['Space'] || keys['CarDrift'];
-      const steer = (steerR ? 1 : 0) - (steerL ? 1 : 0);
+      const keySteer = (steerR ? 1 : 0) - (steerL ? 1 : 0);
+      const steer = keySteer !== 0 ? keySteer : THREE.MathUtils.clamp(joyX, -1, 1);
 
       const wasDrifting = this.drifting;
-      this.drifting = !!(handbrake && steer !== 0 && this.carSpeed > 7);
+      this.drifting = !!(handbrake && Math.abs(steer) > 0.15 && this.carSpeed > 7);
       if (this.drifting) {
         this.driftTime += dt;
       } else {
@@ -1240,7 +1244,7 @@ export class TuanPlayer {
         this.miniBoostTimer = Math.max(0, this.miniBoostTimer - dt);
       }
 
-      const boosting = !!(boost && (gas || this.carSpeed > 2)) || this.miniBoostTimer > 0;
+      const boosting = !!(boost && !rev) || this.miniBoostTimer > 0;
       const maxFwd = boost ? 34 : this.miniBoostTimer > 0 ? 31 : 22; // 正常 ~80km/h 舒适逛园，小喷 ~112km/h，氮气 ~122km/h！
       const maxRev = -11;
       const braking = (rev && this.carSpeed > 0.5) || (handbrake && !this.drifting);
@@ -1363,7 +1367,7 @@ export class TuanPlayer {
 
       this.speed = Math.abs(this.carSpeed);
       const bx = this.pos.x - Math.sin(this.yaw) * 2.2, bz = this.pos.z - Math.cos(this.yaw) * 2.2;
-      if (boost && gas) {
+      if (boosting) {
         this._spawnFx(bx, this.pos.y + 0.45, bz, Math.random() < 0.5 ? 0x38bdf8 : 0xffe066, 0.5, 0.38);
       } else if (this.drifting) {
         this._spawnFx(bx, this.pos.y + 0.2, bz, 0xf1f5f9, 1.0, 0.34);
@@ -1822,17 +1826,21 @@ export class TuanPlayer {
       }
     }
 
-    // 同步头顶 3D 冒泡聊天气泡高度与弹性动画
+    // 同步头顶 3D 名牌血条与冒泡聊天气泡高度（载具/坐姿自动抬升且互不遮挡）
+    const headY = this.inHeli
+      ? 4.05
+      : this.inCar
+        ? 3.35
+        : this.sittingSeat
+          ? 2.55
+          : this.inBoat
+            ? 3.1
+            : 2.85;
+    if (this.nameplate) {
+      this.nameplate.setBaseHeight(headY);
+    }
     if (this.chatBubble) {
-      const bubbleY = this.inHeli
-        ? 4.05
-        : this.inCar
-          ? 3.35
-          : this.sittingSeat
-            ? 2.55
-            : this.inBoat
-              ? 3.1
-              : 2.85;
+      const bubbleY = this.nameplate?.sprite?.visible ? headY + 1.05 : headY;
       this.chatBubble.setBaseHeight(bubbleY);
       this.chatBubble.update(dt);
     }

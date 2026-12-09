@@ -232,12 +232,11 @@ watch(
   },
 );
 
-// 打开首页/轮盘/弹窗时拦截快捷键，打开菜单时暂停主场景渲染避免双 WebGL 争抢帧率
+// 打开首页/弹窗时拦截快捷键，打开菜单时暂停主场景渲染避免双 WebGL 争抢帧率
 watch(
   () => ({
     hasGame: !!game.value,
     homeOpen: store.homeOpen,
-    toolWheelOpen: store.toolWheelOpen,
     garageOpen: store.garageOpen,
     hasQuiz: !!store.activeQuiz,
     hasPostcard: !!store.postcard,
@@ -249,7 +248,6 @@ watch(
   (state) => {
     const anyModal =
       state.homeOpen ||
-      state.toolWheelOpen ||
       state.garageOpen ||
       state.hasQuiz ||
       state.hasPostcard ||

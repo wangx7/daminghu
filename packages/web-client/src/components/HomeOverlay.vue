@@ -71,47 +71,47 @@ onBeforeUnmount(() => {
 <template>
   <div class="home-overlay interactive" :class="{ 'is-loading': props.loading }" role="dialog" aria-label="大明湖首页">
     <div class="home-col">
-      <h1 class="home-title" aria-label="大明湖"><span>大</span><span>明</span><span>湖</span></h1>
-
       <div class="home-controls">
-        <div v-if="props.loading" key="loading" class="home-load" role="status" aria-live="polite">
-          <div class="home-load-line">
-            <i :style="{ transform: `scaleX(${loadScale})` }" />
+        <Transition name="home-swap" mode="out-in">
+          <div v-if="props.loading" key="loading" class="home-load" role="status" aria-live="polite">
+            <div class="home-load-line">
+              <i :style="{ transform: `scaleX(${loadScale})` }" />
+            </div>
+            <p v-if="props.loadLabel" class="home-load-text">{{ props.loadLabel }}</p>
+            <template v-if="delayed">
+              <p class="home-load-text">加载较慢，可继续等待或重新加载。</p>
+              <button type="button" class="home-friends" @click="emit('retry')">重新加载</button>
+            </template>
           </div>
-          <p v-if="props.loadLabel" class="home-load-text">{{ props.loadLabel }}</p>
-          <template v-if="delayed">
-            <p class="home-load-text">加载较慢，可继续等待或重新加载。</p>
-            <button type="button" class="home-friends" @click="emit('retry')">重新加载</button>
-          </template>
-        </div>
 
-        <div v-else key="actions" class="home-actions">
-          <template v-if="store.pendingInviteCode">
-            <button type="button" class="home-enter" @click="emit('join-invite')">
-              <HudIcon name="globe" size="sm" />
-              <span>加入同游</span>
-            </button>
-            <button type="button" class="home-friends" @click="emit('dismiss-invite')">
-              <HudIcon name="lotus" size="xs" />
-              <span>独自入园</span>
-            </button>
-          </template>
+          <div v-else key="actions" class="home-actions">
+            <template v-if="store.pendingInviteCode">
+              <button type="button" class="home-enter" @click="emit('join-invite')">
+                <HudIcon name="globe" size="sm" />
+                <span>加入同游</span>
+              </button>
+              <button type="button" class="home-friends" @click="emit('dismiss-invite')">
+                <HudIcon name="lotus" size="xs" />
+                <span>独自入园</span>
+              </button>
+            </template>
 
-          <template v-else>
-            <button type="button" class="home-enter" @click="emit('enter', savedLandmarkId || undefined)">
-              <HudIcon name="lotus" size="sm" />
-              <span>入 园</span>
-            </button>
-            <p v-if="lastLandmarkName" class="home-meta">
-              <HudIcon name="compass" size="xs" />
-              <span>上次在 · {{ lastLandmarkName }}</span>
-            </p>
-            <button type="button" class="home-friends" @click="emit('friends')">
-              <HudIcon name="globe" size="xs" />
-              <span>与好友同游</span>
-            </button>
-          </template>
-        </div>
+            <template v-else>
+              <button type="button" class="home-enter" @click="emit('enter', savedLandmarkId || undefined)">
+                <HudIcon name="lotus" size="sm" />
+                <span>入 园</span>
+              </button>
+              <p v-if="lastLandmarkName" class="home-meta">
+                <HudIcon name="compass" size="xs" />
+                <span>上次在 · {{ lastLandmarkName }}</span>
+              </p>
+              <button type="button" class="home-friends" @click="emit('friends')">
+                <HudIcon name="globe" size="xs" />
+                <span>与好友同游</span>
+              </button>
+            </template>
+          </div>
+        </Transition>
       </div>
     </div>
   </div>

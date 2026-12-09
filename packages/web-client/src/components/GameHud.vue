@@ -2,7 +2,6 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   FIREWORK_TOOLS,
-  FIREWORK_TOOL_MAP,
   PLAYER_ACTIONS,
   QUICK_CHAT_PHRASES,
   ROOFTOP_VIEWPOINTS,
@@ -24,10 +23,9 @@ import {
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useGameStore, type GarageTab } from '../stores/gameStore';
 import { useMinimap } from '../composables/useMinimap';
-import MobileControls from './MobileControls.vue';
+import GameControls from './GameControls.vue';
 import HudIcon from './HudIcon.vue';
 import PlayerAvatar from './PlayerAvatar.vue';
-import ToolWheel, { type ToolWheelItem } from './ToolWheel.vue';
 import SceneControlPanel from './SceneControlPanel.vue';
 import FloatingSceneBar from './FloatingSceneBar.vue';
 import {
@@ -55,6 +53,7 @@ const props = defineProps<{
 const store = useGameStore();
 const {
   fullMapCanvas,
+  hudMiniCanvas,
   hoveredMapLandmark,
   handleFullMapMove,
   handleFullMapClick,
@@ -97,9 +96,6 @@ const QUALITY_OPTIONS: ReadonlyArray<{
 const chatDraft = ref('');
 const chatInputRef = ref<HTMLInputElement | null>(null);
 const keyboardOffsetPx = ref(0);
-const equippedFirework = computed(() =>
-  store.hud.fireworkId ? FIREWORK_TOOL_MAP[store.hud.fireworkId] : null,
-);
 
 function handlePlayerAction(actionId: PlayerActionId) {
   props.game?.triggerPlayerAction(actionId);
@@ -202,41 +198,14 @@ watch(
 );
 
 const equippedWeapon = computed(() => (store.hud.weaponId ? WEAPON_MAP[store.hud.weaponId] : null));
-const hpPercent = computed(() =>
-  Math.round(Math.max(0, Math.min(1, store.hud.hp / Math.max(1, store.hud.maxHp))) * 100),
-);
-
-const lastDamageAt = ref(0);
-const nowMs = ref(Date.now());
-watch(
-  () => store.hud.hp,
-  (hp, prev) => {
-    if (prev !== undefined && hp < prev) {
-      lastDamageAt.value = Date.now();
-      nowMs.value = lastDamageAt.value;
-    }
-  },
-);
 
 const isOnlineRoom = computed(() => store.room.status === 'connected');
 const isOnlinePlaying = computed(() => isOnlineRoom.value && store.room.phase === 'playing');
-const isInCombatMode = computed(
-  () =>
-    isOnlinePlaying.value ||
-    store.hud.scoreboard.mode === 'practice_solo' ||
-    store.hud.scoreboard.mode === 'practice_team',
-);
-const hpVisible = computed(
-  () =>
-    store.hud.hp < store.hud.maxHp &&
-    (nowMs.value - lastDamageAt.value < 5000 || store.hud.hp <= 35 || isInCombatMode.value),
-);
 
 const showCrosshair = computed(
   () =>
     !!equippedWeapon.value &&
     !store.homeOpen &&
-    !store.toolWheelOpen &&
     !store.garageOpen &&
     !store.divinationOpen &&
     !store.magicArenaOpen &&
@@ -248,19 +217,17 @@ const showCrosshair = computed(
 );
 
 const isFullscreen = ref(false);
-const isMobileLayout = ref(false);
-let mobileLayoutMql: MediaQueryList | null = null;
 
-function syncMobileLayout() {
-  if (typeof window === 'undefined' || !window.matchMedia) {
-    isMobileLayout.value = false;
-    return;
-  }
-  isMobileLayout.value = window.matchMedia('(pointer: coarse), (max-width: 960px)').matches;
-}
+const showContextBanner = computed(() => {
+  if (!store.hud.nearPrompt || !store.hud.actionCanAct) return false;
+  if (store.hud.activeRideId || store.hud.isPassenger || store.hud.sittingAnywhere) return false;
+  if (store.hud.vehicle === 'swim') return false;
+  if (store.hud.vehicle === 'boat' && store.hud.actionLabel === '上岸') return false;
+  return true;
+});
 
 const formattedNearPrompt = computed(() =>
-  formatContextPrompt(store.hud.nearPrompt, isMobileLayout.value),
+  formatContextPrompt(store.hud.nearPrompt, true),
 );
 
 function syncFullscreenState() {
@@ -325,7 +292,6 @@ const isHudIdle = computed(
   () =>
     idle.value &&
     !store.homeOpen &&
-    !store.toolWheelOpen &&
     !store.garageOpen &&
     !store.chatOpen &&
     !store.sceneBarOpen &&
@@ -386,24 +352,7 @@ function handleGlobalEsc(e: KeyboardEvent) {
     !!store.postcard ||
     !!store.matchResult;
 
-  if (
-    e.code === 'KeyQ' &&
-    !e.repeat &&
-    !e.isComposing &&
-    !store.homeOpen &&
-    !store.toolWheelOpen &&
-    !store.chatOpen &&
-    !anyOtherModal &&
-    tag !== 'INPUT' &&
-    tag !== 'TEXTAREA'
-  ) {
-    e.preventDefault();
-    document.exitPointerLock?.();
-    store.toolWheelOpen = true;
-    return;
-  }
-
-  if (e.code === 'Enter' && !e.isComposing && !store.chatOpen && !store.homeOpen && !store.toolWheelOpen) {
+  if (e.code === 'Enter' && !e.isComposing && !store.chatOpen && !store.homeOpen) {
     if (!anyOtherModal && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON') {
       e.preventDefault();
       openChatComposer();
@@ -411,10 +360,6 @@ function handleGlobalEsc(e: KeyboardEvent) {
     }
   }
   if (e.code !== 'Escape' || e.isComposing) return;
-  if (store.toolWheelOpen) {
-    store.toolWheelOpen = false;
-    return;
-  }
   if (store.chatOpen) {
     closeChatComposer();
     return;
@@ -451,11 +396,6 @@ function handleGlobalEsc(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  syncMobileLayout();
-  if (typeof window !== 'undefined' && window.matchMedia) {
-    mobileLayoutMql = window.matchMedia('(pointer: coarse), (max-width: 960px)');
-    mobileLayoutMql.addEventListener?.('change', syncMobileLayout);
-  }
   document.addEventListener('fullscreenchange', syncFullscreenState);
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
   window.addEventListener('keydown', handleGlobalEsc);
@@ -467,7 +407,6 @@ onMounted(() => {
   resetIdle();
   syncPerfPolling();
   guardianTimer = window.setInterval(() => {
-    nowMs.value = Date.now();
     if (document.hidden || store.homeOpen || !store.antiAddictionEnabled || store.activeQuiz) return;
     playSeconds++;
     if (playSeconds >= store.antiAddictionMinutes * 60) {
@@ -484,8 +423,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  mobileLayoutMql?.removeEventListener?.('change', syncMobileLayout);
-  mobileLayoutMql = null;
   document.removeEventListener('fullscreenchange', syncFullscreenState);
   document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
   window.removeEventListener('keydown', handleGlobalEsc);
@@ -555,116 +492,6 @@ function openSection(id: MenuSectionId) {
   if (sec) store.garageTab = sec.tabs[0].id;
 }
 
-const toolItems = computed<ToolWheelItem[]>(() => [
-  {
-    id: 'car',
-    label: store.hud.vehicle === 'car' ? '下跑车' : '开车',
-    hint: store.hud.vehicle === 'car' ? '收起跑车恢复步行' : '召唤敞篷跑车疾驰游湖',
-    accent: 'car',
-    icon: 'car',
-    active: store.hud.vehicle === 'car',
-  },
-  {
-    id: 'heli',
-    label:
-      store.hud.vehicle === 'heli'
-        ? '下飞机'
-        : store.hud.vehicle === 'parachute'
-          ? '召飞机'
-          : '开飞机',
-    hint:
-      store.hud.vehicle === 'heli'
-        ? '高空跳伞或降落收机'
-        : '召唤直升机俯瞰全湖',
-    accent: 'heli',
-    icon: 'heli',
-    active: store.hud.vehicle === 'heli' || store.hud.vehicle === 'parachute',
-  },
-  equippedWeapon.value
-    ? {
-        id: 'weapon',
-        label: '收兵器',
-        hint: '收起兵器空手漫游',
-        accent: 'weapon',
-        icon: 'stow',
-        active: true,
-      }
-    : {
-        id: 'weapon',
-        label: '兵器',
-        hint: '拔出兵器参与水战打鸟',
-        accent: 'weapon',
-        icon: 'swords',
-      },
-  equippedFirework.value
-    ? {
-        id: 'firework',
-        label: '收烟花',
-        hint: '收起手持烟花',
-        accent: 'firework',
-        icon: 'stow',
-        active: true,
-      }
-    : {
-        id: 'firework',
-        label: '烟花',
-        hint: '手持烟花点亮明湖夜空',
-        accent: 'firework',
-        icon: 'firework',
-      },
-  {
-    id: 'scene',
-    label: store.sceneBarOpen ? '关观天' : '观天',
-    hint: store.sceneBarOpen ? '收起天象景致条' : '实时切换昼夜四季天气',
-    accent: 'scene',
-    icon: 'sun',
-    active: store.sceneBarOpen,
-  },
-  {
-    id: 'photo',
-    label: '拍照',
-    hint: '定格此刻宣纸游记明信片',
-    accent: 'photo',
-    icon: 'camera',
-  },
-  {
-    id: 'actions',
-    label: '动作',
-    hint: '坐下赏景、挥手与烟花动作',
-    accent: 'actions',
-    icon: 'emote',
-  },
-]);
-
-function onToolSelect(id: string) {
-  store.toolWheelOpen = false;
-  switch (id) {
-    case 'car':
-      props.game?.toggleCar();
-      break;
-    case 'heli':
-      props.game?.toggleHeli();
-      break;
-    case 'weapon':
-      if (equippedWeapon.value) handleWeaponAction(null);
-      else quickDrawCombatWeapon();
-      break;
-    case 'firework':
-      if (equippedFirework.value) props.game?.setFireworkTool(null);
-      else props.game?.cycleFireworkTool(false);
-      break;
-    case 'scene':
-      store.sceneBarOpen = !store.sceneBarOpen;
-      break;
-    case 'photo':
-      takePostcard();
-      break;
-    case 'actions':
-      openGarage('actions');
-      break;
-  }
-}
-
 function openGarage(tab: GarageTab = 'modes') {
   previewSkinId.value = store.hud.skinId;
   previewWeaponId.value = store.hud.weaponId;
@@ -727,18 +554,6 @@ function handleWeaponAction(id: EquippedWeaponId) {
       store.showNotice('兵器解锁', `已装备「${w.name}」，随时畅享水战与捕猎！`);
     },
   });
-}
-
-/** 一键拔枪进入战斗态（放烟花、坐游乐设施、自由漫游时皆可零门槛秒切主武器） */
-function quickDrawCombatWeapon() {
-  if (!store.unlockedWeapons.includes('spring_blaster')) {
-    store.unlockWeapon('spring_blaster');
-  }
-  const equipped = props.game?.equipPreferredWeapon() ?? 'spring_blaster';
-  if (!store.unlockedWeapons.includes(equipped)) {
-    store.unlockWeapon(equipped);
-  }
-  previewWeaponId.value = equipped;
 }
 
 function selectMode(mode: GameMode) {
@@ -889,8 +704,6 @@ function downloadPostcard() {
           <span>混战</span>
           <em>·</em>
           <span>{{ matchTimerText }}</span>
-          <em>·</em>
-          <span>血 {{ store.hud.hp }}</span>
         </div>
 
         <div v-else-if="store.hud.scoreboard.mode === 'hunt'" class="match-line">
@@ -923,46 +736,75 @@ function downloadPostcard() {
         </div>
       </div>
 
-      <!-- 右上角：简洁体素风玩法大厅入口（移除了格格不入的左上角头像；桌面端附带工具轮盘入口，联机时附带聊天按钮） -->
-      <div v-if="!store.garageOpen" class="hud-corner interactive">
-        <button
-          v-if="isOnlineRoom"
-          type="button"
-          class="mp-chat-toggle hud-voxel-chip fade-when-idle"
-          :class="{ active: store.chatOpen }"
-          aria-label="发送头顶气泡文字"
-          title="聊天打字（Enter，文字从角色头顶冒出）"
-          @click="toggleChatComposer"
-        >
-          <HudIcon name="chat" size="sm" />
-          <span class="hud-chip-text">聊天</span>
-        </button>
+      <!-- 左上角：玩家名片（头像 + 昵称），点击进入行囊界面 -->
+      <div v-if="!store.garageOpen" class="hud-tl interactive">
         <button
           type="button"
+          class="hud-profile-card fade-when-idle"
+          aria-label="打开行囊界面"
+          :title="`${store.playerNickname} · 点击进入行囊`"
           @keydown.space.prevent
-          class="hud-tool-entry hud-voxel-chip fade-when-idle"
-          :class="{ active: store.toolWheelOpen }"
-          aria-label="打开随身工具轮盘"
-          title="打开随身工具轮盘（按住 Q）：开车、开飞机、兵器、烟花、观天、拍照"
-          @click="store.toolWheelOpen = !store.toolWheelOpen"
+          @click="openGarage('profile')"
         >
-          <span class="hud-voxel-ico ico-tool"><HudIcon name="sparkle" size="xs" /></span>
-          <span class="hud-chip-text">工具</span>
+          <PlayerAvatar
+            :nickname="store.playerNickname"
+            :preset="store.playerAvatarPreset"
+            :custom-data-url="store.playerCustomAvatar"
+            size="md"
+          />
+          <strong class="hud-profile-name">{{ store.playerNickname }}</strong>
         </button>
+      </div>
+
+      <!-- 右上角：纯粹实时缩略舆图（点击进入舆图）+ 玩法按钮（联机时附带聊天） -->
+      <div v-if="!store.garageOpen" class="hud-corner hud-tr-stack interactive">
         <button
           type="button"
-          ref="menuEntry"
+          class="hud-minimap-card fade-when-idle"
+          aria-label="打开舆图界面"
+          :title="`打开大明湖舆图 · 已集印章 ${store.hud.visitedIds.length}/${store.hud.totalLandmarks}`"
           @keydown.space.prevent
-          class="menu-seal hud-lobby-entry garage-entry-btn interactive fade-when-idle"
-          :class="{ online: isOnlineRoom }"
-          aria-label="打开玩法菜单"
-          :title="`${store.playerNickname} · 点击打开玩法大厅（Esc）`"
-          @click="openGarage(isOnlineRoom ? 'multiplayer' : 'modes')"
+          @click="openGarage('map')"
         >
-          <span class="hud-voxel-ico ico-lobby"><HudIcon :name="isOnlineRoom ? 'globe' : 'lotus'" size="xs" /></span>
-          <span class="hud-chip-text">{{ isOnlineRoom ? '同游' : '玩法' }}</span>
-          <span v-if="isOnlineRoom" class="online-dot" />
+          <canvas
+            ref="hudMiniCanvas"
+            class="hud-minimap-canvas"
+            width="240"
+            height="104"
+            aria-hidden="true"
+          />
         </button>
+
+        <div class="hud-quick-bar fade-when-idle" role="toolbar" aria-label="快捷入口">
+          <button
+            v-if="isOnlineRoom"
+            type="button"
+            @keydown.space.prevent
+            class="hud-quick-pill mp-chat-toggle interactive"
+            :class="{ active: store.chatOpen }"
+            aria-label="发送头顶气泡文字"
+            title="聊天打字（Enter，文字从角色头顶冒出）"
+            @click="toggleChatComposer"
+          >
+            <span class="hud-quick-ico ico-chat"><HudIcon name="chat" size="xs" /></span>
+            <span class="hud-quick-label">聊天</span>
+          </button>
+
+          <button
+            type="button"
+            ref="menuEntry"
+            @keydown.space.prevent
+            class="hud-quick-pill menu-seal hud-lobby-entry garage-entry-btn interactive"
+            :class="{ online: isOnlineRoom }"
+            aria-label="打开玩法菜单"
+            :title="`${store.playerNickname} · 打开玩法大厅（Esc）`"
+            @click="openGarage(isOnlineRoom ? 'multiplayer' : 'modes')"
+          >
+            <span class="hud-quick-ico ico-lobby"><HudIcon :name="isOnlineRoom ? 'globe' : 'lotus'" size="xs" /></span>
+            <span class="hud-quick-label">{{ isOnlineRoom ? '同游' : '玩法' }}</span>
+            <span v-if="isOnlineRoom" class="online-dot" />
+          </button>
+        </div>
       </div>
 
       <!-- 局内悬浮观天条（仅按需展开） -->
@@ -1004,25 +846,8 @@ function downloadPostcard() {
       </form>
     </div>
 
-    <!-- 载具仪表（手机端自动贴左上角下方避开方向轮盘） -->
-    <div v-if="store.hud.vehicle !== 'foot' || store.hud.isPassenger" class="hud-bl">
-      <div class="vehicle-badge">
-        <HudIcon :name="getVehicleIcon(store.hud.vehicle, store.hud.boatStyle)" size="md" class="vehicle-badge-ico" />
-        <span class="speed-num">{{ store.hud.speedKmh }}</span>
-        <div class="vehicle-meta">
-          <span>{{ store.hud.isPassenger ? '同乘席位' : `${store.hud.altitude}m` }} · KM/H</span>
-          <div v-if="store.hud.vehicle === 'car'" class="nitro-mini-bar">
-            <i :style="{ width: `${Math.round(Math.max(0, Math.min(1, store.hud.nitroRatio)) * 100)}%` }" />
-          </div>
-          <div v-if="isOnlinePlaying && store.room.config.mode !== 'coop_roam' && store.hud.vehicleMaxHp > 0" class="vehicle-hp-bar">
-            <i :style="{ width: `${Math.round(Math.max(0, Math.min(1, store.hud.vehicleHp / store.hud.vehicleMaxHp)) * 100)}%` }" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 底部中央：乘骑专属控制条（游乐场设施/叮铛车/画舫/游船） -->
-    <div v-if="store.hud.activeRideId || store.hud.vehicle === 'boat'" class="ride-control-bar interactive">
+    <!-- 底部中央：乘骑状态胶囊（主要操作键已收归右下操作区，此处仅保留乘骑信息与叮铛车唱词开关） -->
+    <div v-if="store.hud.activeRideId || (store.hud.vehicle === 'boat' && !store.hud.isPassenger)" class="ride-control-bar interactive">
       <template v-if="store.hud.activeRideId">
         <span class="ride-badge">
           <HudIcon :name="getVehicleIcon(store.hud.vehicle, store.hud.boatStyle)" size="sm" />
@@ -1030,85 +855,41 @@ function downloadPostcard() {
           <b v-if="store.hud.activeRideSeatLabel"> · {{ store.hud.activeRideSeatLabel }}</b>
           <em v-if="store.hud.activeRideCapacity"> {{ store.hud.activeRideOccupants }}/{{ store.hud.activeRideCapacity }}人</em>
         </span>
-        <button v-if="store.hud.canSwitchRideSeat" class="ride-chip" @click="game?.switchRideSeat()">换座</button>
-        <button v-if="store.hud.canToggleRideCamera" class="ride-chip" @click="game?.toggleRideCamera()">
-          {{ store.hud.rideFirstPerson ? '全景视角' : '第一人称' }}
-        </button>
-        <button v-if="store.hud.canLaunchCoaster" class="ride-chip accent" @click="game?.launchRollerCoaster()">
-          立即发车
-        </button>
-        <button v-if="store.hud.canRingDingdangBell" class="ride-chip accent" @click="game?.ringDingdangBell()">
-          <HudIcon name="bell" size="xs" />
-          <span>摇铃</span>
-        </button>
-        <button v-if="store.hud.canRingDingdangBell" class="ride-chip" @click="game?.toggleDingdangVoice()">
+        <button
+          v-if="store.hud.canRingDingdangBell"
+          type="button"
+          class="ride-chip"
+          :title="store.hud.dingdangVoiceEnabled ? '关闭叮铛车唱词' : '开启叮铛车唱词'"
+          @click="game?.toggleDingdangVoice()"
+        >
           <HudIcon :name="store.hud.dingdangVoiceEnabled ? 'volume-on' : 'volume-off'" size="xs" />
           <span>{{ store.hud.dingdangVoiceEnabled ? '唱词开' : '唱词关' }}</span>
         </button>
-        <button class="ride-chip exit" @click="game?.leavePublicRide()">下来</button>
       </template>
-      <template v-else-if="store.hud.vehicle === 'boat' && !store.hud.isPassenger">
+      <template v-else>
         <span class="ride-badge">
           <HudIcon :name="store.hud.boatStyle === 'swan' ? 'swan' : 'boat'" size="sm" />
           <span>{{ cleanUiText(store.hud.statusText) }}</span>
           <em> {{ store.hud.activeRideOccupants || 1 }}/{{ store.hud.activeRideCapacity || 4 }}人</em>
         </span>
-        <button class="ride-chip accent" @click="game?.toggleBoatStyle()">
-          <HudIcon :name="store.hud.boatStyle === 'swan' ? 'boat' : 'swan'" size="xs" />
-          <span>{{ store.hud.boatStyle === 'swan' ? '换古典木船' : '换天鹅脚踏船' }}</span>
-        </button>
       </template>
     </div>
 
-    <div v-if="store.hud.nearPrompt" class="hud-bc" :class="{ 'desktop-only-hint': !store.hud.actionCanAct }">
+    <div v-if="showContextBanner" class="hud-bc">
       <div class="context-prompt-group">
         <button
           type="button"
-          class="context-prompt"
-          :class="{ clickable: store.hud.actionCanAct }"
-          @click="store.hud.actionCanAct && game?.triggerEAction()"
+          class="context-prompt clickable"
+          @click="game?.triggerEAction()"
         >
-          <HudIcon v-if="store.hud.actionCanAct" name="sparkle" size="xs" />
+          <HudIcon name="sparkle" size="xs" />
           <span>{{ formattedNearPrompt }}</span>
-        </button>
-        <button
-          v-if="store.hud.actionCanSpectate"
-          type="button"
-          class="context-prompt clickable context-prompt-secondary"
-          @click="game?.enterHuxinSpectator()"
-        >
-          <HudIcon name="eye" size="xs" />
-          <span>围观</span>
         </button>
       </div>
     </div>
 
-      <!-- 情境血条（受伤/低血/对局且未满血时显示） -->
-      <div v-if="hpVisible" class="hud-hp" :class="{ low: store.hud.hp <= 35 }">
-        <div class="hud-hp-track">
-          <i :style="{ width: `${hpPercent}%` }" />
-        </div>
-        <span class="hud-hp-num">{{ store.hud.hp }}</span>
-      </div>
-
-      <!-- 桌面端武器快捷键提示 -->
-      <div v-if="equippedWeapon" class="hud-weapon-hint fade-when-idle">
-        {{ equippedWeapon.name }} · 1 2 3 切换 · 0 收起
-      </div>
-      <div v-else-if="equippedFirework" class="hud-weapon-hint fade-when-idle">
-        {{ equippedFirework.shortName }} · B 换款
-      </div>
-
-      <!-- 手机端 / 触控设备控制 -->
-      <MobileControls :game="game" @open-tools="store.toolWheelOpen = true" />
-
-      <!-- 随身工具轮盘（按住 Q / 手机右下工具键或长按唤出） -->
-      <ToolWheel
-        v-if="store.toolWheelOpen"
-        :items="toolItems"
-        @select="onToolSelect"
-        @close="store.toolWheelOpen = false"
-      />
+      <!-- 三端统一控制层（左下摇杆 + 右下情境操作键） -->
+      <GameControls :game="game" />
 
       </div>
 
@@ -1703,44 +1484,46 @@ function downloadPostcard() {
                   <div class="guide-card guide-accent-teal">
                     <div class="guide-head">
                       <span class="guide-num">01</span>
-                      <strong>双端操控</strong>
+                      <strong>三端统一操控</strong>
                     </div>
                     <ul class="guide-list">
-                      <li><b>手机端</b>：左半屏滑动走位，右侧轻点跳跃/爬升，直升机支持下降与跳伞；点右侧工具钮或长按右下区域唤出轮盘（支持滑动选定）。</li>
-                      <li><b>电脑端</b>：<kbd>W A S D</kbd> 移动，<kbd>Space</kbd> 跳跃/爬升，<kbd>C</kbd> 下降，按住 <kbd>Q</kbd> 打开工具轮盘，<kbd>1/2/3</kbd> 切兵器，<kbd>0</kbd> 收起，<kbd>B</kbd> 切烟花/船型，<kbd>X</kbd> 坐下，<kbd>H</kbd> 喂鱼/摇铃，<kbd>P</kbd> 拍明信片，<kbd>T/K/M/L/V</kbd> 调景演艺，<kbd>Esc</kbd> 开关菜单。</li>
+                      <li><b>统一界面</b>：桌面、手机横屏与竖屏保持一致——左下角为方向摇杆，右下角随状态自动切换「1 主键 + 最多 3 辅键」操作按钮，拖动空白画面可旋转视角。</li>
+                      <li><b>键鼠双模</b>：电脑端除直接点按/拖拽摇杆外，还支持全套快捷键；鼠标在任意右侧按钮上稍作停留，即可浮现对应快捷键提示。</li>
                     </ul>
                   </div>
 
                   <div class="guide-card guide-accent-amber">
                     <div class="guide-head">
                       <span class="guide-num">02</span>
-                      <strong>玩法切换</strong>
+                      <strong>步行与互动快捷键</strong>
                     </div>
                     <ul class="guide-list">
-                      <li>右上角「玩法」按钮打开大厅，在「玩法」中可随时切换漫游、练习、团战、打鸟或同游。</li>
-                      <li>在随身「工具」轮盘（按 <kbd>Q</kbd> 或点右下工具键）中可一键开车、开飞机、切兵器、放烟花与调景。</li>
+                      <li><b>移动轻功</b>：<kbd>W A S D</kbd> 或方向键行走，<kbd>Space</kbd> 三段轻功跳跃/水中上岸，<kbd>Shift</kbd> 加速奔跑/划船疾划。</li>
+                      <li><b>景区交互</b>：<kbd>E</kbd> 与道长问卦、入座魔方棋牌、坐荷花、登楼电梯、登船及乘坐游乐设施；<kbd>V</kbd> 近景围观棋局或导览镜头。</li>
+                      <li><b>休闲趣味</b>：<kbd>X</kbd> 随处坐下赏景，<kbd>H</kbd> 投喂锦鲤，<kbd>P</kbd> 定格宣纸明信片，<kbd>Esc</kbd> 打开/关闭「玩法」大厅。</li>
                     </ul>
                   </div>
 
                   <div class="guide-card guide-accent-coral">
                     <div class="guide-head">
                       <span class="guide-num">03</span>
-                      <strong>载具与乘骑</strong>
+                      <strong>载具与乘骑操作</strong>
                     </div>
                     <ul class="guide-list">
-                      <li><b>跑车 &amp; 直升机</b>：可通过大厅快捷积木或键盘 <kbd>R</kbd> / <kbd>G</kbd> 召唤，副驾支持环顾射击。</li>
-                      <li><b>叮铛车 / 画舫 / 游乐园</b>：靠近按 <kbd>E</kbd>（或 <kbd>F</kbd> 乘叮铛车），支持 <kbd>Tab</kbd> 换座与视角切换。</li>
+                      <li><b>敞篷跑车</b>：大厅快捷积木或按 <kbd>R</kbd> 召唤/下车；摇杆或 <kbd>W A S D</kbd> 控制前后与转向（松手滑行），<kbd>Shift</kbd> 氮气加速，<kbd>Space</kbd> 手刹漂移，<kbd>X</kbd> 车身复位。</li>
+                      <li><b>直升机 &amp; 跳伞</b>：大厅或按 <kbd>G</kbd> 召唤/跳伞（也可双击 <kbd>Space</kbd>），<kbd>Space</kbd> 爬升，<kbd>C</kbd> 下降落地；跳伞中随时点「呼机」或按 <kbd>G</kbd> 再拉升。</li>
+                      <li><b>游船 &amp; 乘骑</b>：水中点「召船」或按 <kbd>E</kbd> 泛舟，<kbd>B</kbd> 切换木船/天鹅船；按 <kbd>F</kbd> 乘叮铛车（<kbd>H</kbd> 摇铃、<kbd>B</kbd> 切车速），乘骑设施支持 <kbd>Tab</kbd> 换座、<kbd>V</kbd> 切视角。</li>
                     </ul>
                   </div>
 
                   <div class="guide-card guide-accent-blue">
                     <div class="guide-head">
                       <span class="guide-num">04</span>
-                      <strong>联机同游</strong>
+                      <strong>兵器、烟花、景致与同游</strong>
                     </div>
                     <ul class="guide-list">
-                      <li>在「玩法 · 同游」中开房或输入口令进房，房主可随时切换同游、混战或团战。</li>
-                      <li>同游下空手免伤安心赏景，持枪可自由切磋。</li>
+                      <li><b>兵器与烟花</b>：在「行囊」装备或按 <kbd>1 / 2 / 3</kbd> 切兵器、<kbd>0</kbd> 一键收起；左键或 <kbd>J</kbd> 开火/燃放（长按右键区按钮可边划屏边瞄准），<kbd>B</kbd> 切换烟花款式。</li>
+                      <li><b>天象与联机</b>：<kbd>T</kbd> 切昼夜、<kbd>L</kbd> 超然楼亮灯、<kbd>K</kbd> 礼花、<kbd>M</kbd> 明湖秀；在「玩法 · 同游」建房/进房，按 <kbd>Enter</kbd> 发送头顶气泡聊天，空手享免伤保护。</li>
                     </ul>
                   </div>
                 </div>

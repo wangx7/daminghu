@@ -14,6 +14,7 @@ export function useMinimap(
   store: GameStore,
 ) {
   const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
+  const hudMiniCanvas = ref<HTMLCanvasElement | null>(null);
   const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
 
   function redrawFullMap() {
@@ -26,9 +27,27 @@ export function useMinimap(
     }
   }
 
+  function redrawHudMiniMap() {
+    if (
+      hudMiniCanvas.value &&
+      !store.homeOpen &&
+      !store.garageOpen &&
+      !store.divinationOpen &&
+      !store.magicArenaOpen
+    ) {
+      getGame()?.renderMinimap(hudMiniCanvas.value, false);
+    }
+  }
+
+  function redrawAllMaps() {
+    redrawFullMap();
+    redrawHudMiniMap();
+  }
+
   function handleViewportMapResize() {
     invalidateMinimapCanvasSize(fullMapCanvas.value);
-    redrawFullMap();
+    invalidateMinimapCanvasSize(hudMiniCanvas.value);
+    redrawAllMaps();
   }
 
   function resolveLandmarkAtMapEvent(
@@ -74,8 +93,15 @@ export function useMinimap(
   }
 
   watch(
-    () => [getGame(), store.hud] as const,
-    redrawFullMap,
+    () => [
+      getGame(),
+      store.hud,
+      store.homeOpen,
+      store.garageOpen,
+      store.divinationOpen,
+      store.magicArenaOpen,
+    ] as const,
+    redrawAllMaps,
     { flush: 'post' },
   );
 
@@ -98,24 +124,38 @@ export function useMinimap(
     { flush: 'post' },
   );
 
+  watch(
+    hudMiniCanvas,
+    (canvas, previous) => {
+      if (previous) bindMinimapResizeCallback(previous, null);
+      if (canvas) {
+        bindMinimapResizeCallback(canvas, redrawHudMiniMap);
+        redrawHudMiniMap();
+      }
+    },
+    { flush: 'post' },
+  );
+
   onMounted(() => {
     window.addEventListener('resize', handleViewportMapResize, { passive: true });
     window.addEventListener('orientationchange', handleViewportMapResize, {
       passive: true,
     });
-    redrawFullMap();
-    void nextTick(redrawFullMap);
-    void document.fonts?.ready?.then(redrawFullMap);
+    redrawAllMaps();
+    void nextTick(redrawAllMaps);
+    void document.fonts?.ready?.then(redrawAllMaps);
   });
 
   onBeforeUnmount(() => {
     window.removeEventListener('resize', handleViewportMapResize);
     window.removeEventListener('orientationchange', handleViewportMapResize);
     if (fullMapCanvas.value) bindMinimapResizeCallback(fullMapCanvas.value, null);
+    if (hudMiniCanvas.value) bindMinimapResizeCallback(hudMiniCanvas.value, null);
   });
 
   return {
     fullMapCanvas,
+    hudMiniCanvas,
     hoveredMapLandmark,
     handleFullMapClick,
     handleFullMapMove,
