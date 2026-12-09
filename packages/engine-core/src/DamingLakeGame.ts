@@ -286,6 +286,11 @@ export class DamingLakeGame {
   private surveyStreaming: SurveyLandmarkStreaming | null = null;
   private inputController: GameInputController | null = null;
   private loadingPreviewLights: THREE.Group | null = null;
+  private loadingPreviewRafId: number | null = null;
+  private loadingPreviewStartMs = 0;
+  private loadingPreviewElapsed = 0;
+  private loadingPreviewLastRenderMs = -Infinity;
+  private loadingPreviewOnTick: (() => void) | null = null;
 
   private boundUnlockAudio = () => {
     const sharedCtx = this.bgm.unlock();
@@ -332,7 +337,7 @@ export class DamingLakeGame {
       await startStage(16, '点燃光影画卷，铺展明湖碧波…');
       await game.initStageRendererAndTerrainAsync(startStage);
       flushMacroTerrainIfReady();
-      game.renderLoadingPreview();
+      game.startLoadingPreviewLoop(flushMacroTerrainIfReady);
       await game.initStageSurveyPreload(options, onProgress);
       flushMacroTerrainIfReady();
       game.renderLoadingPreview();
@@ -359,9 +364,13 @@ export class DamingLakeGame {
       await startStage(93, '铺就脚下荷塘，渲染首帧画卷…');
       game.initStageFinalize(options, false);
       await startStage(97, '点亮湖面光影，预热首帧画卷…');
-      // 首帧直接使用首页的相机和光照，避免先为另一种时相编译整套着色器。
+      game.stopLoadingPreviewLoop();
+      // 首帧直接使用首页的相机和光照，避免先为另一种时相编译整套着色器，并无缝承接加载预览运镜进度。
       if (options.startHomeOrbit) {
         game.setHomeOrbit(true);
+        const cycle = (game.loadingPreviewElapsed % 14) / 7;
+        const seamProgress = cycle <= 1 ? cycle : 2 - cycle;
+        game.director.shotTime = Math.min(6.4, seamProgress * 7.0);
         game.director.update(0);
       }
       // 只预热最终合批和光照状态，等待驱动异步编译，避免首次绘制同步等待。
@@ -494,6 +503,35 @@ export class DamingLakeGame {
     this.water = createLakeWater(this.scene);
   }
 
+  private startLoadingPreviewLoop(onTick?: () => void) {
+    this.stopLoadingPreviewLoop();
+    this.loadingPreviewStartMs = this.platform.now();
+    this.loadingPreviewElapsed = 0;
+    this.loadingPreviewLastRenderMs = -Infinity;
+    this.loadingPreviewOnTick = onTick ?? null;
+    this.renderLoadingPreview();
+
+    const step = () => {
+      if (this.disposed || this.loadingPreviewRafId === null) return;
+      this.loadingPreviewRafId = this.platform.requestAnimationFrame(step);
+      const now = this.platform.now();
+      if (now - this.loadingPreviewLastRenderMs < 33) return;
+      this.loadingPreviewLastRenderMs = now;
+      this.loadingPreviewOnTick?.();
+      this.loadingPreviewElapsed = Math.max(0, (now - this.loadingPreviewStartMs) * 0.001);
+      this.renderLoadingPreview();
+    };
+    this.loadingPreviewRafId = this.platform.requestAnimationFrame(step);
+  }
+
+  private stopLoadingPreviewLoop() {
+    if (this.loadingPreviewRafId !== null) {
+      this.platform.cancelAnimationFrame(this.loadingPreviewRafId);
+      this.loadingPreviewRafId = null;
+    }
+    this.loadingPreviewOnTick = null;
+  }
+
   private renderLoadingPreview() {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
     const vp = this.platform.getViewportSize?.();
@@ -514,14 +552,28 @@ export class DamingLakeGame {
       this.scene.add(group);
       this.loadingPreviewLights = group;
     }
-    this.camera.position.set(-217, 15, 316);
+    // 驱动加载期湖面波光流动与缓慢推镜，与加载完成后的首页巡游第一幕无缝衔接
+    const elapsed = this.loadingPreviewElapsed;
+    if (this.water?.uniforms?.uTime) {
+      this.water.uniforms.uTime.value = elapsed;
+    }
+    const cycle = (elapsed % 14) / 7;
+    const u = cycle <= 1 ? cycle : 2 - cycle;
+    const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+    const swayX = Math.sin(elapsed * 0.55) * 1.8;
+    this.camera.position.set(
+      -217 + swayX,
+      THREE.MathUtils.lerp(15, 9, e),
+      THREE.MathUtils.lerp(316, 294, e),
+    );
     this.camera.lookAt(-217, 7, 278);
     this.renderer.render(this.scene, this.camera);
-    // 首帧绘出后再显示画布，既避免初始化黑屏，又在 17.5% 即可透出实时大明湖碧波
+    // 首帧绘出后再显示画布，既避免初始化黑屏，又在 17.5% 即可透出流动的大明湖碧波
     this.renderer.domElement.style.visibility = '';
   }
 
   private clearLoadingPreviewLights() {
+    this.stopLoadingPreviewLoop();
     if (!this.loadingPreviewLights) return;
     this.scene?.remove(this.loadingPreviewLights);
     this.loadingPreviewLights = null;
@@ -2770,6 +2822,12 @@ export class DamingLakeGame {
       this.emitHud();
       return;
     }
+    // 1.5 若正坐在椅子/石凳/荷花上，按 E 或点击提示优先安全起身，避免被附近设施或 NPC 抢占
+    if (this.player.sittingSeat) {
+      this.player.triggerEAction();
+      this.emitHud();
+      return;
+    }
     // 2. 联机靠近好友/队友载具：一键上副驾 / 登飞机 / 同乘四人船
     if (this.room.active && !this.player.inCar && !this.player.inHeli && !this.player.inBoat) {
       const boardable = this.remotePlayers.findNearbyBoardableVehicle(
@@ -3370,6 +3428,14 @@ export class DamingLakeGame {
           ? '正在搭乘直升机（可 360° 开火）· 按 E / G 或点「跳伞」高空空降！'
           : '正在同乘好友载具（可 360° 自由开火）· 按 E 或点「下车」离开',
         actionLabel: isHeliHigh ? '跳伞' : '下车',
+        actionCanAct: true,
+      };
+    }
+    if (this.player.sittingSeat) {
+      const hint = this.player.getActionHint?.() || { type: 'seat_exit', canAct: true, label: '正在惬意赏景 · 按 E 或跳跃键起身' };
+      return {
+        nearPrompt: hint.label || '正在惬意赏景 · 按 E 或跳跃键起身',
+        actionLabel: '起身',
         actionCanAct: true,
       };
     }
@@ -3986,6 +4052,7 @@ export class DamingLakeGame {
     this.disposed = true;
     this.callbacks = {};
     const release = [
+      () => this.stopLoadingPreviewLoop(),
       () => {
         if (this.rafId !== null) this.platform.cancelAnimationFrame(this.rafId);
         this.rafId = null;

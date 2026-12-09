@@ -205,6 +205,7 @@ declare module './legacy/director.js' {
 
   export class DirectorMode {
     active: boolean;
+    shotTime: number;
     constructor(options: DirectorOptions);
     toggleTour(): boolean;
     stopTour(): void;

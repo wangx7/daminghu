@@ -41,6 +41,7 @@ import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.
 import { LIXIA_COURTYARD_TRANSFORM } from '../packages/engine-core/src/legacy/lixia_island.js';
 import { buildFullLakeBuildings } from '../packages/engine-core/src/legacy/landmarks_full.js';
 import { getMinimapTransform } from '../packages/engine-core/src/minimapRenderer.ts';
+import { TuanPlayer } from '../packages/engine-core/src/legacy/player.js';
 import * as THREE from 'three';
 
 test('Bits uploads the active prefix when a particle pool shrinks and becomes visible again', () => {
@@ -1104,4 +1105,71 @@ test('Phase 2-4 scene redesign: snow-cleared winter paths, 3D unfrozen spring st
   } finally {
     festivals.dispose();
   }
+});
+
+test('TuanPlayer can stand up and walk freely after sitting on a lakeside bench with prop collider', () => {
+  const scene = new THREE.Scene();
+  const collider = new WorldCollider();
+  // 在南门广场干燥陆地上放置一个与座椅锚点重叠的木长椅碰撞柱，复现原先坐下后下不来的卡死问题
+  const jx = -217;
+  const jz = 298;
+  const baseY = sampleTerrain(jx, jz).height;
+  collider.addPropColumn(jx, baseY, baseY, jz);
+  collider.addSeat({
+    id: 'test_bench_1',
+    type: 'bench',
+    label: '按 E 键在湖畔木长椅坐下小憩赏景',
+    x: jx + 0.25,
+    y: baseY + 0.62,
+    z: jz + 0.5,
+    yaw: Math.PI / 2,
+    interactRadius: 4.2,
+  });
+
+  const player = new TuanPlayer(scene, new THREE.MeshStandardMaterial({ vertexColors: true }), collider);
+  player.pos.set(jx + 2.0, baseY, jz + 0.5);
+
+  // 1) 按 E 入座 -> 再按 E 起身必须处于无碰撞位置，并能自由前行
+  assert.equal(player.triggerEAction(), true);
+  assert.ok(player.sittingSeat !== null, 'player should be seated');
+  assert.equal(player.triggerEAction(), true);
+  assert.equal(player.sittingSeat, null, 'player should stand up on E');
+  assert.equal(
+    collider.collidesBox(player.pos.x, player.pos.y + 0.02, player.pos.z, 0.38, 1.4),
+    false,
+    'standing position after E exit must be collision-free',
+  );
+  const startXAfterE = player.pos.x;
+  player.camYaw = Math.PI;
+  for (let i = 0; i < 15; i++) {
+    player.update(0.03, { KeyW: true }, i * 0.03, null, 0, null);
+  }
+  assert.ok(Math.hypot(player.pos.x - startXAfterE, player.pos.z - (jz + 0.5)) > 1.0, 'player should walk freely after standing up');
+
+  // 2) 重新入座 -> 过保护期后通过 WASD 起身，同样不得卡死
+  player.sitReenterCooldown = 0;
+  player.pos.set(jx + 2.0, baseY, jz + 0.5);
+  assert.equal(player.triggerEAction(), true);
+  assert.ok(player.sittingSeat !== null);
+  player.sitGraceTimer = 0;
+  player.update(0.03, { KeyW: true }, 1.0, null, 0, null);
+  assert.equal(player.sittingSeat, null, 'player should stand up on movement input');
+  assert.equal(
+    collider.collidesBox(player.pos.x, player.pos.y + 0.02, player.pos.z, 0.38, 1.4),
+    false,
+    'standing position after WASD exit must be collision-free',
+  );
+
+  // 3) 重新入座 -> 通过跳跃起身，同样不得卡死
+  player.sitReenterCooldown = 0;
+  player.pos.set(jx + 2.0, baseY, jz + 0.5);
+  assert.equal(player.triggerEAction(), true);
+  assert.ok(player.sittingSeat !== null);
+  player.triggerJump();
+  assert.equal(player.sittingSeat, null, 'player should stand up on jump');
+  assert.equal(
+    collider.collidesBox(player.pos.x, player.pos.y + 0.02, player.pos.z, 0.38, 1.4),
+    false,
+    'standing position after jump exit must be collision-free',
+  );
 });

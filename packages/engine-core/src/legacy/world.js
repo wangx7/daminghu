@@ -1148,7 +1148,7 @@ export class ChunkWorld {
               addBox3D(b, jx - 0.35, baseY, jz - 1.2, 1.15, 0.85, 0.35, 0x5e3c24);
               addBox3D(b, jx - 0.35, baseY, jz + 1.85, 1.15, 0.85, 0.35, 0x5e3c24);
               if (this.collider) {
-                this.collider.addPropColumn(jx, baseY, baseY + 1, jz);
+                this.collider.addPropColumn(jx, baseY, baseY, jz);
                 propCoords.push([jx, jz]);
                 this.collider.addSeat({
                   id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',
@@ -1164,7 +1164,7 @@ export class ChunkWorld {
               addBox3D(b, jx - 1.2, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
               addBox3D(b, jx + 1.85, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
               if (this.collider) {
-                this.collider.addPropColumn(jx, baseY, baseY + 1, jz);
+                this.collider.addPropColumn(jx, baseY, baseY, jz);
                 propCoords.push([jx, jz]);
                 this.collider.addSeat({
                   id: sid, type: 'bench', label: '🪑 按 E 键在湖畔木长椅坐下小憩赏景',

@@ -43,6 +43,14 @@ const jumpIcon = computed(() => {
   return 'bolt' as const;
 });
 
+const jumpLabel = computed(() => {
+  if (isHeli.value) return '爬升';
+  if (isParachute.value) return '呼机';
+  if (isBoat.value) return '疾划';
+  if (isSwim.value) return '上岸';
+  return '跳跃';
+});
+
 function selectSpecificWeapon(id: WeaponId) {
   if (store.unlockedWeapons.includes(id)) {
     props.game?.setWeapon(id);
@@ -76,12 +84,13 @@ function quickCycleWeapon() {
   props.game?.cycleWeapon(store.unlockedWeapons);
 }
 
-// ===== 浮动摇杆：不触摸时不可见，按到哪里出现在哪里 =====
+// ===== 左侧实体方向轮盘：常驻可见（初始轻微透明，触控时高亮并可就近响应） =====
 const joyZoneRef = ref<HTMLElement | null>(null);
 const joyOrigin = ref({ x: 0, y: 0 });
 const knobX = ref(0);
 const knobY = ref(0);
 const joyActive = ref(false);
+const joyAngleDeg = ref(0);
 let joyPointerId: number | null = null;
 const MAX_JOY_R = 44;
 
@@ -95,6 +104,9 @@ function updateJoyKnob(clientX: number, clientY: number) {
   const ky = Math.sin(ang) * clamped;
   knobX.value = kx;
   knobY.value = ky;
+  if (clamped > 6) {
+    joyAngleDeg.value = Math.round((ang * 180) / Math.PI + 90);
+  }
   const moveX = clamped > 6 ? kx / MAX_JOY_R : 0;
   const moveZ = clamped > 6 ? -ky / MAX_JOY_R : 0;
   props.game?.setVirtualJoystick(moveX, moveZ);
@@ -111,7 +123,13 @@ function onJoyDown(e: PointerEvent) {
     // ignore
   }
   joyPointerId = e.pointerId;
-  joyOrigin.value = { x: e.clientX, y: e.clientY };
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 600;
+  const pad = 64;
+  joyOrigin.value = {
+    x: Math.max(pad, Math.min(vw * 0.45, e.clientX)),
+    y: Math.max(88 + pad * 0.4, Math.min(vh - pad, e.clientY)),
+  };
   knobX.value = 0;
   knobY.value = 0;
   joyActive.value = true;
@@ -391,7 +409,7 @@ onBeforeUnmount(() => {
   <div class="mobile-controls-root">
     <!-- 模式 A：步行 / 游泳 / 划船 / 飞行 -->
     <template v-if="!isCar">
-      <!-- 左侧透明浮动摇杆感应区（不触摸时完全不可见） -->
+      <!-- 左侧常驻实体方向轮盘（初始保留适度透明度，按下时实色高亮并就近跟随指尖） -->
       <div
         v-if="!isPassiveRide"
         ref="joyZoneRef"
@@ -403,31 +421,52 @@ onBeforeUnmount(() => {
         @lostpointercapture="resetJoy"
       >
         <div
-          v-if="joyActive"
-          class="m-joy-float"
-          :style="{ left: `${joyOrigin.x}px`, top: `${joyOrigin.y}px` }"
+          class="m-joy-pad"
+          :class="{ active: joyActive }"
+          :style="
+            joyActive
+              ? {
+                  left: `${joyOrigin.x}px`,
+                  top: `${joyOrigin.y}px`,
+                  bottom: 'auto',
+                  transform: 'translate(-50%, -50%)',
+                  '--joy-deg': `${joyAngleDeg}deg`,
+                }
+              : undefined
+          "
         >
+          <span class="m-joy-pad-ring" aria-hidden="true" />
+          <span class="m-joy-pad-ticks" aria-hidden="true">
+            <i class="jt-n" />
+            <i class="jt-s" />
+            <i class="jt-w" />
+            <i class="jt-e" />
+          </span>
+          <span class="m-joy-pad-glow" aria-hidden="true" />
           <span
-            class="m-joy-float-knob"
+            class="m-joy-pad-knob"
             :style="{ transform: `translate3d(${knobX}px, ${knobY}px, 0)` }"
-          />
+          >
+            <i class="m-joy-pad-core" />
+          </span>
         </div>
       </div>
 
-      <!-- 右侧：空手漫游时提供跳跃/飞行控制与轻量化工具轮盘入口；持兵器/烟花时按情境出现操作键 -->
+      <!-- 右侧：空手漫游时提供跳跃/飞行控制与带文字说明的工具轮盘入口；持兵器/烟花时按情境出现操作键 -->
       <div v-if="!hasWeapon && !isFireworkEquipped" class="m-roam-actions" :class="{ 'm-heli-actions': isHeli }">
         <div v-if="isHeli" class="m-heli-sub">
           <button
             type="button"
-            class="m-mini-btn m-heli-exit interactive"
+            class="m-mini-btn m-mini-labeled m-heli-exit interactive"
             aria-label="跳伞或下机"
             @pointerdown="(e) => onTap(() => game?.toggleHeli(), e)"
           >
             <HudIcon name="exit-ride" size="sm" />
+            <span>{{ store.hud.altitude > 5 ? '跳伞' : '下机' }}</span>
           </button>
           <button
             type="button"
-            class="m-mini-btn interactive"
+            class="m-mini-btn m-mini-labeled interactive"
             :class="{ active: held.KeyC }"
             aria-label="直升机下降"
             @pointerdown="(e) => setHold('KeyC', true, e)"
@@ -437,6 +476,7 @@ onBeforeUnmount(() => {
             @pointerleave="(e) => setHold('KeyC', false, e)"
           >
             <HudIcon name="arrow-down" size="sm" />
+            <span>下降</span>
           </button>
         </div>
         <button
@@ -447,6 +487,7 @@ onBeforeUnmount(() => {
           @pointerdown="(e) => onTap(() => emit('open-tools'), e)"
         >
           <HudIcon name="sparkle" size="sm" />
+          <span>工具</span>
         </button>
         <button
           v-if="!isPassiveRide"
@@ -460,7 +501,8 @@ onBeforeUnmount(() => {
           @lostpointercapture="onMoveSkillUp"
           @pointerleave="onMoveSkillUp"
         >
-          <HudIcon :name="jumpIcon" size="lg" />
+          <HudIcon :name="jumpIcon" size="md" />
+          <span>{{ jumpLabel }}</span>
         </button>
       </div>
 
@@ -582,7 +624,7 @@ onBeforeUnmount(() => {
         <div class="m-drive-top-row">
           <button
             type="button"
-            class="m-drive-btn m-util-btn"
+            class="m-drive-btn m-util-btn m-drive-labeled"
             :class="{ active: held.CarBrake }"
             aria-label="倒车"
             @pointerdown="(e) => setHold('CarBrake', true, e)"
@@ -591,23 +633,26 @@ onBeforeUnmount(() => {
             @lostpointercapture="(e) => setHold('CarBrake', false, e)"
             @pointerleave="(e) => setHold('CarBrake', false, e)"
           >
-            <HudIcon name="qq-brake" size="sm" />
+            <HudIcon name="qq-brake" size="xs" />
+            <span>倒车</span>
           </button>
           <button
             type="button"
-            class="m-drive-btn m-util-btn"
+            class="m-drive-btn m-util-btn m-drive-labeled"
             aria-label="复位"
             @pointerdown="(e) => onTap(() => game?.resetCar(), e)"
           >
-            <HudIcon name="qq-reset" size="sm" />
+            <HudIcon name="qq-reset" size="xs" />
+            <span>复位</span>
           </button>
           <button
             type="button"
-            class="m-drive-btn m-util-btn m-exit-btn"
+            class="m-drive-btn m-util-btn m-drive-labeled m-exit-btn"
             aria-label="下来"
             @pointerdown="(e) => onTap(() => game?.toggleCar(), e)"
           >
-            <HudIcon name="exit-ride" size="sm" />
+            <HudIcon name="exit-ride" size="xs" />
+            <span>下车</span>
           </button>
         </div>
 
@@ -623,7 +668,8 @@ onBeforeUnmount(() => {
             @lostpointercapture="(e) => setHold('CarDrift', false, e)"
             @pointerleave="(e) => setHold('CarDrift', false, e)"
           >
-            <HudIcon name="qq-drift" size="xl" />
+            <HudIcon name="qq-drift" size="md" />
+            <span>漂移</span>
           </button>
           <button
             type="button"
@@ -636,7 +682,8 @@ onBeforeUnmount(() => {
             @lostpointercapture="(e) => setHold('CarBoost', false, e)"
             @pointerleave="(e) => setHold('CarBoost', false, e)"
           >
-            <HudIcon name="qq-nitro" size="xl" />
+            <HudIcon name="qq-nitro" size="md" />
+            <span>氮气</span>
           </button>
         </div>
       </div>

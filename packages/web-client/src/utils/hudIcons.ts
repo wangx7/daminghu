@@ -159,6 +159,7 @@ export function formatContextPrompt(value: string | null | undefined, isMobileLa
   const text = cleanUiText(value);
   if (!text || !isMobileLayout) return text;
   return text
+    .replace(/（可按\s*P\s*拍明信片）\s*·\s*按\s*E\s*或\s*跳跃键\s*起身/g, ' · 点击此处、推摇杆或跳跃起身')
     .replace(/按\s*E\s*键?或点(?:击此处|右侧)?/g, '点击')
     .replace(/按\s*E\s*键?/g, '点击')
     .replace(/\s*·\s*空格跃上荷叶\/上岸\s*·\s*G\s*召直升机/g, '')

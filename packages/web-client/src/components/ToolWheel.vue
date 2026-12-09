@@ -6,6 +6,8 @@ import HudIcon from './HudIcon.vue';
 export interface ToolWheelItem {
   id: string;
   label: string;
+  hint?: string;
+  accent?: 'car' | 'heli' | 'weapon' | 'firework' | 'scene' | 'photo' | 'actions';
   icon: HudIconName;
   active?: boolean;
 }
@@ -20,10 +22,25 @@ const emit = defineEmits<{
 }>();
 
 const hoveredId = ref<string | null>(null);
-const RADIUS_PX = 110;
+const viewportMin = ref(
+  typeof window !== 'undefined' ? Math.min(window.innerWidth, window.innerHeight) : 720,
+);
 let touchDragPointerId: number | null = null;
 let touchDragged = false;
 let touchStart = { x: 0, y: 0 };
+
+function syncViewport() {
+  if (typeof window === 'undefined') return;
+  viewportMin.value = Math.min(window.innerWidth, window.innerHeight);
+}
+
+const radiusPx = computed(() => {
+  const count = props.items.length;
+  const base = count >= 7 ? 124 : 112;
+  if (viewportMin.value < 380) return Math.round(base * 0.84);
+  if (viewportMin.value < 480) return Math.round(base * 0.92);
+  return base;
+});
 
 function hitTestWheelItem(clientX: number, clientY: number): string | null {
   const el = document.elementFromPoint(clientX, clientY);
@@ -62,10 +79,11 @@ function onBackdropPointerUp(e: PointerEvent) {
 
 const positionedItems = computed(() => {
   const count = Math.max(1, props.items.length);
+  const r = radiusPx.value;
   return props.items.map((item, idx) => {
     const angle = (idx / count) * Math.PI * 2 - Math.PI / 2;
-    const x = Math.round(Math.cos(angle) * RADIUS_PX);
-    const y = Math.round(Math.sin(angle) * RADIUS_PX);
+    const x = Math.round(Math.cos(angle) * r);
+    const y = Math.round(Math.sin(angle) * r);
     return {
       ...item,
       style: { transform: `translate3d(${x}px, ${y}px, 0)` },
@@ -73,9 +91,9 @@ const positionedItems = computed(() => {
   });
 });
 
-const hoveredLabel = computed(() => {
-  if (!hoveredId.value) return '';
-  return props.items.find((item) => item.id === hoveredId.value)?.label ?? '';
+const hoveredItem = computed(() => {
+  if (!hoveredId.value) return null;
+  return props.items.find((item) => item.id === hoveredId.value) ?? null;
 });
 
 function onKeyDown(e: KeyboardEvent) {
@@ -98,11 +116,14 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 onMounted(() => {
+  syncViewport();
+  window.addEventListener('resize', syncViewport, { passive: true });
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncViewport);
   window.removeEventListener('keydown', onKeyDown, true);
   window.removeEventListener('keyup', onKeyUp);
 });
@@ -120,21 +141,32 @@ onBeforeUnmount(() => {
     @click.self="emit('close')"
   >
     <div class="tool-wheel-ring">
-      <div v-if="hoveredLabel" class="tool-wheel-center">{{ hoveredLabel }}</div>
+      <div class="tool-wheel-center">
+        <strong>{{ hoveredItem ? hoveredItem.label : '随身轮盘' }}</strong>
+        <span>{{ hoveredItem?.hint || '点选载具或工具' }}</span>
+      </div>
       <button
         v-for="item in positionedItems"
         :key="item.id"
         :data-tool-id="item.id"
         type="button"
         class="tool-wheel-item"
-        :class="{ active: item.active, hovered: hoveredId === item.id }"
+        :class="[
+          item.accent ? `accent-${item.accent}` : '',
+          { active: item.active, hovered: hoveredId === item.id },
+        ]"
         :style="item.style"
+        :title="item.hint ? `${item.label}：${item.hint}` : item.label"
         @pointerenter="hoveredId = item.id"
         @pointerleave="hoveredId = hoveredId === item.id ? null : hoveredId"
+        @focus="hoveredId = item.id"
+        @blur="hoveredId = hoveredId === item.id ? null : hoveredId"
         @click="emit('select', item.id)"
       >
-        <HudIcon :name="item.icon" size="lg" />
-        <span>{{ item.label }}</span>
+        <span class="tool-wheel-ico">
+          <HudIcon :name="item.icon" size="md" />
+        </span>
+        <span class="tool-wheel-label">{{ item.label }}</span>
       </button>
     </div>
   </div>

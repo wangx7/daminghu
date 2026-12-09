@@ -556,25 +556,95 @@ function openSection(id: MenuSectionId) {
 }
 
 const toolItems = computed<ToolWheelItem[]>(() => [
+  {
+    id: 'car',
+    label: store.hud.vehicle === 'car' ? '下跑车' : '开车',
+    hint: store.hud.vehicle === 'car' ? '收起跑车恢复步行' : '召唤敞篷跑车疾驰游湖',
+    accent: 'car',
+    icon: 'car',
+    active: store.hud.vehicle === 'car',
+  },
+  {
+    id: 'heli',
+    label:
+      store.hud.vehicle === 'heli'
+        ? '下飞机'
+        : store.hud.vehicle === 'parachute'
+          ? '召飞机'
+          : '开飞机',
+    hint:
+      store.hud.vehicle === 'heli'
+        ? '高空跳伞或降落收机'
+        : '召唤直升机俯瞰全湖',
+    accent: 'heli',
+    icon: 'heli',
+    active: store.hud.vehicle === 'heli' || store.hud.vehicle === 'parachute',
+  },
   equippedWeapon.value
-    ? { id: 'weapon', label: '收起兵器', icon: 'stow', active: true }
-    : { id: 'weapon', label: '兵器', icon: 'swords' },
+    ? {
+        id: 'weapon',
+        label: '收兵器',
+        hint: '收起兵器空手漫游',
+        accent: 'weapon',
+        icon: 'stow',
+        active: true,
+      }
+    : {
+        id: 'weapon',
+        label: '兵器',
+        hint: '拔出兵器参与水战打鸟',
+        accent: 'weapon',
+        icon: 'swords',
+      },
   equippedFirework.value
-    ? { id: 'firework', label: '收起烟花', icon: 'stow', active: true }
-    : { id: 'firework', label: '烟花', icon: 'firework' },
+    ? {
+        id: 'firework',
+        label: '收烟花',
+        hint: '收起手持烟花',
+        accent: 'firework',
+        icon: 'stow',
+        active: true,
+      }
+    : {
+        id: 'firework',
+        label: '烟花',
+        hint: '手持烟花点亮明湖夜空',
+        accent: 'firework',
+        icon: 'firework',
+      },
   {
     id: 'scene',
-    label: store.sceneBarOpen ? '收起观天' : '观天',
+    label: store.sceneBarOpen ? '关观天' : '观天',
+    hint: store.sceneBarOpen ? '收起天象景致条' : '实时切换昼夜四季天气',
+    accent: 'scene',
     icon: 'sun',
     active: store.sceneBarOpen,
   },
-  { id: 'photo', label: '拍照', icon: 'camera' },
-  { id: 'actions', label: '动作', icon: 'emote' },
+  {
+    id: 'photo',
+    label: '拍照',
+    hint: '定格此刻宣纸游记明信片',
+    accent: 'photo',
+    icon: 'camera',
+  },
+  {
+    id: 'actions',
+    label: '动作',
+    hint: '坐下赏景、挥手与烟花动作',
+    accent: 'actions',
+    icon: 'emote',
+  },
 ]);
 
 function onToolSelect(id: string) {
   store.toolWheelOpen = false;
   switch (id) {
+    case 'car':
+      props.game?.toggleCar();
+      break;
+    case 'heli':
+      props.game?.toggleHeli();
+      break;
     case 'weapon':
       if (equippedWeapon.value) handleWeaponAction(null);
       else quickDrawCombatWeapon();
@@ -853,36 +923,45 @@ function downloadPostcard() {
         </div>
       </div>
 
-      <!-- 左上角：唯一常驻圆形角色头像入口（打开菜单时隐藏避免透影，联机时附带聊天按钮） -->
+      <!-- 右上角：简洁体素风玩法大厅入口（移除了格格不入的左上角头像；桌面端附带工具轮盘入口，联机时附带聊天按钮） -->
       <div v-if="!store.garageOpen" class="hud-corner interactive">
-        <button
-          type="button"
-          ref="menuEntry"
-          @keydown.space.prevent
-          class="menu-seal hud-avatar-entry garage-entry-btn interactive fade-when-idle"
-          :class="{ online: isOnlineRoom }"
-          aria-label="打开玩法菜单"
-          :title="`${store.playerNickname} · 点击打开玩法菜单`"
-          @click="openGarage(isOnlineRoom ? 'multiplayer' : 'modes')"
-        >
-          <PlayerAvatar
-            :nickname="store.playerNickname"
-            :preset="store.playerAvatarPreset"
-            :custom-data-url="store.playerCustomAvatar"
-            size="lg"
-          />
-          <span v-if="isOnlineRoom" class="online-dot" />
-        </button>
         <button
           v-if="isOnlineRoom"
           type="button"
-          class="mp-chat-toggle fade-when-idle"
+          class="mp-chat-toggle hud-voxel-chip fade-when-idle"
           :class="{ active: store.chatOpen }"
           aria-label="发送头顶气泡文字"
           title="聊天打字（Enter，文字从角色头顶冒出）"
           @click="toggleChatComposer"
         >
-          <HudIcon name="chat" />
+          <HudIcon name="chat" size="sm" />
+          <span class="hud-chip-text">聊天</span>
+        </button>
+        <button
+          type="button"
+          @keydown.space.prevent
+          class="hud-tool-entry hud-voxel-chip fade-when-idle"
+          :class="{ active: store.toolWheelOpen }"
+          aria-label="打开随身工具轮盘"
+          title="打开随身工具轮盘（按住 Q）：开车、开飞机、兵器、烟花、观天、拍照"
+          @click="store.toolWheelOpen = !store.toolWheelOpen"
+        >
+          <span class="hud-voxel-ico ico-tool"><HudIcon name="sparkle" size="xs" /></span>
+          <span class="hud-chip-text">工具</span>
+        </button>
+        <button
+          type="button"
+          ref="menuEntry"
+          @keydown.space.prevent
+          class="menu-seal hud-lobby-entry garage-entry-btn interactive fade-when-idle"
+          :class="{ online: isOnlineRoom }"
+          aria-label="打开玩法菜单"
+          :title="`${store.playerNickname} · 点击打开玩法大厅（Esc）`"
+          @click="openGarage(isOnlineRoom ? 'multiplayer' : 'modes')"
+        >
+          <span class="hud-voxel-ico ico-lobby"><HudIcon :name="isOnlineRoom ? 'globe' : 'lotus'" size="xs" /></span>
+          <span class="hud-chip-text">{{ isOnlineRoom ? '同游' : '玩法' }}</span>
+          <span v-if="isOnlineRoom" class="online-dot" />
         </button>
       </div>
 
@@ -1638,8 +1717,8 @@ function downloadPostcard() {
                       <strong>玩法切换</strong>
                     </div>
                     <ul class="guide-list">
-                      <li>左上角「头像」打开大厅，在「玩法」中可随时切换漫游、练习、团战、打鸟或同游。</li>
-                      <li>手持烟花时可在轮盘中一键切换兵器，无需回菜单。</li>
+                      <li>右上角「玩法」按钮打开大厅，在「玩法」中可随时切换漫游、练习、团战、打鸟或同游。</li>
+                      <li>在随身「工具」轮盘（按 <kbd>Q</kbd> 或点右下工具键）中可一键开车、开飞机、切兵器、放烟花与调景。</li>
                     </ul>
                   </div>
 

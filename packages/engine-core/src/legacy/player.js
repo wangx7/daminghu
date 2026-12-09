@@ -347,7 +347,9 @@ export class TuanPlayer {
     this.onMovingPlatform = false;
     this._lastRideSurfId = null;
     this.sittingSeat = null;     // 非空表示正坐在 3D 荷花花心 / 王莲 / 湖畔木长椅 / 石凳 / 名亭里！
+    this.preSeatPos = null;      // 入座前的安全站立点（起身时优先脱出座椅碰撞盒，彻底防卡椅）
     this.sitGraceTimer = 0;      // 刚坐下 0.35s 防误触起身保护
+    this.sitReenterCooldown = 0; // 起身后短暂防误触再次入座冷却
     this.smoothCamDist = 15;     // 相机防穿墙平滑距离
     this.lastOarSplash = 0;
 
@@ -507,6 +509,7 @@ export class TuanPlayer {
     this.activeRideSeatIndex = -1;
     this.rideFirstPerson = false;
     this.sittingSeat = null;
+    this.preSeatPos = null;
     this.carSpeed = 0;
     this.root.rotation.order = 'XYZ';
   }
@@ -547,12 +550,116 @@ export class TuanPlayer {
     return true;
   }
 
+  // 统一安全起身：将角色稳稳移至座椅前方/入座前的无碰撞地面，彻底杜绝坐上长椅/石凳后卡在碰撞盒内下不来
+  _standUpFromSeat(jumpBoost = false) {
+    const seat = this.sittingSeat;
+    if (!seat) return false;
+    const wasLotus = seat.type === 'lotus';
+    const wasSitAnywhere = seat.id === 'sit_anywhere';
+    const prevPos = this.preSeatPos;
+    this.sittingSeat = null;
+    this.preSeatPos = null;
+    this.sitGraceTimer = 0;
+    this.sitReenterCooldown = 0.45;
+    this.velX = 0;
+    this.velZ = 0;
+
+    if (wasLotus) {
+      this.velY = jumpBoost ? 8.8 : 6.5;
+      this.onGround = false;
+      this.jumpCount = jumpBoost ? 1 : 0;
+      return true;
+    }
+
+    const collider = this.collider;
+    const isSpotClear = (cx, cy, cz) => {
+      if (!collider) return true;
+      return !collider.collidesBox(cx, cy + 0.02, cz, 0.38, 1.4);
+    };
+
+    if (!wasSitAnywhere && collider) {
+      const seatTerrain = sampleTerrain(seat.x, seat.z);
+      const allowWater = seatTerrain.isWater;
+      const tryStandAt = (cx, cz) => {
+        const clampedX = THREE.MathUtils.clamp(cx, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
+        const clampedZ = THREE.MathUtils.clamp(cz, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
+        const terr = sampleTerrain(clampedX, clampedZ);
+        const ground = collider.findGroundBelow(clampedX, clampedZ, seat.y + 1.35);
+        if (terr.isWater && ground < 0 && !allowWater) return false;
+        const standY = ground >= -1 ? ground : terr.height;
+        if (Math.abs(standY - seat.y) > 2.4) return false;
+        if (isSpotClear(clampedX, standY, clampedZ)) {
+          this.pos.set(clampedX, standY, clampedZ);
+          return true;
+        }
+        return false;
+      };
+
+      const seatYaw = seat.yaw ?? this.yaw;
+      const fx = Math.sin(seatYaw);
+      const fz = Math.cos(seatYaw);
+      let placed = false;
+
+      // 1. 优先迈到座椅正前方空地
+      for (const dist of [0.95, 1.35, 1.75]) {
+        if (tryStandAt(seat.x + fx * dist, seat.z + fz * dist)) {
+          placed = true;
+          break;
+        }
+      }
+
+      // 2. 其次回到入座前的安全站立点
+      if (!placed && prevPos && Math.hypot(prevPos.x - seat.x, prevPos.z - seat.z) <= 6.0) {
+        if (isSpotClear(prevPos.x, prevPos.y, prevPos.z)) {
+          this.pos.set(prevPos.x, prevPos.y, prevPos.z);
+          placed = true;
+        } else if (tryStandAt(prevPos.x, prevPos.z)) {
+          placed = true;
+        }
+      }
+
+      // 3. 环形搜索座椅周围 8 个方向的安全落脚点
+      if (!placed) {
+        for (const dist of [1.1, 1.55, 2.05, 2.55]) {
+          for (let i = 0; i < 8; i++) {
+            const ang = seatYaw + (i * Math.PI) / 4;
+            if (tryStandAt(seat.x + Math.sin(ang) * dist, seat.z + Math.cos(ang) * dist)) {
+              placed = true;
+              break;
+            }
+          }
+          if (placed) break;
+        }
+      }
+
+      // 4. 极端兜底：垂直抬离任何重叠碰撞体
+      if (!placed) {
+        for (let iter = 0; iter < 14 && !isSpotClear(this.pos.x, this.pos.y, this.pos.z); iter++) {
+          this.pos.y += 0.25;
+        }
+      }
+    } else if (collider && !isSpotClear(this.pos.x, this.pos.y, this.pos.z)) {
+      for (let iter = 0; iter < 12 && !isSpotClear(this.pos.x, this.pos.y, this.pos.z); iter++) {
+        this.pos.y += 0.25;
+      }
+    }
+
+    if (jumpBoost) {
+      this.velY = 8.8;
+      this.onGround = false;
+      this.jumpCount = 1;
+    } else {
+      this.velY = 0;
+      this.onGround = true;
+      this.jumpCount = 0;
+    }
+    return true;
+  }
+
   // 随处坐下看风景（任意楼顶、亭台、桥面或草地按 X / 手机坐下键即刻席地而坐，坐着也能发头顶聊天与放烟花！）
   toggleSitAnywhere() {
     if (this.sittingSeat) {
-      this.sittingSeat = null;
-      this.velY = 3.6;
-      this.onGround = false;
+      this._standUpFromSeat(false);
       return false;
     }
     if (
@@ -574,6 +681,7 @@ export class TuanPlayer {
     this.speed = 0;
     this.activeEmote = null;
     this.emoteTimer = 0;
+    this.preSeatPos = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
     this.sittingSeat = {
       id: 'sit_anywhere',
       type: 'rooftop',
@@ -615,7 +723,7 @@ export class TuanPlayer {
       return null;
     }
     if (emoteId === 'meditate') {
-      this.sittingSeat = null;
+      this._standUpFromSeat(false);
     }
     this.activeEmote = emoteId;
     this.emoteElapsed = 0;
@@ -628,10 +736,7 @@ export class TuanPlayer {
     this.activeEmote = null;
     this.emoteTimer = 0;
     if (this.sittingSeat) {
-      this.sittingSeat = null;
-      this.velY = 8.8;
-      this.onGround = false;
-      this.jumpCount = 1;
+      this._standUpFromSeat(true);
       return;
     }
     if (this.inHeli || this.parachuting || this.inCar || this.inBoat || this.ridingBus || this.ridingCruise || this.ridingFerrisCabin >= 0 || this.activeRideId) return;
@@ -693,6 +798,9 @@ export class TuanPlayer {
       this.miniBoostTimer = 0;
       return false;
     }
+    if (this.sittingSeat) {
+      this._standUpFromSeat(false);
+    }
     if (
       this.swimming ||
       this.parachuting ||
@@ -701,8 +809,7 @@ export class TuanPlayer {
       this.ridingBus ||
       this.ridingCruise ||
       this.ridingFerrisCabin >= 0 ||
-      this.activeRideId ||
-      this.sittingSeat
+      this.activeRideId
     ) {
       return false;
     }
@@ -751,7 +858,7 @@ export class TuanPlayer {
     }
 
     // 靠近 3D 盛放荷花宝座 / 湖畔茶凳 / 木长椅 / 汉白玉石凳 / 名亭石座 -> 一键坐下赏景！
-    if (!this.inBoat && this.collider) {
+    if (!this.inBoat && this.collider && this.sitReenterCooldown <= 0) {
       const seat = this.collider.findNearbySeat(this.pos.x, this.pos.y, this.pos.z, 4.6);
       if (seat) {
         return { type: 'seat_enter', canAct: true, seat, label: seat.label };
@@ -801,8 +908,10 @@ export class TuanPlayer {
     const hint = this.getActionHint();
     if (!hint.canAct) return false;
     if (hint.type === 'seat_enter' && hint.seat) {
+      const savedPreSeat = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
       this._clearVehicles();
       this.swimming = false;
+      this.preSeatPos = savedPreSeat;
       this.sittingSeat = hint.seat;
       this.sitGraceTimer = 0.35;
       this.pos.set(hint.seat.x, hint.seat.y, hint.seat.z);
@@ -814,11 +923,7 @@ export class TuanPlayer {
       return true;
     }
     if (hint.type === 'seat_exit') {
-      const wasLotus = this.sittingSeat?.type === 'lotus';
-      this.sittingSeat = null;
-      this.velY = wasLotus ? 6.5 : 4.2;
-      this.onGround = false;
-      return true;
+      return this._standUpFromSeat(false);
     }
     if (hint.type === 'cruise_enter' && hint.cruise) {
       this._clearVehicles();
@@ -952,14 +1057,16 @@ export class TuanPlayer {
           keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight'] ||
           (joy && (Math.abs(joy.joyX) > 0.35 || Math.abs(joy.joyY) > 0.35));
         if (wantLeave) {
-          this.sittingSeat = null;
-          this.velY = 4.2;
-          this.onGround = false;
+          this._standUpFromSeat(false);
         }
       }
       this._syncTransform(t, dt, nightFactor);
       this._updateFx(dt);
       return;
+    }
+
+    if (this.sitReenterCooldown > 0) {
+      this.sitReenterCooldown = Math.max(0, this.sitReenterCooldown - dt);
     }
 
     // 0.5 正在乘坐大摩天轮观景座舱！
