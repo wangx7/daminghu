@@ -133,6 +133,7 @@ function toggleDirectorMode() {
       <SkyTimeRail
         :model-value="currentTimePeriod"
         :moon-phase="effectiveMoonPhase"
+        theme="voxel"
         @select="selectTimePeriod"
       />
 
@@ -278,7 +279,7 @@ function toggleDirectorMode() {
 
 <style scoped>
 .env-section {
-  margin-top: 16px;
+  margin-top: 18px;
 }
 
 .env-section-head {
@@ -294,49 +295,57 @@ function toggleDirectorMode() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .env-astro-badge {
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .env-live-entry {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 12px;
-  min-height: 27px;
-  border-radius: 999px;
-  border: 1px solid #fff0be;
-  background: linear-gradient(180deg, #ffe7a8 0%, #e4b452 55%, #bf8324 100%);
-  color: #231503;
+  gap: 5px;
+  padding: 5px 13px;
+  min-height: 30px;
+  border-radius: 7px;
+  border: 2px solid #1e293b;
+  background: #ffe047;
+  color: #1e293b;
   font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 800;
+  font-size: 12px;
+  font-weight: 900;
   cursor: pointer;
-  box-shadow: 0 3px 10px rgba(196, 138, 44, 0.32);
-  transition: filter 0.14s ease, transform 0.1s ease;
+  box-shadow: inset 0 2px 0 #fff5a8, inset 0 -2px 0 #d4a800, 0 3px 0 #1e293b;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
 }
 
 .env-live-entry:hover {
-  filter: brightness(1.06);
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+  box-shadow: inset 0 2px 0 #fff5a8, inset 0 -2px 0 #d4a800, 0 4px 0 #1e293b;
 }
 
 .env-live-entry:active {
-  transform: scale(0.95);
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 .env-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 13px 14px 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(240, 202, 120, 0.24);
-  background:
-    radial-gradient(ellipse 80% 60% at 50% 0%, rgba(56, 189, 248, 0.11), transparent 70%),
-    linear-gradient(180deg, rgba(12, 26, 48, 0.72), rgba(8, 17, 34, 0.84));
+  gap: 14px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 2.5px solid #1e293b;
+  background-color: #fffdf7;
+  background-image:
+    linear-gradient(rgba(30, 41, 59, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 41, 59, 0.035) 1px, transparent 1px),
+    linear-gradient(180deg, #eff8ff 0%, #fffdf7 55%);
+  background-size: 16px 16px, 16px 16px, 100% 100%;
+  box-shadow: inset 0 3px 0 #ffffff, inset 0 -4px 0 #e6dfd0, 0 5px 0 #1e293b;
 }
 
 .env-poetic-row {
@@ -348,8 +357,9 @@ function toggleDirectorMode() {
 }
 
 .env-caption {
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #334155;
   flex: 1 1 200px;
 }
 
@@ -363,38 +373,41 @@ function toggleDirectorMode() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 10px;
-  min-height: 26px;
-  border-radius: 999px;
-  border: 1px solid rgba(240, 202, 120, 0.34);
-  background: rgba(12, 26, 50, 0.75);
-  color: var(--text-main);
+  padding: 4px 11px;
+  min-height: 28px;
+  border-radius: 6px;
+  border: 2px solid #1e293b;
+  background: #f4efe3;
+  color: #1e293b;
   font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 800;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+  box-shadow: inset 0 2px 0 #ffffff, 0 2px 0 #1e293b;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
 
 .env-pill-btn:hover {
-  border-color: var(--gold-bright);
+  background: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: inset 0 2px 0 #ffffff, 0 3px 0 #1e293b;
 }
 
 .env-pill-btn.active {
-  border-color: #fff0be;
-  background: linear-gradient(180deg, #ffe7a8, #d89e3c);
-  color: #231503;
-  font-weight: 800;
+  background: #1fb89b;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 #52e0c4, inset 0 -2px 0 #148572, 0 2px 0 #1e293b;
 }
 
 .env-pill-btn:active {
-  transform: scale(0.94);
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 .env-seal-row {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 6px;
+  gap: 10px;
   padding: 4px 0 2px;
 }
 
@@ -402,53 +415,55 @@ function toggleDirectorMode() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 4px 2px;
-  border: none;
-  background: transparent;
-  color: var(--text-main);
+  gap: 6px;
+  padding: 8px 4px;
+  border-radius: 8px;
+  border: 2px solid #1e293b;
+  background: #fffdf7;
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 #e6dfd0, 0 4px 0 #1e293b;
+  color: #1e293b;
   font-family: inherit;
   cursor: pointer;
-  transition: transform 0.13s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.env-seal:hover {
+  background: #ffffff;
+  transform: translateY(-2px);
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 #e6dfd0, 0 6px 0 #1e293b;
 }
 
 .env-seal:active {
-  transform: scale(0.92);
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 .env-seal-ring {
   position: relative;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
-  border: 1.5px solid rgba(240, 202, 120, 0.44);
-  background: radial-gradient(circle at 32% 26%, rgba(28, 52, 92, 0.85), rgba(8, 17, 34, 0.94));
-  color: var(--gold-bright);
-  box-shadow:
-    inset 0 0 0 2.5px rgba(7, 15, 30, 0.68),
-    0 6px 16px rgba(0, 0, 0, 0.38);
-  transition: border-color 0.18s ease, background 0.22s ease, box-shadow 0.18s ease, transform 0.16s ease;
+  border: 2px solid #1e293b;
+  background: #369cf5;
+  color: #ffffff;
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.36), inset 0 -3px 0 rgba(15, 23, 42, 0.22), 0 2px 0 #1e293b;
+  transition: transform 0.14s ease, filter 0.14s ease;
 }
 
 .env-seal:hover .env-seal-ring {
-  border-color: #fff2c4;
-  transform: translateY(-2px);
-  box-shadow:
-    inset 0 0 0 2.5px rgba(7, 15, 30, 0.5),
-    0 8px 18px rgba(0, 0, 0, 0.45),
-    0 0 14px rgba(240, 202, 120, 0.32);
+  filter: brightness(1.05);
 }
 
 .env-seal.pulsing .env-seal-ring::after {
   content: '';
   position: absolute;
-  inset: -3px;
-  border-radius: 50%;
-  border: 1.5px solid #ffe9ad;
+  inset: -4px;
+  border-radius: 10px;
+  border: 2.5px solid #ffe047;
   pointer-events: none;
-  animation: env-seal-ripple 0.36s ease-out forwards;
+  animation: env-seal-ripple 0.34s ease-out forwards;
 }
 
 @keyframes env-seal-ripple {
@@ -458,80 +473,102 @@ function toggleDirectorMode() {
   }
   100% {
     opacity: 0;
-    transform: scale(1.36);
+    transform: scale(1.26);
   }
 }
 
-.env-seal.aura-preset.active .env-seal-ring {
-  border-color: var(--gold-bright);
-  background: radial-gradient(circle at 32% 28%, rgba(235, 172, 62, 0.52), rgba(22, 32, 58, 0.92));
-  box-shadow:
-    inset 0 0 0 2.5px rgba(7, 15, 30, 0.52),
-    0 0 14px rgba(240, 202, 120, 0.34);
+.env-seal.aura-preset .env-seal-ring {
+  background: #f59e23;
+  color: #ffffff;
+}
+
+.env-seal.aura-preset.active {
+  background: #fff9db;
 }
 
 .env-seal.aura-season-spring .env-seal-ring {
-  border-color: rgba(110, 231, 183, 0.7);
-  background: radial-gradient(circle at 32% 28%, rgba(34, 150, 108, 0.54), rgba(9, 24, 42, 0.92));
-  color: #bbf7d0;
+  background: #3cc45d;
+  color: #ffffff;
 }
 
 .env-seal.aura-season-summer .env-seal-ring {
-  border-color: rgba(56, 189, 248, 0.7);
-  background: radial-gradient(circle at 32% 28%, rgba(16, 140, 162, 0.56), rgba(9, 24, 44, 0.92));
-  color: #bae6fd;
+  background: #1fb89b;
+  color: #ffffff;
 }
 
 .env-seal.aura-season-autumn .env-seal-ring {
-  border-color: rgba(251, 191, 36, 0.74);
-  background: radial-gradient(circle at 32% 28%, rgba(196, 102, 28, 0.58), rgba(20, 24, 44, 0.92));
-  color: #fde68a;
+  background: #f76707;
+  color: #ffffff;
 }
 
 .env-seal.aura-season-winter .env-seal-ring {
-  border-color: rgba(186, 230, 253, 0.74);
-  background: radial-gradient(circle at 32% 28%, rgba(78, 122, 194, 0.58), rgba(10, 22, 46, 0.94));
-  color: #e0f2fe;
+  background: #369cf5;
+  color: #ffffff;
+}
+
+.env-seal.aura-weather-clear .env-seal-ring {
+  background: #22a7f0;
+  color: #ffffff;
 }
 
 .env-seal.aura-weather-light_rain .env-seal-ring,
 .env-seal.aura-weather-thunderstorm .env-seal-ring {
-  border-color: rgba(125, 211, 252, 0.74);
-  background: radial-gradient(circle at 32% 28%, rgba(44, 96, 166, 0.6), rgba(10, 20, 40, 0.94));
-  color: #bae6fd;
+  background: #4263eb;
+  color: #ffffff;
 }
 
 .env-seal.aura-weather-light_snow .env-seal-ring,
 .env-seal.aura-weather-heavy_snow .env-seal-ring {
-  border-color: rgba(224, 242, 254, 0.78);
-  background: radial-gradient(circle at 32% 28%, rgba(126, 164, 216, 0.54), rgba(11, 22, 44, 0.94));
-  color: #f0f9ff;
+  background: #74c0fc;
+  color: #1e293b;
+}
+
+.env-seal.aura-festival .env-seal-ring {
+  background: #94a3b8;
+  color: #ffffff;
 }
 
 .env-seal.aura-festival.active .env-seal-ring {
-  border-color: rgba(252, 165, 165, 0.78);
-  background: radial-gradient(circle at 32% 28%, rgba(202, 44, 58, 0.6), rgba(22, 20, 44, 0.92));
-  color: #fecaca;
+  background: #eb4d4b;
+  color: #ffffff;
+}
+
+.env-seal.aura-festival.active {
+  background: #fff1f1;
+}
+
+.env-seal.aura-moon .env-seal-ring {
+  background: #475569;
+  color: #ffe047;
 }
 
 .env-seal.aura-moon.active .env-seal-ring {
-  border-color: var(--gold-bright);
-  background: radial-gradient(circle at 32% 28%, rgba(68, 86, 162, 0.62), rgba(9, 18, 38, 0.94));
+  background: #845ef7;
+  color: #ffe047;
+}
+
+.env-seal.aura-moon.active {
+  background: #f3f0ff;
+}
+
+.env-seal.aura-lamp .env-seal-ring {
+  background: #64748b;
+  color: #ffffff;
 }
 
 .env-seal.aura-lamp.active .env-seal-ring {
-  border-color: #fff2be;
-  background: radial-gradient(circle at 32% 28%, rgba(242, 178, 52, 0.68), rgba(26, 36, 62, 0.92));
-  color: #fffbeb;
-  box-shadow:
-    inset 0 0 0 2.5px rgba(7, 15, 30, 0.45),
-    0 0 16px rgba(253, 224, 71, 0.44);
+  background: #ffe047;
+  color: #1e293b;
+}
+
+.env-seal.aura-lamp.active {
+  background: #fff9db;
 }
 
 .env-seal-val {
   font-size: 12px;
-  font-weight: 800;
-  color: #fff9eb;
+  font-weight: 900;
+  color: #1e293b;
   line-height: 1.2;
   white-space: nowrap;
   max-width: 100%;
@@ -541,62 +578,65 @@ function toggleDirectorMode() {
 
 .env-seal-sub {
   font-size: 10px;
-  font-weight: 700;
-  color: rgba(226, 232, 244, 0.55);
+  font-weight: 800;
+  color: #64748b;
   line-height: 1;
 }
 
 .env-show-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(240, 202, 120, 0.14);
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 2px dashed rgba(30, 41, 59, 0.16);
 }
 
 .env-show-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(240, 202, 120, 0.28);
-  background: rgba(12, 26, 50, 0.72);
-  color: var(--text-main);
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 2px solid #1e293b;
+  background: #f4efe3;
+  color: #1e293b;
   font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -2px 0 #dfd7c6, 0 3px 0 #1e293b;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
 
 .env-show-btn:hover {
-  border-color: var(--gold);
-  background: rgba(24, 48, 86, 0.9);
+  background: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -2px 0 #dfd7c6, 0 4px 0 #1e293b;
 }
 
 .env-show-btn.active {
-  border-color: var(--gold-bright);
-  background: linear-gradient(135deg, rgba(217, 152, 46, 0.36), rgba(30, 64, 118, 0.92));
-  color: var(--gold-bright);
+  background: #845ef7;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 #b197fc, inset 0 -2px 0 #5f3dc4, 0 3px 0 #1e293b;
 }
 
 .env-show-btn:active {
-  transform: scale(0.96);
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 @media (max-width: 760px) {
   .env-seal-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    row-gap: 10px;
+    gap: 8px;
   }
 
   .env-seal-ring {
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
   }
 
   .env-show-row {
@@ -605,7 +645,7 @@ function toggleDirectorMode() {
   }
 
   .env-show-btn {
-    flex: 1 1 110px;
+    flex: 1 1 120px;
   }
 }
 </style>

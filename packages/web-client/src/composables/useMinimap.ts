@@ -13,13 +13,8 @@ export function useMinimap(
   getGame: () => DamingLakeGame | null,
   store: GameStore,
 ) {
-  const minimapCanvas = ref<HTMLCanvasElement | null>(null);
   const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
   const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
-
-  function redrawMinimap() {
-    if (minimapCanvas.value) getGame()?.renderMinimap(minimapCanvas.value, false);
-  }
 
   function redrawFullMap() {
     if (fullMapCanvas.value) {
@@ -31,15 +26,9 @@ export function useMinimap(
     }
   }
 
-  function redrawMaps() {
-    redrawMinimap();
-    redrawFullMap();
-  }
-
   function handleViewportMapResize() {
-    invalidateMinimapCanvasSize(minimapCanvas.value);
     invalidateMinimapCanvasSize(fullMapCanvas.value);
-    redrawMaps();
+    redrawFullMap();
   }
 
   function resolveLandmarkAtMapEvent(
@@ -86,7 +75,7 @@ export function useMinimap(
 
   watch(
     () => [getGame(), store.hud] as const,
-    redrawMaps,
+    redrawFullMap,
     { flush: 'post' },
   );
 
@@ -114,25 +103,20 @@ export function useMinimap(
     window.addEventListener('orientationchange', handleViewportMapResize, {
       passive: true,
     });
-    if (minimapCanvas.value) {
-      bindMinimapResizeCallback(minimapCanvas.value, redrawMinimap);
-    }
-    redrawMaps();
-    void nextTick(redrawMaps);
-    void document.fonts?.ready?.then(redrawMaps);
+    redrawFullMap();
+    void nextTick(redrawFullMap);
+    void document.fonts?.ready?.then(redrawFullMap);
   });
 
   onBeforeUnmount(() => {
     window.removeEventListener('resize', handleViewportMapResize);
     window.removeEventListener('orientationchange', handleViewportMapResize);
-    if (minimapCanvas.value) bindMinimapResizeCallback(minimapCanvas.value, null);
     if (fullMapCanvas.value) bindMinimapResizeCallback(fullMapCanvas.value, null);
   });
 
   return {
     fullMapCanvas,
     hoveredMapLandmark,
-    minimapCanvas,
     handleFullMapClick,
     handleFullMapMove,
   };

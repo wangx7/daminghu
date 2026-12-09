@@ -211,6 +211,10 @@ export type ClientToHostMsg =
       team: TeamId;
     }
   | {
+      type: 'update_name';
+      name: string;
+    }
+  | {
       type: 'chat';
       text: string;
     }

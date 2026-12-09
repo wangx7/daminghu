@@ -744,24 +744,22 @@ test('SurveyLandmarkLoader.loadAll: enforces bounded concurrency, preserves mani
     currentId: string;
   }> = [];
 
-  (loader as any).loader = {
-    loadAsync: async (url: string) => {
-      inFlight++;
-      if (inFlight > maxInFlight) maxInFlight = inFlight;
-      try {
-        const idx = Number(url.match(/lm_(\d+)\.glb/)?.[1] ?? 0);
-        // 刻意让编号靠后的地标更快返回，验证最终挂载顺序仍严格遵循 manifest 顺序
-        await new Promise((r) => setTimeout(r, (8 - idx) * 6));
-        if (idx === 3) {
-          throw new Error('mock network error');
-        }
-        const grp = new THREE.Group();
-        grp.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
-        return { scene: grp };
-      } finally {
-        inFlight--;
+  (loader as any).loadModel = async (_entry: unknown, url: string) => {
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    try {
+      const idx = Number(url.match(/lm_(\d+)\.glb/)?.[1] ?? 0);
+      // 刻意让编号靠后的地标更快返回，验证最终挂载顺序仍严格遵循 manifest 顺序
+      await new Promise((r) => setTimeout(r, (8 - idx) * 6));
+      if (idx === 3) {
+        throw new Error('mock network error');
       }
-    },
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
+      return { scene: grp };
+    } finally {
+      inFlight--;
+    }
   };
 
   try {
@@ -813,19 +811,17 @@ test('SurveyLandmarkLoader.loadAll: mid-flight dispose cleans up already-loaded 
   const loader = new SurveyLandmarkLoader(scene, collider);
   let settledCount = 0;
 
-  (loader as any).loader = {
-    loadAsync: async (url: string) => {
-      const isFast = url.endsWith('a.glb');
-      await new Promise((r) => setTimeout(r, isFast ? 5 : 30));
-      settledCount++;
-      if (isFast) {
-        // 第一个完成稍后触发 dispose，覆盖已加载缓存清理与在途丢弃两条分支
-        setTimeout(() => loader.dispose(), 2);
-      }
-      const grp = new THREE.Group();
-      grp.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
-      return { scene: grp };
-    },
+  (loader as any).loadModel = async (_entry: unknown, url: string) => {
+    const isFast = url.endsWith('a.glb');
+    await new Promise((r) => setTimeout(r, isFast ? 5 : 30));
+    settledCount++;
+    if (isFast) {
+      // 第一个完成稍后触发 dispose，覆盖已加载缓存清理与在途丢弃两条分支
+      setTimeout(() => loader.dispose(), 2);
+    }
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
+    return { scene: grp };
   };
 
   try {
@@ -853,7 +849,7 @@ test('survey loader decodes the packed model and retries the original GLB when t
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
     requests.push(String(input));
-    return new Response(packedBody, {
+    return new Response(String(input).endsWith('.gz') ? packedBody : original, {
       headers: transportGzip ? { 'Content-Encoding': 'gzip' } : {},
     });
   };
@@ -865,10 +861,6 @@ test('survey loader decodes the packed model and retries the original GLB when t
         assert.deepEqual(new Uint8Array(buffer), original);
         assert.equal(base, '/survey/models/');
         decoded++;
-        return { scene: new THREE.Group() };
-      },
-      loadAsync: async (url: string) => {
-        requests.push(url);
         return { scene: new THREE.Group() };
       },
     },
@@ -893,7 +885,7 @@ test('survey loader decodes the packed model and retries the original GLB when t
     packedBody = new TextEncoder().encode('<!doctype html>');
     transportGzip = false;
     assert.ok(await loader.fetchLandmark(entry));
-    assert.equal(decoded, 3);
+    assert.equal(decoded, 4);
     assert.deepEqual(requests.slice(1), [
       '/survey/models/hall.glb.gz',
       '/survey/models/hall.glb.gz',
@@ -923,7 +915,7 @@ test('survey streaming swaps only an unoccupied fallback and leaves unrelated co
   const shared = new THREE.MeshBasicMaterial();
   let disposedShared = false;
   shared.addEventListener('dispose', () => { disposedShared = true; });
-  Object.assign(loader, { loader: { loadAsync: async () => ({ scene: new THREE.Group() }) } });
+  Object.assign(loader, { loadModel: async () => ({ scene: new THREE.Group() }) });
   const streaming = new SurveyLandmarkStreaming([entry], loader, world, snowMeshes);
   world.withScope('district', () => {
     streaming.addFallback(scene, entry.id, (snow) => {
@@ -962,5 +954,28 @@ test('survey streaming swaps only an unoccupied fallback and leaves unrelated co
     streaming.dispose();
     loader.dispose();
     shared.dispose();
+  }
+});
+
+test('survey deadline aborts a stalled GLB and keeps its procedural fallback', async () => {
+  const loader = new SurveyLandmarkLoader(new THREE.Scene(), new WorldCollider());
+  const previousFetch = globalThis.fetch;
+  let aborted = false;
+  globalThis.fetch = async (_, init) => new Promise<Response>((_, reject) => {
+    init?.signal?.addEventListener('abort', () => {
+      aborted = true;
+      reject(init.signal?.reason);
+    });
+  });
+  try {
+    const { landmarks } = parseLandmarkManifest([{ id: 'hall', x: 0, z: 0, model: 'hall.glb' }]);
+    const result = await loader.loadEntries(landmarks, { budgetMs: 30 });
+    assert.equal(aborted, true);
+    assert.deepEqual(result.failed, ['hall']);
+    assert.deepEqual(result.replacedIds, []);
+    assert.equal(loader.group.children.length, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+    loader.dispose();
   }
 });

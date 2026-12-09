@@ -11,6 +11,27 @@ import {
 } from './surveyManifest';
 
 const DEFAULT_LOAD_CONCURRENCY = 6;
+
+// 同时限制下载和不可中断的解码。超时后返回的场景由调用方释放。
+async function withDeadline<T>(
+  parent: AbortSignal, ms: number, run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  parent.throwIfAborted();
+  const controller = new AbortController();
+  const cancel = () => controller.abort(parent.reason);
+  parent.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => controller.abort(new DOMException('地标加载超时', 'TimeoutError')), ms);
+  const { signal } = controller;
+  try {
+    const aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    return await Promise.race([aborted, run(signal)]);
+  } finally {
+    clearTimeout(timer);
+    parent.removeEventListener('abort', cancel);
+  }
+}
 const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
 // 遐园实测模型：注入昼夜自适应柔和漫反射环境补光（解决朝东/朝北背光面黑成剪影的问题），并保留极暗阴角温和提亮
 function refineXiayuan(
@@ -75,6 +96,8 @@ export interface SurveyLandmarkLoadProgress {
 export interface SurveyLandmarkLoadOptions {
   /** 最大并发加载数（默认 6，自动钳位到 [1, 16]） */
   concurrency?: number;
+  /** 整批下载和解码的等待上限，避免弱网下每批依次超时。 */
+  budgetMs?: number;
   /** 每完成一个地标（成功或失败）时回调 */
   onProgress?: (progress: SurveyLandmarkLoadProgress) => void;
 }
@@ -157,16 +180,11 @@ export class SurveyLandmarkLoader {
     const manifestUrl = joinAssetUrl(this.assetBaseUrl, this.manifestFile);
     let rawJson: unknown;
     try {
-      const res = await fetch(manifestUrl, { cache: 'no-cache', signal: this.requests.signal });
-      if (!res.ok) {
-        if (res.status === 404) {
-          console.info(`[SurveyLandmarkLoader] 未检测到 ${manifestUrl}，跳过实测地标加载`);
-        } else {
-          console.warn(`[SurveyLandmarkLoader] 读取 ${manifestUrl} 失败: HTTP ${res.status}`);
-        }
-        return { landmarks: [], warnings: [] };
-      }
-      rawJson = await res.json();
+      rawJson = await withDeadline(this.requests.signal, 4000, async (signal) => {
+        const res = await fetch(manifestUrl, { cache: 'no-cache', signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      });
     } catch (err) {
       if (!this.disposed) {
         console.info(`[SurveyLandmarkLoader] 跳过实测地标加载 (${err instanceof Error ? err.message : String(err)})`);
@@ -212,12 +230,14 @@ export class SurveyLandmarkLoader {
     let loadedCount = 0;
     let failedCount = 0;
 
+    const deadline = performance.now() + (options.budgetMs ?? Infinity);
     const runWorker = async () => {
       while (!this.disposed) {
         const idx = nextIndex++;
         if (idx >= landmarks.length) break;
         const entry = landmarks[idx];
-        const obj = await this.fetchLandmark(entry);
+        const remaining = deadline - performance.now();
+        const obj = remaining > 0 ? await this.fetchLandmark(entry, Math.min(8000, remaining)) : null;
         if (this.disposed) {
           if (obj) disposeObject3D(obj, { disposeTextures: true });
           break;
@@ -263,13 +283,16 @@ export class SurveyLandmarkLoader {
     return { loaded, failed, warnings: [], replacedIds: Array.from(replacedSet) };
   }
 
-  async fetchLandmark(entry: ResolvedSurveyLandmark): Promise<THREE.Object3D | null> {
+  async fetchLandmark(entry: ResolvedSurveyLandmark, timeoutMs = 15000): Promise<THREE.Object3D | null> {
     if (this.disposed) return null;
     const modelUrl = joinAssetUrl(this.assetBaseUrl, entry.model);
     try {
-      const { scene } = await this.loadModel(entry, modelUrl);
-      if (!this.disposed) return scene;
-      disposeObject3D(scene, { disposeTextures: true });
+      return await withDeadline(this.requests.signal, timeoutMs, async (signal) => {
+        const { scene } = await this.loadModel(entry, modelUrl, signal);
+        if (!signal.aborted && !this.disposed) return scene;
+        disposeObject3D(scene, { disposeTextures: true });
+        return null;
+      });
     } catch (err) {
       if (!this.disposed) {
         console.warn(`[SurveyLandmarkLoader] 地标 "${entry.id}" (${modelUrl}) 加载失败:`, err);
@@ -359,10 +382,9 @@ export class SurveyLandmarkLoader {
     return true;
   }
 
-  private async loadModel(entry: ResolvedSurveyLandmark, modelUrl: string) {
+  private async loadModel(entry: ResolvedSurveyLandmark, modelUrl: string, signal: AbortSignal) {
     if (entry.gzipModel && typeof DecompressionStream !== 'undefined') {
       try {
-        const signal = this.requests.signal;
         const res = await fetch(joinAssetUrl(this.assetBaseUrl, entry.gzipModel), { signal });
         if (res.ok) {
           const raw = await res.arrayBuffer();
@@ -384,10 +406,14 @@ export class SurveyLandmarkLoader {
           }
         }
       } catch {
-        this.requests.signal.throwIfAborted();
+        signal.throwIfAborted();
       }
     }
-    return this.loader.loadAsync(modelUrl);
+    const res = await fetch(modelUrl, { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buffer = await res.arrayBuffer();
+    signal.throwIfAborted();
+    return this.loader.parseAsync(buffer, modelUrl.slice(0, modelUrl.lastIndexOf('/') + 1));
   }
 
   registerEmissiveMaterials(

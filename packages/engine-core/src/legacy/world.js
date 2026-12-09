@@ -340,8 +340,9 @@ export class ChunkWorld {
    * @param {THREE.Material} mat
    * @param {any} [collider]
    * @param {string} [initialSeason]
+   * @param {boolean} [deferTerrain]
    */
-  constructor(scene, mat, collider = null, initialSeason = detectCurrentSeason()) {
+  constructor(scene, mat, collider = null, initialSeason = detectCurrentSeason(), deferTerrain = false) {
     const resolvedSeason = SEASON_PALETTES[initialSeason] ? initialSeason : detectCurrentSeason();
     this.scene = scene;
     this.mat = mat;
@@ -403,10 +404,11 @@ export class ChunkWorld {
     this._chunkH = new Int16Array(chunkPadW * chunkPadW);
     this._chunkT = new Uint8Array(chunkPadW * chunkPadW);
     this._chunkWD = new Float32Array(chunkPadW * chunkPadW);
-    this._buildMacroTerrain();
+    if (!deferTerrain) this._buildMacroTerrain();
   }
 
-  _buildMacroTerrain() {
+  // 仅生成可转移的数组；同步回退和季节切换也复用相同的网格算法。
+  static generateTerrain(season, grid = null) {
     const size = WORLD.CHUNK_SIZE;
     const chunksPerTile = 4;
     const minCX = Math.floor(WORLD.MIN_X / size);
@@ -418,7 +420,7 @@ export class ChunkWorld {
     const width = (maxCX - minCX) * size + 2;
     const depth = (maxCZ - minCZ) * size + 2;
 
-    if (!this._macroGrid) {
+    if (!grid) {
       const heights = new Int8Array(width * depth);
       const types = new Uint8Array(width * depth);
       const drawn = new Uint8Array(width * depth);
@@ -435,18 +437,13 @@ export class ChunkWorld {
             && waterDist <= LAKEBED_RENDER_DISTANCE ? 1 : 0;
         }
       }
-      this._macroGrid = { heights, types, drawn };
+      grid = { heights, types, drawn };
     }
-    const { heights, types, drawn } = this._macroGrid;
+    const { heights, types, drawn } = grid;
     const offset = (x, z) => (z - minZ) * width + x - minX;
 
-    for (const { mesh } of this.macroTiles) {
-      this.macroGroup.remove(mesh);
-      mesh.geometry.dispose();
-    }
-    this.macroTiles = [];
-
-    const P = this.palette;
+    const tiles = [];
+    const P = SEASON_PALETTES[season];
     const pickTopColor = (wx, wz, h, type) => {
       const r = hash(wx, wz, 7);
       if (type === TERRAIN.WATER) return h >= -1 && r < 0.48 ? P.pebble : P.mud;
@@ -576,16 +573,40 @@ export class ChunkWorld {
 
         if (!ranges.length) continue;
         const geo = geometry.geometry();
-        const originalIndices = geo.index.array.slice();
-        geo.index.setUsage(THREE.DynamicDrawUsage);
-        const mesh = new THREE.Mesh(geo, this.mat);
-        mesh.receiveShadow = true;
-        mesh.castShadow = false;
-        mesh.matrixAutoUpdate = false;
-        mesh.updateMatrix();
-        this.macroGroup.add(mesh);
-        this.macroTiles.push({ mesh, originalIndices, ranges, loadedMask: 0 });
+        tiles.push({
+          position: geo.attributes.position.array,
+          normal: geo.attributes.normal.array,
+          color: geo.attributes.color.array,
+          index: geo.index.array,
+          sphere: geo.boundingSphere,
+          ranges,
+        });
       }
+    }
+    return { grid, tiles };
+  }
+
+  _buildMacroTerrain(data = ChunkWorld.generateTerrain(this.season, this._macroGrid)) {
+    this._macroGrid = data.grid;
+    for (const { mesh } of this.macroTiles) {
+      this.macroGroup.remove(mesh);
+      mesh.geometry.dispose();
+    }
+    this.macroTiles = [];
+
+    for (const { position, normal, color, index, sphere, ranges } of data.tiles) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+      geo.setIndex(new THREE.BufferAttribute(index.slice(), 1).setUsage(THREE.DynamicDrawUsage));
+      geo.boundingSphere = new THREE.Sphere().copy(sphere);
+      const mesh = new THREE.Mesh(geo, this.mat);
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      this.macroGroup.add(mesh);
+      this.macroTiles.push({ mesh, originalIndices: index, ranges, loadedMask: 0 });
     }
     this._syncMacroTileVisibility();
   }

@@ -236,13 +236,20 @@ export class P2PRoomClient {
     const clean = name.trim().slice(0, 16);
     if (!clean) return;
     this.localPlayerName = clean;
+    if (this.status !== 'connected') return;
     if (this.isHost) {
       const me = this.hostEntities.get(this.localPlayerId);
       if (me) {
         me.name = clean;
+        for (const seat of this.tableSeats) {
+          if (seat.playerId === this.localPlayerId) seat.playerName = clean;
+        }
         this.broadcastRoomSync();
         this.emitRoom();
       }
+    } else {
+      this.sendToHost({ type: 'update_name', name: clean });
+      this.emitRoom();
     }
   }
 
@@ -1460,6 +1467,20 @@ export class P2PRoomClient {
   // ===== 5. 消息处理 =====
   private handleClientMessage(conn: DataConnection, msg: ClientToHostMsg) {
     const guestId = conn.peer;
+
+    if (msg.type === 'update_name') {
+      const ent = this.hostEntities.get(guestId);
+      const clean = typeof msg.name === 'string' ? msg.name.trim().slice(0, 16) : '';
+      if (ent && clean && ent.name !== clean) {
+        ent.name = clean;
+        for (const seat of this.tableSeats) {
+          if (seat.playerId === guestId) seat.playerName = clean;
+        }
+        this.broadcastRoomSync();
+        this.emitRoom();
+      }
+      return;
+    }
 
     if (msg.type === 'join') {
       // 幂等处理：若客户端因重发机制重复发送 join，直接重发 welcome 即可

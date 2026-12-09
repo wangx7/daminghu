@@ -21,6 +21,44 @@ const emit = defineEmits<{
 
 const hoveredId = ref<string | null>(null);
 const RADIUS_PX = 110;
+let touchDragPointerId: number | null = null;
+let touchDragged = false;
+let touchStart = { x: 0, y: 0 };
+
+function hitTestWheelItem(clientX: number, clientY: number): string | null {
+  const el = document.elementFromPoint(clientX, clientY);
+  const btn = el?.closest<HTMLElement>('.tool-wheel-item[data-tool-id]');
+  return btn?.dataset.toolId ?? null;
+}
+
+function onBackdropPointerDown(e: PointerEvent) {
+  if (e.pointerType !== 'touch') return;
+  touchDragPointerId = e.pointerId;
+  touchDragged = false;
+  touchStart = { x: e.clientX, y: e.clientY };
+  const hit = hitTestWheelItem(e.clientX, e.clientY);
+  if (hit) hoveredId.value = hit;
+}
+
+function onBackdropPointerMove(e: PointerEvent) {
+  if (e.pointerId !== touchDragPointerId) return;
+  if (!touchDragged && Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y) > 10) {
+    touchDragged = true;
+  }
+  hoveredId.value = hitTestWheelItem(e.clientX, e.clientY);
+}
+
+function onBackdropPointerUp(e: PointerEvent) {
+  if (e.pointerId !== touchDragPointerId) return;
+  const wasDrag = touchDragged;
+  const targetId = hoveredId.value;
+  touchDragPointerId = null;
+  touchDragged = false;
+  if (wasDrag) {
+    if (targetId) emit('select', targetId);
+    else emit('close');
+  }
+}
 
 const positionedItems = computed(() => {
   const count = Math.max(1, props.items.length);
@@ -75,6 +113,10 @@ onBeforeUnmount(() => {
     class="tool-wheel-backdrop interactive"
     role="dialog"
     aria-label="随身工具轮盘"
+    @pointerdown="onBackdropPointerDown"
+    @pointermove="onBackdropPointerMove"
+    @pointerup="onBackdropPointerUp"
+    @pointercancel="touchDragPointerId = null; touchDragged = false"
     @click.self="emit('close')"
   >
     <div class="tool-wheel-ring">
@@ -82,6 +124,7 @@ onBeforeUnmount(() => {
       <button
         v-for="item in positionedItems"
         :key="item.id"
+        :data-tool-id="item.id"
         type="button"
         class="tool-wheel-item"
         :class="{ active: item.active, hovered: hoveredId === item.id }"

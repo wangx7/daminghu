@@ -87,12 +87,17 @@
 
       .boot-title {
         margin: 0;
-        writing-mode: vertical-rl;
+        display: flex;
+        flex: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.3em;
+        -webkit-text-size-adjust: none;
         font-family: 'WK', 'STKaiti', 'KaiTi', serif;
-        font-size: 56px;
+        font-size: min(56px, 13vh);
+        font-size: min(56px, 13dvh);
         font-weight: 400;
-        letter-spacing: 0.3em;
-        line-height: 1.1;
+        line-height: 1;
         color: #2B2B2B;
       }
 
@@ -146,7 +151,7 @@
   <body>
     <div id="boot-splash" role="status" aria-live="polite">
       <div class="boot-center">
-        <h1 class="boot-title">大明湖</h1>
+        <h1 class="boot-title" aria-label="大明湖"><span>大</span><span>明</span><span>湖</span></h1>
         <div class="boot-line"><i id="boot-progress-line"></i></div>
         <p id="boot-progress-text" class="boot-text">正在铺展泉城画卷…</p>
       </div>

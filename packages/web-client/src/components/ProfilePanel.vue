@@ -242,7 +242,7 @@ async function onAvatarFileChange(event: Event) {
             class="mp-input"
             type="text"
             :maxlength="MAX_PROFILE_TITLE_LENGTH"
-            placeholder="自定义或点选下方称号（显示在左上角铭牌）"
+            placeholder="自定义或点选下方称号（展示于个人名帖卡片）"
             @keydown.enter="saveProfileText"
           />
           <button

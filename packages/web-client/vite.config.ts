@@ -1,10 +1,11 @@
+import { offlineShell } from './offlinePlugin';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { packSurveyModels } from './surveyAssetsPlugin';
 
 export default defineConfig({
   base: './',
-  plugins: [vue(), packSurveyModels()],
+  plugins: [vue(), packSurveyModels(), offlineShell()],
   server: {
     port: 5173,
     host: true,

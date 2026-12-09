@@ -238,6 +238,9 @@ const showCrosshair = computed(
     !store.homeOpen &&
     !store.toolWheelOpen &&
     !store.garageOpen &&
+    !store.divinationOpen &&
+    !store.magicArenaOpen &&
+    !store.chatOpen &&
     !store.activeQuiz &&
     !store.postcard &&
     !store.matchResult &&
@@ -343,7 +346,32 @@ function resetIdle() {
 
 const IDLE_EVENTS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
 
+const menuPanel = ref<HTMLElement | null>(null);
+const menuEntry = ref<HTMLButtonElement | null>(null);
+watch(() => store.garageOpen, (open) => {
+  if (open) {
+    menuPanel.value?.querySelector<HTMLElement>('.menu-player-pill')?.focus({ preventScroll: true });
+  } else if (!store.activeQuiz && !store.magicArenaOpen && !store.postcard && !store.divinationOpen) {
+    menuEntry.value?.focus({ preventScroll: true });
+  }
+}, { flush: 'post' });
+
+function cycleMenuFocus(e: KeyboardEvent) {
+  const panel = menuPanel.value;
+  if (!panel || e.defaultPrevented) return;
+  const controls = [...panel.querySelectorAll<HTMLElement>(
+    'button, input, textarea, select, a[href], [tabindex]',
+  )].filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && el.getClientRects().length);
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (first && document.activeElement === (e.shiftKey ? first : last)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+}
+
 function handleGlobalEsc(e: KeyboardEvent) {
+  if (e.defaultPrevented || (e.repeat && (e.code === 'Enter' || e.code === 'Escape'))) return;
   if (isDev && e.code === 'F3' && !e.isComposing) {
     e.preventDefault();
     togglePerfOverlay();
@@ -398,7 +426,11 @@ function handleGlobalEsc(e: KeyboardEvent) {
   }
   if (store.divinationOpen || store.activeQuiz) return;
   if (store.matchResult) {
+    const isLocalPractice = store.matchResult.rankings[0]?.id === 'local_practice';
     store.setMatchResult(null);
+    if (isLocalPractice && store.hud.scoreboard.mode !== 'roam') {
+      props.game?.setGameMode('roam');
+    }
     return;
   }
   if (store.postcard) {
@@ -436,7 +468,7 @@ onMounted(() => {
   syncPerfPolling();
   guardianTimer = window.setInterval(() => {
     nowMs.value = Date.now();
-    if (document.hidden || !store.antiAddictionEnabled || store.activeQuiz) return;
+    if (document.hidden || store.homeOpen || !store.antiAddictionEnabled || store.activeQuiz) return;
     playSeconds++;
     if (playSeconds >= store.antiAddictionMinutes * 60) {
       playSeconds = 0;
@@ -530,6 +562,12 @@ const toolItems = computed<ToolWheelItem[]>(() => [
   equippedFirework.value
     ? { id: 'firework', label: '收起烟花', icon: 'stow', active: true }
     : { id: 'firework', label: '烟花', icon: 'firework' },
+  {
+    id: 'scene',
+    label: store.sceneBarOpen ? '收起观天' : '观天',
+    icon: 'sun',
+    active: store.sceneBarOpen,
+  },
   { id: 'photo', label: '拍照', icon: 'camera' },
   { id: 'actions', label: '动作', icon: 'emote' },
 ]);
@@ -544,6 +582,9 @@ function onToolSelect(id: string) {
     case 'firework':
       if (equippedFirework.value) props.game?.setFireworkTool(null);
       else props.game?.cycleFireworkTool(false);
+      break;
+    case 'scene':
+      store.sceneBarOpen = !store.sceneBarOpen;
       break;
     case 'photo':
       takePostcard();
@@ -695,6 +736,11 @@ function downloadPostcard() {
     }"
   >
     <template v-if="!store.homeOpen">
+      <div
+        v-show="!store.divinationOpen && !store.magicArenaOpen"
+        class="hud-play-layer"
+        :inert="store.garageOpen || store.divinationOpen || store.magicArenaOpen"
+      >
       <!-- 受击红边闪屏提示 -->
       <div v-if="store.playerHurtFlash" class="hurt-vignette" />
 
@@ -811,6 +857,8 @@ function downloadPostcard() {
       <div v-if="!store.garageOpen" class="hud-corner interactive">
         <button
           type="button"
+          ref="menuEntry"
+          @keydown.space.prevent
           class="menu-seal hud-avatar-entry garage-entry-btn interactive fade-when-idle"
           :class="{ online: isOnlineRoom }"
           aria-label="打开玩法菜单"
@@ -934,15 +982,26 @@ function downloadPostcard() {
     </div>
 
     <div v-if="store.hud.nearPrompt" class="hud-bc" :class="{ 'desktop-only-hint': !store.hud.actionCanAct }">
-      <button
-        type="button"
-        class="context-prompt"
-        :class="{ clickable: store.hud.actionCanAct }"
-        @click="store.hud.actionCanAct && game?.triggerEAction()"
-      >
-        <HudIcon v-if="store.hud.actionCanAct" name="sparkle" size="xs" />
-        <span>{{ formattedNearPrompt }}</span>
-      </button>
+      <div class="context-prompt-group">
+        <button
+          type="button"
+          class="context-prompt"
+          :class="{ clickable: store.hud.actionCanAct }"
+          @click="store.hud.actionCanAct && game?.triggerEAction()"
+        >
+          <HudIcon v-if="store.hud.actionCanAct" name="sparkle" size="xs" />
+          <span>{{ formattedNearPrompt }}</span>
+        </button>
+        <button
+          v-if="store.hud.actionCanSpectate"
+          type="button"
+          class="context-prompt clickable context-prompt-secondary"
+          @click="game?.enterHuxinSpectator()"
+        >
+          <HudIcon name="eye" size="xs" />
+          <span>围观</span>
+        </button>
+      </div>
     </div>
 
       <!-- 情境血条（受伤/低血/对局且未满血时显示） -->
@@ -964,7 +1023,7 @@ function downloadPostcard() {
       <!-- 手机端 / 触控设备控制 -->
       <MobileControls :game="game" @open-tools="store.toolWheelOpen = true" />
 
-      <!-- 随身工具轮盘（Tab / 手机「器」唤出） -->
+      <!-- 随身工具轮盘（按住 Q / 手机右下工具键或长按唤出） -->
       <ToolWheel
         v-if="store.toolWheelOpen"
         :items="toolItems"
@@ -972,11 +1031,16 @@ function downloadPostcard() {
         @close="store.toolWheelOpen = false"
       />
 
+      </div>
+
       <!-- ===== 全屏活力体素风游戏大厅（4 分组：玩法 / 舆图 / 行囊 / 设置） ===== -->
       <Transition name="dmh-fade">
         <div
           v-if="store.garageOpen"
+          ref="menuPanel"
           class="menu-backdrop interactive"
+          aria-label="游戏大厅"
+          @keydown.tab="cycleMenuFocus"
           role="dialog"
           aria-modal="true"
           @click.self="store.garageOpen = false"
@@ -1007,6 +1071,7 @@ function downloadPostcard() {
                   :key="s.id"
                   type="button"
                   role="tab"
+                  :aria-selected="activeSection === s.id"
                   :class="{ active: activeSection === s.id }"
                   @click="openSection(s.id)"
                 >
@@ -1222,6 +1287,13 @@ function downloadPostcard() {
                         <HudIcon :name="PLAYER_ACTION_ICON_MAP[act.id]" size="sm" />
                         <span>{{ act.name }}</span>
                       </button>
+                      <button
+                        class="guofeng-btn"
+                        @click="game?.feedFish(); store.garageOpen = false"
+                      >
+                        <HudIcon name="fish" size="sm" />
+                        <span>投喂锦鲤</span>
+                      </button>
                     </div>
                   </template>
                 </div>
@@ -1278,7 +1350,7 @@ function downloadPostcard() {
                       </div>
                       <div class="poster-copy">
                         <strong>红蓝团战</strong>
-                        <span>3v3 阵营对决</span>
+                        <span>4v4 阵营对决</span>
                       </div>
                     </button>
 
@@ -1375,200 +1447,223 @@ function downloadPostcard() {
 
               <!-- 舆图分组 -->
               <template v-else-if="store.garageTab === 'map'">
-                <div class="menu-map-head">
-                  <span>点击地图或名录瞬移直达</span>
-                  <span>已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
-                </div>
-                <div class="map-guide-body">
-                  <div class="full-map-wrap">
-                    <canvas
-                      ref="fullMapCanvas"
-                      class="full-map-canvas"
-                      :class="{ 'hovering-target': !!hoveredMapLandmark }"
-                      width="780"
-                      height="333"
-                      :title="hoveredMapLandmark ? `点击传送至：${hoveredMapLandmark.name}` : '点击地图上的景点即可直接传送'"
-                      @mousemove="handleFullMapMove"
-                      @mouseleave="hoveredMapLandmark = null"
-                      @click="handleFullMapClick"
-                    />
-                    <div class="full-map-legend">
-                      <span><i class="lg-swatch island" />湖心洲岛</span>
-                      <span><i class="lg-swatch bridge" />跨水古桥</span>
-                      <span><i class="lg-swatch visited" />点击瞬移直达</span>
-                    </div>
+                <div class="menu-map-stage">
+                  <div class="menu-map-head">
+                    <span class="ico-inline"><HudIcon name="compass" size="sm" /> 点击地图或名录瞬移直达</span>
+                    <span class="hok-tag gold">已集印章 {{ store.hud.visitedIds.length }}/{{ store.hud.totalLandmarks }}</span>
                   </div>
-                  <div class="landmark-grid">
-                    <button
-                      v-for="lm in store.landmarks"
-                      :key="lm.id"
-                      class="landmark-chip"
-                      :class="{ visited: store.hud.visitedIds.includes(lm.id), hovered: hoveredMapLandmark?.id === lm.id }"
-                      @mouseenter="hoveredMapLandmark = { id: lm.id, name: lm.name }"
-                      @mouseleave="hoveredMapLandmark = null"
-                      @click="game?.teleportTo(lm.id); store.setLastLandmark(lm.id); store.garageOpen = false"
-                    >
-                      <HudIcon v-if="store.hud.visitedIds.includes(lm.id)" name="star" size="xs" />
-                      <span>{{ lm.name }}</span>
-                    </button>
+                  <div class="map-guide-body">
+                    <div class="full-map-wrap">
+                      <canvas
+                        ref="fullMapCanvas"
+                        class="full-map-canvas"
+                        :class="{ 'hovering-target': !!hoveredMapLandmark }"
+                        width="780"
+                        height="333"
+                        :title="hoveredMapLandmark ? `点击传送至：${hoveredMapLandmark.name}` : '点击地图上的景点即可直接传送'"
+                        @mousemove="handleFullMapMove"
+                        @mouseleave="hoveredMapLandmark = null"
+                        @click="handleFullMapClick"
+                      />
+                      <div class="full-map-legend">
+                        <span><i class="lg-swatch island" />湖心洲岛</span>
+                        <span><i class="lg-swatch bridge" />跨水古桥</span>
+                        <span><i class="lg-swatch visited" />点击瞬移直达</span>
+                      </div>
+                    </div>
+                    <div class="landmark-grid">
+                      <button
+                        v-for="lm in store.landmarks"
+                        :key="lm.id"
+                        class="landmark-chip"
+                        :class="{ visited: store.hud.visitedIds.includes(lm.id), hovered: hoveredMapLandmark?.id === lm.id }"
+                        @mouseenter="hoveredMapLandmark = { id: lm.id, name: lm.name }"
+                        @mouseleave="hoveredMapLandmark = null"
+                        @click="game?.teleportTo(lm.id); store.setLastLandmark(lm.id); store.garageOpen = false"
+                      >
+                        <HudIcon v-if="store.hud.visitedIds.includes(lm.id)" name="star" size="xs" />
+                        <span>{{ lm.name }}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </template>
 
               <!-- 设置：画面与景致 -->
               <template v-else-if="store.garageTab === 'scene'">
-                <div class="section-label">
-                  <HudIcon name="sparkle" size="xs" />
-                  <span>画面品质</span>
-                </div>
-                <div class="hok-quality-grid quality-compact">
-                  <button
-                    v-for="q in QUALITY_OPTIONS"
-                    :key="q.id"
-                    class="hok-quality-card quality-tile"
-                    :class="{ active: store.hud.quality === q.id }"
-                    @click="selectQuality(q.id)"
-                  >
-                    <span class="quality-stars" aria-hidden="true">
-                      <HudIcon v-for="n in q.stars" :key="n" name="star" size="xs" />
-                    </span>
-                    <strong>{{ q.label }}</strong>
-                  </button>
-                </div>
+                <div class="menu-tab-container">
+                  <div class="section-label">
+                    <HudIcon name="sparkle" size="xs" />
+                    <span>画面品质</span>
+                  </div>
+                  <div class="hok-quality-grid quality-compact">
+                    <button
+                      v-for="q in QUALITY_OPTIONS"
+                      :key="q.id"
+                      class="hok-quality-card quality-tile"
+                      :class="{ active: store.hud.quality === q.id }"
+                      @click="selectQuality(q.id)"
+                    >
+                      <span class="quality-stars" aria-hidden="true">
+                        <HudIcon v-for="n in q.stars" :key="n" name="star" size="xs" />
+                      </span>
+                      <strong>{{ q.label }}</strong>
+                    </button>
+                  </div>
 
-                <div class="btn-wrap" style="margin-top: 10px">
-                  <button v-if="isDev" class="guofeng-btn" :class="{ active: perfVisible }" @click="togglePerfOverlay">
-                    <HudIcon name="chart" size="sm" />
-                    <span>帧率监测：{{ perfVisible ? '显示中' : '已隐藏' }}</span>
-                  </button>
-                  <button class="guofeng-btn" @click="toggleFullscreen">
-                    <HudIcon name="monitor" size="sm" />
-                    <span>{{ isFullscreen ? '退出全屏' : '进入全屏' }}</span>
-                  </button>
-                </div>
+                  <div class="btn-wrap" style="margin-top: 12px">
+                    <button v-if="isDev" class="guofeng-btn" :class="{ active: perfVisible }" @click="togglePerfOverlay">
+                      <HudIcon name="chart" size="sm" />
+                      <span>帧率监测：{{ perfVisible ? '显示中' : '已隐藏' }}</span>
+                    </button>
+                    <button class="guofeng-btn" @click="toggleFullscreen">
+                      <HudIcon name="monitor" size="sm" />
+                      <span>{{ isFullscreen ? '退出全屏' : '进入全屏' }}</span>
+                    </button>
+                  </div>
 
-                <SceneControlPanel
-                  :game="game"
-                  @close-garage="store.garageOpen = false"
-                  @open-floating-bar="openFloatingSceneBar"
-                />
+                  <SceneControlPanel
+                    :game="game"
+                    @close-garage="store.garageOpen = false"
+                    @open-floating-bar="openFloatingSceneBar"
+                  />
 
-                <div class="section-label" style="margin-top: 16px">
-                  <HudIcon name="music" size="xs" />
-                  <span>配乐与音效</span>
-                </div>
-                <div class="hok-slider-card">
-                  <label class="stat-row">
-                    <span>背景音乐音量</span>
-                    <input v-model.number="bgmVol" type="range" min="0" max="100" @input="onVolumeChange" />
-                    <strong>{{ bgmVol }}%</strong>
-                  </label>
-                </div>
-                <div class="btn-wrap" style="margin-top: 10px">
-                  <button class="guofeng-btn" :class="{ active: store.hud.bgmEnabled }" @click="game?.toggleBgm()">
-                    BGM：{{ store.hud.bgmEnabled ? '开启' : '关闭' }}
-                  </button>
-                  <button class="guofeng-btn" :class="{ active: store.hud.sfxEnabled }" @click="game?.toggleSfx()">
-                    音效：{{ store.hud.sfxEnabled ? '开启' : '关闭' }}
-                  </button>
-                  <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'day' }" @click="selectBgmScene('day')">《大明湖》主曲</button>
-                  <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'battle' }" @click="selectBgmScene('battle')">《历下剑影》战曲</button>
-                  <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'ceremony' }" @click="selectBgmScene('ceremony')">《鹊桥明湖》礼乐</button>
+                  <div class="section-label" style="margin-top: 18px">
+                    <HudIcon name="music" size="xs" />
+                    <span>配乐与音效</span>
+                  </div>
+                  <div class="hok-slider-card">
+                    <label class="stat-row">
+                      <span>背景音乐音量</span>
+                      <input v-model.number="bgmVol" type="range" min="0" max="100" @input="onVolumeChange" />
+                      <strong>{{ bgmVol }}%</strong>
+                    </label>
+                  </div>
+                  <div class="btn-wrap" style="margin-top: 10px">
+                    <button class="guofeng-btn" :class="{ active: store.hud.bgmEnabled }" @click="game?.toggleBgm()">
+                      BGM：{{ store.hud.bgmEnabled ? '开启' : '关闭' }}
+                    </button>
+                    <button class="guofeng-btn" :class="{ active: store.hud.sfxEnabled }" @click="game?.toggleSfx()">
+                      音效：{{ store.hud.sfxEnabled ? '开启' : '关闭' }}
+                    </button>
+                    <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'day' }" @click="selectBgmScene('day')">《大明湖》主曲</button>
+                    <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'battle' }" @click="selectBgmScene('battle')">《历下剑影》战曲</button>
+                    <button class="guofeng-btn" :class="{ active: store.hud.bgmScene === 'ceremony' }" @click="selectBgmScene('ceremony')">《鹊桥明湖》礼乐</button>
+                  </div>
                 </div>
               </template>
 
               <!-- 设置：守护 -->
               <template v-else-if="store.garageTab === 'guardian'">
-                <div class="section-label">题库类型（答题免费解锁华服与兵器）</div>
-                <div class="btn-wrap">
-                  <button class="guofeng-btn" :class="{ active: store.quizCategory === 'mixed' }" @click="setQuizCategory('mixed')">
-                    古诗 + 数学混合
-                  </button>
-                  <button class="guofeng-btn" :class="{ active: store.quizCategory === 'poetry' }" @click="setQuizCategory('poetry')">
-                    仅古诗
-                  </button>
-                  <button class="guofeng-btn" :class="{ active: store.quizCategory === 'math' }" @click="setQuizCategory('math')">
-                    仅数学口算
-                  </button>
-                </div>
+                <div class="menu-tab-container guardian-grid">
+                  <div class="voxel-panel-card">
+                    <div class="section-label">
+                      <HudIcon name="book" size="xs" />
+                      <span>题库类型（答题免费解锁华服与兵器）</span>
+                    </div>
+                    <div class="btn-wrap">
+                      <button class="guofeng-btn" :class="{ active: store.quizCategory === 'mixed' }" @click="setQuizCategory('mixed')">
+                        古诗 + 数学混合
+                      </button>
+                      <button class="guofeng-btn" :class="{ active: store.quizCategory === 'poetry' }" @click="setQuizCategory('poetry')">
+                        仅古诗
+                      </button>
+                      <button class="guofeng-btn" :class="{ active: store.quizCategory === 'math' }" @click="setQuizCategory('math')">
+                        仅数学口算
+                      </button>
+                    </div>
+                  </div>
 
-                <div class="section-label" style="margin-top: 16px">护眼定时提醒</div>
-                <div class="btn-wrap">
-                  <button
-                    class="guofeng-btn"
-                    :class="{ active: store.antiAddictionEnabled }"
-                    @click="store.antiAddictionEnabled = !store.antiAddictionEnabled"
-                  >
-                    定时护眼出题：{{ store.antiAddictionEnabled ? '已开启' : '已关闭' }}
-                  </button>
-                  <button
-                    v-for="min in [10, 15, 20, 30]"
-                    :key="min"
-                    class="guofeng-btn"
-                    :class="{ active: store.antiAddictionMinutes === min }"
-                    @click="store.antiAddictionMinutes = min"
-                  >
-                    每 {{ min }} 分钟
-                  </button>
-                </div>
+                  <div class="voxel-panel-card">
+                    <div class="section-label">
+                      <HudIcon name="timer" size="xs" />
+                      <span>护眼定时提醒</span>
+                    </div>
+                    <div class="btn-wrap">
+                      <button
+                        class="guofeng-btn"
+                        :class="{ active: store.antiAddictionEnabled }"
+                        @click="store.antiAddictionEnabled = !store.antiAddictionEnabled"
+                      >
+                        定时护眼出题：{{ store.antiAddictionEnabled ? '已开启' : '已关闭' }}
+                      </button>
+                      <button
+                        v-for="min in [10, 15, 20, 30]"
+                        :key="min"
+                        class="guofeng-btn"
+                        :class="{ active: store.antiAddictionMinutes === min }"
+                        @click="store.antiAddictionMinutes = min"
+                      >
+                        每 {{ min }} 分钟
+                      </button>
+                    </div>
+                  </div>
 
-                <div class="section-label" style="margin-top: 16px">快速体验</div>
-                <div class="btn-wrap">
-                  <button class="primary-btn" @click="triggerSampleQuiz">
-                    <HudIcon name="book" size="sm" />
-                    <span>挑战一道状元题</span>
-                  </button>
-                  <button class="guofeng-btn" @click="store.unlockAllForDemo()">
-                    <HudIcon name="sparkle" size="sm" />
-                    <span>一键解锁全部</span>
-                  </button>
+                  <div class="voxel-panel-card">
+                    <div class="section-label">
+                      <HudIcon name="sparkle" size="xs" />
+                      <span>快速体验</span>
+                    </div>
+                    <div class="btn-wrap">
+                      <button class="primary-btn" @click="triggerSampleQuiz">
+                        <HudIcon name="book" size="sm" />
+                        <span>挑战一道状元题</span>
+                      </button>
+                      <button class="guofeng-btn" @click="store.unlockAllForDemo()">
+                        <HudIcon name="sparkle" size="sm" />
+                        <span>一键解锁全部</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </template>
 
               <!-- 设置：指南 -->
-              <div v-else-if="store.garageTab === 'guide'" class="guide-grid">
-                <div class="guide-card">
-                  <div class="guide-head">
-                    <span class="guide-num">01</span>
-                    <strong>双端操控</strong>
+              <div v-else-if="store.garageTab === 'guide'" class="menu-tab-container">
+                <div class="guide-grid">
+                  <div class="guide-card guide-accent-teal">
+                    <div class="guide-head">
+                      <span class="guide-num">01</span>
+                      <strong>双端操控</strong>
+                    </div>
+                    <ul class="guide-list">
+                      <li><b>手机端</b>：左半屏滑动走位，右侧轻点跳跃/爬升，直升机支持下降与跳伞；点右侧工具钮或长按右下区域唤出轮盘（支持滑动选定）。</li>
+                      <li><b>电脑端</b>：<kbd>W A S D</kbd> 移动，<kbd>Space</kbd> 跳跃/爬升，<kbd>C</kbd> 下降，按住 <kbd>Q</kbd> 打开工具轮盘，<kbd>1/2/3</kbd> 切兵器，<kbd>0</kbd> 收起，<kbd>B</kbd> 切烟花/船型，<kbd>X</kbd> 坐下，<kbd>H</kbd> 喂鱼/摇铃，<kbd>P</kbd> 拍明信片，<kbd>T/K/M/L/V</kbd> 调景演艺，<kbd>Esc</kbd> 开关菜单。</li>
+                    </ul>
                   </div>
-                  <ul class="guide-list">
-                    <li><b>手机端</b>：左半屏任意处滑动走位，右侧轻点「跳」轻功，长按右下区域唤出工具轮盘。</li>
-                    <li><b>电脑端</b>：<kbd>W A S D</kbd> 移动，<kbd>Space</kbd> 轻功跳，按住 <kbd>Q</kbd> 打开工具轮盘，<kbd>1/2/3</kbd> 切兵器，<kbd>0</kbd> 收起，<kbd>B</kbd> 切烟花，<kbd>P</kbd> 拍明信片，<kbd>Esc</kbd> 开关菜单。</li>
-                  </ul>
-                </div>
 
-                <div class="guide-card">
-                  <div class="guide-head">
-                    <span class="guide-num">02</span>
-                    <strong>玩法切换</strong>
+                  <div class="guide-card guide-accent-amber">
+                    <div class="guide-head">
+                      <span class="guide-num">02</span>
+                      <strong>玩法切换</strong>
+                    </div>
+                    <ul class="guide-list">
+                      <li>左上角「头像」打开大厅，在「玩法」中可随时切换漫游、练习、团战、打鸟或同游。</li>
+                      <li>手持烟花时可在轮盘中一键切换兵器，无需回菜单。</li>
+                    </ul>
                   </div>
-                  <ul class="guide-list">
-                    <li>右上角「印」打开菜单，在「玩法」中可随时切换漫游、练习、团战、打鸟或同游。</li>
-                    <li>手持烟花时可在轮盘中一键切换兵器，无需回菜单。</li>
-                  </ul>
-                </div>
 
-                <div class="guide-card">
-                  <div class="guide-head">
-                    <span class="guide-num">03</span>
-                    <strong>载具与乘骑</strong>
+                  <div class="guide-card guide-accent-coral">
+                    <div class="guide-head">
+                      <span class="guide-num">03</span>
+                      <strong>载具与乘骑</strong>
+                    </div>
+                    <ul class="guide-list">
+                      <li><b>跑车 &amp; 直升机</b>：可通过大厅快捷积木或键盘 <kbd>R</kbd> / <kbd>G</kbd> 召唤，副驾支持环顾射击。</li>
+                      <li><b>叮铛车 / 画舫 / 游乐园</b>：靠近按 <kbd>E</kbd>（或 <kbd>F</kbd> 乘叮铛车），支持 <kbd>Tab</kbd> 换座与视角切换。</li>
+                    </ul>
                   </div>
-                  <ul class="guide-list">
-                    <li><b>跑车 & 直升机</b>：可通过轮盘或菜单召唤，副驾支持环顾射击。</li>
-                    <li><b>叮铛车 / 画舫 / 游乐园</b>：靠近按 <kbd>E</kbd> 乘坐，支持换座与视角切换。</li>
-                  </ul>
-                </div>
 
-                <div class="guide-card">
-                  <div class="guide-head">
-                    <span class="guide-num">04</span>
-                    <strong>联机同游</strong>
+                  <div class="guide-card guide-accent-blue">
+                    <div class="guide-head">
+                      <span class="guide-num">04</span>
+                      <strong>联机同游</strong>
+                    </div>
+                    <ul class="guide-list">
+                      <li>在「玩法 · 同游」中开房或输入口令进房，房主可随时切换同游、混战或团战。</li>
+                      <li>同游下空手免伤安心赏景，持枪可自由切磋。</li>
+                    </ul>
                   </div>
-                  <ul class="guide-list">
-                    <li>在「玩法 · 同游」中开房或输入口令进房，房主可随时切换同游、混战或团战。</li>
-                    <li>同游下空手免伤安心赏景，持枪可自由切磋。</li>
-                  </ul>
                 </div>
               </div>
             </div>
@@ -1615,6 +1710,11 @@ function downloadPostcard() {
 </template>
 
 <style scoped>
+.hud-play-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 .hud-layer.in-dialogue > :not(.rpg-dialogue-layer):not(.notice-toast):not(.modal-backdrop),
 .hud-layer.in-tabletop > :not(.tt-hud-root):not(.notice-toast):not(.modal-backdrop) {
   opacity: 0;

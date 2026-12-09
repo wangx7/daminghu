@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useGameStore } from '../stores/gameStore';
 import HudIcon from './HudIcon.vue';
 
@@ -19,9 +19,18 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'enter', landmarkId?: string): void;
   (e: 'friends'): void;
+  (e: 'retry'): void;
   (e: 'join-invite'): void;
   (e: 'dismiss-invite'): void;
 }>();
+
+const delayed = ref(false);
+watch(() => props.loading, (loading, _, onCleanup) => {
+  delayed.value = false;
+  if (!loading) return;
+  const timer = window.setTimeout(() => { delayed.value = true; }, 8000);
+  onCleanup(() => window.clearTimeout(timer));
+}, { immediate: true });
 
 const store = useGameStore();
 const savedLandmarkId = computed(() => store.lastLandmarkId);
@@ -43,7 +52,7 @@ function triggerPrimary() {
 
 function onKeyDown(e: KeyboardEvent) {
   if (props.loading) return;
-  if (e.code !== 'Enter' || e.isComposing || store.activeQuiz || store.divinationOpen) return;
+  if (e.defaultPrevented || e.repeat || e.code !== 'Enter' || e.isComposing || store.activeQuiz || store.divinationOpen) return;
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
   e.preventDefault();
@@ -62,14 +71,18 @@ onBeforeUnmount(() => {
 <template>
   <div class="home-overlay interactive" :class="{ 'is-loading': props.loading }" role="dialog" aria-label="大明湖首页">
     <div class="home-col">
-      <h1 class="home-title">大明湖</h1>
+      <h1 class="home-title" aria-label="大明湖"><span>大</span><span>明</span><span>湖</span></h1>
 
-      <Transition name="dmh-fade" mode="out-in">
+      <div class="home-controls">
         <div v-if="props.loading" key="loading" class="home-load" role="status" aria-live="polite">
           <div class="home-load-line">
             <i :style="{ transform: `scaleX(${loadScale})` }" />
           </div>
           <p v-if="props.loadLabel" class="home-load-text">{{ props.loadLabel }}</p>
+          <template v-if="delayed">
+            <p class="home-load-text">加载较慢，可继续等待或重新加载。</p>
+            <button type="button" class="home-friends" @click="emit('retry')">重新加载</button>
+          </template>
         </div>
 
         <div v-else key="actions" class="home-actions">
@@ -99,7 +112,7 @@ onBeforeUnmount(() => {
             </button>
           </template>
         </div>
-      </Transition>
+      </div>
     </div>
   </div>
 </template>

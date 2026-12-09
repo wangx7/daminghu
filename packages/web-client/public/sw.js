@@ -1,8 +1,10 @@
 const CACHE_PREFIX = `daminghu-static:${self.registration.scope}:`;
-const CACHE_NAME = `${CACHE_PREFIX}1`;
+const CACHE_NAME = CACHE_PREFIX + (/* build-version */ '1');
+const BUILD_ASSETS = /* build-assets */ [];
 const SCOPE_URL = new URL(self.registration.scope);
 const INDEX_URL = new URL('index.html', SCOPE_URL).href;
 const CORE_ASSETS = [
+  ...BUILD_ASSETS,
   'index.html',
   'manifest.webmanifest',
   'assets/LXGWWenKai-Daming.woff2',
@@ -63,7 +65,9 @@ self.addEventListener('fetch', (event) => {
   let cacheWrite;
   const response = (async () => {
     const cache = await caches.open(CACHE_NAME).catch(() => null);
-    const readCache = () => cache?.match(cacheKey).catch(() => undefined);
+    // 模块和字体会带 Origin，而安装时的同源请求可能不带。仅对固定公开资源忽略 Vary。
+    const ignoreVary = CORE_ASSETS.includes(url.href);
+    const readCache = () => cache?.match(cacheKey, { ignoreVary }).catch(() => undefined);
     if (!isNavigation && VERSIONED_ASSET.test(path) && request.cache !== 'reload') {
       const cached = await readCache();
       if (cached) return cached;

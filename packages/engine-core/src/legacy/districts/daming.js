@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { buildAllLandmarks } from '../landmarks.js';
 import { buildExtraLandmarks } from '../landmarks_extra.js';
-import { buildFullLakeBuildings } from '../landmarks_full.js';
+import { buildFullLakeBuildings, buildFullLakeBuildingSteps } from '../landmarks_full.js';
 import { buildWestNorthLandmarks } from '../landmarks_west_north.js';
 import { buildLakeWallsAndScenery } from '../walls.js';
 import { buildSprings } from '../springs.js';
@@ -81,7 +81,13 @@ export async function mountAsync(
     if (onStep) await onStep(1, 6);
     const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
     if (onStep) await onStep(2, 6);
-    const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
+    const steps = buildFullLakeBuildingSteps(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
+    let step = steps.next();
+    while (!step.done) {
+      if (onStep) await onStep(2 + step.value, 6);
+      step = steps.next();
+    }
+    const fullBuildings = step.value;
     if (onStep) await onStep(3, 6);
     const westNorth = buildWestNorthLandmarks(districtGroup, voxelMat, collider, snowMeshes);
     if (onStep) await onStep(4, 6);

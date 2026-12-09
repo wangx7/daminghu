@@ -10,10 +10,12 @@ const props = withDefaults(
     modelValue: TimePeriodKey;
     moonPhase?: MoonPhaseKey;
     compact?: boolean;
+    theme?: 'dark' | 'voxel';
   }>(),
   {
     moonPhase: 'full',
     compact: false,
+    theme: 'dark',
   },
 );
 
@@ -67,7 +69,7 @@ function handlePointerEnd(e: PointerEvent) {
 </script>
 
 <template>
-  <div class="sky-thread-root" :class="{ compact, dragging }">
+  <div class="sky-thread-root" :class="{ compact, dragging, 'theme-voxel': theme === 'voxel' }">
     <div
       ref="railRef"
       class="sky-thread-hit"
@@ -209,8 +211,8 @@ function handlePointerEnd(e: PointerEvent) {
 
 .sky-pearl.night {
   background: radial-gradient(circle at 35% 30%, #1d3563, #0b1832 78%);
-  border-color: var(--gold-bright);
-  color: var(--gold-bright);
+  border-color: var(--gold-bright, #f4c44e);
+  color: var(--gold-bright, #f4c44e);
   box-shadow:
     0 0 12px rgba(240, 202, 120, 0.55),
     0 2px 6px rgba(0, 0, 0, 0.6);
@@ -246,10 +248,89 @@ function handlePointerEnd(e: PointerEvent) {
 }
 
 .sky-stop-btn.active {
-  color: var(--gold-bright);
+  color: var(--gold-bright, #f4c44e);
   font-weight: 800;
   text-shadow:
     0 0 8px rgba(240, 202, 120, 0.65),
     0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+/* ===== 体素积木亮色主题（用于全屏大厅设置页） ===== */
+.sky-thread-root.theme-voxel {
+  gap: 6px;
+}
+
+.sky-thread-root.theme-voxel .sky-thread-hit {
+  height: 30px;
+}
+
+.sky-thread-root.theme-voxel .sky-thread-line {
+  height: 9px;
+  border-radius: 5px;
+  border: 2px solid #1e293b;
+  background: linear-gradient(
+    90deg,
+    #ff9f68 0%,
+    #63d2ff 26%,
+    #369cf5 46%,
+    #ff844b 66%,
+    #845ef7 84%,
+    #334155 100%
+  );
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 2px 0 #1e293b;
+}
+
+.sky-thread-root.theme-voxel .sky-node {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: #fffdf7;
+  border: 1.5px solid #1e293b;
+  box-shadow: none;
+}
+
+.sky-thread-root.theme-voxel .sky-pearl {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: #ffe047;
+  border: 2px solid #1e293b;
+  color: #1e293b;
+  box-shadow: inset 0 2px 0 #fff5a8, inset 0 -2px 0 #d4a800, 0 3px 0 #1e293b;
+}
+
+.sky-thread-root.theme-voxel .sky-pearl.night {
+  background: #334155;
+  border-color: #1e293b;
+  color: #ffe047;
+  box-shadow: inset 0 2px 0 #64748b, inset 0 -2px 0 #0f172a, 0 3px 0 #1e293b;
+}
+
+.sky-thread-root.theme-voxel .sky-thread-labels {
+  gap: 4px;
+}
+
+.sky-thread-root.theme-voxel .sky-stop-btn {
+  padding: 3px 2px;
+  border-radius: 5px;
+  border: 1.5px solid transparent;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 800;
+  text-shadow: none;
+}
+
+.sky-thread-root.theme-voxel .sky-stop-btn:hover {
+  color: #1e293b;
+  background: rgba(30, 41, 59, 0.06);
+}
+
+.sky-thread-root.theme-voxel .sky-stop-btn.active {
+  color: #ffe047;
+  background: #1e293b;
+  border-color: #1e293b;
+  font-weight: 900;
+  text-shadow: none;
+  box-shadow: 0 2px 0 rgba(30, 41, 59, 0.22);
 }
 </style>

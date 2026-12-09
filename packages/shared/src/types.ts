@@ -96,6 +96,7 @@ export interface HudSnapshot {
   nearPrompt: string;
   actionLabel: string;
   actionCanAct: boolean;
+  actionCanSpectate?: boolean;
   hp: number;
   maxHp: number;
   skinId: SkinId;

@@ -301,6 +301,10 @@ export class CombatSystem {
     if (clean) this.playerName = clean;
   }
 
+  getPlayerName(): string {
+    return this.playerName;
+  }
+
   mountWeaponToPlayer(playerRoot: THREE.Group) {
     this.mountedRoot = playerRoot;
     this.setWeapon(this.weaponId);

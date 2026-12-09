@@ -19,6 +19,7 @@
     "tests/**/*.d.ts",
     "e2e/**/*.ts",
     "playwright.config.ts",
+    "playwright.production.config.ts",
     "packages/engine-core/src/legacy.d.ts"
   ]
 }

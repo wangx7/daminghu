@@ -25,6 +25,7 @@ function updateBootSplash(percent: number, label: string) {
   const clamped = Math.max(0, Math.min(100, percent));
   loadPercent.value = clamped;
   loadLabel.value = label;
+  if (!hasBootSplash.value) return;
   const line = document.getElementById('boot-progress-line');
   const text = document.getElementById('boot-progress-text');
   if (line) {
@@ -64,6 +65,10 @@ function clearRoomQueryParam() {
   } catch {
     // ignore
   }
+}
+
+function retryStartup() {
+  window.location.reload();
 }
 
 function onHomeEnter(landmarkId?: string) {
@@ -153,9 +158,13 @@ async function mountGame() {
         onChatBubble: (evt) => store.pushChatBubble(evt),
         onMatchEnd: (res) => store.setMatchResult(res),
         onOpenDivination: () => store.openDivination(),
+        onCloseDivination: () => store.closeDivination(),
         onOpenMagicArena: () => {
           store.magicArenaOpen = true;
           store.tabletopHud = game.value?.getTabletopHudSnapshot() ?? null;
+        },
+        onCloseMagicArena: () => {
+          store.magicArenaOpen = false;
         },
         onPostcardCaptured: (card) => {
           store.garageOpen = false;
@@ -169,6 +178,7 @@ async function mountGame() {
         playerName: store.playerNickname,
         initialVisitedIds: store.visitedLandmarks,
         initialQuality: readQuality(),
+        startHomeOrbit: store.homeOpen && !searchParams.has('nohome'),
         network: getP2PNetworkOptions(),
         surveyAssetBaseUrl: `${import.meta.env.BASE_URL}assets/survey/`,
         surveyManifestFile,
@@ -273,6 +283,7 @@ onBeforeUnmount(() => {
         :loading="initState === 'loading'"
         :load-percent="loadPercent"
         :load-label="loadLabel"
+        @retry="retryStartup"
         @enter="onHomeEnter"
         @friends="onHomeFriends"
         @join-invite="onHomeJoinInvite"

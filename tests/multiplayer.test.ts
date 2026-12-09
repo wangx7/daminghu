@@ -336,6 +336,45 @@ test('room host join: duplicate join message from same guest is idempotent and r
   assert.equal(sent.filter((m) => m.type === 'welcome').length, 2);
 });
 
+test('room guest nickname update syncs to host entity and broadcasts room_sync', () => {
+  const { platform } = createFakePlatform();
+  const room = new P2PRoomClient({}, null, platform);
+  const r = room as any;
+  r.status = 'connected';
+  r.isHost = true;
+  r.roomCode = 'DMH888';
+  r.localPlayerId = 'host-1';
+  const sent: any[] = [];
+  const fakeConn = {
+    peer: 'guest-rename',
+    open: true,
+    send: (msg: any) => sent.push(msg),
+    close: () => {},
+  };
+
+  r.handleClientMessage(fakeConn, { type: 'join', name: '旧名号', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+  r.handleClientMessage(fakeConn, { type: 'update_name', name: '明湖新侠' });
+
+  const member = room.getSnapshot().members.find((m) => m.id === 'guest-rename');
+  assert.equal(member?.name, '明湖新侠');
+  const syncs = sent.filter((m) => m.type === 'room_sync');
+  assert.ok(syncs.length >= 1);
+  assert.equal(
+    syncs[syncs.length - 1].members.find((m: any) => m.id === 'guest-rename')?.name,
+    '明湖新侠',
+  );
+
+  // 客机侧调用 setPlayerName 应发送 update_name 消息给房主
+  const guestRoom = new P2PRoomClient({}, null, platform);
+  const g = guestRoom as any;
+  const guestSent: any[] = [];
+  g.status = 'connected';
+  g.isHost = false;
+  g.hostConn = { open: true, send: (msg: any) => guestSent.push(msg) };
+  guestRoom.setPlayerName('历下剑客');
+  assert.deepEqual(guestSent, [{ type: 'update_name', name: '历下剑客' }]);
+});
+
 test('remote motion interpolation: Hermite interpolation, bounded dead reckoning, and teleport snap', () => {
   const samples = [
     { t: 1000, x: 0, y: 2, z: 0, yaw: 0, vx: 10, vy: 0, vz: 0 },

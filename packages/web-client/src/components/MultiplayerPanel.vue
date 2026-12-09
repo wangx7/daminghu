@@ -175,13 +175,13 @@ onBeforeUnmount(() => {
     <template v-if="!isConnected">
       <div class="hok-banner-card">
         <div class="hok-banner-badge">P2P 零延迟直连</div>
-        <strong class="ico-inline"><HudIcon name="globe" size="md" /> 王者同游 · 组队开黑大厅</strong>
+        <strong class="ico-inline"><HudIcon name="globe" size="md" /> 好友同游 · 组队开黑大厅</strong>
         <p>支持 1v1~5v5 红蓝阵营对抗、个人混战（FFA）及自由同游（双方持枪即可随时切磋，空手赏景 100% 免伤）！</p>
       </div>
 
       <div class="mp-field">
         <div class="mp-profile-row-head">
-          <label>召唤师昵称</label>
+          <label>游湖昵称</label>
           <button type="button" class="unequip-btn" @click="openProfileTab">
             <HudIcon name="user" size="xs" />
             <span>编辑头像 / 称号</span>

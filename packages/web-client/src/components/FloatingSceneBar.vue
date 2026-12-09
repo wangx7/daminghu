@@ -303,7 +303,7 @@ function triggerSeal(id: string, fn: () => void) {
     0 0 8px rgba(0, 0, 0, 0.65);
 }
 
-/* ===== 展开态：无框羽化悬浮天象器物 ===== */
+/* ===== 展开态：宣纸高对比悬浮天象浮条 ===== */
 .floating-scene-bar {
   position: absolute;
   top: max(10px, env(safe-area-inset-top));
@@ -315,16 +315,14 @@ function triggerSeal(id: string, fn: () => void) {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 8px 14px 6px;
-  border-radius: 26px;
-  background: radial-gradient(
-    ellipse 90% 95% at 50% 45%,
-    rgba(7, 16, 32, 0.64) 0%,
-    rgba(7, 16, 32, 0.36) 72%,
-    rgba(7, 16, 32, 0) 100%
-  );
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  padding: 10px 14px 8px;
+  border-radius: var(--radius-lg, 14px);
+  border: 1px solid var(--line-strong, rgba(38, 35, 31, 0.2));
+  background: var(--paper-elevated, rgba(252, 249, 242, 0.94));
+  color: var(--ink, #26231f);
+  box-shadow: var(--shadow-float, 0 10px 30px rgba(38, 35, 31, 0.16));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .floating-scene-bar.below-scoreboard {
@@ -528,16 +526,13 @@ function triggerSeal(id: string, fn: () => void) {
 .seal-name {
   max-width: 62px;
   font-size: 10.5px;
-  font-weight: 800;
-  color: rgba(255, 248, 232, 0.95);
+  font-weight: 700;
+  color: var(--ink, #26231f);
   text-align: center;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-shadow:
-    0 1px 4px rgba(0, 0, 0, 0.95),
-    0 0 8px rgba(0, 0, 0, 0.72);
 }
 
 /* ===== 手机竖屏（428x926 等）：顶栏下方单排轻浮六印，绝不挡牌坊主体与双轮盘 ===== */

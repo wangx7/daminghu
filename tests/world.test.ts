@@ -899,7 +899,10 @@ test('rendering performance architecture: static batching, lazy snow, vegetation
 test('whole-lake far terrain matches shoreline heights and yields its own chunk to near terrain', () => {
   const scene = new THREE.Scene();
   const material = new THREE.MeshBasicMaterial();
-  const world = new ChunkWorld(scene, material);
+  // 使用与 Worker 相同的结构化克隆边界，确保传输后球体、索引和高度仍有效。
+  const world = new ChunkWorld(scene, material, null, 'summer', true);
+  const data = ChunkWorld.generateTerrain('summer');
+  world._buildMacroTerrain(structuredClone(data));
   const macro = scene.getObjectByName('MacroTerrainLOD')!;
   const width = WORLD.MAX_X - WORLD.MIN_X;
   const depth = WORLD.MAX_Z - WORLD.MIN_Z;

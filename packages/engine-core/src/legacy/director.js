@@ -162,7 +162,8 @@ export class DirectorMode {
       this._appliedShot = this.shotIdx;
       this.sky.setMode(shot.timeMode);
       this.sky.setChaoranLit(shot.chaoranLit);
-      this.world.primeAround(shot.from[0], shot.from[2], 3);
+      // 远处已有完整地形底图，按帧预算补齐细节，避免切镜时一次性生成数十块。
+      this.world.primeAround(shot.from[0], shot.from[2], 1);
       this.onCaptionChange?.(shot.title, shot.subtitle);
     }
 

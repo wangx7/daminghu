@@ -1902,7 +1902,15 @@ function buildFeaturedDocks(solidMat, glowMat, collider, snowMeshes) {
   return grp;
 }
 
-export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, replacedIds = null, addSurveyFallback) {
+export function buildFullLakeBuildings(...args) {
+  const steps = buildFullLakeBuildingSteps(...args);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+// 同步入口一次执行完；异步启动可在各组建筑之间绘制进度并处理输入。
+export function* buildFullLakeBuildingSteps(scene, solidMat, collider, snowMeshes, replacedIds = null, addSurveyFallback) {
   const has = (...keys) => !!(replacedIds && keys.some((k) => replacedIds.has(k)));
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -1917,6 +1925,7 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, re
     scene.add(buildOceanWorld(solidMat, glowMat, collider, snowMeshes));
   }
 
+  yield 0.25;
   // 2. 北岸网红「湖畔雨荷」+ 明湖宝鼎
   let yuhe;
   if (has('yuhe', '湖畔雨荷')) {
@@ -1962,6 +1971,7 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, re
     else scene.add(build(snowMeshes));
   }
 
+  yield 0.6;
   // 4. 湖心 & 环湖 14 座名亭（按真实形制差异化构建）
   const PAVILION_ALIASES = {
     天心水面亭: ['tianxin_pavilion'],
@@ -1989,6 +1999,7 @@ export function buildFullLakeBuildings(scene, solidMat, collider, snowMeshes, re
     scene.add(buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, snowMeshes));
   }
 
+  yield 0.85;
   // 5. OSM 真实景名与湖心岛标识碑 + 钟楼台基遗址与花笑廊 + 五大湖心古岛精装 + 核心画舫码头牌楼
   scene.add(buildOsmScenicSteles(solidMat, collider, snowMeshes));
   scene.add(buildOsmSpecialSites(solidMat, glowMat, collider, snowMeshes));

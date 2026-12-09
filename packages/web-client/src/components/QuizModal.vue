@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { pickQuizQuestion, type QuizQuestion } from '@daminghu/shared';
 import { useGameStore } from '../stores/gameStore';
 import HudIcon from './HudIcon.vue';
@@ -61,6 +61,21 @@ function closeIfAllowed() {
   if (quiz.value?.mandatory) return;
   store.activeQuiz = null;
 }
+
+function onKeyDown(e: KeyboardEvent) {
+  if (!quiz.value || e.isComposing || e.code !== 'Escape') return;
+  if (quiz.value.mandatory) return;
+  e.preventDefault();
+  closeIfAllowed();
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown);
+});
 </script>
 
 <template>

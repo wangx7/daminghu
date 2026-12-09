@@ -148,7 +148,20 @@ function clearLongPress() {
 
 function onWindowPointerDown(e: PointerEvent) {
   if (e.pointerType !== 'touch' && !window.matchMedia('(pointer: coarse)').matches) return;
-  if (store.homeOpen || store.garageOpen || store.toolWheelOpen || store.chatOpen || isCar.value) return;
+  if (
+    store.homeOpen ||
+    store.garageOpen ||
+    store.toolWheelOpen ||
+    store.chatOpen ||
+    store.divinationOpen ||
+    store.magicArenaOpen ||
+    !!store.activeQuiz ||
+    !!store.postcard ||
+    !!store.matchResult ||
+    isCar.value
+  ) {
+    return;
+  }
   const target = e.target;
   if (target instanceof Element && target.closest('button, input, textarea, .m-joy-zone')) return;
   const inBottomRight =
@@ -287,8 +300,32 @@ function isMobileDrivingDevice(): boolean {
   if (typeof window === 'undefined') return false;
   return (
     window.matchMedia('(pointer: coarse)').matches ||
-    window.matchMedia('(max-width: 900px)').matches
+    window.matchMedia('(max-width: 960px)').matches
   );
+}
+
+function isModalBlockingInput(): boolean {
+  return (
+    store.homeOpen ||
+    store.garageOpen ||
+    store.toolWheelOpen ||
+    store.chatOpen ||
+    !!store.activeQuiz ||
+    store.divinationOpen ||
+    store.magicArenaOpen ||
+    !!store.postcard ||
+    !!store.matchResult
+  );
+}
+
+function syncAutoGas() {
+  const autoGas = isCar.value && !held.CarBrake && !isModalBlockingInput() && isMobileDrivingDevice();
+  props.game?.setVirtualKey('CarGas', autoGas);
+}
+
+function onWindowFocusOrVisibility() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  syncAutoGas();
 }
 
 // QQ飞车手游习惯：移动端上车自动前进，按住「倒车」或打开弹层时暂停自动油门；桌面端不受影响
@@ -304,19 +341,27 @@ watch(
       !!store.activeQuiz,
       store.divinationOpen,
       store.magicArenaOpen,
+      !!store.postcard,
+      !!store.matchResult,
     ] as const,
-  ([inCar, braking, home, garage, wheel, chat, quiz, divination, magic]) => {
-    const blocked = home || garage || wheel || chat || quiz || divination || magic;
-    const autoGas = inCar && !braking && !blocked && isMobileDrivingDevice();
-    props.game?.setVirtualKey('CarGas', autoGas);
+  () => {
+    syncAutoGas();
   },
   { immediate: true },
+);
+
+watch(
+  () => isModalBlockingInput(),
+  (blocked) => {
+    if (blocked) releaseAllInputs(false);
+  },
 );
 
 watch(
   () => store.hud.vehicle,
   () => {
     releaseAllInputs();
+    syncAutoGas();
   },
 );
 
@@ -325,6 +370,9 @@ onMounted(() => {
   window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
   window.addEventListener('pointerup', onWindowPointerUp, { passive: true });
   window.addEventListener('pointercancel', onWindowPointerUp, { passive: true });
+  window.addEventListener('focus', onWindowFocusOrVisibility);
+  window.addEventListener('resize', syncAutoGas, { passive: true });
+  document.addEventListener('visibilitychange', onWindowFocusOrVisibility);
 });
 
 onBeforeUnmount(() => {
@@ -332,6 +380,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onWindowPointerMove);
   window.removeEventListener('pointerup', onWindowPointerUp);
   window.removeEventListener('pointercancel', onWindowPointerUp);
+  window.removeEventListener('focus', onWindowFocusOrVisibility);
+  window.removeEventListener('resize', syncAutoGas);
+  document.removeEventListener('visibilitychange', onWindowFocusOrVisibility);
   releaseAllInputs(true);
 });
 </script>
@@ -363,14 +414,46 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 右侧：空手漫游时只留一个半透明图标「跳」；持兵器/烟花时按情境出现图标操作键 -->
-      <div v-if="!hasWeapon && !isFireworkEquipped" class="m-roam-actions">
+      <!-- 右侧：空手漫游时提供跳跃/飞行控制与轻量化工具轮盘入口；持兵器/烟花时按情境出现操作键 -->
+      <div v-if="!hasWeapon && !isFireworkEquipped" class="m-roam-actions" :class="{ 'm-heli-actions': isHeli }">
+        <div v-if="isHeli" class="m-heli-sub">
+          <button
+            type="button"
+            class="m-mini-btn m-heli-exit interactive"
+            aria-label="跳伞或下机"
+            @pointerdown="(e) => onTap(() => game?.toggleHeli(), e)"
+          >
+            <HudIcon name="exit-ride" size="sm" />
+          </button>
+          <button
+            type="button"
+            class="m-mini-btn interactive"
+            :class="{ active: held.KeyC }"
+            aria-label="直升机下降"
+            @pointerdown="(e) => setHold('KeyC', true, e)"
+            @pointerup="(e) => setHold('KeyC', false, e)"
+            @pointercancel="(e) => setHold('KeyC', false, e)"
+            @lostpointercapture="(e) => setHold('KeyC', false, e)"
+            @pointerleave="(e) => setHold('KeyC', false, e)"
+          >
+            <HudIcon name="arrow-down" size="sm" />
+          </button>
+        </div>
+        <button
+          v-else
+          type="button"
+          class="m-tool-fab interactive fade-when-idle"
+          aria-label="打开随身工具轮盘"
+          @pointerdown="(e) => onTap(() => emit('open-tools'), e)"
+        >
+          <HudIcon name="sparkle" size="sm" />
+        </button>
         <button
           v-if="!isPassiveRide"
           type="button"
           class="m-jump-btn interactive fade-when-idle"
           :class="{ active: held.Space || held.ShiftLeft }"
-          aria-label="轻功跳跃"
+          :aria-label="isHeli ? '直升机爬升' : isParachute ? '重新召唤直升机' : isBoat ? '划船加速' : '轻功跳跃'"
           @pointerdown="onMoveSkillDown"
           @pointerup="onMoveSkillUp"
           @pointercancel="onMoveSkillUp"
@@ -383,6 +466,29 @@ onBeforeUnmount(() => {
 
       <div v-else class="m-combat-actions">
         <div class="m-combat-sub">
+          <button
+            v-if="isHeli"
+            type="button"
+            class="m-mini-btn m-heli-exit interactive"
+            aria-label="跳伞或下机"
+            @pointerdown="(e) => onTap(() => game?.toggleHeli(), e)"
+          >
+            <HudIcon name="exit-ride" size="sm" />
+          </button>
+          <button
+            v-if="isHeli"
+            type="button"
+            class="m-mini-btn interactive"
+            :class="{ active: held.KeyC }"
+            aria-label="直升机下降"
+            @pointerdown="(e) => setHold('KeyC', true, e)"
+            @pointerup="(e) => setHold('KeyC', false, e)"
+            @pointercancel="(e) => setHold('KeyC', false, e)"
+            @lostpointercapture="(e) => setHold('KeyC', false, e)"
+            @pointerleave="(e) => setHold('KeyC', false, e)"
+          >
+            <HudIcon name="arrow-down" size="sm" />
+          </button>
           <button
             v-if="hasWeapon"
             type="button"
@@ -406,7 +512,7 @@ onBeforeUnmount(() => {
             type="button"
             class="m-mini-btn interactive"
             :class="{ active: held.Space || held.ShiftLeft }"
-            aria-label="跳跃"
+            :aria-label="isHeli ? '直升机爬升' : isParachute ? '重新召唤直升机' : '跳跃'"
             @pointerdown="onMoveSkillDown"
             @pointerup="onMoveSkillUp"
             @pointercancel="onMoveSkillUp"

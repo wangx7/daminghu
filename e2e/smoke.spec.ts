@@ -202,3 +202,27 @@ test('enters Huxin Magic Arena, launches Gomoku, inspects rules/hint, and exits 
 
   assertCleanDiagnostics(diag);
 });
+
+test('Enter enters once and the small-screen menu keeps keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('.home-enter')).toBeVisible({ timeout: 45_000 });
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.menu-seal')).toBeVisible();
+  await expect(page.locator('.chat-text-input')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.chat-text-input')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.locator('.menu-seal').click();
+  await expect(page.locator('.menu-player-pill')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('.menu-sheet :focus')).toHaveCount(1);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.menu-player-pill')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu-seal')).toBeFocused();
+  // 回湖后空格仍用于跳跃，不能同时触发头像按钮。
+  await page.keyboard.press('Space');
+  await expect(page.locator('.menu-sheet')).toHaveCount(0);
+  await expect(page.locator('.menu-seal')).toBeVisible();
+});
