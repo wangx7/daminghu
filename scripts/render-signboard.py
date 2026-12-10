@@ -247,8 +247,7 @@ def render_one(spec: dict) -> str:
     out_w = max(64, int(round(vw * out_scale)))
     out_h = max(64, int(round(vh * out_scale)))
     img = img.resize((out_w, out_h), Image.Resampling.LANCZOS).convert("RGB")
-    if not is_hero:
-        img = img.quantize(colors=128)
+    img = img.quantize(colors=64 if is_hero else 128)
     if flip_y:
         img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 

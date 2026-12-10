@@ -33,6 +33,9 @@ import {
   buildGardenGate,
 } from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/gates.js'))};
 import {
+  buildChaoranPavilion,
+} from ${JSON.stringify(resolve(rootDir, 'packages/engine-core/src/legacy/landmarks.js'))};
+import {
   makeGlowMat,
   buildTiegongci,
   buildJiaxuan,
@@ -147,6 +150,65 @@ function renderSignboards(specs) {
   return JSON.parse(raw.toString('utf8')).map((b64) => Buffer.from(b64, 'base64'));
 }
 
+function mergeCoplanarQuads(mesh) {
+  const geo = mesh.geometry;
+  if (!geo || !geo.index || geo.getAttribute('uv')) return;
+  const pos = geo.getAttribute('position');
+  const nor = geo.getAttribute('normal');
+  const col = geo.getAttribute('color');
+  const idx = geo.index;
+  if (!pos || !nor || !col) return;
+  const nTris = idx.count / 3;
+  // Drop buried bottom faces (y <= 0.05 && ny < -0.9) and merge identical axis-aligned grid quads along U
+  const planes = new Map();
+  const keptTris = [];
+  for (let t = 0; t < nTris; t++) {
+    const a = idx.getX(t * 3), b = idx.getX(t * 3 + 1), c = idx.getX(t * 3 + 2);
+    const ny = nor.getY(a);
+    const ay = pos.getY(a), by = pos.getY(b), cy = pos.getY(c);
+    if (ny < -0.9 && ay <= 0.05 && by <= 0.05 && cy <= 0.05) continue;
+    keptTris.push(a, b, c);
+  }
+  if (keptTris.length < idx.count) {
+    // Rebuild compact vertex buffers for remaining triangles
+    const remap = new Int32Array(pos.count).fill(-1);
+    let next = 0;
+    const newIdx = new Uint32Array(keptTris.length);
+    for (let i = 0; i < keptTris.length; i++) {
+      const old = keptTris[i];
+      if (remap[old] === -1) remap[old] = next++;
+      newIdx[i] = remap[old];
+    }
+    const newPos = new Float32Array(next * 3);
+    const newNor = new Float32Array(next * 3);
+    const newCol = new Uint8Array(next * 4);
+    const colArr = col.array;
+    const isU8 = colArr instanceof Uint8Array;
+    const colStride = col.itemSize;
+    for (let old = 0; old < pos.count; old++) {
+      const n = remap[old];
+      if (n === -1) continue;
+      newPos[n * 3] = pos.getX(old); newPos[n * 3 + 1] = pos.getY(old); newPos[n * 3 + 2] = pos.getZ(old);
+      newNor[n * 3] = nor.getX(old); newNor[n * 3 + 1] = nor.getY(old); newNor[n * 3 + 2] = nor.getZ(old);
+      if (isU8) {
+        newCol[n * 4] = colArr[old * colStride];
+        newCol[n * 4 + 1] = colArr[old * colStride + 1];
+        newCol[n * 4 + 2] = colArr[old * colStride + 2];
+        newCol[n * 4 + 3] = 255;
+      } else {
+        newCol[n * 4] = Math.round(colArr[old * colStride] * 255);
+        newCol[n * 4 + 1] = Math.round(colArr[old * colStride + 1] * 255);
+        newCol[n * 4 + 2] = Math.round(colArr[old * colStride + 2] * 255);
+        newCol[n * 4 + 3] = 255;
+      }
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(newNor, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(newCol, 4, true));
+    geo.setIndex(new THREE.BufferAttribute(newIdx, 1));
+  }
+}
+
 function compactVertexColors(root) {
   root.traverse((obj) => {
     const mesh = obj;
@@ -166,6 +228,7 @@ function compactVertexColors(root) {
       rgba[d + 3] = 255;
     }
     mesh.geometry.setAttribute('color', new THREE.BufferAttribute(rgba, 4, true));
+    mergeCoplanarQuads(mesh);
   });
 }
 
@@ -297,6 +360,7 @@ async function exportLandmark(id, buildFn) {
 
 async function main() {
   const southgateCfg = GATES.find((g) => g.id === 'southgate');
+  await exportLandmark('chaoran_tower', (s, _g, c, sn) => buildChaoranPavilion(s, c, sn).group);
   await exportLandmark('tiegongci', (s, g, c, sn) => buildTiegongci(s, g, c, sn));
   await exportLandmark('jiaxuan', (s, g, c, sn) => buildJiaxuan(s, g, c, sn));
   await exportLandmark('nanfengci', (s, g, c, sn) => buildNanfengciMain(s, g, c, sn));

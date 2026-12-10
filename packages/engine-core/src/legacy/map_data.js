@@ -517,6 +517,35 @@ export const BRIDGES = [
       if (b.name === '园内拱桥' && Math.abs(b.x1 - 372) < 3 && Math.abs(b.z1 - 48) < 3) {
         return { ...b, name: '水西桥' };
       }
+      if (b.name === '齐鲁桥') {
+        // I 区实景核查：应为「齐音桥」（得名于明·王象春《齐音》）
+        return { ...b, name: '齐音桥' };
+      }
+      if (b.name === '正谊桥') {
+        // I 区实景核查：正谊桥为景区最高单孔石拱桥（单侧 25 级台阶）
+        return { ...b, arch: 3.4 };
+      }
+      if (b.name === '柳烟桥') {
+        // I 区实景核查：平坦细长的石板桥
+        return { ...b, arch: 0.45 };
+      }
+      if (b.name === '兰青桥') {
+        // I 区实景核查：矮桥身石桥
+        return { ...b, arch: 0.6 };
+      }
+      if (b.style === 'zigzag_wood' && Math.abs(b.x1 + 519) < 8) {
+        // J 区实景核查：稼轩祠北侧七曲石桥（直连藕亭/九曲亭）
+        return { ...b, name: '七曲石桥' };
+      }
+      if (b.name === '双桥') {
+        // C 区实景核查：铁公祠双桥为双排四孔低平石板桥+桥下水闸，非高拱桥
+        return { ...b, arch: 0.35 };
+      }
+      if (b.name === '幼安桥') {
+        // A 区实景核查：幼安桥为近乎平的平板低栏桥
+        const [dx, dz] = BRIDGE_IMAGERY_OFFSETS.get('幼安桥') || [0, 0];
+        return { ...b, x1: b.x1 + dx, z1: b.z1 + dz, x2: b.x2 + dx, z2: b.z2 + dz, arch: 0.45 };
+      }
       const bambooHarbor = isBambooHarborBridge(b);
       const offset = b.name !== '鹊华路' || bambooHarbor ? BRIDGE_IMAGERY_OFFSETS.get(b.name) : undefined;
       if (offset) {
@@ -531,18 +560,18 @@ export const BRIDGES = [
       return b;
     }),
   {
-    // 湖西桥（按 OSM way 577161524 实景归位）：跨西岸通航渠，西接西护城河，拱高 2.6m 保通航净空（两端落干地 z=-10 / z=13）。
+    // 湖西桥（按 OSM way 577161524 + B 区实景档案归位）：大明湖最西功能性平桥，跨西岸通航渠，西接西护城河（与烟波微拱桥形态区分）。
     name: '湖西桥',
-    style: 'arch',
+    style: 'flat',
     x1: -867,
     z1: -10,
     x2: -867,
     z2: 13,
     width: 4.8,
-    arch: 2.6,
+    arch: 0.35,
   },
   {
-    // 烟波桥（随实景西岸通航渠归位）：中线精确对齐西岸环湖观光车道 (x=-821)。
+    // 烟波桥（B 区实景档案：湖西唯二微拱桥之一，桥面起伏小、远看近乎平直）：中线对齐西岸环湖观光车道 (x=-821)。
     name: '烟波桥',
     style: 'arch',
     x1: -821,
@@ -550,10 +579,10 @@ export const BRIDGES = [
     x2: -821,
     z2: 14,
     width: 6.5,
-    arch: 2.2,
+    arch: 0.9,
   },
   {
-    // 柳岸桥：西南门进园沿湖岸北行不远的小拱桥，倒影成月（实景桥名见老百晓/齐鲁壹点）
+    // 柳岸桥（A/B 区实景档案：小巧微拱桥，倒影成月）：西南门进园沿湖岸北行不远
     name: '柳岸桥',
     style: 'arch',
     x1: -824,
@@ -561,7 +590,7 @@ export const BRIDGES = [
     x2: -824,
     z2: 184,
     width: 6.4,
-    arch: 2.2,
+    arch: 1.0,
   },
   // ====== Phase 1 护城河跨河桥梁（严格按 OSM 实景桥位） ======
   {
@@ -789,7 +818,7 @@ export const LANDMARKS = [
   {
     id: 'mingchang', name: '明昌钟亭', tag: '金代古钟',
     x: 355, z: -331, spawnX: 355, spawnZ: -314, spawnYaw: Math.PI,
-    poem: '东北岸南丰祠与藕神祠间的古钟亭，内悬金代明昌年间所铸古铁钟，为明湖古景之一。',
+    poem: '南丰祠内晏公台上的四角重檐八柱古钟亭，内悬金代明昌年间所铸龙钮八卦古铁钟，为明湖古景之一。',
     built: true,
   },
   {
@@ -861,7 +890,7 @@ export const LANDMARKS = [
   {
     id: 'eastgate', name: '大明湖东门', tag: '东北主入口',
     x: 519, z: -382, spawnX: 532, spawnZ: -382, spawnYaw: -Math.PI / 2,
-    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间小青瓦彩绘大门与绿球灌木迎客。',
+    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，五间六柱满绘彩画小青瓦大门与绿球灌木迎客，悬舒同题红底金字「大明湖」匾。',
     built: true,
   },
   {

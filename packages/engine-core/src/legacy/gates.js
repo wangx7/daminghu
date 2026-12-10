@@ -60,7 +60,7 @@ export const GATES = [
     openingRadius: 22,
     style: 'north_city_arch',
     sign: '大明湖',
-    backSign: '大明湖',
+    backSign: '北渚',
     poem: '大明湖北岸主入口，青砖灰石仿古城墙半圆券拱门，顶列雉堞城垛，门前双石狮雄踞，外接北门护城河桥，内邻明湖楼与北极阁。',
     status: 'verified',
   },
@@ -78,7 +78,7 @@ export const GATES = [
     style: 'east_painted_gate',
     sign: '大明湖',
     backSign: '鹊华烟雨',
-    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，三开间四柱小青瓦彩绘单檐大门，绿球灌木迎客，悬红底金字「大明湖」匾。',
+    poem: '大明湖东北侧主入口，朝东正对鹊华路北广场，五间六柱前后双柱列小青瓦满绘彩画大门，三级青石台阶与绿球灌木迎客，悬舒同题红底金字「大明湖」匾。',
     status: 'verified',
   },
   {
@@ -112,7 +112,7 @@ export const GATES = [
     style: 'citygate',
     sign: '老东门',
     backSign: '大明湖',
-    poem: '济南老东门（齐川门历史意象）青砖城台重檐城门楼，朝东临护城河与老东门码头，西通小东湖景区。',
+    poem: '济南内城东门「齐川门」（老东门）历史遗址节点，原城门已不存，现以青石遗址铺装与低矮城基界碑铭记古城旧址。',
     status: 'built',
   },
   {
@@ -128,7 +128,7 @@ export const GATES = [
     openingRadius: 30,
     style: 'swgate_complex',
     sign: '大明湖',
-    backSign: '藕香荷韵',
+    backSign: '湖光山色',
     poem: '大明湖西南角主入口，翠绿琉璃瓦重檐歇山二层门楼配六柱前抱厦门廊、大红宫灯与云片造型松，入园正对毛泽东《采桑子·重阳》黑金词碑。',
     status: 'built',
   },
@@ -235,8 +235,10 @@ function addGuardianLions(group, gate, solidMat, collider, spreadX, frontZ, face
 // 1) 正南门黄色琉璃瓦五间六柱七楼大牌坊（1:1 复刻南门实景：六根朱红主柱 + 六对前后斜撑红戗柱 + 高大抱鼓石 + 青绿彩绘斗拱 + 黄琉璃三阶七楼 + 左侧大眀湖古碑，开阔通透直望湖面！）
 export function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
-  // 开阔青石牌坊台基铺地
-  v.box(-12, 0, -3, 12, 0, 3, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+  // 开阔柔和青石牌坊台基铺地（去黑白棋盘格）
+  const PAVE_A = 0xb8b4a8;
+  const PAVE_B = 0xada99d;
+  v.box(-23, 0, -4, 23, 0, 5, (x, y, z) => (Math.floor(x / 2) + Math.floor(z / 2)) & 1 ? PAVE_A : PAVE_B);
 
   // 六根朱红主柱（五开间：明间净宽 5m，左右次间各 2m，左右梢间各 2m）+ 六座高大灰石抱鼓石 + 六对前后斜撑红戗柱！
   for (const cx of [-9, -6, -3, 3, 6, 9]) {
@@ -285,6 +287,27 @@ export function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   v.box(-14, 0, 2, -12, 1, 4, C.STONE_D);
   v.box(-13, 2, 3, -13, 5, 3, C.STONE);
   v.set(-13, 6, 3, C.STONE_D);
+
+  // G 区实景关键色：两侧对称仿明式门房（绿琉璃筒瓦歇山卷棚顶 + 红柱透窗，与黄琉璃牌坊形成强烈黄绿对比）+ 房前雕栏白石小桥！
+  for (const s of [-1, 1]) {
+    const mx0 = s < 0 ? -22 : 16;
+    const mx1 = s < 0 ? -16 : 22;
+    v.box(mx0, 1, -3, mx1, 4, 1, (x, y, z) => {
+      if (y === 1) return C.STONE_D;
+      if (Math.abs(x) === 16 || Math.abs(x) === 22) return C.RED;
+      if (z === 1 && y >= 2 && y <= 3 && ((x & 1) === 0)) return C.RED_D; // 透窗红柱
+      return C.WALL_W;
+    });
+    // 绿琉璃筒瓦歇山卷棚顶
+    v.box(mx0 - 1, 5, -4, mx1 + 1, 5, 2, C.ROOF_GREEN);
+    v.box(mx0, 6, -3, mx1, 6, 1, C.ROOF_GREEN_D);
+    v.box(mx0 + 1, 7, -2, mx1 - 1, 7, 0, C.ROOF_GREEN);
+    // 房前雕栏白石小桥（z=3..5）
+    const bx = s * 19;
+    v.box(bx - 2, 0, 3, bx + 2, 0, 5, C.MARBLE);
+    v.set(bx - 2, 1, 3, C.MARBLE).set(bx + 2, 1, 3, C.MARBLE);
+    v.set(bx - 2, 1, 5, C.MARBLE).set(bx + 2, 1, 5, C.MARBLE);
+  }
   glow.set(-5, 5, 1, C.LANTERN).set(5, 5, 1, C.LANTERN);
   glow.set(-5, 5, -1, C.LANTERN).set(5, 5, -1, C.LANTERN);
 
@@ -293,7 +316,7 @@ export function buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes) {
   g.add(buildRoofTiles(
     v,
     solidMat,
-    (color, y) => y >= 7 && (color === C.GLAZE_Y || color === C.GLAZE_YD),
+    (color, y) => (y >= 7 && (color === C.GLAZE_Y || color === C.GLAZE_YD)) || (y >= 5 && (color === C.ROOF_GREEN || color === C.ROOF_GREEN_D)),
     () => true,
   ));
   // 实景南门牌坊为红底金字「大明湖」，外贴于明间额枋前外侧，仰视 0 遮挡！
@@ -405,49 +428,53 @@ export function buildSePlazaGate(gate, solidMat, glowMat, collider, snowMeshes) 
 // 3A) 实景大明湖北门：青砖灰石仿古城墙半圆券拱门 + 雉堞城垛女墙 + 门前双石狮（1:1 复刻北门实景照！）
 export function buildNorthCityArchGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
+  // 实景青灰条石砌体（柔和暖灰石色层次，消除高反差黑白棋盘格）
   const brickTex = (x, y, z) => {
-    const k = (x + y * 2 + z) & 3;
-    return k === 0 ? C.STONE : (k === 1 ? C.STONE_D : C.BRICK);
+    const h = ((x * 3 + y * 5 + z * 2) & 7);
+    if (h === 0 || h === 4) return 0xa8a499;
+    if (h === 1 || h === 5) return 0x9b978c;
+    if (h === 2 || h === 6) return 0x8f8c82;
+    return 0x848178;
   };
 
-  // 门前与门洞青石铺地
-  v.box(-14, 0, -6, 14, 0, 6, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+  // 门前与门洞青石铺地（柔和低反差条石）
+  v.box(-14, 0, -6, 14, 0, 6, (x, y, z) => (((x >> 1) + (z >> 1)) & 1) ? 0xb4b0a5 : 0xa6a297);
 
   // 厚重青砖城门主台（x ∈ [-11..11], z ∈ [-3..3], y ∈ [1..9]），正中留出半圆券拱大石门洞
   for (let x = -11; x <= 11; x++) {
     for (let y = 1; y <= 9; y++) {
-      // 半圆石券拱洞：下半部 x ∈ [-3..3], y <= 3；上半部以 (0, 3.5) 为圆心半径 3.6 的半圆拱
+      // 半圆石券拱洞：下半部 x ∈ [-3..3], y <= 3；上半部以 (0, 3.2) 为圆心半径 3.65 的半圆拱
       const inLowerArch = Math.abs(x) <= 3 && y <= 3;
-      const archR = Math.hypot(x, y - 3.3);
-      const inUpperArch = y >= 4 && archR < 3.55;
+      const archR = Math.hypot(x, y - 3.2);
+      const inUpperArch = y >= 4 && archR < 3.65;
       if (inLowerArch || inUpperArch) continue;
-      const isArchRim = (y >= 4 && archR >= 3.55 && archR <= 4.55) || (Math.abs(x) === 4 && y <= 4);
+      const isArchRim = (y >= 4 && archR >= 3.65 && archR <= 4.65) || (Math.abs(x) === 4 && y <= 4);
       for (let z = -3; z <= 3; z++) {
-        const col = isArchRim && Math.abs(z) === 3 ? C.MARBLE : brickTex(x, y, z);
+        const col = isArchRim && Math.abs(z) === 3 ? 0xcac6bc : brickTex(x, y, z);
         v.set(x, y, z, col);
       }
     }
   }
 
   // 主台顶沿浅灰条石压顶线 + 整齐带箭孔的城垛女墙（y = 10..11）
-  v.box(-11, 9, -3, 11, 9, -3, C.STONE);
-  v.box(-11, 9, 3, 11, 9, 3, C.STONE);
+  v.box(-11, 9, -3, 11, 9, -3, 0xb8b4aa);
+  v.box(-11, 9, 3, 11, 9, 3, 0xb8b4aa);
   for (let x = -11; x <= 11; x++) {
     const isCrenel = ((x + 12) % 3) !== 0; // 2 格宽城垛 + 1 格垛口
     if (isCrenel) {
-      v.set(x, 10, -3, C.STONE_D).set(x, 11, -3, C.STONE);
-      v.set(x, 10, 3, C.STONE_D).set(x, 11, 3, C.STONE);
+      v.set(x, 10, -3, 0x9b988e).set(x, 11, -3, 0xb0aca2);
+      v.set(x, 10, 3, 0x9b988e).set(x, 11, 3, 0xb0aca2);
     }
   }
 
-  // 东西两翼低一级古城墙衔接段（x ∈ [-17..-12] 与 [12..17]，y = 1..7 + 城垛 y = 8）
+  // 东西两翼低一级古城墙衔接段（x ∈ [-20..-12] 与 [12..20]，y = 1..7 + 城垛 y = 8）
   for (const s of [-1, 1]) {
-    const x0 = s < 0 ? -17 : 12;
-    const x1 = s < 0 ? -12 : 17;
+    const x0 = s < 0 ? -20 : 12;
+    const x1 = s < 0 ? -12 : 20;
     v.box(x0, 1, -2, x1, 7, 2, brickTex);
     for (let x = x0; x <= x1; x++) {
-      if (((x + 20) % 3) !== 0) {
-        v.set(x, 8, -2, C.STONE).set(x, 8, 2, C.STONE);
+      if (((x + 24) % 3) !== 0) {
+        v.set(x, 8, -2, 0xaba79d).set(x, 8, 2, 0xaba79d);
       }
     }
   }
@@ -477,49 +504,85 @@ export function buildNorthCityArchGate(gate, solidMat, glowMat, collider, snowMe
   return g;
 }
 
-// 3B) 实景大明湖东门：局部 +Z 为正面（配合 rotY = +π/2 正朝正东 +X 鹊华路广场！），三开间四柱单檐小青瓦彩绘大门 + 红底金匾 + 门前双石狮与双大绿球灌木
+// 3B) 实景大明湖东门：局部 +Z 为正面（配合 rotY = +π/2 正朝正东 +X 鹊华路广场！），
+//     五间六柱（前后双柱列共 12 柱）廊式满绘苏式彩画大门 + 梢间红色木格栅门 + 三级灰石台阶 + 红底金字「大明湖」匾 + 两侧白粉墙与绿球灌木
 export function buildEastPaintedGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
-  // 门前开阔青石砖大广场铺装（局部 +Z 为东侧前广场，-Z 为西侧入园步道）
-  v.box(-17, 0, -5, 17, 0, 9, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
+  const PLAZA_A = 0xb8b4a8;
+  const PLAZA_B = 0xada99d;
+  const TILE_GRAY = 0x525a63;
+  const TILE_GRAY_D = 0x454d56;
+  const RIDGE_GRAY = 0x9aa2ab;
+  const PAINT_BLUE = 0x1e5c9e;
+  const PAINT_GREEN = 0x1d8a5e;
+  const PAINT_GOLD = 0xd9a838;
 
-  // 四根通透朱红立柱（三开间：中开间净宽 5m，左右次间 3m）+ 汉白玉柱础
-  for (const cx of [-7, -3, 3, 7]) {
-    v.set(cx, 1, 0, C.MARBLE);
-    v.box(cx, 2, 0, cx, 6, 0, C.RED);
+  // 门前开阔柔和青石板大广场（局部 +Z 为东侧前广场，-Z 为西侧入园步道，去除棋盘格）
+  v.box(-20, 0, -6, 20, 0, 9, (x, y, z) => (Math.floor(x / 2) + Math.floor(z / 2)) & 1 ? PLAZA_A : PLAZA_B);
+  // 门前三级灰石踏步感台基（柔和微抬，确保连续步行零卡顿）
+  v.box(-12, 0, -3, 12, 0, 4, PLAZA_A);
+
+  // 五开间六柱（前后双柱列 z=-2, +2，共 12 根朱红立柱 + 汉白玉柱础）
+  // 明间 [-3..3] 净宽 5m、次间 [-7..-3]/[3..7] 敞通、梢间 [-11..-7]/[7..11] 装红色木格栅门
+  const colXs = [-11, -7, -3, 3, 7, 11];
+  for (const cx of colXs) {
+    for (const cz of [-2, 2]) {
+      v.set(cx, 1, cz, C.MARBLE);
+      v.box(cx, 2, cz, cx, 6, cz, C.RED);
+    }
   }
-  // 左右梢间外侧朱红花格屏风窗
+  // 梢间（[-10..-8] 与 [8..10]）红色木格栅门与矮石裙
   for (const s of [-1, 1]) {
-    const fx = s * 7;
+    const x0 = s < 0 ? -10 : 8;
+    const x1 = s < 0 ? -8 : 10;
+    v.box(x0, 1, 0, x1, 1, 0, C.STONE);
+    for (let x = x0; x <= x1; x++) {
+      v.set(x, 2, 0, C.RED_D).set(x, 4, 0, C.RED_D).set(x, 5, 0, C.RED);
+      if (x === s * 9) v.box(x, 2, 0, x, 5, 0, C.RED_D);
+    }
+    // 外梢柱侧翼透空红木花格屏风
+    const fx = s * 11;
+    v.box(fx, 1, -1, fx, 1, 1, C.STONE);
     v.set(fx, 2, -1, C.RED_D).set(fx, 4, -1, C.RED_D).set(fx, 2, 1, C.RED_D).set(fx, 4, 1, C.RED_D);
   }
 
-  // 柱头青蓝绿金彩绘额枋与斗拱（复刻东门实景绚丽苏式彩画！）
-  v.box(-7, 6, 0, 7, 6, 0, (x) => (x & 1) ? C.CYAN : C.ROOF_GREEN);
-  v.box(-8, 7, -1, 8, 7, 1, (x, y, z) => {
-    if (Math.abs(z) === 1) return (x & 1) ? C.ROOF_GREEN : C.CYAN;
+  // 檐下满绘绚丽青蓝绿金苏式彩画额枋与斗拱（复刻实景东门最高密度满绘彩画！）
+  for (let x = -11; x <= 11; x++) {
+    const ax = Math.abs(x);
+    const bandColor = ax % 4 === 0 ? PAINT_GOLD : (ax % 2 === 0 ? PAINT_BLUE : PAINT_GREEN);
+    v.set(x, 6, -2, bandColor).set(x, 6, 2, bandColor);
+  }
+  for (const cx of colXs) {
+    v.box(cx, 6, -1, cx, 6, 1, PAINT_GREEN);
+  }
+  v.box(-12, 7, -3, 12, 7, 3, (x, y, z) => {
+    if (Math.abs(z) === 3) {
+      const m = Math.abs(x) % 3;
+      return m === 0 ? PAINT_BLUE : (m === 1 ? PAINT_GREEN : PAINT_GOLD);
+    }
+    if (Math.abs(z) === 2) return C.RED;
     return C.RED_D;
   });
 
-  // 典雅小青瓦单檐硬山屋顶（非双层高楼，两侧山墙带青砖鸱吻兽首！）
-  v.box(-9, 8, -3, 9, 8, 3, (x, y, z) => (x & 1) ? C.ROOF : C.BRICK);
-  v.box(-8, 9, -2, 8, 9, 2, (x) => (x & 1) ? C.BRICK : C.ROOF);
-  v.box(-7, 10, -1, 7, 10, 1, C.BRICK_D);
-  v.box(-7, 11, 0, 7, 11, 0, C.STONE_D); // 灰砖正脊
-  v.set(-7, 12, 0, C.STONE).set(7, 12, 0, C.STONE); // 正脊两端青砖鸱吻
+  // 典雅青灰小青瓦单檐硬山顶 + 灰砖正脊 + 两端青砖鸱吻（去黑白棋盘格）
+  v.box(-13, 8, -4, 13, 8, 4, (x) => (x & 1) ? TILE_GRAY : TILE_GRAY_D);
+  v.box(-12, 9, -3, 12, 9, 3, (x) => (x & 1) ? TILE_GRAY_D : TILE_GRAY);
+  v.box(-11, 10, -2, 11, 10, 2, TILE_GRAY);
+  v.box(-11, 11, -1, 11, 11, 1, TILE_GRAY_D);
+  v.box(-11, 11, 0, 11, 11, 0, RIDGE_GRAY); // 灰砖正脊
+  v.set(-10, 12, 0, RIDGE_GRAY).set(10, 12, 0, RIDGE_GRAY); // 正脊两端青砖鸱吻
 
-  // 两侧低矮白墙青瓦园林院墙与门房（高度远低于主门屋檐，层次雅致）
+  // 两侧低矮白粉墙 + 灰瓦墙帽 + 门前修剪圆润翠绿大球形灌木
   for (const s of [-1, 1]) {
-    const x0 = s < 0 ? -16 : 8;
-    const x1 = s < 0 ? -8 : 16;
+    const x0 = s < 0 ? -19 : 12;
+    const x1 = s < 0 ? -12 : 19;
     v.box(x0, 1, -1, x1, 4, 1, (x, y) => y === 1 ? C.STONE_D : C.WALL_W);
-    v.box(x0, 5, -2, x1, 5, 2, C.ROOF);
-    // 门前（东侧 +Z）左右两丛修剪圆润的翠绿大球形灌木（实景标志细节！）
-    const bx = s * 9;
-    v.box(bx - 1, 1, 2, bx + 1, 2, 3, C.LEAF);
-    v.set(bx, 3, 2, C.LEAF).set(bx, 3, 3, C.LEAF);
+    v.box(x0, 5, -2, x1, 5, 2, TILE_GRAY);
+    const bx = s * 13;
+    v.box(bx - 1, 1, 2, bx + 1, 2, 4, C.LEAF);
+    v.set(bx, 3, 3, C.LEAF).set(bx, 3, 2, C.LEAF);
     // 廊下朱红宫灯
-    glow.set(s * 5, 6, -2, C.LANTERN).set(s * 5, 6, 2, C.LANTERN);
+    glow.set(s * 5, 6, -3, C.LANTERN).set(s * 5, 6, 3, C.LANTERN);
   }
 
   const g = new THREE.Group();
@@ -527,14 +590,14 @@ export function buildEastPaintedGate(gate, solidMat, glowMat, collider, snowMesh
   g.add(buildRoofTiles(
     v,
     solidMat,
-    (color, y) => y >= 5 && (color === C.ROOF || color === C.BRICK || color === C.BRICK_D),
+    (color, y) => y >= 5 && (color === TILE_GRAY || color === TILE_GRAY_D),
     () => true,
   ));
-  // 实景东门为红底金字「大明湖」匾（局部 +Z 正面朝东迎客，局部 -Z 背面「鹊华烟雨」朝西入园）
-  const signFront = createSignboard({ title: gate.sign, width: 4.8, height: 1.5, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '' });
-  signFront.position.set(0.5, 6.7, 2.22);
-  const signBack = createSignboard({ title: gate.backSign || gate.sign, width: 4.8, height: 1.5, bgColor: '#8f1d18', textColor: '#f5d26b', seal: '' });
-  signBack.position.set(0.5, 6.7, -1.22);
+  // 实景东门：红底金字「大明湖」匾（舒同题，局部 +Z 正面朝东迎客）
+  const signFront = createSignboard({ title: gate.sign, width: 5.2, height: 1.65, bgColor: '#991b17', textColor: '#f8d76e', seal: '' });
+  signFront.position.set(0.5, 6.85, 3.22);
+  const signBack = createSignboard({ title: gate.backSign || gate.sign, width: 5.0, height: 1.6, bgColor: '#991b17', textColor: '#f8d76e', seal: '' });
+  signBack.position.set(0.5, 6.85, -3.22);
   signBack.rotation.y = Math.PI;
   g.add(signFront, signBack);
 
@@ -599,44 +662,33 @@ function buildGateHouse(gate, solidMat, glowMat, collider, snowMeshes, wide = fa
   return g;
 }
 
-// 4) 青砖城台重檐城门楼（老东门）
+// 4) 齐川门（老东门）历史遗址节点（F 区实景档案 1.3：原城门已不存，不建虚假城门楼，以青石铺装路口 + 两侧低矮青砖城墙残基纪念碑墩标识）
 export function buildCityGate(gate, solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), glow = new Vox();
-  // 城门前后青石砖铺装广场
-  v.box(-14, 0, -6, 14, 0, 8, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
-  // 青砖城台（中间留 7m 宽拱形门洞通行）
-  v.box(-12, 0, -4, -4, 6, 4, (x, y, z) => ((x + y + z) & 1) ? C.BRICK : C.BRICK_D);
-  v.box(4, 0, -4, 12, 6, 4, (x, y, z) => ((x + y + z) & 1) ? C.BRICK : C.BRICK_D);
-  v.box(-4, 5, -4, 4, 6, 4, C.BRICK_D);
-  // 城垛女墙
-  for (let x = -12; x <= 12; x += 2) {
-    v.set(x, 7, -4, C.BRICK).set(x, 7, 4, C.BRICK);
+  const PAVE_A = 0xb8b4a8;
+  const PAVE_B = 0xada99d;
+  // 路口柔和青石板铺装（中轴完全敞通）
+  v.box(-14, 0, -6, 14, 0, 8, (x, y, z) => (Math.floor(x / 2) + Math.floor(z / 2)) & 1 ? PAVE_A : PAVE_B);
+  // 南北两侧低矮青砖古城墙残基纪念石墩 + 遗址界碑（不建城门楼）
+  for (const s of [-1, 1]) {
+    const x0 = s < 0 ? -11 : 6;
+    const x1 = s < 0 ? -6 : 11;
+    v.box(x0, 1, -2, x1, 2, 2, C.STONE_D);
+    v.box(x0 + 1, 3, -1, x1 - 1, 4, 1, C.BRICK);
+    v.set(s * 8, 5, 0, C.STONE);
+    glow.set(s * 6, 3, 2, C.GLOW_WARM).set(s * 6, 3, -2, C.GLOW_WARM);
   }
-  // 城楼主体
-  v.box(-8, 7, -3, 8, 11, 3, (x, y, z) => (Math.abs(x) === 8 || Math.abs(z) === 3) ? C.RED : C.WALL_W);
-  v.box(-10, 12, -5, 10, 12, 5, C.ROOF);
-  v.box(-8, 13, -3, 8, 13, 3, C.ROOF);
-  v.box(-6, 14, -1, 6, 14, 1, C.ROOF);
-  v.box(-4, 15, 0, 4, 15, 0, C.GOLD);
-  glow.set(-4, 6, 5, C.LANTERN).set(4, 6, 5, C.LANTERN);
-  glow.set(-4, 6, -5, C.LANTERN).set(4, 6, -5, C.LANTERN);
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
-  g.add(buildRoofTiles(
-    v,
-    solidMat,
-    (color, y) => y >= 12 && color === C.ROOF,
-    () => true,
-  ));
-  const signF = createSignboard({ title: gate.sign, width: 6.2, height: 2.1, bgColor: '#2c2018' });
-  signF.position.set(0.5, 9.6, 4.18);
-  const signB = createSignboard({ title: gate.backSign || gate.sign, width: 6.2, height: 2.1, bgColor: '#2c2018' });
-  signB.position.set(0.5, 9.6, -3.18);
+  const signF = createSignboard({ title: '老东门遗址', subtitle: '齐川门旧址', width: 4.8, height: 1.65, bgColor: '#3a342e', textColor: '#ebe4d5', seal: '' });
+  signF.position.set(-8.0, 3.6, 2.22);
+  const signB = createSignboard({ title: '老东门遗址', subtitle: '齐川门旧址', width: 4.8, height: 1.65, bgColor: '#3a342e', textColor: '#ebe4d5', seal: '' });
+  signB.position.set(8.0, 3.6, -2.22);
   signB.rotation.y = Math.PI;
   g.add(signF, signB);
 
-  const snow = buildSnowCap(v, 7);
+  const snow = buildSnowCap(v, 3);
   g.add(snow);
   snowMeshes.push(snow);
   g.position.set(gate.x, 2, gate.z);

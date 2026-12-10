@@ -63,15 +63,25 @@ export function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
   const v = new Vox(), g = new Vox();
   v.box(-17, 0, -14, 17, 1, 14, C.STONE);
   v.box(-15, 2, -12, 15, 8, 12, C.WALL_W);
-  // 蓝色波浪形屋顶
+  // 蓝色波浪形现代屋顶
   for (let x = -16; x <= 16; x++) {
     const wy = 9 + Math.round(Math.sin(x * 0.42) * 2);
     v.box(x, 8, -13, x, wy, 13, (x & 1) ? C.BLUE : C.BLUE_L);
   }
-  g.box(-12, 4, 13, 12, 5, 13, C.BLUE_L);
+  // B 区实景纠偏：入口前蓝底红饰拱形钢架门楼（z=13..15）
+  for (const sx of [-6, 6]) {
+    v.box(sx, 2, 13, sx, 7, 14, C.BLUE);
+    v.set(sx, 8, 14, C.RED);
+  }
+  for (let x = -6; x <= 6; x++) {
+    const archY = Math.round(7.5 + Math.cos((x / 6) * (Math.PI / 2)) * 2.5);
+    v.set(x, archY, 14, C.RED);
+    v.set(x, archY - 1, 13, C.BLUE_L);
+  }
+  g.box(-12, 4, 13, -7, 5, 13, C.BLUE_L).box(7, 4, 13, 12, 5, 13, C.BLUE_L);
   const grp = placeVox(v, g, solidMat, glowMat, -675, 2, -285, collider, snowMeshes, 8);
-  const sign = createSignboard({ title: '海底世界', width: 6.0, height: 2.0, bgColor: '#0e3a5c', textColor: '#a8e6ff' });
-  sign.position.set(0.5, 6.85, 13.18);
+  const sign = createSignboard({ title: '大明湖海底世界', width: 7.2, height: 2.0, bgColor: '#0e3a5c', textColor: '#a8e6ff' });
+  sign.position.set(0.5, 8.2, 15.18);
   grp.add(sign);
   return grp;
 }
@@ -337,19 +347,78 @@ export function buildHupanYuhe(solidMat, collider, snowMeshes) {
   return { group: grp, glowMat: yuheGlowMat };
 }
 
-// 4. 明湖宝鼎 (-58, 6, -368) —— 矗立于北渚台三层汉白玉石坛中央！
+// 4. 明湖宝鼎 (-58, 6, -368) —— 实景校准：莲瓣圆石座 + 三足双立耳圆形深青铜大鼎（FineVox 0.25m）
 export function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
-  const v = new Vox(), g = new Vox();
-  v.box(-5, 0, -5, 5, 1, 5, C.MARBLE);
-  // 青铜三足巨鼎
-  for (const [px, pz] of [[-2, -2], [2, -2], [0, 2]]) v.box(px, 2, pz, px, 4, pz, C.BRONZE);
-  v.box(-3, 4, -3, 3, 7, 3, C.BRONZE);
-  v.box(-2, 8, -2, 2, 8, 2, C.GOLD);
-  v.box(-4, 7, 0, -4, 9, 0, C.BRONZE).box(4, 7, 0, 4, 9, 0, C.BRONZE); // 双鼎耳
-  g.set(0, 8, 0, C.GLOW_WARM);
-  const grp = placeVox(v, g, solidMat, glowMat, -58, 6, -368, collider, snowMeshes, 7, 0, true);
+  const b = new FineVox(0.25);
+  const g = new FineVox(0.25);
+  const BRONZE_D = 0x3f2f21;
+  const BRONZE_M = 0x523d2b;
+  const BRONZE_L = 0x695039;
+  const PED_TOP = 0xc5b8a2;
+  const PED_PETAL = 0xa99474;
+
+  // 1) 须弥方台芯（衔接北渚台顶面）+ 莲瓣圆形石座
+  b.mBox(-4.2, -0.5, -4.2, 4.2, 0.25, 4.2, 0xd4d0c7);
+  for (let x = -2.25; x <= 2.25; x += 0.25) {
+    for (let z = -2.25; z <= 2.25; z += 0.25) {
+      const r = Math.hypot(x, z);
+      if (r <= 2.15) {
+        const isRim = r >= 1.82;
+        const col = isRim ? ((((Math.atan2(z, x) * 16 / Math.PI) | 0) & 1) ? PED_PETAL : 0x8f7958) : PED_TOP;
+        b.mBox(x, 0.25, z, x + 0.25, 0.75, z + 0.25, col);
+      }
+    }
+  }
+
+  // 2) 三条弧形兽足（120° 均布，与 09_明湖宝鼎_北渚台.jpg 一致）
+  for (const deg of [90, 210, 330]) {
+    const rad = (deg * Math.PI) / 180;
+    for (let step = 0; step <= 6; step++) {
+      const t = step / 6;
+      const rr = 1.05 + Math.sin(t * Math.PI) * 0.22;
+      const lx = Math.cos(rad) * rr;
+      const lz = Math.sin(rad) * rr;
+      const ly = 0.75 + t * 1.45;
+      const half = 0.22 + (1 - t) * 0.08;
+      b.mBox(lx - half, ly, lz - half, lx + half, ly + 0.28, lz + half, step % 2 === 0 ? BRONZE_D : BRONZE_M);
+    }
+  }
+
+  // 3) 圆形鼓腹深青铜鼎身（铭文浮雕质感 + 卷沿口唇）
+  for (let y = 1.85; y <= 4.35; y += 0.25) {
+    const t = (y - 1.85) / 2.5; // 0..1
+    const radOuter = t < 0.2 ? 1.15 + t * 1.5 : (t > 0.88 ? 1.55 : 1.45 + Math.sin(t * Math.PI) * 0.14);
+    const radInner = y >= 4.0 ? 1.15 : 0;
+    for (let x = -1.75; x <= 1.75; x += 0.25) {
+      for (let z = -1.75; z <= 1.75; z += 0.25) {
+        const r = Math.hypot(x, z);
+        if (r <= radOuter && r >= radInner) {
+          const band = (y >= 2.25 && y <= 3.75 && ((Math.round((Math.atan2(z, x) + Math.PI) * 8) + Math.round(y * 4)) & 1) === 0);
+          const col = y >= 4.1 ? BRONZE_L : (band ? BRONZE_L : BRONZE_M);
+          b.mBox(x, y, z, x + 0.25, y + 0.25, z + 0.25, col);
+        }
+      }
+    }
+  }
+
+  // 4) 东西双立耳（镂空矩形环耳）
+  for (const sx of [-1, 1]) {
+    const ex = sx * 1.25;
+    b.mBox(ex - 0.18, 4.35, -0.55, ex + 0.18, 5.45, -0.28, BRONZE_M);
+    b.mBox(ex - 0.18, 4.35, 0.28, ex + 0.18, 5.45, 0.55, BRONZE_M);
+    b.mBox(ex - 0.18, 5.20, -0.55, ex + 0.18, 5.55, 0.55, BRONZE_L);
+  }
+  // 鼎内暖光夜灯
+  g.mBox(-0.35, 4.0, -0.35, 0.35, 4.25, 0.35, C.GLOW_WARM);
+
+  const grp = new THREE.Group();
+  grp.add(b.mesh(solidMat, 0.015), g.mesh(glowMat, 0.01));
+  grp.position.set(-58, 6, -368);
+  registerBox(collider, -58, 6, -368, -4.2, -0.5, -4.2, 4.2, 0.25, 4.2);
+  registerBox(collider, -58, 6, -368, -2.1, 0.25, -2.1, 2.1, 5.55, 2.1);
+
   const sign = createSignboard({ title: '明湖宝鼎', subtitle: '北渚台石坛', width: 3.6, height: 1.35, bgColor: '#2c2218' });
-  sign.position.set(0.5, 1.25, 6.18);
+  sign.position.set(0.5, 0.95, 4.38);
   grp.add(sign);
   return grp;
 }
@@ -368,6 +437,27 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
   const isSiminlou = name === '思敏楼';
 
   v.box(-rx - 2, 0, -rz - 2, rx + 2, 1, rz + 2, C.STONE);
+  // 明湖楼实景（05_明湖楼_正立面匾额.jpg）：1m 石砌台基外圈石栏 + 正南(+Z)宽石阶 + 阶侧双汉白玉侍女立像
+  if (isMinghulou) {
+    for (let bx = -rx - 2; bx <= rx + 2; bx++) {
+      if (Math.abs(bx) > 5) {
+        v.set(bx, 2, rz + 2, (bx % 3 === 0) ? C.MARBLE : C.STONE);
+      }
+      v.set(bx, 2, -rz - 2, (bx % 3 === 0) ? C.MARBLE : C.STONE);
+    }
+    for (let bz = -rz - 2; bz <= rz + 2; bz++) {
+      v.set(-rx - 2, 2, bz, (bz % 3 === 0) ? C.MARBLE : C.STONE);
+      v.set(rx + 2, 2, bz, (bz % 3 === 0) ? C.MARBLE : C.STONE);
+    }
+    // 正南迎客石阶（可登至台基）
+    v.box(-5, 0, rz + 3, 5, 0, rz + 4, C.STONE);
+    v.box(-5, 1, rz + 3, 5, 1, rz + 3, C.MARBLE);
+    // 台阶两侧汉白玉侍女立像（高 2.5m）
+    for (const sx of [-5, 5]) {
+      v.box(sx, 2, rz + 2, sx, 4, rz + 2, C.MARBLE);
+      v.set(sx, 3, rz + 2, C.RED); // 红披帛点缀
+    }
+  }
   // 博艺堂位于超然楼正北 (503,-114) 且 rotY=Math.PI：局部 -Z 即世界正南，设红柱游廊直连超然楼北石阶 (-98) 且零重叠！
   if (isBoyitang) {
     v.box(-3, 0, -rz - 7, 3, 1, -rz - 3, C.STONE);
@@ -433,7 +523,9 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
     v.box(-5, 14, rz + 2, 5, 14, rz + 3, C.ROOF);
     g.set(-6, 12, rz + 4, C.LANTERN).set(6, 12, rz + 4, C.LANTERN);
     g.set(-rx - 1, 7, rz + 1, C.LANTERN).set(rx + 1, 7, rz + 1, C.LANTERN);
-    // 二层四周空心围壁、暖光花窗与重檐大歇山顶
+    // G 区实景纠偏：明湖居为「回」字形四合院＋天井戏台（四周围二层曲廊、中间天井为曲艺大厅、灰瓦灰脊去亮金脊！）
+    const TILE_GRAY = 0x4f5760;
+    const RIDGE_GRAY = 0x9aa2ab;
     const ux = Math.max(4, rx - 3);
     const uz = Math.max(4, rz - 2);
     for (let bx = -rx; bx <= rx; bx += 2) v.set(bx, 9, -rz, C.RED_D).set(bx, 9, rz, C.RED_D);
@@ -441,28 +533,42 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
     for (let bx = -ux; bx <= ux; bx++) {
       for (let bz = -uz; bz <= uz; bz++) {
         if (Math.abs(bx) !== ux && Math.abs(bz) !== uz) continue;
-        for (let by = 9; by <= 13; by++) v.set(bx, by, bz, C.RED_D);
+        for (let by = 9; by <= 13; by++) v.set(bx, by, bz, by === 13 ? 0x1d8a5e : C.RED_D);
       }
     }
     for (let bx = -ux + 2; bx <= ux - 2; bx += 4) g.box(bx, 10, uz, bx + 1, 12, uz, C.GLOW_WARM);
-    const steps = Math.min(5, Math.max(3, Math.min(ux, uz)));
-    for (let s = 0; s < steps; s++) v.box(-ux - 1 + s, 14 + s, -uz - 1 + s, ux + 1 - s, 14 + s, uz + 1 - s, C.ROOF);
-    const ridgeX = Math.max(1, ux - steps);
-    v.box(-ridgeX, 14 + steps, 0, ridgeX, 14 + steps, 0, C.GOLD);
+    // 四周围廊「回」字形青灰瓦顶（中央 bx∈[-5..5], bz∈[-4..4] 留出天井采光曲艺大厅！）
+    for (let s = 0; s < 3; s++) {
+      for (let bx = -ux - 1 + s; bx <= ux + 1 - s; bx++) {
+        for (let bz = -uz - 1 + s; bz <= uz + 1 - s; bz++) {
+          if (Math.abs(bx) <= 5 && Math.abs(bz) <= 4) continue; // 中央天井口
+          v.set(bx, 14 + s, bz, TILE_GRAY);
+        }
+      }
+    }
+    // 四周回廊青灰正脊（无亮金脊）
+    for (let bx = -ux + 2; bx <= ux - 2; bx++) {
+      v.set(bx, 17, -uz + 2, RIDGE_GRAY).set(bx, 17, uz - 2, RIDGE_GRAY);
+    }
+    for (let bz = -uz + 2; bz <= uz - 2; bz++) {
+      v.set(-ux + 2, 17, bz, RIDGE_GRAY).set(ux - 2, 17, bz, RIDGE_GRAY);
+    }
     const grpM = placeVox(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 8, rotY);
     grpM.add(buildRoofTiles(
       v,
       solidMat,
-      (color, y) => y >= 8 && color === C.ROOF,
+      (color, y) => y >= 8 && (color === C.ROOF || color === TILE_GRAY),
       (lx, lz, ly) => {
         if (lz >= rz + 1) return true;
         if (ly >= 14) return Math.abs(lz - 0.5) + 1 >= Math.abs(lx - 0.5);
         return Math.abs(lz - 0.5) * rx >= Math.abs(lx - 0.5) * rz;
       },
     ));
-    const signM = createSignboard({ title: name, subtitle: '老残游记 · 曲艺古戏楼', width: 5.4, height: 1.85 });
+    const signM = createSignboard({ title: name, subtitle: '曲山艺海 · 老残游记古戏楼', width: 5.4, height: 1.85 });
     signM.position.set(0.5, 11.85, rz + 4.18);
-    grpM.add(signM);
+    const stageSign = createSignboard({ title: '曲山艺海', width: 4.2, height: 1.35, bgColor: '#2a1812', textColor: '#f5d26b' });
+    stageSign.position.set(0.5, 6.8, -wz + 7.18);
+    grpM.add(signM, stageSign);
     return grpM;
   }
   // 雨荷厅：三间四面环廊坐栏通透水榭（四面美人靠木栏 + 敞厅花格，可穿行凭栏赏荷）
@@ -480,8 +586,8 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
       v.box(-rx, 2, bz, -rx, 7, bz, C.RED).box(rx, 2, bz, rx, 7, bz, C.RED);
     }
     v.box(-rx - 2, 8, -rz - 2, rx + 2, 8, rz + 2, C.ROOF_GREEN);
-    for (let s = 0; s < 3; s++) v.box(-rx - 1 + s, 9 + s, -rz - 1 + s, rx + 1 - s, 9 + s, rz + 1 - s, C.ROOF);
-    v.box(-3, 12, 0, 3, 12, 0, C.GOLD);
+    for (let s = 0; s < 3; s++) v.box(-rx - 1 + s, 9 + s, -rz - 1 + s, rx + 1 - s, 9 + s, rz + 1 - s, 0x4f5760);
+    v.box(-3, 12, 0, 3, 12, 0, 0x9aa2ab);
     g.set(-rx - 1, 7, rz + 1, C.LANTERN).set(rx + 1, 7, rz + 1, C.LANTERN);
     const grpY = placeVox(v, g, solidMat, glowMat, x, 2, z, collider, snowMeshes, 8, rotY);
     const signYObj = createSignboard({ title: name, subtitle: '四面环水荷厅', width: 4.2, height: 1.55 });
@@ -512,7 +618,8 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
   for (let bz = -rz; bz <= rz; bz += 4) {
     v.box(-rx, 2, bz, -rx, 7, bz, C.RED).box(rx, 2, bz, rx, 7, bz, C.RED);
   }
-  v.box(-rx - 2, 8, -rz - 2, rx + 2, 8, rz + 2, C.ROOF);
+  const roofCol = isMinghulou ? 0x4a525b : C.ROOF;
+  v.box(-rx - 2, 8, -rz - 2, rx + 2, 8, rz + 2, roofCol);
   g.set(-rx - 1, 7, rz + 1, C.LANTERN).set(rx + 1, 7, rz + 1, C.LANTERN);
   if (rx >= 14) g.set(-5, 7, rz + 1, C.LANTERN).set(5, 7, rz + 1, C.LANTERN);
 
@@ -526,11 +633,12 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
     for (let bx = -rx; bx <= rx; bx += 2) v.set(bx, 9, -rz, railCol).set(bx, 9, rz, railCol);
     for (let bz = -rz; bz <= rz; bz += 2) v.set(-rx, 9, bz, railCol).set(rx, 9, bz, railCol);
 
-    // 枕湖楼二层保持实景白墙灰瓦红柱；明湖楼二层带暖光观景通窗
+    // 枕湖楼二层保持实景白墙灰瓦红柱；明湖楼二层红柱红隔扇+青绿彩画额枋
     v.box(-ux, 9, -uz, ux, 13, uz, (bx, by, bz) => {
       const corner = Math.abs(bx) === ux && Math.abs(bz) === uz;
       if (isZhenhulou) return corner ? C.RED : C.WALL_W;
-      return (Math.abs(bx) === ux || Math.abs(bz) === uz) ? C.RED_D : C.WALL_W;
+      if (isMinghulou && by === 13 && (Math.abs(bx) === ux || Math.abs(bz) === uz)) return 0x2b7a68;
+      return (Math.abs(bx) === ux || Math.abs(bz) === uz) ? (isMinghulou ? C.RED : C.RED_D) : C.WALL_W;
     });
     for (let bx = -ux + 2; bx <= ux - 2; bx += 4) {
       g.box(bx, 10, uz, bx + 1, 12, uz, C.GLOW_WARM);
@@ -538,9 +646,9 @@ export function buildClassicHall(name, x, z, rotY, twoStory, solidMat, glowMat, 
     }
 
     const steps = Math.min(5, Math.max(3, Math.min(ux, uz)));
-    for (let s = 0; s < steps; s++) v.box(-ux - 1 + s, 14 + s, -uz - 1 + s, ux + 1 - s, 14 + s, uz + 1 - s, C.ROOF);
+    for (let s = 0; s < steps; s++) v.box(-ux - 1 + s, 14 + s, -uz - 1 + s, ux + 1 - s, 14 + s, uz + 1 - s, roofCol);
     const ridgeX = Math.max(1, ux - steps);
-    v.box(-ridgeX, 14 + steps, 0, ridgeX, 14 + steps, 0, isZhenhulou ? C.STONE : C.GOLD);
+    v.box(-ridgeX, 14 + steps, 0, ridgeX, 14 + steps, 0, (isZhenhulou || isMinghulou || isPingyuanlou) ? 0x9aa2ab : C.GOLD);
     if (isMinghulou) {
       signY = 12.65;
       signZ = uz + 1.18;
