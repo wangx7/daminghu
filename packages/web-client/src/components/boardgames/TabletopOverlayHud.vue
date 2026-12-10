@@ -3,7 +3,7 @@ const recordedMatchKeys = new Set<string>();
 </script>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from '@daminghu/shared';
 import { MJ_TILE_META, type DamingLakeGame, type TabletopHudSnapshot } from '@daminghu/engine-core';
 import { useGameStore } from '../../stores/gameStore';
@@ -184,7 +184,37 @@ function onCuePullUp() {
   }
 }
 
+function onTabletopKeyDown(e: KeyboardEvent) {
+  if (e.code !== 'Escape' || e.isComposing) return;
+  if (rulesOpen.value || banterOpen.value || counterOpen.value) {
+    rulesOpen.value = false;
+    banterOpen.value = false;
+    counterOpen.value = false;
+    e.preventDefault();
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onTabletopKeyDown, true);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onTabletopKeyDown, true);
+});
+
+watch(
+  () => snap.value.activeGame,
+  () => {
+    rulesOpen.value = false;
+    banterOpen.value = false;
+    counterOpen.value = false;
+  },
+);
+
 function launchGame(kind?: BoardGameKind) {
+  rulesOpen.value = false;
+  banterOpen.value = false;
+  counterOpen.value = false;
   props.game?.launchMagicArenaGame(kind ?? snap.value.selectedCubeGame);
 }
 
@@ -194,6 +224,7 @@ function restoreOrigin() {
 
 function openCube() {
   rulesOpen.value = false;
+  banterOpen.value = false;
   counterOpen.value = false;
   props.game?.openMagicCubeSelector();
 }
@@ -224,6 +255,7 @@ function sendBanter(text: string) {
 
 function leave() {
   rulesOpen.value = false;
+  banterOpen.value = false;
   counterOpen.value = false;
   props.game?.leaveHuxinMagicArena();
   emit('close');
@@ -523,7 +555,7 @@ function claimLabel(kind: string, tiles: number[], discard: number): string {
       </div>
       <div v-else class="tt-action-strip">
         <span class="tt-claim-label">{{ cleanLabel(snap.ruleHint) }}</span>
-        <button type="button" class="tt-chip mini" @click="act('restart')">重开</button>
+        <button type="button" class="tt-chip" @click="act('restart')">重开</button>
       </div>
     </div>
 
@@ -583,7 +615,7 @@ function claimLabel(kind: string, tiles: number[], discard: number): string {
         >
           打出{{ MJ_TILE_META[snap.mj.hand[snap.mj.selectedIdx]].fullName }}
         </button>
-        <button type="button" class="tt-chip mini" @click="act('restart')">重开</button>
+        <button type="button" class="tt-chip" @click="act('restart')">重开</button>
       </div>
     </div>
 
@@ -649,7 +681,7 @@ function claimLabel(kind: string, tiles: number[], discard: number): string {
         </template>
         <button v-if="snap.canHint" type="button" class="tt-chip" @click="act('hint')">支招</button>
         <button v-if="snap.canUndo" type="button" class="tt-chip" @click="act('undo')">悔棋</button>
-        <button type="button" class="tt-chip mini" @click="act('restart')">重开</button>
+        <button type="button" class="tt-chip" @click="act('restart')">重开</button>
         <span class="tt-inline-tip">{{ cleanLabel(snap.ruleHint) }}</span>
       </div>
     </div>

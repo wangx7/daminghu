@@ -678,16 +678,15 @@ input[type=range]::-moz-range-thumb {
   top:max(56px,calc(env(safe-area-inset-top) + 48px));
   left:50%;
   transform:translate(-50%);
-  padding:7px 16px;
-  border-radius:var(--radius);
-  background:var(--paper-elevated);
-  backdrop-filter:blur(12px);
-  -webkit-backdrop-filter:blur(12px);
-  border:1px solid var(--line);
-  border-left:3px solid var(--cinnabar);
-  box-shadow:var(--shadow-float);
-  color:var(--ink);
+  padding:7px 14px;
+  border-radius:8px;
+  background:#fffdf7;
+  border:2px solid #1e293b;
+  border-left:5px solid #e0483e;
+  box-shadow:inset 0 2px 0 #ffffff, inset 0 -2px 0 #e6dfd0, 0 4px 0 #1e293b;
+  color:#1e293b;
   font-size:var(--fs-s);
+  font-weight:700;
   max-width:min(76vw,480px);
   white-space:nowrap;
   overflow:hidden;
@@ -1086,12 +1085,10 @@ input[type=range]::-moz-range-thumb {
   z-index:var(--z-chat);
   width:min(520px,calc(100vw - max(20px,env(safe-area-inset-left) + env(safe-area-inset-right) + 16px)));
   padding:10px 12px;
-  border-radius:var(--radius-lg);
-  background:var(--paper-elevated);
-  backdrop-filter:blur(16px);
-  -webkit-backdrop-filter:blur(16px);
-  border:1px solid rgba(255,255,255,.65);
-  box-shadow:var(--shadow-float);
+  border-radius:10px;
+  background:#fffdf7;
+  border:2.5px solid #1e293b;
+  box-shadow:inset 0 3px 0 #ffffff, inset 0 -4px 0 #e6dfd0, 0 5px 0 #1e293b;
   display:flex;
   flex-direction:column;
   gap:8px;
@@ -1114,20 +1111,22 @@ input[type=range]::-moz-range-thumb {
 .chat-phrase-chip {
   flex:0 0 auto;
   padding:4px 10px;
-  border-radius:var(--radius-pill);
-  border:1px solid var(--line);
-  background:var(--paper);
-  color:var(--ink-75);
+  border-radius:7px;
+  border:2px solid #1e293b;
+  background:#f4efe3;
+  color:#1e293b;
   font-family:var(--font-ui);
   font-size:var(--fs-s);
+  font-weight:700;
   white-space:nowrap;
   cursor:pointer;
-  transition:border-color var(--dur) var(--ease),color var(--dur) var(--ease)
+  box-shadow:inset 0 2px 0 #ffffff, 0 2px 0 #1e293b;
+  transition:transform .12s ease, box-shadow .12s ease, background .12s ease
 }
 
 .chat-phrase-chip:hover {
-  border-color:var(--line-strong);
-  color:var(--ink)
+  background:#ffffff;
+  transform:translateY(-1px)
 }
 
 .chat-input-row {
@@ -1141,28 +1140,32 @@ input[type=range]::-moz-range-thumb {
   min-width:0;
   height:38px;
   padding:0 12px;
-  border-radius:var(--radius);
-  border:1px solid var(--line);
-  background:#fff;
-  color:var(--ink);
+  border-radius:8px;
+  border:2px solid #1e293b;
+  background:#ffffff;
+  color:#1e293b;
   font-family:var(--font-ui);
   font-size:14px;
+  font-weight:600;
+  box-shadow:inset 0 2px 0 rgba(30,41,59,.08);
   outline:none
 }
 
 .chat-text-input:focus {
-  border-color:var(--cinnabar)
+  border-color:#e0483e
 }
 
 .chat-send-btn {
   flex:0 0 auto;
   height:38px;
   padding:0 16px;
-  border-radius:var(--radius);
-  border:none;
-  background:var(--cinnabar);
+  border-radius:8px;
+  border:2px solid #1e293b;
+  background:#e0483e;
   color:#fffaf5;
   font-family:var(--font-ui);
+  font-weight:800;
+  box-shadow:inset 0 2px 0 #ff8c82, inset 0 -3px 0 #a3261f, 0 3px 0 #1e293b;
   font-size:var(--fs-s);
   font-weight:500;
   cursor:pointer
@@ -2851,6 +2854,12 @@ input[type=range]::-moz-range-thumb {
   }
 }
 
+@media (max-width: 680px) and (orientation: portrait) {
+  .notice-toast {
+    top: max(124px, calc(env(safe-area-inset-top) + 116px));
+  }
+}
+
 @media(max-width:640px) {
   .menu-sheet {
     padding:max(18px,env(safe-area-inset-top) + 10px) 16px max(24px,env(safe-area-inset-bottom) + 12px)
@@ -2975,66 +2984,99 @@ input[type=range]::-moz-range-thumb {
 .quiz-backdrop .quiz-card {
   width: min(480px, 92vw);
   max-width: 480px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: none;
-  color: var(--ink);
+  background-color: #fffdf7;
+  background-image:
+    linear-gradient(rgba(30, 41, 59, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 41, 59, 0.035) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 2.5px solid #1e293b;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 4px 0 #ffffff,
+    inset 0 -5px 0 #e6dfd0,
+    0 6px 0 #1e293b,
+    0 18px 32px rgba(15, 23, 42, 0.28);
+  color: #1e293b;
   font-family: var(--font-ui);
 }
 
 .quiz-backdrop .quiz-top {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 2px solid #1e293b;
 }
 
 .quiz-backdrop .quiz-seal {
-  background: var(--cinnabar);
-  color: var(--paper);
-  border-radius: var(--radius);
-  font-family: var(--font-brush);
-  font-weight: 400;
-  box-shadow: none;
+  background: #e0483e;
+  color: #ffffff;
+  border: 2px solid #1e293b;
+  border-radius: 7px;
+  font-family: var(--font-ui);
+  font-weight: 900;
+  box-shadow: inset 0 2px 0 #ff8c82, 0 2px 0 #1e293b;
 }
 
 .quiz-backdrop .quiz-title-box h3,
 .quiz-backdrop .quiz-prompt {
-  color: var(--ink);
+  color: #1e293b;
+  font-weight: 800;
 }
 
 .quiz-backdrop .quiz-title-box span,
 .quiz-backdrop .quiz-hint {
-  color: var(--ink-60);
+  color: #475569;
 }
 
 .quiz-backdrop .quiz-opt-btn {
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  color: var(--ink);
-  box-shadow: none;
+  background: #f4efe3;
+  border: 2px solid #1e293b;
+  border-radius: 8px;
+  color: #1e293b;
+  font-weight: 700;
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 #e2d9c5, 0 3px 0 #1e293b;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
 
 .quiz-backdrop .quiz-opt-btn:hover {
-  background: rgba(43, 43, 43, 0.04);
-  border-color: var(--ink-40);
+  background: #ffffff;
+  transform: translateY(-2px);
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 #e2d9c5, 0 5px 0 #1e293b;
+}
+
+.quiz-backdrop .quiz-opt-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 .quiz-backdrop .quiz-opt-btn.correct {
-  border-color: var(--ink);
-  background: rgba(43, 43, 43, 0.08);
+  border-color: #1e293b;
+  background: #1fb89b;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 #52e0c4, inset 0 -3px 0 #148572, 0 3px 0 #1e293b;
 }
 
 .quiz-backdrop .quiz-opt-btn.wrong {
-  border-color: var(--cinnabar);
-  color: var(--cinnabar);
+  border-color: #1e293b;
+  background: #e0483e;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 #ff8c82, inset 0 -3px 0 #a3261f, 0 3px 0 #1e293b;
 }
 
 .quiz-backdrop .primary-btn {
-  background: var(--cinnabar);
-  color: var(--paper);
-  border: 1px solid var(--cinnabar);
-  border-radius: var(--radius);
-  box-shadow: none;
+  background: #e0483e;
+  color: #ffffff;
+  border: 2px solid #1e293b;
+  border-radius: 8px;
+  font-weight: 800;
+  box-shadow: inset 0 3px 0 #ff8c82, inset 0 -3px 0 #a3261f, 0 3px 0 #1e293b;
+}
+
+.quiz-backdrop .primary-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 3px 0 #ff8c82, inset 0 -3px 0 #a3261f, 0 4px 0 #1e293b;
+}
+
+.quiz-backdrop .primary-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 /* DivinationModal 已完全采用组件内 scoped 玄墨鎏金样式，不再由全局宣纸旧规则覆写 */
@@ -3051,106 +3093,7 @@ input[type=range]::-moz-range-thumb {
   white-space: nowrap;
 }
 
-/* 观天浮条移动端/桌面端宣纸高对比适配 */
-.hud-layer .hud-play-layer .floating-scene-bar {
-  background: rgba(252, 249, 242, 0.95);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-float);
-  color: var(--ink);
-}
-
-.hud-layer .floating-scene-bar .sky-glyph-btn {
-  background: transparent;
-  border: 1px solid var(--line);
-  color: var(--ink);
-  box-shadow: none;
-}
-
-.hud-layer .floating-scene-bar .sky-glyph-btn.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
-}
-
-.hud-layer .floating-scene-bar .sky-seal .seal-ring {
-  background: var(--paper);
-  border: 1px solid var(--line-strong);
-  color: var(--ink);
-  box-shadow: none;
-}
-
-.hud-layer .floating-scene-bar .sky-seal.active .seal-ring {
-  border-color: var(--cinnabar);
-  background: var(--cinnabar-soft);
-  color: var(--cinnabar);
-  box-shadow: none;
-}
-
-.hud-layer .floating-scene-bar .sky-seal.aura-season-spring .seal-ring,
-.hud-layer .floating-scene-bar .sky-seal.aura-season-summer .seal-ring {
-  border-color: var(--jade);
-  background: var(--jade-soft);
-  color: var(--jade);
-}
-
-.hud-layer .floating-scene-bar .sky-seal.aura-season-autumn .seal-ring {
-  border-color: var(--ochre);
-  background: var(--ochre-soft);
-  color: var(--ochre);
-}
-
-.hud-layer .floating-scene-bar .sky-seal.aura-season-winter .seal-ring,
-.hud-layer .floating-scene-bar .sky-seal.aura-weather-light_rain .seal-ring,
-.hud-layer .floating-scene-bar .sky-seal.aura-weather-thunderstorm .seal-ring,
-.hud-layer .floating-scene-bar .sky-seal.aura-weather-light_snow .seal-ring,
-.hud-layer .floating-scene-bar .sky-seal.aura-weather-heavy_snow .seal-ring {
-  border-color: var(--slate-blue);
-  background: var(--slate-blue-soft);
-  color: var(--slate-blue);
-}
-
-.hud-layer .floating-scene-bar .sky-seal.aura-lamp.active .seal-ring,
-.hud-layer .floating-scene-bar .sky-seal.aura-preset.active .seal-ring {
-  border-color: var(--ochre);
-  background: var(--ochre-soft);
-  color: var(--ochre);
-}
-
-.hud-layer .floating-scene-bar .seal-name {
-  color: var(--ink);
-  text-shadow: none;
-}
-
-.hud-layer .floating-scene-bar .sky-thread-line {
-  height: 1px;
-  background: var(--line);
-  box-shadow: none;
-}
-
-.hud-layer .floating-scene-bar .sky-node {
-  background: var(--ink-40);
-  box-shadow: none;
-}
-
-.hud-layer .floating-scene-bar .sky-pearl {
-  background: var(--paper);
-  border: 1px solid var(--ink);
-  color: var(--ink);
-  box-shadow: none;
-}
-
-.hud-layer .floating-scene-bar .sky-stop-btn {
-  color: var(--ink-60);
-  text-shadow: none;
-  font-weight: 400;
-}
-
-.hud-layer .floating-scene-bar .sky-stop-btn.active {
-  color: var(--cinnabar);
-  font-weight: 500;
-  text-shadow: none;
-}
+/* FloatingSceneBar 已完全采用组件内 scoped 宣纸体素积木风样式，不再由全局旧规则覆写 */
 
 /* ===== 图标优先视觉布局（降低识字门槛） ===== */
 .home-enter,

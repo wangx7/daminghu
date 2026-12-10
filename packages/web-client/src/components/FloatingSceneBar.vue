@@ -116,6 +116,7 @@ onBeforeUnmount(() => {
           :model-value="currentTimePeriod"
           :moon-phase="effectiveMoonPhase"
           compact
+          theme="voxel"
           @select="selectTimePeriod"
         />
       </div>
@@ -282,29 +283,32 @@ onBeforeUnmount(() => {
 }
 
 .sky-fab-orb {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
-  border: 1.5px solid rgba(240, 202, 120, 0.72);
-  background:
-    radial-gradient(circle at 32% 28%, rgba(255, 224, 140, 0.22), transparent 60%),
-    radial-gradient(circle at 50% 50%, rgba(12, 26, 50, 0.86), rgba(6, 14, 28, 0.94));
+  border: 2px solid #1e293b;
+  background: #1b2a40;
   box-shadow:
-    inset 0 0 0 2px rgba(7, 15, 30, 0.72),
-    0 6px 18px rgba(0, 0, 0, 0.45),
-    0 0 14px rgba(240, 202, 120, 0.22);
+    inset 0 2px 0 rgba(253, 230, 138, 0.32),
+    inset 0 -3px 0 #0e1726,
+    0 3px 0 #1e293b;
   color: var(--gold-bright, #f4c44e);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
 .sky-fab-seal:hover .sky-fab-orb {
-  border-color: #fff3ca;
+  transform: translateY(-1px);
   box-shadow:
-    inset 0 0 0 2px rgba(7, 15, 30, 0.6),
-    0 8px 20px rgba(0, 0, 0, 0.5),
-    0 0 18px rgba(240, 202, 120, 0.42);
+    inset 0 2px 0 rgba(253, 230, 138, 0.45),
+    inset 0 -3px 0 #0e1726,
+    0 4px 0 #1e293b;
+}
+
+.sky-fab-seal:active .sky-fab-orb {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 .sky-fab-label {
@@ -317,7 +321,7 @@ onBeforeUnmount(() => {
     0 0 8px rgba(0, 0, 0, 0.65);
 }
 
-/* ===== 展开态：宣纸高对比悬浮天象浮条 ===== */
+/* ===== 展开态：宣纸体素积木风悬浮天象浮条 ===== */
 .floating-scene-bar {
   position: absolute;
   top: max(10px, env(safe-area-inset-top));
@@ -328,15 +332,21 @@ onBeforeUnmount(() => {
   z-index: var(--z-floating-bar, 28);
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 10px 14px 8px;
-  border-radius: var(--radius-lg, 14px);
-  border: 1px solid var(--line-strong, rgba(38, 35, 31, 0.2));
-  background: var(--paper-elevated, rgba(252, 249, 242, 0.94));
-  color: var(--ink, #26231f);
-  box-shadow: var(--shadow-float, 0 10px 30px rgba(38, 35, 31, 0.16));
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  gap: 8px;
+  padding: 10px 14px 10px;
+  border-radius: 10px;
+  border: 2.5px solid #1e293b;
+  background-color: #fffdf7;
+  background-image:
+    linear-gradient(rgba(30, 41, 59, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 41, 59, 0.035) 1px, transparent 1px);
+  background-size: 16px 16px;
+  color: #1e293b;
+  box-shadow:
+    inset 0 3px 0 #ffffff,
+    inset 0 -4px 0 #e6dfd0,
+    0 5px 0 #1e293b,
+    0 12px 24px rgba(15, 23, 42, 0.2);
 }
 
 .floating-scene-bar.below-scoreboard {
@@ -363,36 +373,40 @@ onBeforeUnmount(() => {
 }
 
 .sky-glyph-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 1px solid rgba(240, 202, 120, 0.42);
-  background: rgba(9, 20, 38, 0.72);
-  color: var(--gold-bright, #f4c44e);
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 2px solid #1e293b;
+  background: #f4efe3;
+  color: #1e293b;
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+  box-shadow: inset 0 2px 0 #ffffff, 0 2px 0 #1e293b;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
 
 .sky-glyph-btn:hover {
-  border-color: #fff2c4;
-  background: rgba(24, 46, 82, 0.88);
+  background: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: inset 0 2px 0 #ffffff, 0 3px 0 #1e293b;
 }
 
 .sky-glyph-btn.active {
-  border-color: #fff2c4;
-  background: linear-gradient(180deg, #ffe7a8, #d89e3c);
-  color: #231503;
+  background: #f59e23;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 #ffd166, 0 2px 0 #1e293b;
 }
 
 .sky-glyph-btn.dismiss:hover {
-  background: rgba(185, 44, 36, 0.78);
-  color: #fff;
+  background: #e0483e;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 #ff8c82, 0 3px 0 #1e293b;
 }
 
 .sky-glyph-btn:active {
-  transform: scale(0.9);
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #1e293b;
 }
 
 /* ===== 六枚圆形「天象玉印」技能槽 ===== */
@@ -427,34 +441,39 @@ onBeforeUnmount(() => {
   position: relative;
   width: 42px;
   height: 42px;
-  border-radius: 50%;
+  border-radius: 9px;
   display: grid;
   place-items: center;
-  border: 1.5px solid rgba(240, 202, 120, 0.48);
-  background: radial-gradient(circle at 32% 26%, rgba(28, 52, 92, 0.85), rgba(8, 17, 34, 0.92));
-  color: var(--gold-bright, #f4c44e);
+  border: 2px solid #1e293b;
+  background: #243b55;
+  color: var(--gold-bright, #fde68a);
   box-shadow:
-    inset 0 0 0 2px rgba(7, 15, 30, 0.68),
-    0 5px 14px rgba(0, 0, 0, 0.45);
-  transition: border-color 0.18s ease, background 0.22s ease, box-shadow 0.18s ease, transform 0.16s ease;
+    inset 0 2px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -3px 0 rgba(15, 23, 42, 0.45),
+    0 3px 0 #1e293b;
+  transition: background 0.16s ease, box-shadow 0.12s ease, transform 0.12s ease;
 }
 
 .sky-seal:hover .seal-ring {
-  border-color: #fff2c4;
-  transform: translateY(-1px);
+  transform: translateY(-2px);
   box-shadow:
-    inset 0 0 0 2px rgba(7, 15, 30, 0.52),
-    0 6px 16px rgba(0, 0, 0, 0.5),
-    0 0 14px rgba(240, 202, 120, 0.32);
+    inset 0 2px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -3px 0 rgba(15, 23, 42, 0.45),
+    0 5px 0 #1e293b;
 }
 
-/* 点切金环涟漪 */
+.sky-seal:active .seal-ring {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.18), 0 1px 0 #1e293b;
+}
+
+/* 点切方块涟漪 */
 .sky-seal.pulsing .seal-ring::after {
   content: '';
   position: absolute;
   inset: -3px;
-  border-radius: 50%;
-  border: 1.5px solid #ffe9ad;
+  border-radius: 11px;
+  border: 2px solid #f59e23;
   pointer-events: none;
   animation: seal-ripple 0.36s ease-out forwards;
 }
@@ -470,78 +489,149 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 各玉印氛围流光 */
-.sky-seal.aura-preset.active .seal-ring {
-  border-color: var(--gold-bright, #f4c44e);
-  background: radial-gradient(circle at 32% 28%, rgba(235, 172, 62, 0.56), rgba(22, 32, 58, 0.92));
+/* 各天象方块体素积木配色（与设置页天象玉印视觉统一） */
+.sky-seal.aura-preset .seal-ring {
+  background: #f59e23;
+  color: #ffffff;
   box-shadow:
-    inset 0 0 0 2px rgba(7, 15, 30, 0.55),
-    0 0 14px rgba(240, 202, 120, 0.38);
+    inset 0 3px 0 #ffd166,
+    inset 0 -3px 0 #c47310,
+    0 3px 0 #1e293b;
+}
+
+.sky-seal.aura-preset.active .seal-ring {
+  background: #ea580c;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #fdba74,
+    inset 0 -3px 0 #9a3412,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-season-spring .seal-ring {
-  border-color: rgba(110, 231, 183, 0.72);
-  background: radial-gradient(circle at 32% 28%, rgba(34, 150, 108, 0.58), rgba(9, 24, 42, 0.92));
-  color: #bbf7d0;
+  background: #1fb89b;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #5eead4,
+    inset 0 -3px 0 #148572,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-season-summer .seal-ring {
-  border-color: rgba(56, 189, 248, 0.72);
-  background: radial-gradient(circle at 32% 28%, rgba(16, 140, 162, 0.6), rgba(9, 24, 44, 0.92));
-  color: #bae6fd;
+  background: #0ea5e9;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #7dd3fc,
+    inset 0 -3px 0 #0369a1,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-season-autumn .seal-ring {
-  border-color: rgba(251, 191, 36, 0.76);
-  background: radial-gradient(circle at 32% 28%, rgba(196, 102, 28, 0.62), rgba(20, 24, 44, 0.92));
-  color: #fde68a;
+  background: #ea580c;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #fdba74,
+    inset 0 -3px 0 #9a3412,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-season-winter .seal-ring {
-  border-color: rgba(186, 230, 253, 0.76);
-  background: radial-gradient(circle at 32% 28%, rgba(78, 122, 194, 0.62), rgba(10, 22, 46, 0.94));
-  color: #e0f2fe;
+  background: #3b82f6;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #93c5fd,
+    inset 0 -3px 0 #1d4ed8,
+    0 3px 0 #1e293b;
+}
+
+.sky-seal.aura-weather-clear .seal-ring {
+  background: #369cf5;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #7ec4ff,
+    inset 0 -3px 0 #1e6dc2,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-weather-light_rain .seal-ring,
 .sky-seal.aura-weather-thunderstorm .seal-ring {
-  border-color: rgba(125, 211, 252, 0.76);
-  background: radial-gradient(circle at 32% 28%, rgba(44, 96, 166, 0.64), rgba(10, 20, 40, 0.94));
-  color: #bae6fd;
+  background: #4f6ef7;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #a5b4fc,
+    inset 0 -3px 0 #3730a3,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-weather-light_snow .seal-ring,
 .sky-seal.aura-weather-heavy_snow .seal-ring {
-  border-color: rgba(224, 242, 254, 0.8);
-  background: radial-gradient(circle at 32% 28%, rgba(126, 164, 216, 0.58), rgba(11, 22, 44, 0.94));
-  color: #f0f9ff;
+  background: #60a5fa;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #bfdbfe,
+    inset 0 -3px 0 #2563eb,
+    0 3px 0 #1e293b;
+}
+
+.sky-seal.aura-festival .seal-ring {
+  background: #64748b;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #94a3b8,
+    inset 0 -3px 0 #475569,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-festival.active .seal-ring {
-  border-color: rgba(252, 165, 165, 0.82);
-  background: radial-gradient(circle at 32% 28%, rgba(202, 44, 58, 0.64), rgba(22, 20, 44, 0.92));
-  color: #fecaca;
+  background: #e0483e;
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 0 #ff8c82,
+    inset 0 -3px 0 #a3261f,
+    0 3px 0 #1e293b;
+}
+
+.sky-seal.aura-moon .seal-ring {
+  background: #334155;
+  color: #fde68a;
+  box-shadow:
+    inset 0 3px 0 #64748b,
+    inset 0 -3px 0 #1e293b,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-moon.active .seal-ring {
-  border-color: var(--gold-bright, #f4c44e);
-  background: radial-gradient(circle at 32% 28%, rgba(68, 86, 162, 0.66), rgba(9, 18, 38, 0.94));
+  background: #4f46e5;
+  color: #fde68a;
+  box-shadow:
+    inset 0 3px 0 #818cf8,
+    inset 0 -3px 0 #312e81,
+    0 3px 0 #1e293b;
+}
+
+.sky-seal.aura-lamp .seal-ring {
+  background: #475569;
+  color: #f8fafc;
+  box-shadow:
+    inset 0 3px 0 #94a3b8,
+    inset 0 -3px 0 #334155,
+    0 3px 0 #1e293b;
 }
 
 .sky-seal.aura-lamp.active .seal-ring {
-  border-color: #fff2be;
-  background: radial-gradient(circle at 32% 28%, rgba(242, 178, 52, 0.72), rgba(26, 36, 62, 0.92));
-  color: #fffbeb;
+  background: #f59e23;
+  color: #ffffff;
   box-shadow:
-    inset 0 0 0 2px rgba(7, 15, 30, 0.45),
-    0 0 16px rgba(253, 224, 71, 0.48);
+    inset 0 3px 0 #fde047,
+    inset 0 -3px 0 #b45309,
+    0 3px 0 #1e293b;
 }
 
 .seal-name {
   max-width: 62px;
   font-size: 10.5px;
-  font-weight: 700;
-  color: var(--ink, #26231f);
+  font-weight: 800;
+  color: #1e293b;
   text-align: center;
   line-height: 1.2;
   white-space: nowrap;

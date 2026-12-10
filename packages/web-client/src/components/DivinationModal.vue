@@ -523,15 +523,18 @@ function formatTime(ts: number): string {
 
 <template>
   <div v-if="store.divinationOpen" class="rpg-dialogue-layer" role="dialog" aria-modal="true">
-    <!-- 顶部极轻电影条（含仙风道骨语音开关 + 离开） -->
+    <!-- 顶部体素积木条（含仙风道骨语音开关 + 离开） -->
     <div class="rpg-top-bar">
-      <span class="rpg-scene-tag ico-inline"><HudIcon name="taiji" size="sm" /> 青云道长 · 卜算问卦</span>
+      <span class="rpg-scene-tag ico-inline">
+        <HudIcon name="taiji" size="sm" />
+        <span>青云道长<span class="rpg-scene-sub"> · 卜算问卦</span></span>
+      </span>
       <div class="rpg-top-right">
         <button class="rpg-voice-btn ico-inline" :class="{ muted: audioMode === 'muted' }" @click="cycleAudioMode">
           <HudIcon :name="audioModeIcon" size="xs" />
           <span>{{ audioModeLabel }}</span>
         </button>
-        <button class="rpg-leave-btn" @click="store.closeDivination()">离开 (ESC)</button>
+        <button class="rpg-leave-btn" @click="store.closeDivination()">离开<span class="rpg-esc-hint"> (ESC)</span></button>
       </div>
     </div>
 
@@ -1030,41 +1033,82 @@ function formatTime(ts: number): string {
 }
 
 .rpg-scene-tag {
-  padding: 5px 14px;
-  border-radius: 999px;
-  background: rgba(14, 21, 30, 0.72);
-  border: 1px solid rgba(245, 208, 118, 0.5);
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: #172334;
+  border: 2px solid #090d16;
   color: #fde68a;
   font-size: 13px;
-  letter-spacing: 0.05em;
-  backdrop-filter: blur(6px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.3),
+    inset 0 -3px 0 #0d1522,
+    0 3px 0 #090d16;
 }
 
 .rpg-voice-btn,
 .rpg-leave-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
   padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(14, 21, 30, 0.78);
-  border: 1px solid rgba(245, 208, 118, 0.45);
+  border-radius: 8px;
+  background: #1c2c42;
+  border: 2px solid #090d16;
   color: #fef3c7;
   font-size: 12px;
+  font-weight: 800;
   font-family: inherit;
+  white-space: nowrap;
   cursor: pointer;
-  backdrop-filter: blur(6px);
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.28),
+    inset 0 -3px 0 #0e1726,
+    0 3px 0 #090d16;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.rpg-voice-btn:hover,
+.rpg-leave-btn:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.36),
+    inset 0 -3px 0 #0e1726,
+    0 4px 0 #090d16;
+}
+
+.rpg-voice-btn:active,
+.rpg-leave-btn:active {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14), 0 1px 0 #090d16;
 }
 
 .rpg-voice-btn.muted {
-  border-color: rgba(255, 255, 255, 0.25);
-  color: rgba(248, 250, 252, 0.65);
+  background: #1f2937;
+  color: rgba(248, 250, 252, 0.68);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -3px 0 #111827,
+    0 3px 0 #090d16;
 }
 
 .rpg-leave-btn {
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #f8fafc;
+  background: #b91c1c;
+  color: #fffdf7;
+  box-shadow:
+    inset 0 2px 0 #f87171,
+    inset 0 -3px 0 #7f1d1d,
+    0 3px 0 #090d16;
 }
 
 .rpg-leave-btn:hover {
-  background: rgba(185, 28, 28, 0.85);
+  background: #dc2626;
 }
 
 /* 右侧统一交互轨：卡片在上、选项在下，永远留出左侧 3D 道长与底部对话框 */
@@ -1098,12 +1142,18 @@ function formatTime(ts: number): string {
   width: 100%;
   max-width: 310px;
   padding: 11px 13px;
-  border-radius: 13px;
-  background: rgba(15, 23, 34, 0.84);
-  border: 1.5px solid rgba(233, 196, 106, 0.55);
+  border-radius: 10px;
+  background-color: #162233;
+  background-image:
+    linear-gradient(rgba(253, 230, 138, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(253, 230, 138, 0.045) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 2.5px solid #090d16;
   color: #fef3c7;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  box-shadow:
+    inset 0 3px 0 rgba(253, 230, 138, 0.32),
+    inset 0 -4px 0 #0c1420,
+    0 5px 0 #090d16;
   pointer-events: auto;
 }
 
@@ -1288,11 +1338,17 @@ function formatTime(ts: number): string {
 .jade-scroll-body {
   margin: 0 6px;
   padding: 10px 13px;
-  background: linear-gradient(170deg, rgba(13, 20, 31, 0.86), rgba(18, 28, 42, 0.88));
-  border-left: 1px solid rgba(233, 196, 106, 0.52);
-  border-right: 1px solid rgba(233, 196, 106, 0.52);
-  box-shadow: inset 0 0 0 1px rgba(254, 243, 199, 0.06);
-  backdrop-filter: blur(12px);
+  background-color: #152132;
+  background-image:
+    linear-gradient(rgba(253, 230, 138, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(253, 230, 138, 0.04) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border-left: 2px solid #090d16;
+  border-right: 2px solid #090d16;
+  box-shadow:
+    inset 2px 0 0 rgba(233, 196, 106, 0.32),
+    inset -2px 0 0 rgba(233, 196, 106, 0.32),
+    0 4px 0 #090d16;
   color: #f8f0dc;
 }
 
@@ -1365,11 +1421,13 @@ function formatTime(ts: number): string {
 }
 
 .jade-fold-btn {
-  padding: 1px 6px;
-  border: none;
-  background: transparent;
-  color: rgba(254, 243, 199, 0.62);
-  font-size: 10.5px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid rgba(233, 196, 106, 0.28);
+  border-radius: 6px;
+  background: rgba(254, 243, 199, 0.06);
+  color: rgba(254, 243, 199, 0.78);
+  font-size: 11.5px;
   font-family: inherit;
   cursor: pointer;
 }
@@ -1658,10 +1716,13 @@ function formatTime(ts: number): string {
   display: flex;
   gap: 6px;
   padding: 5px;
-  border-radius: 999px;
-  background: rgba(14, 21, 32, 0.88);
-  border: 1.5px solid rgba(233, 196, 106, 0.72);
-  backdrop-filter: blur(8px);
+  border-radius: 9px;
+  background: #162233;
+  border: 2px solid #090d16;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.24),
+    inset 0 -3px 0 #0c1420,
+    0 3px 0 #090d16;
 }
 
 .rpg-ask-bar input {
@@ -1683,14 +1744,18 @@ function formatTime(ts: number): string {
 .rpg-ask-bar button {
   flex: 0 0 auto;
   padding: 5px 12px;
-  border-radius: 999px;
-  border: none;
-  background: #b91c1c;
+  border-radius: 7px;
+  border: 2px solid #090d16;
+  background: #c0392b;
   color: #fef9ef;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 800;
   font-family: inherit;
   cursor: pointer;
+  box-shadow:
+    inset 0 2px 0 #f87171,
+    inset 0 -2px 0 #8a2016,
+    0 2px 0 #090d16;
 }
 
 .rpg-ask-bar button:disabled {
@@ -1956,13 +2021,17 @@ function formatTime(ts: number): string {
 
 .qf-chip {
   padding: 4px 9px;
-  border-radius: 999px;
-  background: rgba(20, 30, 44, 0.82);
-  border: 1px solid rgba(233, 196, 106, 0.48);
+  border-radius: 7px;
+  background: #1b2a40;
+  border: 2px solid #090d16;
   color: #fde68a;
   font-size: 11.5px;
+  font-weight: 700;
   font-family: inherit;
   cursor: pointer;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.24),
+    0 2px 0 #090d16;
 }
 
 .rpg-choice-btn {
@@ -1970,16 +2039,19 @@ function formatTime(ts: number): string {
   align-items: center;
   gap: 7px;
   padding: 8px 14px;
-  border-radius: 999px;
-  background: rgba(16, 24, 36, 0.86);
-  border: 1.5px solid rgba(233, 196, 106, 0.65);
+  border-radius: 8px;
+  background: #1b2a40;
+  border: 2px solid #090d16;
   color: #fef9ef;
   font-size: 13.5px;
+  font-weight: 700;
   font-family: inherit;
   cursor: pointer;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.36);
-  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.3),
+    inset 0 -3px 0 #0f1826,
+    0 3px 0 #090d16;
+  transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .rpg-choice-btn.compact-choice {
@@ -1988,22 +2060,41 @@ function formatTime(ts: number): string {
 }
 
 .rpg-choice-btn:hover:not(:disabled) {
-  transform: translateX(-3px);
-  background: rgba(36, 59, 85, 0.96);
-  border-color: #fde68a;
+  transform: translateY(-2px);
+  background: #243b55;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.42),
+    inset 0 -3px 0 #132133,
+    0 5px 0 #090d16;
+}
+
+.rpg-choice-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.15), 0 1px 0 #090d16;
 }
 
 .rpg-choice-btn.highlight {
-  background: linear-gradient(135deg, rgba(185, 28, 28, 0.92), rgba(146, 28, 28, 0.94));
-  border-color: #fde68a;
-  font-weight: 700;
+  background: #c0392b;
+  border-color: #090d16;
+  font-weight: 800;
+  box-shadow:
+    inset 0 3px 0 #f87171,
+    inset 0 -3px 0 #8a2016,
+    0 3px 0 #090d16;
+}
+
+.rpg-choice-btn.highlight:hover:not(:disabled) {
+  background: #d64032;
 }
 
 .rpg-choice-btn.subtle {
-  background: rgba(16, 24, 36, 0.68);
-  border-color: rgba(255, 255, 255, 0.25);
-  color: rgba(248, 250, 252, 0.85);
+  background: #182231;
+  color: rgba(248, 250, 252, 0.88);
   font-size: 12.5px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -3px 0 #0d141f,
+    0 3px 0 #090d16;
 }
 
 .rpg-choice-btn:disabled {
@@ -2019,7 +2110,7 @@ function formatTime(ts: number): string {
   font-size: 11.5px;
 }
 
-/* 底部经典 RPG 水墨对话框 */
+/* 底部经典 RPG 体素水墨对话框 */
 .rpg-dialog-box {
   position: absolute;
   left: 50%;
@@ -2028,11 +2119,17 @@ function formatTime(ts: number): string {
   width: min(860px, calc(100vw - 28px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   min-height: 108px;
   padding: 22px 24px 16px;
-  border-radius: 15px;
-  background: linear-gradient(180deg, rgba(13, 20, 30, 0.86), rgba(10, 15, 24, 0.92));
-  border: 1.5px solid rgba(233, 196, 106, 0.65);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52), inset 0 0 0 1px rgba(255, 248, 220, 0.08);
-  backdrop-filter: blur(10px);
+  border-radius: 10px;
+  background-color: #141f2e;
+  background-image:
+    linear-gradient(rgba(253, 230, 138, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(253, 230, 138, 0.04) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 2.5px solid #090d16;
+  box-shadow:
+    inset 0 3px 0 rgba(253, 230, 138, 0.34),
+    inset 0 -5px 0 #0b121c,
+    0 5px 0 #090d16;
   color: #faf5e8;
   cursor: pointer;
   pointer-events: auto;
@@ -2040,28 +2137,33 @@ function formatTime(ts: number): string {
 
 .rpg-speaker-plate {
   position: absolute;
-  top: -16px;
-  left: 18px;
+  top: -17px;
+  left: 16px;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 3px 13px 3px 7px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #243b55, #162638);
-  border: 1.5px solid #e9c46a;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
+  padding: 3px 12px 3px 6px;
+  border-radius: 7px;
+  background: #243b55;
+  border: 2px solid #090d16;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.45),
+    inset 0 -2px 0 #142436,
+    0 3px 0 #090d16;
 }
 
 .speaker-seal {
   width: 21px;
   height: 21px;
-  border-radius: 50%;
-  background: #b91c1c;
+  border-radius: 5px;
+  background: #c0392b;
+  border: 1.5px solid #090d16;
   color: #fef9ef;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 800;
   display: grid;
   place-items: center;
+  box-shadow: inset 0 1px 0 #f87171;
 }
 
 .speaker-name {
@@ -2104,6 +2206,9 @@ function formatTime(ts: number): string {
 
 /* 移动端横屏专属适配（短屏高 <= 520px，如 iPhone/Android 横屏） */
 @media (max-height: 520px) {
+  .rpg-esc-hint {
+    display: none;
+  }
   .rpg-top-bar {
     top: max(6px, env(safe-area-inset-top));
     left: max(12px, env(safe-area-inset-left));
@@ -2112,16 +2217,37 @@ function formatTime(ts: number): string {
   .rpg-scene-tag,
   .rpg-voice-btn,
   .rpg-leave-btn {
-    padding: 3px 10px;
-    font-size: 11px;
+    min-height: 28px;
+    padding: 4px 10px;
+    font-size: 11.5px;
   }
   .rpg-right-rail {
-    top: 40px;
+    top: 38px;
     right: max(12px, env(safe-area-inset-right));
-    bottom: 108px;
-    width: min(350px, 50vw);
+    bottom: 86px;
+    width: min(390px, 54vw);
     gap: 5px;
     pointer-events: auto;
+  }
+  .rpg-choices {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+  .rpg-float-card {
+    padding: 6px 9px;
+  }
+  .ritual-title {
+    font-size: 11.5px;
+    margin-bottom: 4px;
+  }
+  .yao-stack {
+    gap: 2px;
+  }
+  .yao-row {
+    font-size: 10px;
+    line-height: 1.25;
   }
   .reading-btn-row {
     flex-wrap: wrap;
@@ -2132,9 +2258,6 @@ function formatTime(ts: number): string {
     padding: 4px 7px;
     font-size: 11px;
     white-space: nowrap;
-  }
-  .rpg-float-card {
-    padding: 7px 9px;
   }
   .jade-scroll-body {
     padding: 7px 10px;
@@ -2163,17 +2286,17 @@ function formatTime(ts: number): string {
     gap: 2px 8px;
   }
   .coin-disc {
-    width: 30px;
-    height: 30px;
-    font-size: 12px;
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
   }
   .ritual-coins {
-    gap: 8px;
-    margin-bottom: 5px;
+    gap: 7px;
+    margin-bottom: 4px;
   }
   .rpg-choice-btn {
-    padding: 5px 11px;
-    font-size: 12px;
+    padding: 5px 10px;
+    font-size: 11.5px;
   }
   .rpg-choice-btn.compact-choice {
     padding: 4px 9px;
@@ -2189,6 +2312,7 @@ function formatTime(ts: number): string {
     padding: 3px 8px;
   }
   .rpg-ask-bar button {
+    min-height: 28px;
     padding: 4px 10px;
     font-size: 11.5px;
   }
@@ -2221,9 +2345,30 @@ function formatTime(ts: number): string {
   }
 }
 
-/* 窄竖屏兜底 */
+/* 窄竖屏兜底：顶栏单行清爽对齐，隐藏副标题与桌面端 ESC 提示 */
 @media (max-width: 640px) and (min-height: 521px) {
+  .rpg-top-bar {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    gap: 6px;
+  }
+  .rpg-top-right {
+    gap: 6px;
+  }
+  .rpg-scene-sub,
+  .rpg-esc-hint {
+    display: none;
+  }
+  .rpg-scene-tag,
+  .rpg-voice-btn,
+  .rpg-leave-btn {
+    min-height: 36px;
+    padding: 5px 11px;
+    font-size: 12.5px;
+  }
   .rpg-right-rail {
+    top: 56px;
     width: calc(100vw - 24px);
     right: 12px;
     bottom: 136px;

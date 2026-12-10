@@ -22,11 +22,17 @@
 .magic-sweep-banner {
   width: min(360px, calc(100vw - 32px));
   padding: 14px 20px 12px;
-  border-radius: 18px;
-  background: rgba(8, 14, 24, 0.84);
-  border: 1px solid color-mix(in srgb, var(--glow, #38bdf8) 70%, transparent);
-  box-shadow: 0 0 32px color-mix(in srgb, var(--glow, #38bdf8) 55%, transparent);
-  backdrop-filter: blur(8px);
+  border-radius: 10px;
+  background-color: #142033;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 14px 14px;
+  border: 2.5px solid #090d16;
+  box-shadow:
+    inset 0 3px 0 color-mix(in srgb, var(--glow, #38bdf8) 55%, rgba(255, 255, 255, 0.3)),
+    inset 0 -4px 0 #0a1220,
+    0 5px 0 #090d16;
   text-align: center;
   color: #fffbeb;
   animation: sweepBannerPop 0.36s cubic-bezier(0.22, 1, 0.36, 1);
@@ -54,11 +60,13 @@
 
 .tt-load-track {
   width: 100%;
-  height: 5px;
+  height: 9px;
   margin-top: 10px;
   overflow: hidden;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  border: 2px solid #090d16;
+  background: #0d1624;
+  box-shadow: 0 2px 0 #090d16;
 }
 
 .tt-load-track i {
@@ -80,7 +88,7 @@
   }
 }
 
-/* ===== 顶部极简磨砂条 ===== */
+/* ===== 顶部体素积木风控制条 ===== */
 .tt-top-wrap {
   display: flex;
   flex-direction: column;
@@ -96,11 +104,13 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 999px;
-  background: rgba(8, 14, 24, 0.72);
-  border: 1px solid color-mix(in srgb, var(--glow, #38bdf8) 52%, rgba(253, 230, 138, 0.5));
-  backdrop-filter: blur(8px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  border-radius: 10px;
+  background: #142033;
+  border: 2px solid #090d16;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.24),
+    inset 0 -3px 0 #0b1220,
+    0 4px 0 #090d16;
 }
 
 .tt-title-pill {
@@ -154,20 +164,29 @@
 .tt-chip {
   pointer-events: auto;
   touch-action: manipulation;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(253, 230, 138, 0.42);
-  background: rgba(18, 28, 46, 0.72);
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 2px solid #090d16;
+  background: #1e2f49;
   color: #fef3c7;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.12s ease, background 0.15s ease;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -2px 0 #101b2c,
+    0 2px 0 #090d16;
+  transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .tt-chip:hover {
-  background: rgba(35, 47, 68, 0.9);
+  background: #283f60;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -2px 0 #101b2c,
+    0 3px 0 #090d16;
 }
 
 .tt-chip:focus-visible,
@@ -179,7 +198,8 @@
 }
 
 .tt-chip:active {
-  transform: scale(0.94);
+  transform: translateY(2px);
+  box-shadow: 0 0 0 #090d16;
 }
 
 .tt-chip:disabled {
@@ -188,20 +208,33 @@
 }
 
 .tt-chip.active {
-  border-color: #fde047;
-  background: rgba(217, 119, 6, 0.58);
+  border-color: #090d16;
+  background: #d97706;
+  color: #fffbeb;
+  box-shadow:
+    inset 0 2px 0 #fde68a,
+    inset 0 -2px 0 #92400e,
+    0 2px 0 #090d16;
 }
 
 .tt-chip.primary {
-  border-color: #fde68a;
-  background: linear-gradient(135deg, #d97706, #b45309);
-  color: #fffbeb;
+  border-color: #090d16;
+  background: #f59e23;
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 0 #ffd166,
+    inset 0 -3px 0 #b45309,
+    0 2px 0 #090d16;
 }
 
 .tt-chip.exit {
-  border-color: rgba(252, 165, 165, 0.55);
-  background: rgba(153, 27, 27, 0.84);
+  border-color: #090d16;
+  background: #c0392b;
   color: #fff5f5;
+  box-shadow:
+    inset 0 2px 0 #f87171,
+    inset 0 -2px 0 #7f1d1d,
+    0 2px 0 #090d16;
 }
 
 .tt-chip.mini {
@@ -219,41 +252,42 @@
 
 .tt-stat-pill {
   padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(10, 17, 30, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(6px);
+  border-radius: 7px;
+  background: #142033;
+  border: 2px solid #090d16;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14), 0 2px 0 #090d16;
   font-size: 11px;
+  font-weight: 700;
   color: #e2e8f0;
 }
 
 .tt-stat-pill.active {
-  border-color: #fde047;
-  background: rgba(180, 83, 9, 0.45);
+  background: #b45309;
   color: #fffbeb;
+  box-shadow: inset 0 2px 0 #fde047, 0 2px 0 #090d16;
 }
 
 .tt-stat-pill.gold {
-  border-color: rgba(250, 204, 21, 0.55);
   color: #fde68a;
+  box-shadow: inset 0 2px 0 rgba(250, 204, 21, 0.35), 0 2px 0 #090d16;
 }
 
 .tt-stat-pill.emerald {
-  border-color: rgba(52, 211, 153, 0.55);
   color: #a7f3d0;
+  box-shadow: inset 0 2px 0 rgba(52, 211, 153, 0.35), 0 2px 0 #090d16;
 }
 
 .tt-stat-pill.danger {
-  border-color: rgba(251, 113, 133, 0.72);
-  background: rgba(136, 19, 55, 0.55);
+  background: #9f1239;
   color: #ffe4e6;
+  box-shadow: inset 0 2px 0 #fda4af, 0 2px 0 #090d16;
 }
 
 .tt-warn-tag {
   font-style: normal;
   margin-left: 4px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: 5px;
   background: #e11d48;
   color: #fff;
   font-size: 10px;
@@ -263,18 +297,20 @@
 .tt-stat-btn {
   pointer-events: auto;
   padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(250, 204, 21, 0.45);
+  border-radius: 7px;
+  background: #1e2f49;
+  border: 2px solid #090d16;
   color: #fde68a;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 800;
   cursor: pointer;
+  box-shadow: inset 0 2px 0 rgba(250, 204, 21, 0.32), 0 2px 0 #090d16;
 }
 
 .tt-stat-btn.active {
-  background: rgba(217, 119, 6, 0.52);
-  border-color: #fde047;
+  background: #d97706;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 #fde047, 0 2px 0 #090d16;
 }
 
 .tt-score-pill {
@@ -282,11 +318,13 @@
   align-items: center;
   gap: 3px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: 7px;
   font-size: 11px;
+  font-weight: 800;
   color: #fde68a;
-  background: rgba(120, 53, 15, 0.42);
-  border: 1px solid rgba(250, 204, 21, 0.5);
+  background: #5c2d0c;
+  border: 2px solid #090d16;
+  box-shadow: inset 0 2px 0 rgba(250, 204, 21, 0.36), 0 2px 0 #090d16;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -297,10 +335,10 @@
   align-items: center;
   gap: 6px;
   padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(10, 17, 30, 0.66);
-  border: 1px solid rgba(253, 230, 138, 0.32);
-  backdrop-filter: blur(6px);
+  border-radius: 7px;
+  background: #142033;
+  border: 2px solid #090d16;
+  box-shadow: inset 0 2px 0 rgba(253, 230, 138, 0.2), 0 2px 0 #090d16;
   font-size: 11px;
   color: #fef3c7;
 }
@@ -346,11 +384,14 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(12, 20, 36, 0.86);
-  border: 1px solid rgba(250, 204, 21, 0.45);
-  backdrop-filter: blur(8px);
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: #142033;
+  border: 2px solid #090d16;
+  box-shadow:
+    inset 0 2px 0 rgba(250, 204, 21, 0.3),
+    inset 0 -3px 0 #0a1220,
+    0 4px 0 #090d16;
   font-size: 11px;
   color: #e2e8f0;
 }
@@ -379,10 +420,17 @@
   pointer-events: auto;
   width: min(540px, 100%);
   padding: 10px 14px;
-  border-radius: 16px;
-  background: rgba(10, 18, 34, 0.9);
-  border: 1px solid rgba(253, 230, 138, 0.42);
-  backdrop-filter: blur(10px);
+  border-radius: 10px;
+  background-color: #142033;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 14px 14px;
+  border: 2.5px solid #090d16;
+  box-shadow:
+    inset 0 3px 0 rgba(253, 230, 138, 0.28),
+    inset 0 -4px 0 #0a1220,
+    0 5px 0 #090d16;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -423,26 +471,29 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(15, 23, 42, 0.72);
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 2px solid #090d16;
+  background: #1a283f;
   color: #cbd5e1;
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 700;
   cursor: pointer;
-  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14), 0 2px 0 #090d16;
+  transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .tt-quick-dot b {
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .tt-quick-dot.active {
-  border-color: var(--chip-glow, #38bdf8);
-  background: color-mix(in srgb, var(--chip-glow, #38bdf8) 28%, rgba(15, 23, 42, 0.92));
+  background: color-mix(in srgb, var(--chip-glow, #38bdf8) 42%, #1a283f);
   color: #fffbeb;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--chip-glow, #38bdf8) 45%, transparent);
-  transform: translateY(-1px);
+  box-shadow:
+    inset 0 2px 0 color-mix(in srgb, var(--chip-glow, #38bdf8) 70%, #ffffff),
+    0 3px 0 #090d16;
+  transform: translateY(-2px);
 }
 
 /* 台球右侧竖向拉杆蓄力槽 */
@@ -535,10 +586,13 @@
   pointer-events: auto;
   width: min(520px, 100%);
   padding: 8px 10px;
-  border-radius: 16px;
-  background: rgba(12, 20, 36, 0.84);
-  border: 1px solid rgba(253, 230, 138, 0.35);
-  backdrop-filter: blur(8px);
+  border-radius: 10px;
+  background: #142033;
+  border: 2.5px solid #090d16;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.25),
+    inset 0 -3px 0 #0a1220,
+    0 4px 0 #090d16;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -680,17 +734,35 @@
 
 .tt-launch-btn {
   height: 38px;
-  padding: 0 16px;
-  border-radius: 999px;
-  border: 1.5px solid #fef08a;
-  background: linear-gradient(135deg, #f59e0b, #ea580c 60%, #db2777);
-  color: #fffbeb;
+  padding: 0 18px;
+  border-radius: 8px;
+  border: 2px solid #090d16;
+  background: #f59e23;
+  color: #ffffff;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 900;
   touch-action: manipulation;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 4px 16px rgba(234, 88, 12, 0.45);
+  text-shadow: 0 1.5px 0 rgba(15, 23, 42, 0.35);
+  box-shadow:
+    inset 0 3px 0 #ffd166,
+    inset 0 -4px 0 #b45309,
+    0 3px 0 #090d16;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tt-launch-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 3px 0 #ffd166,
+    inset 0 -4px 0 #b45309,
+    0 4px 0 #090d16;
+}
+
+.tt-launch-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #090d16;
 }
 
 .tt-launch-btn.compact {
@@ -713,14 +785,17 @@
   pointer-events: auto;
   touch-action: manipulation;
   padding: 9px 22px;
-  border-radius: 999px;
-  border: 1.5px solid #86efac;
-  background: linear-gradient(135deg, #16a34a, #15803d);
-  color: #fff;
+  border-radius: 9px;
+  border: 2px solid #090d16;
+  background: #1fb89b;
+  color: #ffffff;
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 900;
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(22, 163, 74, 0.45);
+  box-shadow:
+    inset 0 3px 0 #52e0c4,
+    inset 0 -4px 0 #148572,
+    0 4px 0 #090d16;
 }
 
 .tt-board-ctrl-bar {
@@ -731,10 +806,13 @@
   justify-content: center;
   gap: 6px;
   padding: 6px 10px;
-  border-radius: 999px;
-  background: rgba(10, 17, 30, 0.66);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(8px);
+  border-radius: 10px;
+  background: #142033;
+  border: 2px solid #090d16;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -3px 0 #0a1220,
+    0 4px 0 #090d16;
 }
 
 .tt-inline-tip {
@@ -756,7 +834,7 @@
   }
 }
 
-/* 斗地主 & 麻将极简透明操作圆章条（100% 让出近景 3D 红木立牌架！） */
+/* 斗地主 & 麻将体素积木操作条（100% 让出近景 3D 红木立牌架！） */
 .tt-action-strip {
   pointer-events: auto;
   display: flex;
@@ -764,11 +842,14 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(8, 14, 24, 0.76);
-  border: 1px solid rgba(253, 230, 138, 0.34);
-  backdrop-filter: blur(8px);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: #142033;
+  border: 2px solid #090d16;
+  box-shadow:
+    inset 0 2px 0 rgba(253, 230, 138, 0.22),
+    inset 0 -3px 0 #0a1220,
+    0 4px 0 #090d16;
 }
 
 .tt-action-strip.claim {
@@ -982,11 +1063,13 @@
   align-items: center;
   gap: 4px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 7px;
   font-size: 12px;
+  font-weight: 800;
   color: #fef9c3;
-  background: rgba(8, 15, 32, 0.7);
-  border: 1px solid rgba(250, 204, 21, 0.55);
+  background: #142033;
+  border: 2px solid #090d16;
+  box-shadow: inset 0 2px 0 rgba(250, 204, 21, 0.35), 0 2px 0 #090d16;
   white-space: nowrap;
   max-width: 96px;
   overflow: hidden;
@@ -1023,7 +1106,23 @@
   }
 
   .tt-sub-stats {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    gap: 4px;
+    scrollbar-width: none;
+  }
+
+  .tt-sub-stats::-webkit-scrollbar {
     display: none;
+  }
+
+  .tt-stat-pill,
+  .tt-stat-btn {
+    padding: 2px 7px;
+    font-size: 10.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .tt-action-strip,

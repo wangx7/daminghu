@@ -1659,6 +1659,11 @@
 
 /* 手机竖屏全屏适配（紧凑一屏全览：顶横幅 + 2x2 积木 + 3x2 迷你方块 + 贴底实底 Tab 栏，绝不裁切！） */
 @media (max-width: 680px) and (orientation: portrait) {
+  .menu-sheet {
+    box-sizing: border-box;
+    padding-bottom: calc(60px + max(10px, env(safe-area-inset-bottom)));
+  }
+
   .menu-head {
     padding: max(10px, env(safe-area-inset-top)) 12px 9px;
   }
@@ -1688,7 +1693,7 @@
   }
 
   .menu-sheet .menu-body {
-    padding: 12px 12px calc(76px + env(safe-area-inset-bottom));
+    padding: 12px 12px 16px;
   }
 
   .lobby-play-stage {
