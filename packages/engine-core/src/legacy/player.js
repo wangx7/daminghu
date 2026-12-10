@@ -328,6 +328,7 @@ export class TuanPlayer {
     this.activeRideSeatIndex = -1;
     this.activeRidePose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, sitting: true, qx: 0, qy: 0, qz: 0, qw: 1, hasQuat: false };
     this.rideFirstPerson = false;
+    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
     this.fpLookYaw = 0;
     this.fpLookPitch = 0;
     this._fpQuat = new THREE.Quaternion();
@@ -438,6 +439,7 @@ export class TuanPlayer {
     this.activeRideName = name;
     this.activeRideSeatIndex = seatIndex;
     this.rideFirstPerson = false;
+    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
     this.fpLookYaw = 0;
     this.fpLookPitch = 0;
     this._fpQuatInit = false;
@@ -450,6 +452,7 @@ export class TuanPlayer {
     this.activeRideName = '';
     this.activeRideSeatIndex = -1;
     this.rideFirstPerson = false;
+    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
     this.fpLookYaw = 0;
     this.fpLookPitch = 0;
     this._fpQuatInit = false;
@@ -509,6 +512,7 @@ export class TuanPlayer {
     this.activeRideName = '';
     this.activeRideSeatIndex = -1;
     this.rideFirstPerson = false;
+    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
     this.sittingSeat = null;
     this.preSeatPos = null;
     this.carSpeed = 0;
@@ -873,8 +877,8 @@ export class TuanPlayer {
 
     const dChaoran = Math.hypot(this.pos.x - 512, this.pos.z + 70);
     if (dChaoran < 28 && !this.inBoat) {
-      if (this.pos.y >= 8 && this.pos.y <= 19) return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼电梯直达顶层观景回廊' };
-      if (this.pos.y >= 40) return { type: 'elevator_down', canAct: true, label: '按 E 键乘电梯返回 1 楼迎宾抱厦走廊' };
+      if (this.pos.y >= 8 && this.pos.y <= 22) return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼电梯直达顶层观景回廊' };
+      if (this.pos.y >= 40) return { type: 'elevator_down', canAct: true, label: '按 E 键乘电梯返回一楼大厅与迎宾抱厦' };
     }
 
     if (this.inBoat) {
@@ -1692,7 +1696,7 @@ export class TuanPlayer {
       this.root.rotation.order = 'XYZ';
       this.root.rotation.set(0, this.yaw, 0);
     }
-    const hideAvatarForFP = !!(this.activeRideId && this.activeRideKind === 'coaster' && this.rideFirstPerson);
+    const hideAvatarForFP = !!(this.firstPerson || (this.activeRideId && this.activeRideKind === 'coaster' && this.rideFirstPerson));
     if (this.tuanMesh.visible === hideAvatarForFP) {
       this.tuanMesh.visible = !hideAvatarForFP;
     }
@@ -1897,6 +1901,22 @@ export class TuanPlayer {
     this._fpQuatInit = false;
     if (camera.up.y !== 1 || camera.up.x !== 0 || camera.up.z !== 0) {
       camera.up.set(0, 1, 0);
+    }
+
+    // 全局第一视角畅游模式：人眼高度沉浸式漫游大明湖与超然楼室内（零门洞/柱体穿墙遮挡）
+    if (this.firstPerson) {
+      if (this.tuanMesh && this.tuanMesh.visible) this.tuanMesh.visible = false;
+      const eyeOffset = this.sittingSeat ? 1.25 : (this.inHeli ? 2.0 : (this.inCar || this.inBoat ? 1.45 : 1.62));
+      const cp = Math.cos(this.camPitch);
+      const fwdX = -Math.sin(this.camYaw) * cp;
+      const fwdY = -Math.sin(this.camPitch);
+      const fwdZ = -Math.cos(this.camYaw) * cp;
+      const eyeX = this.pos.x + fwdX * 0.16;
+      const eyeY = Math.max(1.05, this.pos.y + eyeOffset);
+      const eyeZ = this.pos.z + fwdZ * 0.16;
+      camera.position.set(eyeX, eyeY, eyeZ);
+      camera.lookAt(eyeX + fwdX * 50, eyeY + fwdY * 50, eyeZ + fwdZ * 50);
+      return;
     }
 
     const canOverShoulder =

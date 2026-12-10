@@ -1238,6 +1238,24 @@ export class DamingLakeGame {
     this.player.camDist = THREE.MathUtils.clamp((this.player.camDist ?? 14) + delta, 6, 62);
   }
 
+  isFirstPerson(): boolean {
+    return !!this.player?.firstPerson;
+  }
+
+  toggleFirstPerson(force?: boolean): boolean {
+    if (!this.player) return false;
+    const next = typeof force === 'boolean' ? force : !this.player.firstPerson;
+    this.player.firstPerson = next;
+    if (this.camera) {
+      this.player.updateCamera(this.camera, 0.016);
+    }
+    this.callbacks.onNotice?.(
+      next ? '第一视角模式' : '第三视角模式',
+      next ? '已开启沉浸第一视角（按 V 或点右上角按钮切回）' : '已恢复第三人称跟拍视角',
+    );
+    return next;
+  }
+
   setVirtualFire(active: boolean) {
     this.lastInteractionAt = this.platform.now();
     this.virtualFire = active;
@@ -2993,6 +3011,7 @@ export class DamingLakeGame {
       else this.toggleSitAnywhere();
     }
     if (e.code === 'KeyT') this.cycleTime();
+    if (e.code === 'KeyV') this.toggleFirstPerson();
     if (e.code === 'KeyM') this.toggleMinghuShow();
     if (e.code === 'KeyK') this.toggleChaoranFireworks();
     if (e.code === 'KeyL') this.toggleChaoranLight();

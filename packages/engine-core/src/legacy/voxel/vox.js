@@ -232,7 +232,7 @@ export class Vox {
    * @param {number} [jitter]
    * @param {Vox | null} [excludeVox]
    */
-  geometry(jitter = .035, excludeVox = null) {
+  geometry(jitter = .035, excludeVox = null, cullBottomY = -Infinity) {
     const b = new Builder();
     const count = this.m.size;
     if (count === 0) return b.geometry();
@@ -316,7 +316,7 @@ export class Vox {
         if (grid[idx + 1] === 0) emitGridFace(state, x, y, z, 0, 1, r, g, bl, grid, idx + 1, px, pxy);
         if (grid[idx - 1] === 0) emitGridFace(state, x, y, z, 0, -1, r, g, bl, grid, idx - 1, px, pxy);
         if (grid[idx + px] === 0) emitGridFace(state, x, y, z, 1, 1, r, g, bl, grid, idx + px, px, pxy);
-        if (grid[idx - px] === 0) emitGridFace(state, x, y, z, 1, -1, r, g, bl, grid, idx - px, px, pxy);
+        if (y > cullBottomY && grid[idx - px] === 0) emitGridFace(state, x, y, z, 1, -1, r, g, bl, grid, idx - px, px, pxy);
         if (grid[idx + pxy] === 0) emitGridFace(state, x, y, z, 2, 1, r, g, bl, grid, idx + pxy, px, pxy);
         if (grid[idx - pxy] === 0) emitGridFace(state, x, y, z, 2, -1, r, g, bl, grid, idx - pxy, px, pxy);
       }
@@ -342,7 +342,7 @@ export class Vox {
       if (!this.has(x + 1, y, z)) b.face(x, y, z, 0, 1, r, g, bl, solid);
       if (!this.has(x - 1, y, z)) b.face(x, y, z, 0, -1, r, g, bl, solid);
       if (!this.has(x, y + 1, z)) b.face(x, y, z, 1, 1, r, g, bl, solid);
-      if (!this.has(x, y - 1, z)) b.face(x, y, z, 1, -1, r, g, bl, solid);
+      if (y > cullBottomY && !this.has(x, y - 1, z)) b.face(x, y, z, 1, -1, r, g, bl, solid);
       if (!this.has(x, y, z + 1)) b.face(x, y, z, 2, 1, r, g, bl, solid);
       if (!this.has(x, y, z - 1)) b.face(x, y, z, 2, -1, r, g, bl, solid);
     }
@@ -352,8 +352,9 @@ export class Vox {
    * @param {THREE.Material} mat
    * @param {number} [jitter]
    * @param {Vox | null} [excludeVox]
+   * @param {number} [cullBottomY]
    */
-  mesh(mat, jitter, excludeVox = null) { const m = new THREE.Mesh(this.geometry(jitter, excludeVox), mat); m.castShadow = m.receiveShadow = true; return m; }
+  mesh(mat, jitter, excludeVox = null, cullBottomY = -Infinity) { const m = new THREE.Mesh(this.geometry(jitter, excludeVox, cullBottomY), mat); m.castShadow = m.receiveShadow = true; return m; }
 }
 
 // 角色专用材质：在场景灯光之外给自己补一点光，逆光或帽檐阴影下脸也不会发黑

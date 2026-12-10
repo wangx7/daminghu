@@ -21,7 +21,7 @@ const C = {
   RED: 0xa82a24,
   RED_D: 0x7e1d19,
   WOOD: 0x6e472b,
-  ROOF: 0x3b444d,
+  ROOF: 0x56606b,
   ROOF_GREEN: 0x2f6b55,
   GOLD: 0xf0c24b,
   WALL_W: 0xebe5d8,
@@ -347,25 +347,25 @@ export function buildHupanYuhe(solidMat, collider, snowMeshes) {
   return { group: grp, glowMat: yuheGlowMat };
 }
 
-// 4. 明湖宝鼎 (-58, 6, -368) —— 实景校准：莲瓣圆石座 + 三足双立耳圆形深青铜大鼎（FineVox 0.25m）
+// 4. 明湖宝鼎 (-58, 6, -368) —— 1:1 实景校准：鼎径 1.55m / 鼎高 2.35m（实测 1.5m×2.3m），莲瓣圆石座 + 三足双立耳圆形深青铜鼎（FineVox 0.15m）
 export function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
-  const b = new FineVox(0.25);
-  const g = new FineVox(0.25);
+  const b = new FineVox(0.15);
+  const g = new FineVox(0.15);
   const BRONZE_D = 0x3f2f21;
   const BRONZE_M = 0x523d2b;
   const BRONZE_L = 0x695039;
   const PED_TOP = 0xc5b8a2;
   const PED_PETAL = 0xa99474;
 
-  // 1) 须弥方台芯（衔接北渚台顶面）+ 莲瓣圆形石座
-  b.mBox(-4.2, -0.5, -4.2, 4.2, 0.25, 4.2, 0xd4d0c7);
-  for (let x = -2.25; x <= 2.25; x += 0.25) {
-    for (let z = -2.25; z <= 2.25; z += 0.25) {
+  // 1) 须弥方台芯（衔接北渚台顶面）+ 莲瓣圆形石座（径 2.3m，高 0.35m）
+  b.mBox(-3.6, -0.5, -3.6, 3.6, 0.25, 3.6, 0xd4d0c7);
+  for (let x = -1.2; x <= 1.2; x += 0.15) {
+    for (let z = -1.2; z <= 1.2; z += 0.15) {
       const r = Math.hypot(x, z);
-      if (r <= 2.15) {
-        const isRim = r >= 1.82;
+      if (r <= 1.15) {
+        const isRim = r >= 0.92;
         const col = isRim ? ((((Math.atan2(z, x) * 16 / Math.PI) | 0) & 1) ? PED_PETAL : 0x8f7958) : PED_TOP;
-        b.mBox(x, 0.25, z, x + 0.25, 0.75, z + 0.25, col);
+        b.mBox(x, 0.25, z, x + 0.15, 0.60, z + 0.15, col);
       }
     }
   }
@@ -373,52 +373,52 @@ export function buildMinghuDing(solidMat, glowMat, collider, snowMeshes) {
   // 2) 三条弧形兽足（120° 均布，与 09_明湖宝鼎_北渚台.jpg 一致）
   for (const deg of [90, 210, 330]) {
     const rad = (deg * Math.PI) / 180;
-    for (let step = 0; step <= 6; step++) {
-      const t = step / 6;
-      const rr = 1.05 + Math.sin(t * Math.PI) * 0.22;
+    for (let step = 0; step <= 5; step++) {
+      const t = step / 5;
+      const rr = 0.56 + Math.sin(t * Math.PI) * 0.12;
       const lx = Math.cos(rad) * rr;
       const lz = Math.sin(rad) * rr;
-      const ly = 0.75 + t * 1.45;
-      const half = 0.22 + (1 - t) * 0.08;
-      b.mBox(lx - half, ly, lz - half, lx + half, ly + 0.28, lz + half, step % 2 === 0 ? BRONZE_D : BRONZE_M);
+      const ly = 0.60 + t * 0.72;
+      const half = 0.12 + (1 - t) * 0.04;
+      b.mBox(lx - half, ly, lz - half, lx + half, ly + 0.18, lz + half, step % 2 === 0 ? BRONZE_D : BRONZE_M);
     }
   }
 
-  // 3) 圆形鼓腹深青铜鼎身（铭文浮雕质感 + 卷沿口唇）
-  for (let y = 1.85; y <= 4.35; y += 0.25) {
-    const t = (y - 1.85) / 2.5; // 0..1
-    const radOuter = t < 0.2 ? 1.15 + t * 1.5 : (t > 0.88 ? 1.55 : 1.45 + Math.sin(t * Math.PI) * 0.14);
-    const radInner = y >= 4.0 ? 1.15 : 0;
-    for (let x = -1.75; x <= 1.75; x += 0.25) {
-      for (let z = -1.75; z <= 1.75; z += 0.25) {
+  // 3) 圆形鼓腹深青铜鼎身（外径 ~1.55m，铭文浮雕质感 + 卷沿口唇）
+  for (let y = 1.20; y <= 2.40; y += 0.15) {
+    const t = (y - 1.20) / 1.20; // 0..1
+    const radOuter = t < 0.2 ? 0.58 + t * 0.85 : (t > 0.86 ? 0.80 : 0.75 + Math.sin(t * Math.PI) * 0.07);
+    const radInner = y >= 2.15 ? 0.58 : 0;
+    for (let x = -0.90; x <= 0.90; x += 0.15) {
+      for (let z = -0.90; z <= 0.90; z += 0.15) {
         const r = Math.hypot(x, z);
         if (r <= radOuter && r >= radInner) {
-          const band = (y >= 2.25 && y <= 3.75 && ((Math.round((Math.atan2(z, x) + Math.PI) * 8) + Math.round(y * 4)) & 1) === 0);
-          const col = y >= 4.1 ? BRONZE_L : (band ? BRONZE_L : BRONZE_M);
-          b.mBox(x, y, z, x + 0.25, y + 0.25, z + 0.25, col);
+          const band = (y >= 1.40 && y <= 2.10 && ((Math.round((Math.atan2(z, x) + Math.PI) * 8) + Math.round(y * 6)) & 1) === 0);
+          const col = y >= 2.25 ? BRONZE_L : (band ? BRONZE_L : BRONZE_M);
+          b.mBox(x, y, z, x + 0.15, y + 0.15, z + 0.15, col);
         }
       }
     }
   }
 
-  // 4) 东西双立耳（镂空矩形环耳）
+  // 4) 东西双立耳（镂空矩形环耳，耳顶 y=2.95，鼎本体高 2.35m）
   for (const sx of [-1, 1]) {
-    const ex = sx * 1.25;
-    b.mBox(ex - 0.18, 4.35, -0.55, ex + 0.18, 5.45, -0.28, BRONZE_M);
-    b.mBox(ex - 0.18, 4.35, 0.28, ex + 0.18, 5.45, 0.55, BRONZE_M);
-    b.mBox(ex - 0.18, 5.20, -0.55, ex + 0.18, 5.55, 0.55, BRONZE_L);
+    const ex = sx * 0.66;
+    b.mBox(ex - 0.10, 2.40, -0.30, ex + 0.10, 2.90, -0.15, BRONZE_M);
+    b.mBox(ex - 0.10, 2.40, 0.15, ex + 0.10, 2.90, 0.30, BRONZE_M);
+    b.mBox(ex - 0.10, 2.80, -0.30, ex + 0.10, 2.98, 0.30, BRONZE_L);
   }
   // 鼎内暖光夜灯
-  g.mBox(-0.35, 4.0, -0.35, 0.35, 4.25, 0.35, C.GLOW_WARM);
+  g.mBox(-0.20, 2.15, -0.20, 0.20, 2.30, 0.20, C.GLOW_WARM);
 
   const grp = new THREE.Group();
   grp.add(b.mesh(solidMat, 0.015), g.mesh(glowMat, 0.01));
   grp.position.set(-58, 6, -368);
-  registerBox(collider, -58, 6, -368, -4.2, -0.5, -4.2, 4.2, 0.25, 4.2);
-  registerBox(collider, -58, 6, -368, -2.1, 0.25, -2.1, 2.1, 5.55, 2.1);
+  registerBox(collider, -58, 6, -368, -3.6, -0.5, -3.6, 3.6, 0.25, 3.6);
+  registerBox(collider, -58, 6, -368, -1.2, 0.25, -1.2, 1.2, 3.0, 1.2);
 
-  const sign = createSignboard({ title: '明湖宝鼎', subtitle: '北渚台石坛', width: 3.6, height: 1.35, bgColor: '#2c2218' });
-  sign.position.set(0.5, 0.95, 4.38);
+  const sign = createSignboard({ title: '明湖宝鼎', subtitle: '北渚台石坛', width: 2.8, height: 1.05, bgColor: '#2c2218' });
+  sign.position.set(0.3, 0.85, 3.72);
   grp.add(sign);
   return grp;
 }

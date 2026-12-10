@@ -18,7 +18,7 @@ const C = {
   RED_D: 0x8f1d18,
   WOOD: 0x7c4f2b,
   WOOD_L: 0xa87144,
-  ROOF: 0x3b444d,
+  ROOF: 0x56606b,
   GREEN: 0x1e6f5c,
   GREEN_L: 0x38a169,
   GOLD: 0xf0c24b,

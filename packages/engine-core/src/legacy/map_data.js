@@ -752,7 +752,7 @@ export const LOTUS_ZONES = [
   { x: -160, z: -200, r: 58 },  // 北岸荷花荡
   { x: 135, z: -195, r: 54 },   // 北极阁南荷塘
   { x: 75, z: 95, r: 42 },      // 司家码头西侧荷塘（避开秋柳园陆地）
-  { x: 350, z: -105, r: 48 },   // 超然楼西侧荷塘
+  { x: 320, z: -155, r: 46 },   // 超然楼西侧荷塘（圆心移至纯水域，90% 水面覆盖）
   { x: 678, z: -115, r: 44 },   // 小东湖荷花荡（移至开阔东湖水域）
   { x: -358, z: 223, r: 14, smallPond: true }, // 遐园荷塘浮水睡莲与荷花（春夏秋绽放、冬季随冰面隐去）
 ];
@@ -859,7 +859,7 @@ export const LANDMARKS = [
   },
   {
     id: 'tiegongci', name: '铁公祠 · 小沧浪', tag: '荷柳水榭',
-    x: -529, z: -291, spawnX: -540, spawnZ: -263, spawnYaw: Math.PI,
+    x: -529, z: -291, spawnX: -540, spawnZ: -263, spawnYaw: Math.PI - 0.37,
     poem: '“四面荷花三面柳，一城山色半城湖。”——位于大明湖西北岸的园林名胜。',
     built: true,
   },
@@ -883,7 +883,7 @@ export const LANDMARKS = [
   },
   {
     id: 'huibolou', name: '汇波楼', tag: '汇波晚照',
-    x: 389, z: -383, spawnX: 389, spawnZ: -348, spawnYaw: Math.PI,
+    x: 389, z: -383, spawnX: 395, spawnZ: -350, spawnYaw: Math.PI + 0.18,
     poem: '位于东北角古城墙上，夕阳西照、波光潋滟，为济南八景“汇波晚照”所在。',
     built: true,
   },

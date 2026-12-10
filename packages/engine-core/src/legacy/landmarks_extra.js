@@ -15,7 +15,7 @@ const C = {
   RED: 0xa82a24,
   RED_D: 0x7e1d19,
   WOOD: 0x6e472b,
-  ROOF: 0x3b444d,
+  ROOF: 0x56606b,
   ROOF_L: 0x55606b,
   BAOBI_BRICK: 0x9aa0a6,
   BAOBI_BRICK_D: 0x80878e,

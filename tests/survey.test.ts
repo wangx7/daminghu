@@ -364,10 +364,40 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.hasGroundSupport(-2.5, 3.48, 5.3, 0.42), true, 'Lixia platform should support standing');
     assert.equal(collider.collidesBox(-3.9, 4.2, -1.1, 0.42, 1.45), false, 'Lixia pavilion interior should be walkable');
 
-    // 2) 超然楼：东石阶与一层露台可站立，主阁内部实心防穿墙
-    assert.equal(collider.hasGroundSupport(534, 4.4, -69.5, 0.42), true, 'Chaoran east stairs should support standing');
-    assert.equal(collider.hasGroundSupport(528, 9.4, -69.5, 0.42), true, 'Chaoran 1F terrace should support standing');
-    assert.equal(collider.isSolid(513, 15, -69.5), true, 'Chaoran tower core should be solid');
+    // 2) 超然楼：东西南北四面石阶逐级与体素踏面齐平可站立（不陷地、步高 <= 1.0m 可自动上阶），1F 抱厦与 7F 观景廊可站立，主阁内部实心防穿墙
+    for (let i = 0; i < 7; i++) {
+      const stepTopY = 4 + i;
+      // 东主石阶 (local x = 25-i -> world x = 538-i)
+      const ex = 538 - i;
+      assert.equal(collider.hasGroundSupport(ex, stepTopY, -69.5, 0.38), true, `Chaoran east step ${i} should support standing at y=${stepTopY}`);
+      assert.equal(collider.collidesBox(ex, stepTopY, -69.5, 0.38, 1.4), false, `Chaoran east step ${i} should be clear above y=${stepTopY}`);
+      // 西主石阶 (local x = -24+i -> world x = 489+i)
+      const wx = 489 + i;
+      assert.equal(collider.hasGroundSupport(wx, stepTopY, -69.5, 0.38), true, `Chaoran west step ${i} should support standing at y=${stepTopY}`);
+      assert.equal(collider.collidesBox(wx, stepTopY, -69.5, 0.38, 1.4), false, `Chaoran west step ${i} should be clear above y=${stepTopY}`);
+      // 南副石阶 (local z = 28-i -> world z = -41.5-i)
+      const sz = -41.5 - i;
+      assert.equal(collider.hasGroundSupport(513, stepTopY, sz, 0.38), true, `Chaoran south step ${i} should support standing at y=${stepTopY}`);
+      assert.equal(collider.collidesBox(513, stepTopY, sz, 0.38, 1.4), false, `Chaoran south step ${i} should be clear above y=${stepTopY}`);
+      // 北副石阶 (local z = -28+i -> world z = -97.5+i)
+      const nz = -97.5 + i;
+      assert.equal(collider.hasGroundSupport(513, stepTopY, nz, 0.38), true, `Chaoran north step ${i} should support standing at y=${stepTopY}`);
+      assert.equal(collider.collidesBox(513, stepTopY, nz, 0.38, 1.4), false, `Chaoran north step ${i} should be clear above y=${stepTopY}`);
+    }
+    assert.equal(collider.hasGroundSupport(539.0, 3.0, -69.5, 0.38), true, 'Chaoran east approach step should bridge plaza to step 0');
+    assert.equal(collider.hasGroundSupport(527.5, 11.02, -69.5, 0.38), true, 'Chaoran 1F porch should support standing');
+    assert.equal(collider.collidesBox(527.5, 11.02, -69.5, 0.38, 1.4), false, 'Chaoran 1F porch should be walkable');
+    assert.equal(collider.hasGroundSupport(519.0, 43.02, -69.5, 0.38), true, 'Chaoran 7F gallery should support standing');
+    assert.equal(collider.collidesBox(519.0, 43.02, -69.5, 0.38, 1.4), false, 'Chaoran 7F gallery should be walkable');
+    // 超然楼可进入中庭大厅：东/西正门可通行、黑大理石拼花中庭可站立、《泉城揽胜》大屏防穿屏、二层回廊可走、3~6层主阁仍实心
+    assert.equal(collider.collidesBox(524.0, 11.02, -69.5, 0.38, 1.4), false, 'Chaoran east doorway should be open for entry');
+    assert.equal(collider.collidesBox(502.0, 11.02, -69.5, 0.38, 1.4), false, 'Chaoran west doorway should be open');
+    assert.equal(collider.hasGroundSupport(515.0, 11.02, -69.5, 0.38), true, 'Chaoran 1F atrium floor should support standing');
+    assert.equal(collider.collidesBox(515.0, 11.02, -69.5, 0.38, 1.4), false, 'Chaoran 1F atrium center should be walkable');
+    assert.equal(collider.isSolid(507.5, 14.0, -69.5), true, 'Chaoran interior woodcarving screen should be solid');
+    assert.equal(collider.hasGroundSupport(519.5, 19.02, -69.5, 0.38), true, 'Chaoran 2F gallery should support standing');
+    assert.equal(collider.collidesBox(519.5, 19.02, -69.5, 0.38, 1.4), false, 'Chaoran 2F gallery should be walkable');
+    assert.equal(collider.isSolid(513, 28, -69.5), true, 'Chaoran upper tower core (3F-6F) should remain solid');
 
     // 3) 北极阁：南石阶全程连续可攀登，高台顶可站立，南门敞开，后墙实心
     for (let z = -340; z <= -331; z += 1.0) {
@@ -572,9 +602,10 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.hasGroundSupport(32.5, 4.05, -329.0, 0.42), true, 'Yuhe marble terrace should support standing');
     assert.equal(collider.isSolid(32.5, 8.0, -335.5), true, 'Yuhe statue body should be solid');
 
-    // 34) 明湖宝鼎：FineVox 莲瓣石座可站立、三足圆鼎主体实心
-    assert.equal(collider.hasGroundSupport(-54.5, 6.30, -367.5, 0.42), true, 'Minghu Ding marble altar should support standing');
-    assert.equal(collider.isSolid(-57.5, 9.5, -367.5), true, 'Minghu Ding cauldron body should be solid');
+    // 34) 明湖宝鼎：FineVox 1:1 莲瓣石座可站立、三足圆鼎主体实心且高度贴合实景（不超 3m）
+    assert.equal(collider.hasGroundSupport(-54.8, 6.30, -367.5, 0.42), true, 'Minghu Ding marble altar should support standing');
+    assert.equal(collider.isSolid(-57.5, 7.8, -367.5), true, 'Minghu Ding 1:1 cauldron body should be solid');
+    assert.equal(collider.isSolid(-57.5, 9.5, -367.5), false, 'Minghu Ding 1:1 cauldron should stay below y=9.5');
 
     voxelMat.dispose();
   });
