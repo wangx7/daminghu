@@ -25,28 +25,29 @@ const esbuild = viteRequire('esbuild');
 const outDir = mkdtempSync(join(tmpdir(), 'daminghu-test-'));
 
 try {
-  const builtFiles = [];
-  for (const entry of testFiles) {
-    const outFile = join(outDir, basename(entry, '.ts') + '.mjs');
-    await esbuild.build({
-      entryPoints: [entry],
-      outfile: outFile,
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      target: 'node20',
-      external: ['node:*'],
-      nodePaths: [resolve(rootDir, 'packages/web-client/node_modules')],
-      alias: {
-        '@daminghu/shared': resolve(rootDir, 'packages/shared/src/index.ts'),
-        '@daminghu/engine-core': resolve(rootDir, 'packages/engine-core/src/index.ts'),
-        'three/addons': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
-        'three/examples/jsm': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
-        three: engineRequire.resolve('three'),
-      },
-    });
-    builtFiles.push(outFile);
-  }
+  const builtFiles = await Promise.all(
+    testFiles.map(async (entry) => {
+      const outFile = join(outDir, basename(entry, '.ts') + '.mjs');
+      await esbuild.build({
+        entryPoints: [entry],
+        outfile: outFile,
+        bundle: true,
+        platform: 'node',
+        format: 'esm',
+        target: 'node20',
+        external: ['node:*'],
+        nodePaths: [resolve(rootDir, 'packages/web-client/node_modules')],
+        alias: {
+          '@daminghu/shared': resolve(rootDir, 'packages/shared/src/index.ts'),
+          '@daminghu/engine-core': resolve(rootDir, 'packages/engine-core/src/index.ts'),
+          'three/addons': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
+          'three/examples/jsm': resolve(dirname(engineRequire.resolve('three')), '../examples/jsm'),
+          three: engineRequire.resolve('three'),
+        },
+      });
+      return outFile;
+    }),
+  );
 
   execFileSync(process.execPath, ['--test', ...builtFiles], { stdio: 'inherit', cwd: rootDir });
 } finally {

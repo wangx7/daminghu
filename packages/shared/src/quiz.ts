@@ -138,7 +138,9 @@ function shuffle<T>(arr: T[]): T[] {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
+    const tmp = copy[i]!;
+    copy[i] = copy[j]!;
+    copy[j] = tmp;
   }
   return copy;
 }
@@ -216,12 +218,12 @@ export function pickQuizQuestion(category: QuizCategory = 'mixed', excludeIds?: 
   const excluded = excludeIds && excludeIds.length > 0 ? new Set(excludeIds) : null;
   const pool = excluded ? POETRY_BANK.filter((q) => !excluded.has(q.id)) : POETRY_BANK;
   const candidates = pool.length > 0 ? pool : POETRY_BANK;
-  const base = candidates[Math.floor(Math.random() * candidates.length)];
-  const correctText = base.options[base.answerIndex];
+  const base = candidates[Math.floor(Math.random() * candidates.length)] ?? POETRY_BANK[0]!;
+  const correctText = base.options[base.answerIndex] ?? base.options[0] ?? '';
   const shuffled = shuffle(base.options);
   return {
     ...base,
     options: shuffled,
-    answerIndex: shuffled.indexOf(correctText),
+    answerIndex: Math.max(0, shuffled.indexOf(correctText)),
   };
 }

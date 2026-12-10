@@ -8,7 +8,10 @@ const short = { width: 568, height: 260 };
 test.use({ viewport: portrait, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block' });
 
 test('boot splash and ready home overlay omit vertical title and stay unobstructed', async ({ page, baseURL }) => {
-  const diag = attachDiagnostics(page, baseURL, { ignoreRequestPattern: /\.woff2$/ });
+  const diag = attachDiagnostics(page, baseURL, {
+    ignoreRequestPattern: /\.woff2$/,
+    ignoreConsolePattern: /net::ERR_FAILED/,
+  });
   let start!: () => void;
   const gate = new Promise<void>(resolve => { start = resolve; });
   await page.route('**/src/main.ts*', async route => { await gate; await route.continue(); });

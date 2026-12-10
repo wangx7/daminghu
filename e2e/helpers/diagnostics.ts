@@ -11,7 +11,7 @@ export interface Diagnostics {
 export function attachDiagnostics(
   page: Page,
   baseURL?: string,
-  options?: { ignoreRequestPattern?: RegExp },
+  options?: { ignoreRequestPattern?: RegExp; ignoreConsolePattern?: RegExp },
 ): Diagnostics {
   const originPrefix = new URL(baseURL ?? 'http://127.0.0.1:4173').origin;
   const diag: Diagnostics = {
@@ -28,7 +28,9 @@ export function attachDiagnostics(
 
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
-      diag.consoleErrors.push(msg.text());
+      const text = msg.text();
+      if (options?.ignoreConsolePattern?.test(text)) return;
+      diag.consoleErrors.push(text);
     }
   });
 

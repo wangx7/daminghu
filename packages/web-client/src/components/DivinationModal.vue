@@ -2182,8 +2182,10 @@ function formatTime(ts: number): string {
   .rpg-ask-bar {
     padding: 3px 4px;
   }
-  .rpg-ask-bar input {
-    font-size: 12px;
+  .rpg-ask-bar input,
+  .bazi-grid input,
+  .bazi-select {
+    font-size: 16px;
     padding: 3px 8px;
   }
   .rpg-ask-bar button {

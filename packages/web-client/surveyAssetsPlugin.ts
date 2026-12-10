@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
@@ -36,6 +37,16 @@ export function packSurveyModels(): Plugin {
         fileName: `${outputDir}landmarks.json`,
         source: JSON.stringify(manifest),
       });
+    },
+    async writeBundle({ dir }) {
+      if (!dir) return;
+      const distSurveyDir = join(dir, outputDir);
+      const entries = await readdir(distSurveyDir).catch(() => []);
+      await Promise.all(
+        entries
+          .filter((name) => /\.example\.json$/i.test(name))
+          .map((name) => unlink(join(distSurveyDir, name)).catch(() => {})),
+      );
     },
   };
 }

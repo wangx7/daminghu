@@ -157,5 +157,5 @@ export function sanitizeProfileBio(raw: string): string {
 export function pickRandomNickname(exclude?: string): string {
   const candidates = RANDOM_NICKNAME_POOL.filter((name) => name !== exclude);
   const pool = candidates.length > 0 ? candidates : RANDOM_NICKNAME_POOL;
-  return pool[Math.floor(Math.random() * pool.length)];
+  return pool[Math.floor(Math.random() * pool.length)] ?? '明湖团团';
 }

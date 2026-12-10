@@ -119,12 +119,12 @@ export const TRIGRAMS: TrigramInfo[] = [
 
 export function getTrigramByIndex(index: number): TrigramInfo {
   const norm = (((index - 1) % 8) + 8) % 8;
-  return TRIGRAMS[norm];
+  return TRIGRAMS[norm] ?? TRIGRAMS[0]!;
 }
 
 export function getTrigramByBits(b0: 0 | 1, b1: 0 | 1, b2: 0 | 1): TrigramInfo {
   const found = TRIGRAMS.find((t) => t.bits[0] === b0 && t.bits[1] === b1 && t.bits[2] === b2);
-  return found ?? TRIGRAMS[0];
+  return found ?? TRIGRAMS[0]!;
 }
 
 /** 根据玩家自由输入的问题自动归类所问方向 */
@@ -266,7 +266,7 @@ for (const h of HEXAGRAMS_64) {
 export function getHexagramByTrigrams(upper: number, lower: number): HexagramInfo {
   const u = (((upper - 1) % 8) + 8) % 8 + 1;
   const l = (((lower - 1) % 8) + 8) % 8 + 1;
-  return HEXAGRAM_LOOKUP.get(`${u}-${l}`) ?? HEXAGRAMS_64[0];
+  return HEXAGRAM_LOOKUP.get(`${u}-${l}`) ?? HEXAGRAMS_64[0]!;
 }
 
 export function getHexagramByBits(bits: Array<0 | 1>): HexagramInfo {
@@ -459,7 +459,7 @@ export function castLiuYao(
     analysis += `${posNames}发动，化出变卦「${changed.name}」。初看本卦势态，终局趋向「${changed.shortName}」之象：${changed.summary}`;
   }
 
-  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0];
+  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0]!;
   const luckyTri = changed ? getTrigramByIndex(changed.upper) : upperTri;
   const fortune: FortuneLevel = changed && movingLines.length >= 3 ? changed.fortune : primary.fortune;
 
@@ -529,8 +529,8 @@ export function castMeiHua(
   const primaryBits: Array<0 | 1> = [...lowerTri.bits, ...upperTri.bits];
   const primary = getHexagramByTrigrams(upperIdx, lowerIdx);
 
-  const mutualLower = getTrigramByBits(primaryBits[1], primaryBits[2], primaryBits[3]);
-  const mutualUpper = getTrigramByBits(primaryBits[2], primaryBits[3], primaryBits[4]);
+  const mutualLower = getTrigramByBits(primaryBits[1] ?? 1, primaryBits[2] ?? 1, primaryBits[3] ?? 1);
+  const mutualUpper = getTrigramByBits(primaryBits[2] ?? 1, primaryBits[3] ?? 1, primaryBits[4] ?? 1);
   const mutual = getHexagramByTrigrams(mutualUpper.index, mutualLower.index);
 
   const changedBits = primaryBits.map((b, i): 0 | 1 => (i + 1 === movingLine ? (b === 1 ? 0 : 1) : b));
@@ -566,7 +566,7 @@ export function castMeiHua(
     `互卦「${mutual.name}」示过程，变卦用「${yongChangedTri.name}·${yongChangedTri.element}」（${finalEval.relation}）。` +
     `综合五行生克：${trend}，${finalEval.verdict}。`;
 
-  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0];
+  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0]!;
 
   return {
     id: `mh_${Date.now()}_${num1}_${num2}`,
@@ -699,11 +699,11 @@ export function castXiaoLiuRen(
   const idx2 = (((idx1 + n2 - 1) % 6) + 6) % 6;
   const idx3 = (((idx2 + n3 - 1) % 6) + 6) % 6;
 
-  const p1 = XIAOLIUREN_PALACES[idx1];
-  const p2 = XIAOLIUREN_PALACES[idx2];
-  const p3 = XIAOLIUREN_PALACES[idx3];
+  const p1 = XIAOLIUREN_PALACES[idx1] ?? XIAOLIUREN_PALACES[0]!;
+  const p2 = XIAOLIUREN_PALACES[idx2] ?? XIAOLIUREN_PALACES[0]!;
+  const p3 = XIAOLIUREN_PALACES[idx3] ?? XIAOLIUREN_PALACES[0]!;
 
-  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0];
+  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0]!;
 
   return {
     id: `xlr_${Date.now()}_${n1}_${n2}_${n3}`,
@@ -938,7 +938,7 @@ export function castCeZi(
       element = matched[1];
       radicalNote = matched[2];
     } else {
-      element = ELEMENTS_CYCLE[code % 5];
+      element = ELEMENTS_CYCLE[code % 5] ?? '土';
       radicalNote = `观「${char}」字笔势结体，气归「${element}」行，藏进退之机`;
     }
     poem = hex.guaCi;
@@ -948,9 +948,9 @@ export function castCeZi(
 
   // 字五行与当前时辰五行（按十二地支）做生克参断
   const shichenElements: FiveElement[] = ['水', '土', '木', '木', '土', '火', '火', '土', '金', '金', '土', '水'];
-  const timeEl = shichenElements[(shichen.index - 1) % 12];
+  const timeEl = shichenElements[(shichen.index - 1) % 12] ?? '水';
   const evalRel = evaluateTiYong(element, timeEl);
-  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0];
+  const topicMeta = DIVINATION_TOPICS.find((t) => t.id === topic) ?? DIVINATION_TOPICS[0]!;
   const dirInfo = ELEMENT_DIRECTION[element];
 
   return {
@@ -1027,7 +1027,7 @@ function getSolarMonthOffset(month: number, day: number): number {
   const boundaries = [6, 4, 6, 5, 6, 6, 7, 8, 8, 8, 7, 7];
   // 2月立春为寅月(0)，依次类推
   let idx = month - 2;
-  if (day < boundaries[month - 1]) idx -= 1;
+  if (day < (boundaries[month - 1] ?? 6)) idx -= 1;
   return ((idx % 12) + 12) % 12;
 }
 
@@ -1075,7 +1075,7 @@ export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationRe
   const solarMonthOffset = getSolarMonthOffset(month, day); // 0=寅 .. 11=丑
   const monthBranchIdx = (2 + solarMonthOffset) % 12;
   const firstMonthStemTable = [2, 4, 6, 8, 0]; // 丙戊庚壬甲
-  const monthStemIdx = (firstMonthStemTable[yearStemIdx % 5] + solarMonthOffset) % 10;
+  const monthStemIdx = ((firstMonthStemTable[yearStemIdx % 5] ?? 2) + solarMonthOffset) % 10;
 
   // 3. 日柱（基准 2000-01-01 = JDN 2451545 = 戊午日 idx 54）
   const jdn = gregorianToJdn(year, month, day);
@@ -1086,26 +1086,28 @@ export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationRe
   // 4. 时柱（五鼠遁：甲己还加甲，乙庚丙作初，丙辛从戊起，丁壬庚子居，戊癸壬子途）
   const hourBranchIdx = shichenIdx0;
   const firstHourStemTable = [0, 2, 4, 6, 8]; // 甲丙戊庚壬
-  const hourStemIdx = (firstHourStemTable[dayStemIdx % 5] + hourBranchIdx) % 10;
+  const hourStemIdx = ((firstHourStemTable[dayStemIdx % 5] ?? 0) + hourBranchIdx) % 10;
 
-  const yearPillar = `${HEAVENLY_STEMS[yearStemIdx]}${EARTHLY_BRANCHES[yearBranchIdx]}`;
-  const monthPillar = `${HEAVENLY_STEMS[monthStemIdx]}${EARTHLY_BRANCHES[monthBranchIdx]}`;
-  const dayPillar = `${HEAVENLY_STEMS[dayStemIdx]}${EARTHLY_BRANCHES[dayBranchIdx]}`;
-  const hourPillar = `${HEAVENLY_STEMS[hourStemIdx]}${EARTHLY_BRANCHES[hourBranchIdx]}`;
+  const yearPillar = `${HEAVENLY_STEMS[yearStemIdx] ?? '甲'}${EARTHLY_BRANCHES[yearBranchIdx] ?? '子'}`;
+  const monthPillar = `${HEAVENLY_STEMS[monthStemIdx] ?? '甲'}${EARTHLY_BRANCHES[monthBranchIdx] ?? '子'}`;
+  const dayPillar = `${HEAVENLY_STEMS[dayStemIdx] ?? '甲'}${EARTHLY_BRANCHES[dayBranchIdx] ?? '子'}`;
+  const hourPillar = `${HEAVENLY_STEMS[hourStemIdx] ?? '甲'}${EARTHLY_BRANCHES[hourBranchIdx] ?? '子'}`;
 
   // 五行分布统计
   const elementCounts: Record<FiveElement, number> = { 金: 0, 木: 0, 水: 0, 火: 0, 土: 0 };
   for (const s of [yearStemIdx, monthStemIdx, dayStemIdx, hourStemIdx]) {
-    elementCounts[STEM_ELEMENTS[s]] += 1;
+    const stemEl = STEM_ELEMENTS[s];
+    if (stemEl) elementCounts[stemEl] += 1;
   }
   for (const b of [yearBranchIdx, monthBranchIdx, dayBranchIdx, hourBranchIdx]) {
-    elementCounts[BRANCH_ELEMENTS[b]] += 1;
+    const branchEl = BRANCH_ELEMENTS[b];
+    if (branchEl) elementCounts[branchEl] += 1;
   }
 
-  const dayMaster = HEAVENLY_STEMS[dayStemIdx];
-  const dayMasterElement = STEM_ELEMENTS[dayStemIdx];
-  const zodiac = ZODIACS[yearBranchIdx];
-  const profile = DAY_MASTER_PROFILES[dayMaster];
+  const dayMaster = HEAVENLY_STEMS[dayStemIdx] ?? '甲';
+  const dayMasterElement: FiveElement = STEM_ELEMENTS[dayStemIdx] ?? '木';
+  const zodiac = ZODIACS[yearBranchIdx] ?? '鼠';
+  const profile = DAY_MASTER_PROFILES[dayMaster] ?? DAY_MASTER_PROFILES['甲']!;
 
   // 同党（同我 + 生我）评估身强弱，定喜用神
   const resourceElement = (Object.keys(GENERATES) as FiveElement[]).find((k) => GENERATES[k] === dayMasterElement) ?? '水';
@@ -1124,7 +1126,7 @@ export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationRe
     strength = '中和';
     // 中和取命盘最稀缺之行调候
     const sorted = (Object.keys(elementCounts) as FiveElement[]).sort((a, b) => elementCounts[a] - elementCounts[b]);
-    luckyElement = sorted[0];
+    luckyElement = sorted[0] ?? '水';
   }
 
   // 今年流年干支（按立春 2/4 换年）与日主生克（结合身旺/身弱喜用神综合断吉凶）
@@ -1133,8 +1135,8 @@ export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationRe
   const curYear = nowMonth < 2 || (nowMonth === 2 && nowDay < 4) ? now.getFullYear() - 1 : now.getFullYear();
   const flowStemIdx = (((curYear - 4) % 10) + 10) % 10;
   const flowBranchIdx = (((curYear - 4) % 12) + 12) % 12;
-  const flowYearPillar = `${HEAVENLY_STEMS[flowStemIdx]}${EARTHLY_BRANCHES[flowBranchIdx]}`;
-  const flowEl = STEM_ELEMENTS[flowStemIdx];
+  const flowYearPillar = `${HEAVENLY_STEMS[flowStemIdx] ?? '甲'}${EARTHLY_BRANCHES[flowBranchIdx] ?? '子'}`;
+  const flowEl: FiveElement = STEM_ELEMENTS[flowStemIdx] ?? '木';
   const flowEval = evaluateTiYong(dayMasterElement, flowEl);
 
   let flowScore = flowEval.score;

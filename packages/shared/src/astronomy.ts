@@ -297,12 +297,12 @@ export function getShichen(localHour: number): ShichenInfo {
   const h = ((localHour % 24) + 24) % 24;
   // 子时 23:00–01:00 -> index 0, 丑时 01:00–03:00 -> index 1 ...
   const idx = Math.floor(((h + 1) % 24) / 2);
-  return SHICHEN_LIST[idx] ?? SHICHEN_LIST[0];
+  return SHICHEN_LIST[idx] ?? SHICHEN_LIST[0]!;
 }
 
 export function getSolarTermFromLongitude(sunLonDeg: number): string {
   const idx = Math.floor(mod360(sunLonDeg) / 15) % 24;
-  return SOLAR_TERMS_24[idx];
+  return SOLAR_TERMS_24[idx] ?? '春分';
 }
 
 // 1990–2060 农历年编码表（经紫金山天文台/ICU中国历逐日连续校验）：
@@ -353,6 +353,7 @@ export function gregorianToLunar(date: Date = new Date()): LunarDateInfo {
   if (offset >= 0) {
     for (let yi = 0; yi < LUNAR_CODES_1990_2060.length; yi++) {
       const code = LUNAR_CODES_1990_2060[yi];
+      if (code === undefined) continue;
       const leapMonth = code & 0x0f;
       const mask = code >> 4;
       const monthCount = leapMonth > 0 ? 13 : 12;

@@ -1,0 +1,410 @@
+/* ===== 三端统一控制层（桌面 / 手机横屏 / 手机竖屏完全一致：左摇杆 + 右同色体素风 1+≤3 扇形操作区） ===== */
+.game-controls-root {
+  --gc-edge-x: max(22px, env(safe-area-inset-left) + 10px);
+  --gc-edge-r: max(22px, env(safe-area-inset-right) + 10px);
+  --gc-edge-b: max(24px, env(safe-area-inset-bottom) + 10px);
+  --gc-joy: 116px;
+  --gc-knob: 46px;
+  --gc-p: 72px;
+  --gc-s: 50px;
+  --gc-r: 82px;
+  --gc-d: 58px;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 16;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 左侧摇杆：桌面端精准贴合摇杆区域避免遮挡 3D 视角拖拽；触控端适当放大左下接管区方便拇指落点 */
+.gc-joy-zone {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: calc(var(--gc-joy) + 46px);
+  height: calc(var(--gc-joy) + 46px);
+  touch-action: none;
+  pointer-events: auto;
+  z-index: 16;
+}
+
+.gc-joy-zone.locked {
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .gc-joy-zone {
+    width: min(44vw, 240px);
+    height: min(46vh, 220px);
+  }
+}
+
+.gc-joy-pad {
+  position: fixed;
+  left: var(--gc-edge-x);
+  bottom: var(--gc-edge-b);
+  width: var(--gc-joy);
+  height: var(--gc-joy);
+  border-radius: 50%;
+  border: 2.5px solid #1e293b;
+  background: rgba(255, 253, 247, 0.9);
+  box-shadow:
+    inset 0 3px 0 #ffffff,
+    inset 0 -4px 0 #e2d8c5,
+    0 5px 0 #1e293b,
+    0 12px 22px rgba(15, 23, 42, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  opacity: 0.9;
+  transition: opacity 0.22s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.gc-joy-pad.active {
+  opacity: 1;
+  cursor: grabbing;
+  background: rgba(255, 253, 247, 0.98);
+  box-shadow:
+    inset 0 3px 0 #ffffff,
+    inset 0 -4px 0 #d5ebe3,
+    0 5px 0 #1e293b,
+    0 12px 24px rgba(15, 23, 42, 0.28);
+}
+
+.gc-joy-pad.locked {
+  opacity: 0.34;
+  cursor: default;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.65),
+    0 3px 0 #1e293b;
+}
+
+.gc-joy-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(30, 41, 59, 0.28);
+  pointer-events: none;
+}
+
+.gc-joy-ticks {
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+}
+
+.gc-joy-ticks i {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(30, 41, 59, 0.48);
+}
+
+.gc-joy-ticks .jt-n { top: 0; left: calc(50% - 3px); }
+.gc-joy-ticks .jt-s { bottom: 0; left: calc(50% - 3px); }
+.gc-joy-ticks .jt-w { left: 0; top: calc(50% - 3px); }
+.gc-joy-ticks .jt-e { right: 0; top: calc(50% - 3px); }
+
+.gc-joy-glow {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: conic-gradient(from -35deg, rgba(31, 184, 155, 0.72) 0deg, rgba(255, 224, 71, 0.92) 35deg, rgba(31, 184, 155, 0.72) 70deg, transparent 74deg);
+  -webkit-mask: radial-gradient(transparent 64%, #000 66%);
+  mask: radial-gradient(transparent 64%, #000 66%);
+  opacity: 0;
+  transform: rotate(var(--joy-deg, 0deg));
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+
+.gc-joy-pad.active .gc-joy-glow {
+  opacity: 1;
+}
+
+.gc-joy-knob {
+  width: var(--gc-knob);
+  height: var(--gc-knob);
+  border-radius: 50%;
+  background: #fffdf7;
+  border: 2.5px solid #1e293b;
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 #e2d8c5, 0 3px 0 #1e293b;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transition: transform 0.04s linear;
+}
+
+.gc-joy-core {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #1fb89b;
+  border: 1.5px solid #1e293b;
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+
+.gc-joy-pad.active .gc-joy-core {
+  background: #10b981;
+  transform: scale(1.12);
+}
+
+/* 右侧操作区：同色体素风游戏实体按键（1 主键 + 最多 3 辅键精准扇形弧面） */
+.gc-action-cluster {
+  position: fixed;
+  right: var(--gc-edge-r);
+  bottom: var(--gc-edge-b);
+  width: calc(var(--gc-p) / 2 + var(--gc-r) + var(--gc-s) / 2);
+  height: calc(var(--gc-p) / 2 + var(--gc-r) + var(--gc-s) / 2);
+  pointer-events: none;
+  z-index: 16;
+}
+
+.gc-btn {
+  position: absolute;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border: 2.5px solid #1e293b;
+  background: rgba(255, 253, 247, 0.92);
+  color: #1e293b;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  touch-action: none;
+  pointer-events: auto;
+  overflow: visible;
+  opacity: 0.94;
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease,
+    background 0.12s ease,
+    opacity 0.26s ease;
+}
+
+.gc-slot-primary {
+  right: 0;
+  bottom: 0;
+  width: var(--gc-p);
+  height: var(--gc-p);
+  border-radius: 16px;
+  box-shadow:
+    inset 0 3px 0 #ffffff,
+    inset 0 -4px 0 #e2d8c5,
+    0 5px 0 #1e293b,
+    0 10px 20px rgba(15, 23, 42, 0.22);
+}
+
+/* 主键体素内框纹：保持同色同时一眼区分主次与掌机手感 */
+.gc-slot-primary::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(30, 41, 59, 0.12);
+  pointer-events: none;
+}
+
+.gc-slot-s1,
+.gc-slot-s2,
+.gc-slot-s3 {
+  width: var(--gc-s);
+  height: var(--gc-s);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 2.5px 0 #ffffff,
+    inset 0 -3px 0 #e2d8c5,
+    0 4px 0 #1e293b,
+    0 7px 14px rgba(15, 23, 42, 0.18);
+}
+
+.gc-slot-s1 {
+  right: calc((var(--gc-p) - var(--gc-s)) / 2);
+  bottom: calc(var(--gc-p) / 2 + var(--gc-r) - var(--gc-s) / 2);
+}
+
+.gc-slot-s2 {
+  right: calc(var(--gc-p) / 2 + var(--gc-d) - var(--gc-s) / 2);
+  bottom: calc(var(--gc-p) / 2 + var(--gc-d) - var(--gc-s) / 2);
+}
+
+.gc-slot-s3 {
+  right: calc(var(--gc-p) / 2 + var(--gc-r) - var(--gc-s) / 2);
+  bottom: calc((var(--gc-p) - var(--gc-s)) / 2);
+}
+
+.gc-btn-label {
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.gc-slot-primary .gc-btn-label {
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.gc-btn.active,
+.gc-btn:active {
+  opacity: 1;
+  background: #dff8f0;
+  color: #0f172a;
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -2px 0 #bce8d9,
+    0 1px 0 #1e293b,
+    0 3px 8px rgba(15, 23, 42, 0.18);
+}
+
+/* 3 秒无操作时温和淡出不遮湖景；操作/悬停瞬间恢复实色 */
+.hud-layer.hud-idle .gc-joy-pad.fade-when-idle:not(.active):not(.locked),
+.hud-layer.hud-idle .gc-btn.fade-when-idle:not(.active) {
+  opacity: 0.56;
+}
+
+/* 桌面端：柔和抬升反馈 + 鼠标长悬停（0.65s）浮现体素键帽快捷键提示，平常零干扰 */
+@media (hover: hover) and (pointer: fine) {
+  .gc-btn:hover:not(.active):not(:active) {
+    opacity: 1;
+    background: #ffffff;
+    transform: translateY(-2px);
+    box-shadow:
+      inset 0 3px 0 #ffffff,
+      inset 0 -3px 0 #e6dfd0,
+      0 6px 0 #1e293b,
+      0 12px 20px rgba(15, 23, 42, 0.24);
+  }
+
+  .gc-joy-pad:hover:not(.locked) {
+    opacity: 1;
+  }
+
+  .gc-btn[data-hotkey]::after,
+  .gc-joy-pad[data-hotkey]:not(.locked)::after {
+    content: attr(data-hotkey);
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 9px);
+    transform: translate(-50%, 4px);
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1.5px solid #fffdf7;
+    background: #1e293b;
+    color: #fffdf7;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    box-shadow: 0 3px 0 rgba(15, 23, 42, 0.45), 0 6px 14px rgba(15, 23, 42, 0.25);
+    pointer-events: none;
+    opacity: 0;
+    z-index: 30;
+    transition: opacity 0.12s ease 0s, transform 0.12s ease 0s;
+  }
+
+  .gc-btn[data-hotkey]:hover:not(.active):not(:active)::after,
+  .gc-joy-pad[data-hotkey]:not(.locked):not(.active):hover::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition: opacity 0.18s ease 0.65s, transform 0.18s ease 0.65s;
+  }
+}
+
+/* 底部提示与乘骑状态胶囊：三端统一贴底居中，与左右控制区零重叠 */
+.hud-bc {
+  bottom: max(22px, env(safe-area-inset-bottom) + 8px);
+  max-width: min(440px, calc(100vw - 340px));
+  z-index: 20;
+}
+
+.ride-control-bar {
+  top: auto;
+  bottom: max(22px, env(safe-area-inset-bottom) + 8px);
+  max-width: min(460px, calc(100vw - 340px));
+  padding: 5px 12px;
+  border-radius: 10px;
+  border: 2px solid #1e293b;
+  background: rgba(255, 253, 247, 0.94);
+  box-shadow: inset 0 2px 0 #ffffff, 0 4px 0 #1e293b;
+}
+
+/* 手机横屏等比紧凑尺寸 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-controls-root {
+    --gc-edge-x: max(18px, env(safe-area-inset-left) + 8px);
+    --gc-edge-r: max(18px, env(safe-area-inset-right) + 8px);
+    --gc-edge-b: max(14px, env(safe-area-inset-bottom) + 6px);
+    --gc-joy: 98px;
+    --gc-knob: 38px;
+    --gc-p: 58px;
+    --gc-s: 42px;
+    --gc-r: 69px;
+    --gc-d: 49px;
+  }
+
+  .gc-slot-primary {
+    border-radius: 14px;
+  }
+
+  .gc-slot-s1,
+  .gc-slot-s2,
+  .gc-slot-s3 {
+    border-radius: 10px;
+  }
+
+  .gc-btn-label {
+    font-size: 9.5px;
+  }
+
+  .gc-slot-primary .gc-btn-label {
+    font-size: 10.5px;
+  }
+
+  .hud-bc,
+  .ride-control-bar {
+    bottom: max(14px, env(safe-area-inset-bottom) + 6px);
+    max-width: min(400px, calc(100vw - 290px));
+  }
+}
+
+/* 手机竖屏等比舒适尺寸（底部文字提示上移至摇杆与操作簇上方，避免窄屏挤压） */
+@media (max-width: 680px) and (orientation: portrait) {
+  .game-controls-root {
+    --gc-edge-x: max(18px, env(safe-area-inset-left) + 6px);
+    --gc-edge-r: max(18px, env(safe-area-inset-right) + 6px);
+    --gc-edge-b: max(22px, env(safe-area-inset-bottom) + 8px);
+    --gc-joy: 106px;
+    --gc-knob: 42px;
+    --gc-p: 64px;
+    --gc-s: 46px;
+    --gc-r: 76px;
+    --gc-d: 54px;
+  }
+
+  .gc-btn-label {
+    font-size: 10px;
+  }
+
+  .gc-slot-primary .gc-btn-label {
+    font-size: 11px;
+  }
+
+  .hud-bc,
+  .ride-control-bar {
+    top: auto;
+    bottom: calc(168px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 32px);
+  }
+
+  
+}

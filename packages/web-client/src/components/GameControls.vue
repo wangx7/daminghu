@@ -62,6 +62,19 @@ const isCombatOrHuntMode = computed(
       (store.room.config.mode === 'team' || store.room.config.mode === 'ffa')) ||
     store.hud.scoreboard.mode !== 'roam',
 );
+// 细粒度原始类型派生依赖，让 Vue 3 值相等跳过机制阻断 15Hz 位置刷新引起的 actions 重算
+const isPassenger = computed(() => store.hud.isPassenger);
+const isBus = computed(() => store.hud.vehicle === 'bus');
+const isHeliHigh = computed(() => store.hud.altitude > 5);
+const canLaunchCoaster = computed(() => !!store.hud.canLaunchCoaster);
+const canRingDingdangBell = computed(() => !!store.hud.canRingDingdangBell);
+const canSwitchRideSeat = computed(() => !!store.hud.canSwitchRideSeat);
+const canToggleRideCamera = computed(() => !!store.hud.canToggleRideCamera);
+const rideFirstPerson = computed(() => !!store.hud.rideFirstPerson);
+const boatStyle = computed(() => store.hud.boatStyle);
+const actionCanAct = computed(() => store.hud.actionCanAct);
+const actionLabel = computed(() => store.hud.actionLabel);
+const actionCanSpectate = computed(() => !!store.hud.actionCanSpectate);
 
 function quickDrawWeapon() {
   if (!store.unlockedWeapons.includes('spring_blaster')) {
@@ -204,7 +217,7 @@ const actions = computed<ActionSpec[]>(() => {
 
     // S3：继承当前移动/乘骑态最核心的 1 个按键
     if (isPassiveRide.value) {
-      const exitLabel = isHeliHighPassenger.value ? '跳伞' : store.hud.isPassenger ? '下车' : '下来';
+      const exitLabel = isHeliHighPassenger.value ? '跳伞' : isPassenger.value ? '下车' : '下来';
       list.push({
         id: 'equip-exit',
         slot: 's3',
@@ -327,7 +340,7 @@ const actions = computed<ActionSpec[]>(() => {
   if (isPassiveRide.value) {
     const exitLabel = isHeliHighPassenger.value
       ? '跳伞'
-      : store.hud.isPassenger || store.hud.vehicle === 'bus'
+      : isPassenger.value || isBus.value
         ? '下车'
         : '下来';
     list.push({
@@ -336,11 +349,11 @@ const actions = computed<ActionSpec[]>(() => {
       label: exitLabel,
       icon: 'exit-ride',
       ariaLabel: exitLabel,
-      hotkey: store.hud.vehicle === 'bus' ? 'E / F' : 'E',
+      hotkey: isBus.value ? 'E / F' : 'E',
       kind: 'tap',
       onTap: () => props.game?.triggerEAction(),
     });
-    if (store.hud.canLaunchCoaster) {
+    if (canLaunchCoaster.value) {
       list.push({
         id: 'ride-launch',
         slot: 's3',
@@ -350,7 +363,7 @@ const actions = computed<ActionSpec[]>(() => {
         kind: 'tap',
         onTap: () => props.game?.launchRollerCoaster(),
       });
-    } else if (store.hud.canRingDingdangBell) {
+    } else if (canRingDingdangBell.value) {
       list.push({
         id: 'ride-bell',
         slot: 's3',
@@ -362,7 +375,7 @@ const actions = computed<ActionSpec[]>(() => {
         onTap: () => props.game?.ringDingdangBell(),
       });
     }
-    if (store.hud.canSwitchRideSeat) {
+    if (canSwitchRideSeat.value) {
       list.push({
         id: 'ride-seat',
         slot: 's2',
@@ -374,13 +387,13 @@ const actions = computed<ActionSpec[]>(() => {
         onTap: () => props.game?.switchRideSeat(),
       });
     }
-    if (store.hud.canToggleRideCamera) {
+    if (canToggleRideCamera.value) {
       list.push({
         id: 'ride-cam',
         slot: 's1',
-        label: store.hud.rideFirstPerson ? '全景' : '视角',
+        label: rideFirstPerson.value ? '全景' : '视角',
         icon: 'eye',
-        ariaLabel: store.hud.rideFirstPerson ? '切至全景视角' : '切至第一人称视角',
+        ariaLabel: rideFirstPerson.value ? '切至全景视角' : '切至第一人称视角',
         hotkey: 'V',
         kind: 'tap',
         onTap: () => props.game?.toggleRideCamera(),
@@ -391,7 +404,7 @@ const actions = computed<ActionSpec[]>(() => {
 
   // 模板 C：直升机飞行（3 键：爬升主 + 下降斜上 + 跳伞/下机正上）
   if (isHeli.value) {
-    const exitLabel = store.hud.altitude > 5 ? '跳伞' : '下机';
+    const exitLabel = isHeliHigh.value ? '跳伞' : '下机';
     list.push(
       {
         id: 'heli-up',
@@ -510,8 +523,8 @@ const actions = computed<ActionSpec[]>(() => {
         id: 'boat-style',
         slot: 's2',
         label: '换船',
-        icon: store.hud.boatStyle === 'swan' ? 'boat' : 'swan',
-        ariaLabel: store.hud.boatStyle === 'swan' ? '切换古典木船' : '切换天鹅脚踏船',
+        icon: boatStyle.value === 'swan' ? 'boat' : 'swan',
+        ariaLabel: boatStyle.value === 'swan' ? '切换古典木船' : '切换天鹅脚踏船',
         hotkey: 'B',
         kind: 'tap',
         onTap: () => props.game?.toggleBoatStyle(),
@@ -527,14 +540,14 @@ const actions = computed<ActionSpec[]>(() => {
         onTap: () => props.game?.triggerEAction(),
       },
     );
-    if (store.hud.actionCanAct && store.hud.actionLabel && store.hud.actionLabel !== '上岸') {
-      const label = resolveShortInteractLabel(store.hud.actionLabel);
+    if (actionCanAct.value && actionLabel.value && actionLabel.value !== '上岸') {
+      const label = resolveShortInteractLabel(actionLabel.value);
       list.push({
         id: 'boat-interact',
         slot: 's3',
         label,
-        icon: resolveInteractIcon(store.hud.actionLabel),
-        ariaLabel: store.hud.actionLabel,
+        icon: resolveInteractIcon(actionLabel.value),
+        ariaLabel: actionLabel.value,
         hotkey: 'E',
         kind: 'tap',
         onTap: () => props.game?.triggerEAction(),
@@ -555,14 +568,14 @@ const actions = computed<ActionSpec[]>(() => {
     keyCodes: ['Space'],
   });
 
-  if (store.hud.actionCanAct) {
-    const label = resolveShortInteractLabel(store.hud.actionLabel);
+  if (actionCanAct.value) {
+    const label = resolveShortInteractLabel(actionLabel.value);
     list.push({
       id: 'foot-interact',
       slot: 's3',
       label,
-      icon: resolveInteractIcon(store.hud.actionLabel),
-      ariaLabel: store.hud.actionLabel || '互动',
+      icon: resolveInteractIcon(actionLabel.value),
+      ariaLabel: actionLabel.value || '互动',
       hotkey: 'E',
       kind: 'tap',
       onTap: () => props.game?.triggerEAction(),
@@ -580,7 +593,7 @@ const actions = computed<ActionSpec[]>(() => {
     });
   }
 
-  if (store.hud.actionCanSpectate) {
+  if (actionCanSpectate.value) {
     list.push({
       id: 'foot-spectate',
       slot: 's2',

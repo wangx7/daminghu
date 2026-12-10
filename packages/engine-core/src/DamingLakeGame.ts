@@ -2,31 +2,17 @@ import * as THREE from 'three';
 import {
   BOARD_GAME_CATALOG,
   BOARD_GAME_MAP,
-  FESTIVAL_LABELS,
-  FESTIVAL_ORDER,
   FIREWORK_TOOLS,
   FIREWORK_TOOL_MAP,
-  MOON_PHASE_LABELS,
   PLAYER_ACTION_MAP,
   ROOFTOP_VIEWPOINTS,
-  SCENE_PRESETS,
-  SEASON_LABELS,
   SEASON_ORDER,
   SKIN_MAP,
-  TIME_PERIOD_LABELS,
-  WEATHER_LABELS,
-  WEATHER_ORDER,
   WEAPON_MAP,
   detectCurrentFestival,
   detectCurrentSeason,
   detectCurrentTimePeriod,
-  formatDurationHM,
   getSkinForSeason,
-  localToWgs84,
-  normalizeTimePeriod,
-  resolveLivingActivity,
-  resolveSeasonForWeather,
-  resolveWeatherForSeason,
   type AimTargetInfo,
   type BgmScene,
   type BoardGameKind,
@@ -62,7 +48,37 @@ import {
 } from '@daminghu/shared';
 import { GuofengBgmEngine } from './bgmEngine';
 import { computeBallisticAimDirection, selectBestAimTarget, type AimCandidate } from './combatBallistics';
-import { ChaoranFireworksShow, CHAORAN_FIREWORKS_VIEW } from './chaoranFireworks';
+import { ChaoranFireworksShow } from './chaoranFireworks';
+import {
+  applyEnvFestivalMoonAndOverlay,
+  applyEnvScenePreset,
+  applyEnvSeasonSnow,
+  cycleEnvFestival,
+  cycleEnvTime,
+  cycleEnvWeather,
+  getEnvLivingActivity,
+  resetEnvToLive,
+  setEnvFestival,
+  setEnvMoonPhase,
+  setEnvSeason,
+  setEnvTimeMode,
+  setEnvWeather,
+  syncEnvSpringLakeSteam,
+  toggleEnvChaoranFireworks,
+  toggleEnvChaoranLight,
+  toggleEnvMinghuShow,
+  type GameEnvironmentHost,
+} from './gameEnvironmentController';
+import {
+  captureGamePanoramicMap,
+  captureGameSceneSnapshot,
+  runGameInspectSelfCheck,
+  sampleGameSurveyPoint,
+  setGameInspectPose,
+  type GameInspectContext,
+  type SceneSnapshotOptions,
+} from './gameInspectTools';
+import { buildHudSnapshotIfChanged, type HudSnapshotContext } from './hudSnapshotBuilder';
 import { CombatSystem } from './combatSystem';
 import { DaoistVoiceEngine, type DaoistAudioMode, type DaoistVoiceClipId } from './daoistVoice';
 import { DingdangAudioEngine } from './dingdangAudio';
@@ -2224,98 +2240,66 @@ export class DamingLakeGame {
     this.emitHud();
   }
 
+  private getEnvHost(): GameEnvironmentHost {
+    const self = this;
+    return {
+      get seasonIdx() { return self.seasonIdx; },
+      set seasonIdx(v) { self.seasonIdx = v; },
+      get weatherKey() { return self.weatherKey; },
+      set weatherKey(v) { self.weatherKey = v; },
+      get festivalKey() { return self.festivalKey; },
+      set festivalKey(v) { self.festivalKey = v; },
+      get activeScenePresetId() { return self.activeScenePresetId; },
+      set activeScenePresetId(v) { self.activeScenePresetId = v; },
+      get liveEnvironment() { return self.liveEnvironment; },
+      set liveEnvironment(v) { self.liveEnvironment = v; },
+      get manualMoonPhase() { return self.manualMoonPhase; },
+      set manualMoonPhase(v) { self.manualMoonPhase = v; },
+      get snowCapsBatched() { return self.snowCapsBatched; },
+      set snowCapsBatched(v) { self.snowCapsBatched = v; },
+      get renderPaused() { return self.renderPaused; },
+      get snowMeshes() { return self.snowMeshes; },
+      get voxelMat() { return self.voxelMat; },
+      get coreRefs() { return self.coreRefs; },
+      get player() { return self.player; },
+      get world() { return self.world; },
+      get vegetation() { return self.vegetation; },
+      get water() { return self.water; },
+      get weather() { return self.weather; },
+      get sky() { return self.sky; },
+      get sound() { return self.sound; },
+      get bgm() { return self.bgm; },
+      get festivals() { return self.festivals; },
+      get surveyLandmarks() { return self.surveyLandmarks; },
+      get chaoranFireworks() { return self.chaoranFireworks; },
+      get minghuShow() { return self.minghuShow; },
+      get room() { return self.room; },
+      boundUnlockAudio: () => this.boundUnlockAudio(),
+      syncBgmScene: () => this.syncBgmScene(),
+      renderSingleFrame: () => this.renderSingleFrame(),
+      emitHud: (force?: boolean) => this.emitHud(force),
+      onNotice: this.callbacks.onNotice,
+    };
+  }
+
   private getLivingActivity(): LivingActivityState {
-    const period = normalizeTimePeriod(this.sky?.mode) ?? 'morning';
-    return resolveLivingActivity(period, this.weatherKey);
+    return getEnvLivingActivity(this.getEnvHost());
   }
 
   private applyFestivalMoonAndOverlay(festival: FestivalKey) {
-    this.festivalKey = festival;
-    this.festivals?.setFestival(festival);
-    const isMidAutumn = festival === 'mid_autumn';
-    this.sky?.syncAstronomy({
-      season: SEASONS[this.seasonIdx],
-      liveAstronomy: this.liveEnvironment && !this.manualMoonPhase && !isMidAutumn,
-      manualMoonPhase: isMidAutumn ? 'full' : this.manualMoonPhase,
-      moonScaleBoost: isMidAutumn ? 1.55 : 1.0,
-      moonWarmTint: isMidAutumn ? 0.72 : 0.0,
-    });
+    applyEnvFestivalMoonAndOverlay(this.getEnvHost(), festival);
   }
 
-  /**
-   * 济南大明湖恒温泉水冬季不结冰，仅随冬日昼夜与降雪温差在湖面低空升腾漂浮氤氲水汽
-   */
   private syncSpringLakeSteam() {
-    if (!this.water?.uniforms) return;
-    const season = SEASONS[this.seasonIdx];
-    const mode = normalizeTimePeriod(this.sky?.mode) ?? 'morning';
-    let steam = 0.0;
-    if (season === 'winter') {
-      const byMode: Record<TimePeriodKey, number> = {
-        dawn: 0.85,
-        morning: 0.48,
-        noon: 0.26,
-        sunset: 0.56,
-        evening: 0.68,
-        midnight: 0.76,
-      };
-      steam = byMode[mode];
-      if (this.weatherKey === 'light_snow') steam = Math.min(1.0, steam + 0.18);
-      else if (this.weatherKey === 'heavy_snow') steam = Math.min(1.0, steam + 0.34);
-    } else if (season === 'spring' && (mode === 'dawn' || this.weatherKey === 'light_rain')) {
-      steam = 0.26;
-    }
-    this.water.uniforms.uSteamFactor.value = steam;
-    this.weather?.setSteamIntensity?.(steam);
+    syncEnvSpringLakeSteam(this.getEnvHost());
   }
 
   private applySeasonSnow(season: SeasonKey) {
-    const isWinter = season === 'winter';
-    // 大明湖由众泉汇流，四季永不结冰，只为冬季岸上古建披雪与开启湖面暖泉水汽
-    this.syncSpringLakeSteam();
-    if (isWinter) {
-      ensureSnowMeshesBuilt(this.snowMeshes);
-      if (!this.snowCapsBatched && this.coreRefs?.districtGroup) {
-        this.snowCapsBatched = true;
-        bakeSnowCapBatches(this.coreRefs.districtGroup, this.snowMeshes, 256);
-      }
-    }
-    for (const sm of this.snowMeshes) sm.visible = isWinter;
-    this.surveyLandmarks?.setWinter(isWinter);
+    applyEnvSeasonSnow(this.getEnvHost(), season);
   }
 
   setSeason(season: SeasonKey, opts?: { keepPreset?: boolean; keepWeather?: boolean }): SeasonKey {
-    const idx = SEASONS.indexOf(season);
-    if (idx < 0) return SEASONS[this.seasonIdx];
-    this.seasonIdx = idx;
-    if (!opts?.keepPreset) {
-      this.activeScenePresetId = null;
-      this.liveEnvironment = false;
-    }
-    if (!opts?.keepWeather) {
-      const coerced = resolveWeatherForSeason(season, this.weatherKey);
-      if (coerced !== this.weatherKey) {
-        this.weatherKey = coerced;
-        this.weather.setWeather(coerced);
-        this.sky.setWeather(coerced);
-        this.sound.setWeather(coerced);
-      }
-    }
-    const palette = SEASON_PALETTES[season];
-    if (!palette?.showLotus && this.player.sittingSeat?.type === 'lotus') {
-      this.player.sittingSeat = null;
-      this.player.velY = 4.2;
-      this.player.onGround = false;
-    }
-    this.world.setSeason(season, this.player.pos.x, this.player.pos.z);
-    this.vegetation.setSeason(season);
-    this.weather.setSeason(season);
-    this.sky.syncAstronomy({ season, liveAstronomy: this.liveEnvironment });
-    this.applySeasonSnow(season);
-    this.sky.invalidateShadow();
-    if (this.renderPaused) this.renderSingleFrame();
-    this.emitHud();
-    return season;
+    return setEnvSeason(this.getEnvHost(), season, opts);
   }
 
   cycleSeason(): SeasonKey {
@@ -2326,152 +2310,41 @@ export class DamingLakeGame {
   }
 
   setTimeMode(mode: TimePeriodKey, opts?: { keepPreset?: boolean }): string {
-    if (!opts?.keepPreset) {
-      this.activeScenePresetId = null;
-      this.liveEnvironment = false;
-    }
-    this.sky.setMode(mode, { season: SEASONS[this.seasonIdx], preserveLive: this.liveEnvironment });
-    const activity = this.getLivingActivity();
-    if (!this.chaoranFireworks.active && !this.minghuShow.active) {
-      this.sky.setChaoranLit(activity.defaultChaoranLit);
-    }
-    this.syncSpringLakeSteam();
-    this.syncBgmScene();
-    if (this.renderPaused) this.renderSingleFrame();
-    this.emitHud();
-    return this.sky.getModeName();
+    return setEnvTimeMode(this.getEnvHost(), mode, opts);
   }
 
   cycleTime(): string {
-    this.activeScenePresetId = null;
-    this.liveEnvironment = false;
-    const label = this.sky.cycleMode();
-    const activity = this.getLivingActivity();
-    if (!this.chaoranFireworks.active && !this.minghuShow.active) {
-      this.sky.setChaoranLit(activity.defaultChaoranLit);
-    }
-    this.syncSpringLakeSteam();
-    this.syncBgmScene();
-    this.bgm.playUiClick();
-    if (this.renderPaused) this.renderSingleFrame();
-    this.emitHud();
-    return label;
+    return cycleEnvTime(this.getEnvHost());
   }
 
   setWeather(weather: WeatherKey, opts?: { keepPreset?: boolean }): WeatherKey {
-    if (!opts?.keepPreset) {
-      this.activeScenePresetId = null;
-      this.liveEnvironment = false;
-    }
-    const targetSeason = resolveSeasonForWeather(SEASONS[this.seasonIdx], weather);
-    if (targetSeason !== SEASONS[this.seasonIdx]) {
-      this.setSeason(targetSeason, { keepPreset: true, keepWeather: true });
-    }
-    this.weatherKey = weather;
-    this.weather.setWeather(weather);
-    this.sky.setWeather(weather);
-    this.sound.setWeather(weather);
-    // 雷雨交加时自然收起烟花秀与明湖秀，贴合真实景区安全规律
-    if (weather === 'thunderstorm') {
-      if (this.chaoranFireworks.active) this.chaoranFireworks.toggle();
-      if (this.minghuShow.active) this.minghuShow.toggle();
-    }
-    // 湿润青石地面微调（雨天粗糙度微降，增强湿润反光）
-    if (this.voxelMat) {
-      this.voxelMat.roughness = weather === 'thunderstorm' ? 0.62 : (weather === 'light_rain' ? 0.72 : 0.88);
-    }
-    this.syncSpringLakeSteam();
-    if (this.renderPaused) this.renderSingleFrame();
-    this.emitHud();
-    return weather;
+    return setEnvWeather(this.getEnvHost(), weather, opts);
   }
 
   cycleWeather(): WeatherKey {
-    const idx = WEATHER_ORDER.indexOf(this.weatherKey);
-    const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length];
-    this.setWeather(next);
-    this.bgm.playUiClick();
-    return next;
+    return cycleEnvWeather(this.getEnvHost());
   }
 
   setFestival(festival: FestivalKey, opts?: { keepPreset?: boolean }): FestivalKey {
-    if (!opts?.keepPreset) {
-      this.activeScenePresetId = null;
-      this.liveEnvironment = false;
-    }
-    this.applyFestivalMoonAndOverlay(festival);
-    if (this.renderPaused) this.renderSingleFrame();
-    this.emitHud();
-    return festival;
+    return setEnvFestival(this.getEnvHost(), festival, opts);
   }
 
   cycleFestival(): FestivalKey {
-    const idx = FESTIVAL_ORDER.indexOf(this.festivalKey);
-    const next = FESTIVAL_ORDER[(idx + 1) % FESTIVAL_ORDER.length];
-    this.setFestival(next);
-    this.bgm.playUiClick();
-    return next;
+    return cycleEnvFestival(this.getEnvHost());
   }
 
   setMoonPhase(phase: MoonPhaseKey | null, opts?: { keepPreset?: boolean }): void {
-    if (!opts?.keepPreset) {
-      this.activeScenePresetId = null;
-      this.liveEnvironment = false;
-    }
-    this.manualMoonPhase = phase;
-    this.applyFestivalMoonAndOverlay(this.festivalKey);
-    if (this.renderPaused) this.renderSingleFrame();
-    this.emitHud();
+    setEnvMoonPhase(this.getEnvHost(), phase, opts);
   }
 
   /** 一键切换「大明湖八景」精华组合预设 */
   applyScenePreset(presetId: string): boolean {
-    const preset = SCENE_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return false;
-    this.activeScenePresetId = preset.id;
-    this.liveEnvironment = false;
-    this.manualMoonPhase = preset.moonPhase ?? null;
-
-    this.setSeason(preset.season, { keepPreset: true, keepWeather: true });
-    this.setTimeMode(preset.timePeriod, { keepPreset: true });
-    this.setWeather(preset.weather, { keepPreset: true });
-    this.applyFestivalMoonAndOverlay(preset.festival);
-    this.sky.setChaoranLit(preset.chaoranLit);
-    this.syncSpringLakeSteam();
-    this.syncBgmScene();
-    this.bgm.playUiClick();
-    if (this.renderPaused) this.renderSingleFrame();
-    this.callbacks.onNotice?.(`明湖八景 · ${preset.name}`, preset.subtitle);
-    this.emitHud(true);
-    return true;
+    return applyEnvScenePreset(this.getEnvHost(), presetId);
   }
 
   /** 恢复默认「此刻大明湖（Live）」：完全跟随现实日期、济南天文昼夜与真实月相节庆 */
   resetToLiveEnvironment(): void {
-    const now = new Date();
-    this.activeScenePresetId = null;
-    this.liveEnvironment = true;
-    this.manualMoonPhase = null;
-    const liveSeason = detectCurrentSeason(now);
-    const livePeriod = detectCurrentTimePeriod(now);
-    const liveFestival = detectCurrentFestival(now);
-
-    this.setSeason(liveSeason, { keepPreset: true, keepWeather: true });
-    this.weatherKey = 'clear';
-    this.weather.setWeather('clear');
-    this.sky.setWeather('clear');
-    this.sound.setWeather('clear');
-    if (this.voxelMat) this.voxelMat.roughness = 0.88;
-    this.sky.setMode(livePeriod, { preserveLive: true, season: liveSeason, date: now });
-    this.applyFestivalMoonAndOverlay(liveFestival);
-    const activity = this.getLivingActivity();
-    this.sky.setChaoranLit(activity.defaultChaoranLit);
-    this.syncSpringLakeSteam();
-    this.syncBgmScene();
-    this.bgm.playUiClick();
-    if (this.renderPaused) this.renderSingleFrame();
-    this.callbacks.onNotice?.('此刻大明湖', '已同步济南实时天象、月相与四季节气');
-    this.emitHud(true);
+    resetEnvToLive(this.getEnvHost());
   }
 
   getAstronomySnapshot(): JinanAstronomySnapshot | null {
@@ -2479,67 +2352,15 @@ export class DamingLakeGame {
   }
 
   toggleChaoranLight(): boolean {
-    const next = !this.sky.chaoranLit;
-    if (next && this.sky.mode !== 'evening' && this.sky.mode !== 'midnight') {
-      this.sky.setMode('evening', { season: SEASONS[this.seasonIdx] });
-    }
-    this.sky.setChaoranLit(next);
-    this.syncSpringLakeSteam();
-    this.syncBgmScene();
-    this.bgm.playUiClick();
-    if (this.renderPaused) this.renderSingleFrame();
-    this.callbacks.onNotice?.('超然楼', next ? '华灯初上，超然楼已点亮！' : '已关闭超然楼夜景灯光');
-    this.emitHud();
-    return next;
+    return toggleEnvChaoranLight(this.getEnvHost());
   }
 
   toggleChaoranFireworks(): boolean {
-    if (this.room.isCombatMatch && !this.chaoranFireworks.active) {
-      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可触发烟花秀瞬移！');
-      return false;
-    }
-    this.boundUnlockAudio();
-    const active = this.chaoranFireworks.toggle();
-    if (active) {
-      this.sky.setMode('evening', { season: SEASONS[this.seasonIdx] });
-      this.sky.setChaoranLit(true);
-      this.syncSpringLakeSteam();
-      if (
-        Math.hypot(this.player.pos.x - CHAORAN_FIREWORKS_VIEW.x, this.player.pos.z - CHAORAN_FIREWORKS_VIEW.z) > 150
-      ) {
-        this.player.teleport(CHAORAN_FIREWORKS_VIEW.x, CHAORAN_FIREWORKS_VIEW.z, CHAORAN_FIREWORKS_VIEW.yaw);
-        this.world.primeAround(512, -70, 3);
-      }
-      // 自动微微仰视并略微拉远镜距，首帧即可把七层超然楼全貌、540无人机大字与高空烟花尽收眼底
-      this.player.camPitch = -0.34;
-      if (typeof this.player.camDist === 'number') {
-        this.player.camDist = Math.max(this.player.camDist, 14);
-      }
-      this.callbacks.onNotice?.('🎆 东风夜放花千树 · 大明湖烟花秀', '星夜华灯已点亮，更吹落、星如雨！（按 K 开关）');
-    }
-    this.syncBgmScene();
-    this.emitHud();
-    return active;
+    return toggleEnvChaoranFireworks(this.getEnvHost());
   }
 
   toggleMinghuShow(): boolean {
-    if (this.room.isCombatMatch && !this.minghuShow.active) {
-      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可触发明湖秀瞬移！');
-      return false;
-    }
-    const active = this.minghuShow.toggle();
-    if (active) {
-      this.sky.setMode('evening', { season: SEASONS[this.seasonIdx] });
-      this.sky.setChaoranLit(true);
-      this.syncSpringLakeSteam();
-      if (Math.hypot(this.player.pos.x - MINGHU_SHOW_VIEW.x, this.player.pos.z - MINGHU_SHOW_VIEW.z) > 160) {
-        this.player.teleport(MINGHU_SHOW_VIEW.x, MINGHU_SHOW_VIEW.z, MINGHU_SHOW_VIEW.yaw);
-        this.world.primeAround(MINGHU_SHOW_VIEW.x, MINGHU_SHOW_VIEW.z + 50, 3);
-      }
-    }
-    this.syncBgmScene();
-    this.emitHud();
-    return active;
+    return toggleEnvMinghuShow(this.getEnvHost());
   }
 
   toggleDirector(): boolean {
@@ -2989,209 +2810,49 @@ export class DamingLakeGame {
     this.bgm.setBgmVolume(vol);
   }
 
-  captureSceneSnapshot(
-    optsOrTitle?:
-      | string
-      | {
-          title?: string;
-          camPos?: [number, number, number];
-          lookAt?: [number, number, number];
-          playerPos?: [number, number];
-          playerYaw?: number;
-          timeMode?: TimePeriodKey | 'afternoon' | 'night';
-          chaoranLit?: boolean;
-          fov?: number;
-        },
-  ): string {
-    const opts = typeof optsOrTitle === 'string' ? { title: optsOrTitle } : (optsOrTitle ?? {});
-    this.director.stopTour();
-    if (opts.timeMode) {
-      this.sky.setMode(opts.timeMode);
-    }
-    if (typeof opts.chaoranLit === 'boolean') {
-      this.sky.setChaoranLit(opts.chaoranLit);
-    }
-    if (opts.playerPos) {
-      this.player.teleport(opts.playerPos[0], opts.playerPos[1], opts.playerYaw ?? 0);
-      this.player._syncTransform?.(this.elapsed, 0.016, this.sky.nightFactor);
-    }
-    const prevFov = this.camera.fov;
-    if (opts.fov) {
-      this.camera.fov = opts.fov;
-      this.camera.updateProjectionMatrix();
-    }
-    if (opts.camPos && opts.lookAt) {
-      this.camera.position.set(opts.camPos[0], opts.camPos[1], opts.camPos[2]);
-      this.camera.lookAt(opts.lookAt[0], opts.lookAt[1], opts.lookAt[2]);
-      this.world.primeAround(opts.camPos[0], opts.camPos[2], 6);
-      this.world.primeAround(opts.lookAt[0], opts.lookAt[2], 6);
-    } else {
-      this.player.updateCamera(this.camera, 0.5);
-    }
-    this.world.primeAround(this.player.pos.x, this.player.pos.z, 5);
-    const focusPos = opts.camPos ? this.camera.position : this.player.pos;
-    const snapLamp = this.sky.lampFactor ?? this.sky.nightFactor;
-    this.world.setNightFactor(this.sky.nightFactor, snapLamp);
-    this.updateStaticBatchCulling(focusPos, true);
-    this.vegetation.update(this.elapsed, this.camera, focusPos);
-    this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
-    this.districts.update(0.5, this.elapsed, snapLamp, focusPos, false, this.sky.nightFactor);
-    this.surveyLandmarks?.updateLighting(snapLamp, this.sky.chaoranGlowVal);
-    this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
-    this.sky.invalidateShadow();
-    this.sky.update(1.0, focusPos);
-    this.renderer.info.reset();
-    this.sky.render();
+  private getInspectContext(): GameInspectContext {
+    return {
+      platform: this.platform,
+      renderer: this.renderer,
+      camera: this.camera,
+      director: this.director,
+      sky: this.sky,
+      player: this.player,
+      world: this.world,
+      vegetation: this.vegetation,
+      water: this.water,
+      districts: this.districts,
+      coreRefs: this.coreRefs,
+      living: this.living,
+      minghuShow: this.minghuShow,
+      chaoranFireworks: this.chaoranFireworks,
+      surveyLandmarks: this.surveyLandmarks,
+      collider: this.collider,
+      replacedLandmarkIds: this.replacedLandmarkIds,
+      getElapsed: () => this.elapsed,
+      updateStaticBatchCulling: (focusPos, force) => this.updateStaticBatchCulling(focusPos, force),
+      renderMinimap: (canvas, detailed, highlightedLandmarkId) =>
+        this.renderMinimap(canvas, detailed, highlightedLandmarkId),
+      triggerEAction: () => this.triggerEAction(),
+      emitHud: (force) => this.emitHud(force),
+      onNotice: this.callbacks.onNotice,
+    };
+  }
 
-    const src = this.renderer.domElement;
-    const w = src.width || 1280;
-    const h = src.height || 720;
-    const cvs = this.platform.createCanvas(w, h);
-    cvs.width = w;
-    cvs.height = h;
-    const ctx = cvs.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(src, 0, 0, w, h);
-      // 叠印右上角 1:1 实时导览小地图与左上角地点角标，方便实机巡检核验
-      const miniW = Math.round(Math.min(340, w * 0.23));
-      const miniH = Math.round(miniW / MINIMAP_ASPECT);
-      const miniCvs = this.platform.createCanvas(miniW, miniH);
-      miniCvs.width = miniW;
-      miniCvs.height = miniH;
-      this.renderMinimap(miniCvs, false);
-      const mx = w - miniW - 20;
-      const my = 18;
-      ctx.fillStyle = 'rgba(15, 23, 34, 0.84)';
-      ctx.strokeStyle = 'rgba(234, 185, 73, 0.82)';
-      ctx.lineWidth = 2;
-      ctx.fillRect(mx - 4, my - 4, miniW + 8, miniH + 8);
-      ctx.strokeRect(mx - 4, my - 4, miniW + 8, miniH + 8);
-      ctx.drawImage(miniCvs, mx, my, miniW, miniH);
-      if (opts.title) {
-        const fontPx = Math.max(18, Math.round(w * 0.015));
-        ctx.font = `bold ${fontPx}px "PingFang SC", "Microsoft YaHei", sans-serif`;
-        const padX = Math.round(fontPx * 0.75);
-        const boxH = Math.round(fontPx * 2.0);
-        const tw = ctx.measureText(opts.title).width + padX * 2;
-        ctx.fillStyle = 'rgba(15, 23, 34, 0.82)';
-        ctx.fillRect(20, 18, tw, boxH);
-        ctx.strokeRect(20, 18, tw, boxH);
-        ctx.fillStyle = '#fde68a';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(opts.title, 20 + padX, 18 + boxH / 2);
-      }
-    }
-    if (opts.fov) {
-      this.camera.fov = prevFov;
-      this.camera.updateProjectionMatrix();
-    }
-    this.emitHud();
-    return cvs.toDataURL('image/png');
+  captureSceneSnapshot(optsOrTitle?: string | SceneSnapshotOptions): string {
+    return captureGameSceneSnapshot(this.getInspectContext(), optsOrTitle);
   }
 
   setInspectPose(x: number, y: number, z: number, yaw: number, camPitch = 0.08, camDist = 15) {
-    this.director.stopTour();
-    this.player._clearVehicles();
-    this.player.swimming = false;
-    this.player.pos.set(x, y, z);
-    this.player.yaw = yaw;
-    this.player.camYaw = yaw + Math.PI;
-    this.player.camPitch = camPitch;
-    this.player.camDist = camDist;
-    this.player.smoothCamDist = camDist;
-    this.player.velX = 0;
-    this.player.velY = 0;
-    this.player.velZ = 0;
-    this.world.primeAround(x, z, 5);
-    this.player.updateCamera(this.camera, 0.5);
-    this.updateStaticBatchCulling(this.player.pos, true);
-    this.vegetation.update(this.elapsed, this.camera, this.player.pos);
-    this.sky.setFxBloomActive(!!this.minghuShow.active || this.chaoranFireworks.active);
-    this.sky.invalidateShadow();
-    this.sky.update(0.5, this.player.pos);
-    this.renderer.info.reset();
-    this.sky.render();
+    setGameInspectPose(this.getInspectContext(), x, y, z, yaw, camPitch, camDist);
   }
 
-  capturePanoramicMapSnapshot(title = '02 · 大明湖 1:1 等比例实景全景导览图（14座湖心洲岛 · 39座跨水古桥 · 全园古建轮廓）'): string {
-    const mapW = 1520;
-    const mapH = Math.round(mapW / MINIMAP_ASPECT);
-    const headH = 64;
-    const cvs = this.platform.createCanvas(mapW, mapH + headH);
-    cvs.width = mapW;
-    cvs.height = mapH + headH;
-    const ctx = cvs.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#0f1722';
-      ctx.fillRect(0, 0, mapW, mapH + headH);
-      ctx.strokeStyle = 'rgba(234, 185, 73, 0.85)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(2, 2, mapW - 4, mapH + headH - 4);
-      ctx.font = 'bold 24px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillStyle = '#fde68a';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(title, 24, headH / 2);
-
-      const sub = this.platform.createCanvas(mapW, mapH);
-      sub.width = mapW;
-      sub.height = mapH;
-      this.renderMinimap(sub, true);
-      ctx.drawImage(sub, 0, headH, mapW, mapH);
-    }
-    return cvs.toDataURL('image/png');
+  capturePanoramicMapSnapshot(title?: string): string {
+    return captureGamePanoramicMap(this.getInspectContext(), title);
   }
 
   runInspectSelfCheck(): { ok: boolean; summary: string } {
-    this.director.stopTour();
-    const failures: string[] = [];
-
-    // 1. 验证超然楼 1F 抱厦平台 (527.5, 11.02, -69.5) <-> 7F 观景廊 (43.02) <-> 1F 抱厦廊 (11.02) 双向传送与防穿墙
-    let elevatorSummary = 'chaoran_elevator=skipped(survey_replaced)';
-    if (
-      !this.replacedLandmarkIds.has('chaoran_tower') &&
-      !this.replacedLandmarkIds.has('chaoran') &&
-      !this.replacedLandmarkIds.has('超然楼')
-    ) {
-      this.player.teleport(527.5, -69.5, Math.PI, 11.02);
-      this.triggerEAction();
-      const topY = this.player.pos.y;
-      const topBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
-      if (Math.abs(topY - 43.02) > 0.25 || topBlocked) {
-        failures.push(`elevator_up(y=${topY.toFixed(2)},blocked=${topBlocked})`);
-      }
-      this.triggerEAction();
-      const downY = this.player.pos.y;
-      const downBlocked = this.collider.collidesBox(this.player.pos.x, this.player.pos.y, this.player.pos.z, 0.42, 1.45);
-      if (Math.abs(downY - 11.02) > 0.25 || downBlocked) {
-        failures.push(`elevator_down(y=${downY.toFixed(2)},blocked=${downBlocked})`);
-      }
-      elevatorSummary = `chaoran_elevator=1F(${downY.toFixed(2)})<->7F(${topY.toFixed(2)}) clear`;
-    }
-
-    // 2. 验证全园地标传送点全部位于坚实陆地/桥台，绝不落水
-    for (const lm of LANDMARKS) {
-      const tx = lm.spawnX ?? lm.x;
-      const tz = lm.spawnZ ?? lm.z;
-      this.player.teleport(tx, tz, lm.spawnYaw ?? 0);
-      if (this.player.swimming || this.player.pos.y < 1.0) {
-        failures.push(`wet_spawn(${lm.id}:${this.player.pos.y.toFixed(2)})`);
-      }
-    }
-
-    // 恢复南门广场默认姿态与清晨光照
-    this.sky.setMode('morning');
-    this.sky.setChaoranLit(false);
-    this.player.teleport(-217, 298, Math.PI);
-    this.world.primeAround(-217, 298, 4);
-    this.emitHud();
-
-    return {
-      ok: failures.length === 0,
-      summary:
-        failures.length === 0
-          ? `PASS | landmarks=${LANDMARKS.length} dry | ${elevatorSummary}`
-          : `FAIL | ${failures.join('; ')}`,
-    };
+    return runGameInspectSelfCheck(this.getInspectContext());
   }
 
   renderMinimap(canvas: HTMLCanvasElement, detailed?: boolean, highlightedLandmarkId?: string | null) {
@@ -3460,255 +3121,43 @@ export class DamingLakeGame {
     return this.fortuneNpc.isPlayerNear(this.player.pos.x, this.player.pos.z, 7.5);
   }
 
-  private resolveActionInfo(): { nearPrompt: string; actionLabel: string; actionCanAct: boolean; actionCanSpectate?: boolean } {
-    if (this.localRideId) {
-      const ride = this.rideRegistry.get(this.localRideId);
-      if (ride) {
-        const occ = this.rideRegistry.getOccupantCount(ride.id);
-        const seatLabel = ride.getSeatLabel?.(this.localRideSeatIndex);
-        const detail = ride.getStatusDetail?.(this.localRideSeatIndex);
-        const extras: string[] = [];
-        if (detail) extras.push(detail);
-        if (ride.supportsSeatSwitch) extras.push('Tab 换座');
-        if (ride.supportsBell) extras.push('H 摇铃 · B 切车速');
-        const extraStr = extras.length ? ` · ${extras.join(' · ')}` : '';
-        return {
-          nearPrompt: `正在乘坐「${ride.name}」${seatLabel ? `(${seatLabel})` : ''} [${occ}/${ride.seatCount}人]${extraStr} · 按 E 离开`,
-          actionLabel: '下来',
-          actionCanAct: true,
-        };
-      }
-    }
-    if (this.room.currentPassengerOf) {
-      const isHeliHigh = this.room.currentPassengerVehicle === 'heli' && this.player.pos.y > 5.5;
-      return {
-        nearPrompt: isHeliHigh
-          ? '正在搭乘直升机（可 360° 开火）· 按 E / G 或点「跳伞」高空空降！'
-          : '正在同乘好友载具（可 360° 自由开火）· 按 E 或点「下车」离开',
-        actionLabel: isHeliHigh ? '跳伞' : '下车',
-        actionCanAct: true,
-      };
-    }
-    if (this.player.sittingSeat) {
-      const hint = this.player.getActionHint?.() || { type: 'seat_exit', canAct: true, label: '正在惬意赏景 · 按 E 或跳跃键起身' };
-      return {
-        nearPrompt: hint.label || '正在惬意赏景 · 按 E 或跳跃键起身',
-        actionLabel: '起身',
-        actionCanAct: true,
-      };
-    }
-    if (this.room.active && !this.player.inCar && !this.player.inHeli && !this.player.inBoat) {
-      const boardable = this.remotePlayers.findNearbyBoardableVehicle(
-        this.player.pos.x,
-        this.player.pos.y,
-        this.player.pos.z,
-        this.room.localTeam,
-        this.room.currentRoomMode,
-        this.room.inPlayingMatch,
-      );
-      if (boardable) {
-        return {
-          nearPrompt: boardable.promptLabel,
-          actionLabel: boardable.actionLabel,
-          actionCanAct: true,
-        };
-      }
-    }
-    if (this.canInteractWithHuxinArena()) {
-      if (this.huxinArena.hasActiveTableGame) {
-        return {
-          nearPrompt: '🎲 桌上棋局进行中 · 按 E 入座同玩，或按 V 近景围观看棋聊天！',
-          actionLabel: '入座同玩',
-          actionCanAct: true,
-          actionCanSpectate: true,
-        };
-      }
-      return {
-        nearPrompt: '🧊 按 E 键入座「湖心亭 · 星核魔方」（狮虎兽/象棋/五子棋/跳棋/斗地主/麻将/台球）',
-        actionLabel: '入座魔方',
-        actionCanAct: true,
-      };
-    }
-    if (this.canInteractWithFortuneNpc()) {
-      return {
-        nearPrompt: '靠近青云道长 · 按 E 或点击此处对话问卦',
-        actionLabel: '对话问卦',
-        actionCanAct: true,
-      };
-    }
-    if (!this.player.inCar && !this.player.inHeli && !this.player.parachuting) {
-      const nearRide = this.rideRegistry.findNearestInteractable(
-        this.player.pos.x,
-        this.player.pos.y,
-        this.player.pos.z,
-      );
-      if (nearRide && (!this.player.inBoat || nearRide.ride.kind === 'cruise')) {
-        return {
-          nearPrompt: nearRide.promptLabel,
-          actionLabel: nearRide.actionLabel,
-          actionCanAct: true,
-        };
-      }
-    }
-    const hint = this.player.getActionHint?.() || { type: null, canAct: false, label: '' };
-    let actionLabel = '';
-    if (hint.canAct) {
-      switch (hint.type) {
-        case 'bus':
-          actionLabel = '下车';
-          break;
-        case 'cruise_enter':
-          actionLabel = '登画舫';
-          break;
-        case 'cruise_exit':
-          actionLabel = '下画舫';
-          break;
-        case 'ferris_enter':
-          actionLabel = '坐摩天轮';
-          break;
-        case 'ferris_exit':
-          actionLabel = '下摩天轮';
-          break;
-        case 'elevator_up':
-          actionLabel = '登7楼';
-          break;
-        case 'elevator_down':
-          actionLabel = '回1楼';
-          break;
-        case 'seat_enter':
-          actionLabel = hint.seat?.type === 'lotus' ? '坐荷花' : '坐下';
-          break;
-        case 'seat_exit':
-          actionLabel = '起身';
-          break;
-        case 'boat':
-          actionLabel = this.player.inBoat ? '上岸' : '划船';
-          break;
-        default:
-          actionLabel = '互动';
-      }
-    }
-    return {
-      nearPrompt: hint.label || '',
-      actionLabel,
-      actionCanAct: !!hint.canAct,
-    };
-  }
-
   private emitHud(force = true) {
     if (!this.callbacks.onHudUpdate) return;
-    const seasonKey = SEASONS[this.seasonIdx];
-    const palette = SEASON_PALETTES[seasonKey];
-    const actionInfo = this.resolveActionInfo();
-    const mergedTargets = [...this.combat.getMinimapTargets(), ...this.remotePlayers.getMinimapDots()];
-    const aimTarget = !this.director.active ? (this.resolveAimRaycast()?.target ?? null) : null;
-
-    const rx = Math.round(this.player.pos.x);
-    const ry = Math.round(this.player.pos.y);
-    const rz = Math.round(this.player.pos.z);
-    const yawQ = Math.round(this.player.yaw * 20);
-    const speedKmh = Math.round((this.player.speed || 0) * 3.6);
-    const altitude = Math.max(0, ry);
-    const nitroQ = Math.round(this.player.nitro ?? 75);
-    const vehicle = this.getVehicleMode();
-    const activeRide = this.localRideId ? this.rideRegistry.get(this.localRideId) : undefined;
-    const isPersonalBoat = !activeRide && vehicle === 'boat' && !this.room.currentPassengerOf;
-    const activeRideOccupants = activeRide
-      ? this.rideRegistry.getOccupantCount(activeRide.id)
-      : isPersonalBoat
-        ? 1 + (this.room.active ? this.remotePlayers.getPassengerCountFor(this.room.currentPlayerId) : 0)
-        : 0;
-    const activeRideCapacity = activeRide ? activeRide.seatCount : isPersonalBoat ? 4 : 0;
-    const activeRideSeatLabel = activeRide && this.localRideSeatIndex >= 0 ? activeRide.getSeatLabel?.(this.localRideSeatIndex) ?? '' : '';
-    const canLaunchCoaster = !!activeRide?.supportsLaunch && (activeRide.canLaunchNow ? activeRide.canLaunchNow() : activeRide.id === 'coaster_nw');
-    const boatStyle: BoatStyle = this.player.boatStyle === 'swan' ? 'swan' : 'rowboat';
-    const statusText = this.room.currentPassengerOf ? '🤝 同乘好友载具中' : this.player.getStatusText?.() || '🐾 漫步中';
-    const hp = this.room.isCombatMatch ? Math.round(this.room.currentHp) : Math.round(this.combat.playerHp);
-    const cdQ = Math.round(this.combat.getCooldownRatio() * 50);
-    const hasMovingTargets = mergedTargets.length > 0 || this.combat.mode === 'practice_solo' || this.combat.mode === 'practice_team' || this.room.inPlayingMatch || !!activeRide;
-
-    // 静止且无移动目标/对局计时时跳过冗余 Vue 推送与小地图重绘（15Hz -> 0Hz，零体验变化！）
-    const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${this.localRideId ?? ''},${this.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${this.player.rideFirstPerson ? 1 : 0},${this.dingdangAudio.isVoiceEnabled() ? 1 : 0},${this.bgm.bgmEnabled ? 1 : 0},${this.bgm.sfxEnabled ? 1 : 0},${this.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${actionInfo.actionCanSpectate ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${this.sky.mode},${this.weatherKey},${this.festivalKey},${this.activeScenePresetId ?? ''},${this.liveEnvironment ? 1 : 0},${this.manualMoonPhase ?? 'auto'},${this.sky.chaoranLit ? 1 : 0},${this.minghuShow.active ? 1 : 0},${this.chaoranFireworks.active ? 1 : 0},${this.director.active ? 1 : 0},${this.combat.weaponId ?? ''},${this.fireworkId ?? ''},${this.player.sittingSeat ? 1 : 0},${this.player.activeEmote ?? ''},${this.skinId},${this.quality},${this.visitedIdsCache.length},${this.combat.scoreboard.birdsCaught},${this.combat.scoreboard.fishCaught},${this.combat.scoreboard.playerKills}`;
-    if (!force && !hasMovingTargets && hudKey === this.lastHudKey) {
-      return;
-    }
-    this.lastHudKey = hudKey;
-
-    this.callbacks.onHudUpdate?.({
-      x: rx,
-      y: ry,
-      z: rz,
-      yaw: this.player.yaw,
-      speedKmh,
-      altitude,
-      nitroRatio: (this.player.nitro ?? 75) / 100,
-      vehicle,
-      boatStyle,
-      isPassenger: !!this.room.currentPassengerOf,
-      passengerVehicle: this.room.currentPassengerVehicle,
-      activeRideId: this.localRideId,
-      activeRideName: activeRide?.name ?? '',
-      activeRideSeatLabel,
-      activeRideOccupants,
-      activeRideCapacity,
-      canSwitchRideSeat: !!activeRide?.supportsSeatSwitch,
-      canToggleRideCamera: !!activeRide?.supportsFirstPerson,
-      rideFirstPerson: !!this.player.rideFirstPerson,
-      canRingDingdangBell: !!activeRide?.supportsBell,
-      canLaunchCoaster,
-      dingdangVoiceEnabled: this.dingdangAudio.isVoiceEnabled(),
-      vehicleHp: this.room.currentVehicleHp,
-      vehicleMaxHp: this.room.currentVehicleMaxHp,
-      statusText,
-      nearPrompt: actionInfo.nearPrompt,
-      actionLabel: actionInfo.actionLabel,
-      actionCanAct: actionInfo.actionCanAct,
-      actionCanSpectate: !!actionInfo.actionCanSpectate,
-      hp,
-      maxHp: this.combat.playerMaxHp,
-      skinId: this.skinId,
-      weaponId: this.combat.weaponId,
-      lastWeaponId: this.lastCombatWeaponId,
-      fireworkId: this.fireworkId,
-      sittingAnywhere: !!this.player.sittingSeat,
-      activeEmote: (this.player.activeEmote as EmoteId | null) ?? null,
-      isNightView:
-        this.sky.mode === 'evening' ||
-        this.sky.mode === 'midnight' ||
-        (this.sky.nightFactor ?? 0) > 0.45,
-      weaponCooldownRatio: this.combat.getCooldownRatio(),
-      aimTarget,
-      season: seasonKey,
-      seasonLabel: palette?.name || SEASON_LABELS[seasonKey],
-      timePeriod: this.sky.mode,
-      timeLabel: this.sky.getModeName?.() || TIME_PERIOD_LABELS[detectCurrentTimePeriod()],
-      weather: this.weatherKey,
-      weatherLabel: WEATHER_LABELS[this.weatherKey],
-      festival: this.festivalKey,
-      festivalLabel: FESTIVAL_LABELS[this.festivalKey],
-      scenePresetId: this.activeScenePresetId,
+    const ctx: HudSnapshotContext = {
+      seasonKey: SEASONS[this.seasonIdx],
+      weatherKey: this.weatherKey,
+      festivalKey: this.festivalKey,
+      activeScenePresetId: this.activeScenePresetId,
       liveEnvironment: this.liveEnvironment,
-      manualMoonPhase: this.festivalKey === 'mid_autumn' ? 'full' : this.manualMoonPhase,
-      moonPhaseKey: this.festivalKey === 'mid_autumn' ? 'full' : (this.manualMoonPhase ?? this.sky.astronomy?.moonPhaseKey),
-      moonPhaseLabel:
-        this.festivalKey === 'mid_autumn'
-          ? '满月'
-          : (this.manualMoonPhase ? MOON_PHASE_LABELS[this.manualMoonPhase] : this.sky.astronomy?.moonPhaseLabel),
-      solarTerm: this.sky.astronomy?.solarTerm,
-      dayLengthLabel: this.sky.astronomy ? formatDurationHM(this.sky.astronomy.dayLengthHours) : undefined,
-      chaoranLit: !!this.sky.chaoranLit,
-      minghuShowActive: !!this.minghuShow.active,
-      chaoranFireworksActive: this.chaoranFireworks.active,
-      directorActive: !!this.director.active,
-      bgmScene: this.bgm.scene,
-      bgmEnabled: this.bgm.bgmEnabled,
-      sfxEnabled: this.bgm.sfxEnabled,
+      manualMoonPhase: this.manualMoonPhase,
+      skinId: this.skinId,
       quality: this.quality,
-      visitedIds: this.visitedIdsCache,
-      totalLandmarks: LANDMARKS.length,
-      scoreboard: { ...this.combat.scoreboard },
-      targets: mergedTargets,
-    });
+      lastCombatWeaponId: this.lastCombatWeaponId,
+      fireworkId: this.fireworkId,
+      localRideId: this.localRideId,
+      localRideSeatIndex: this.localRideSeatIndex,
+      visitedIdsCache: this.visitedIdsCache,
+      player: this.player,
+      sky: this.sky,
+      director: this.director,
+      minghuShow: this.minghuShow,
+      chaoranFireworks: this.chaoranFireworks,
+      room: this.room,
+      remotePlayers: this.remotePlayers,
+      rideRegistry: this.rideRegistry,
+      combat: this.combat,
+      bgm: this.bgm,
+      dingdangAudio: this.dingdangAudio,
+      huxinArena: this.huxinArena,
+      getVehicleMode: () => this.getVehicleMode(),
+      canInteractWithHuxinArena: () => this.canInteractWithHuxinArena(),
+      canInteractWithFortuneNpc: () => this.canInteractWithFortuneNpc(),
+      resolveAimTarget: () => this.resolveAimRaycast()?.target ?? null,
+    };
+    const next = buildHudSnapshotIfChanged(ctx, this.lastHudKey, force);
+    if (!next) return;
+    this.lastHudKey = next.hudKey;
+    this.callbacks.onHudUpdate(next.snapshot);
   }
 
   private updateCameraEffects(dt: number) {
@@ -4056,36 +3505,7 @@ export class DamingLakeGame {
   };
 
   sampleSurveyPoint() {
-    const x = Number(this.player.pos.x.toFixed(2));
-    const y = Number(this.player.pos.y.toFixed(2));
-    const z = Number(this.player.pos.z.toFixed(2));
-    const rawDeg = ((this.player.yaw ?? 0) * 180) / Math.PI;
-    const normDeg = (((rawDeg % 360) + 540) % 360) - 180;
-    const rotationYDeg = Number(normDeg.toFixed(1));
-    const wgs = localToWgs84(x, z);
-    const lat = Number(wgs.lat.toFixed(6));
-    const lng = Number(wgs.lng.toFixed(6));
-
-    const entry = {
-      id: 'sampled_landmark',
-      model: 'models/your_model.glb',
-      lat,
-      lng,
-      x,
-      y,
-      z,
-      rotationYDeg,
-      scale: 1,
-    };
-    const snippet = JSON.stringify(entry, null, 2);
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(snippet).catch(() => {});
-    }
-    this.callbacks.onNotice?.(
-      '实测采点',
-      `本地 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}) · WGS84 (${lat.toFixed(6)}, ${lng.toFixed(6)}) · 朝向 ${rotationYDeg.toFixed(1)}°（已复制 JSON）`,
-    );
-    return { ...entry, snippet };
+    return sampleGameSurveyPoint(this.player, this.callbacks.onNotice);
   }
 
   async toggleSatelliteOverlay() {
