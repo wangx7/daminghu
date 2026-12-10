@@ -10,6 +10,7 @@ import {
   castLiuYao,
   castMeiHua,
   castXiaoLiuRen,
+  classifyFortuneGreetingSlot,
   detectTopicFromQuestion,
   getFortuneNpcGreeting,
   getShichenIndex,
@@ -91,6 +92,7 @@ const greeting = computed(() =>
   getFortuneNpcGreeting({
     season: store.hud.season,
     timeLabel: store.hud.timeLabel,
+    timePeriod: store.hud.timePeriod,
   }),
 );
 
@@ -213,13 +215,12 @@ function openGreet() {
   showFollowUpInput.value = false;
   coinThrows.value = [];
   coinSpinning.value = false;
-  const tl = store.hud.timeLabel;
+  const slot = classifyFortuneGreetingSlot({
+    timePeriod: store.hud.timePeriod,
+    timeLabel: store.hud.timeLabel,
+  });
   const greetClip: DaoistVoiceClipId =
-    tl.includes('夜') || tl.includes('亥') || tl.includes('戌')
-      ? 'greet_night'
-      : tl.includes('晨') || tl.includes('辰') || tl.includes('卯')
-        ? 'greet_dawn'
-        : 'greet_day';
+    slot === 'night' ? 'greet_night' : slot === 'dawn' ? 'greet_dawn' : 'greet_day';
   speak(greeting.value.line, greetClip);
 }
 
@@ -513,13 +514,15 @@ function fortuneClass(fortune: DivinationResult['fortune']): string {
 }
 
 function formatTime(ts: number): string {
+  if (!Number.isFinite(ts)) return '--/-- --:--';
   const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '--/-- --:--';
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 </script>
 
 <template>
-  <div v-if="store.divinationOpen" class="rpg-dialogue-layer interactive" role="dialog" aria-modal="true" @click.self="store.closeDivination()">
+  <div v-if="store.divinationOpen" class="rpg-dialogue-layer" role="dialog" aria-modal="true">
     <!-- 顶部极轻电影条（含仙风道骨语音开关 + 离开） -->
     <div class="rpg-top-bar">
       <span class="rpg-scene-tag ico-inline"><HudIcon name="taiji" size="sm" /> 青云道长 · 卜算问卦</span>
@@ -758,7 +761,7 @@ function formatTime(ts: number): string {
                 </div>
               </div>
               <div class="jade-wuxing-line">
-                {{ FIVE_ELEMENTS.map((el) => `${el}${result?.baziInfo?.elementCounts[el] ?? 0}`).join(' · ') }}
+                {{ FIVE_ELEMENTS.map((el) => `${el}${result?.baziInfo?.elementCounts?.[el] ?? 0}`).join(' · ') }}
                 <span class="wx-sep">｜</span>
                 身{{ result.baziInfo.strength }}
               </div>

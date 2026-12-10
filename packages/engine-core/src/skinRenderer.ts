@@ -159,6 +159,8 @@ export function applySkinToPlayer(player: any, skin: SkinConfig) {
   if (carBody && carBody.material && !Array.isArray(carBody.material)) {
     const oldMat = carBody.material as THREE.MeshStandardMaterial;
     const mat = oldMat.userData?.skinCloned ? oldMat : oldMat.clone();
+    // 克隆共享 voxelMat 时不能继承 keepAlive，确保销毁游戏实例时能释放材质
+    delete mat.userData.keepAlive;
     mat.userData.skinCloned = true;
     mat.color.setHex(skin.palette.carPrimary).lerp(new THREE.Color(0xffffff), 0.35);
     carBody.material = mat;

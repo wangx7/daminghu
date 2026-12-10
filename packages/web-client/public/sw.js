@@ -1,5 +1,7 @@
 const CACHE_PREFIX = `daminghu-static:${self.registration.scope}:`;
 const CACHE_NAME = CACHE_PREFIX + (/* build-version */ '1');
+const MEDIA_CACHE_NAME = `daminghu-media:${self.registration.scope}:v1`;
+const MAX_MEDIA_ENTRIES = 80;
 const BUILD_ASSETS = /* build-assets */ [];
 const SCOPE_URL = new URL(self.registration.scope);
 const INDEX_URL = new URL('index.html', SCOPE_URL).href;
@@ -16,6 +18,8 @@ const CORE_ASSETS = [
 
 // Vite 的 JS、CSS 和 WASM 文件名带内容哈希。
 const VERSIONED_ASSET = /^assets\/[^/]+-[\w-]{8}\.(?:js|css|wasm)$/;
+// 大体积实景模型、语音与演出音频使用独立持久缓存，避免每次代码发版全量重下并限制总条数。
+const MEDIA_ASSET = /^assets\/(?:survey\/|voice\/|minghushow_audio\.mp3$)/;
 
 function offlineFallback() {
   return new Response('Offline', {
@@ -25,12 +29,26 @@ function offlineFallback() {
   });
 }
 
+async function trimCache(cache, maxEntries) {
+  if (!cache || typeof cache.keys !== 'function' || typeof cache.delete !== 'function') return;
+  const keys = await cache.keys().catch(() => []);
+  if (keys.length <= maxEntries) return;
+  const excess = keys.length - maxEntries;
+  await Promise.all(keys.slice(0, excess).map((key) => cache.delete(key).catch(() => false)));
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING' && typeof self.skipWaiting === 'function') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(CORE_ASSETS))
-      .then(() => self.skipWaiting()),
+      .then(() => (typeof self.skipWaiting === 'function' ? self.skipWaiting() : undefined)),
   );
 });
 
@@ -41,7 +59,11 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => /^daminghu-static-v\d+$/.test(key) || (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME))
+            .filter(
+              (key) =>
+                /^daminghu-static-v\d+$/.test(key) ||
+                (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME),
+            )
             .map((key) => caches.delete(key)),
         ),
       )
@@ -62,11 +84,14 @@ self.addEventListener('fetch', (event) => {
 
   // 分享链接的查询参数不影响应用壳，始终缓存到同一个入口。
   const cacheKey = isNavigation ? INDEX_URL : request;
+  const isMedia = !isNavigation && MEDIA_ASSET.test(path);
+  const targetCacheName = isMedia ? MEDIA_CACHE_NAME : CACHE_NAME;
   let cacheWrite;
   const response = (async () => {
-    const cache = await caches.open(CACHE_NAME).catch(() => null);
-    // 模块和字体会带 Origin，而安装时的同源请求可能不带。仅对固定公开资源忽略 Vary。
-    const ignoreVary = CORE_ASSETS.includes(url.href);
+    const cache = await caches.open(targetCacheName).catch(() => null);
+    // 模块和字体会带 Origin，而安装时的同源请求可能不带。对导航壳及固定公开资源均忽略 Vary。
+    const lookupHref = typeof cacheKey === 'string' ? cacheKey : url.href;
+    const ignoreVary = CORE_ASSETS.includes(lookupHref);
     const readCache = () => cache?.match(cacheKey, { ignoreVary }).catch(() => undefined);
     if (!isNavigation && VERSIONED_ASSET.test(path) && request.cache !== 'reload') {
       const cached = await readCache();
@@ -74,8 +99,15 @@ self.addEventListener('fetch', (event) => {
     }
     try {
       const res = await fetch(request);
+      if (res.status >= 500) {
+        const cached = await readCache();
+        if (cached) return cached;
+      }
       if (cache && res.status === 200 && res.type === 'basic') {
-        cacheWrite = cache.put(cacheKey, res.clone()).catch(() => {});
+        cacheWrite = cache
+          .put(cacheKey, res.clone())
+          .then(() => (isMedia ? trimCache(cache, MAX_MEDIA_ENTRIES) : undefined))
+          .catch(() => {});
       }
       return res;
     } catch {

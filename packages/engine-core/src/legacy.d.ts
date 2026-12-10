@@ -52,6 +52,7 @@ declare module './legacy/collider.js' {
   }
 
   export function refreshSignboardsOnFontsReady(): void;
+  export function disposeSignboardCaches(): void;
   export function ensureSnowMeshesBuilt(snowMeshes: unknown[]): void;
 }
 
@@ -72,7 +73,16 @@ declare module './legacy/world.js' {
     viewRadius: number;
     palette: SeasonPalette;
     season: string;
-    constructor(scene: THREE.Scene, mat: THREE.Material, collider?: WorldCollider | null, initialSeason?: string);
+    disposed: boolean;
+    static generateTerrain(seasonKey: string, macroGrid?: unknown): unknown;
+    constructor(
+      scene: THREE.Scene,
+      mat: THREE.Material,
+      collider?: WorldCollider | null,
+      initialSeason?: string,
+      deferTerrain?: boolean,
+    );
+    _buildMacroTerrain(data?: unknown): void;
     setSeason(seasonKey: string, px: number, pz: number): void;
     update(px: number, pz: number, maxBuildPerFrame?: number, budgetMs?: number): void;
     primeAround(px: number, pz: number, radius?: number): void;

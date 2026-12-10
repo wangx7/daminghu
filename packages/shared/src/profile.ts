@@ -138,16 +138,20 @@ export function isValidCustomAvatarDataUrl(value: unknown): value is string {
   );
 }
 
+function sliceByCodePoints(value: string, maxLen: number): string {
+  return Array.from(value).slice(0, maxLen).join('');
+}
+
 export function sanitizeNickname(raw: string): string {
-  return raw.trim().slice(0, MAX_NICKNAME_LENGTH);
+  return sliceByCodePoints(raw.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ').trim(), MAX_NICKNAME_LENGTH);
 }
 
 export function sanitizeProfileTitle(raw: string): string {
-  return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_PROFILE_TITLE_LENGTH);
+  return sliceByCodePoints(raw.replace(/\s+/g, ' ').trim(), MAX_PROFILE_TITLE_LENGTH);
 }
 
 export function sanitizeProfileBio(raw: string): string {
-  return raw.replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_PROFILE_BIO_LENGTH);
+  return sliceByCodePoints(raw.replace(/[\r\n]+/g, ' ').trim(), MAX_PROFILE_BIO_LENGTH);
 }
 
 export function pickRandomNickname(exclude?: string): string {

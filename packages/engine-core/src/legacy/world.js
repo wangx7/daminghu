@@ -347,6 +347,7 @@ export class ChunkWorld {
     this.scene = scene;
     this.mat = mat;
     this.collider = collider;
+    this.disposed = false;
     this.chunks = new Map();
     this.group = new THREE.Group();
     this.group.matrixAutoUpdate = false;
@@ -587,6 +588,7 @@ export class ChunkWorld {
   }
 
   _buildMacroTerrain(data = ChunkWorld.generateTerrain(this.season, this._macroGrid)) {
+    if (this.disposed) return;
     this._macroGrid = data.grid;
     for (const { mesh } of this.macroTiles) {
       this.macroGroup.remove(mesh);
@@ -1380,6 +1382,7 @@ export class ChunkWorld {
   }
 
   dispose() {
+    this.disposed = true;
     for (const [, entry] of this.chunks) {
       this.group.remove(entry.group);
       entry.dispose();

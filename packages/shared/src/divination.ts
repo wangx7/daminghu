@@ -1,3 +1,4 @@
+import type { TimePeriodKey } from './environment';
 import type { SeasonKey } from './skins';
 
 export type DivinationMethod = 'liuyao' | 'meihua' | 'xiaoliuren' | 'cezi' | 'bazi';
@@ -774,21 +775,47 @@ export function answerFollowUpQuestion(result: DivinationResult, rawInput: strin
 // ============================================================================
 // 青云道长 · 纯传统时空迎客台词
 // ============================================================================
+export type FortuneGreetingSlot = 'night' | 'dawn' | 'day';
+
+export function classifyFortuneGreetingSlot(ctx: {
+  timePeriod?: TimePeriodKey;
+  timeLabel?: string;
+}): FortuneGreetingSlot {
+  if (ctx.timePeriod === 'evening' || ctx.timePeriod === 'midnight') return 'night';
+  if (ctx.timePeriod === 'dawn') return 'dawn';
+  if (ctx.timePeriod) return 'day';
+  const label = ctx.timeLabel ?? '';
+  if (
+    label.includes('夜') ||
+    label.includes('亥') ||
+    label.includes('戌') ||
+    label.includes('子') ||
+    label.includes('丑') ||
+    label.includes('星河')
+  ) {
+    return 'night';
+  }
+  if (label.includes('晨') || label.includes('卯') || label.includes('破晓')) {
+    return 'dawn';
+  }
+  return 'day';
+}
+
 export function getFortuneNpcGreeting(ctx: {
   season: SeasonKey;
   timeLabel: string;
+  timePeriod?: TimePeriodKey;
 }): { title: string; line: string } {
-  const { season, timeLabel } = ctx;
-  const isNight = timeLabel.includes('夜') || timeLabel.includes('亥') || timeLabel.includes('戌');
-  const isDawn = timeLabel.includes('晨') || timeLabel.includes('辰') || timeLabel.includes('卯');
+  const { season, timeLabel, timePeriod } = ctx;
+  const slot = classifyFortuneGreetingSlot({ timePeriod, timeLabel });
 
-  if (isNight) {
+  if (slot === 'night') {
     return {
       title: '青云道长 · 卜算术士',
       line: '无事不占，一念起卦。夜静星垂，小友此刻寻来，莫非心中尚有未决之惑？请坐，不妨与老夫道来。',
     };
   }
-  if (isDawn) {
+  if (slot === 'dawn') {
     return {
       title: '青云道长 · 卜算术士',
       line: '无事不占，一念起卦。晨露未晞，一阳初生，清早最得天地灵机——小友今日想问何事？',
@@ -880,9 +907,11 @@ export function castCeZi(
   date: Date = new Date(),
   question?: string,
 ): DivinationResult {
-  const cjkMatch = rawChar.trim().match(/[\u4e00-\u9fff]/);
-  const char = cjkMatch ? cjkMatch[0] : (rawChar.trim()[0] || '安');
-  const code = char.charCodeAt(0);
+  const trimmed = rawChar.trim();
+  const cjkMatch = trimmed.match(/[\u4e00-\u9fff]/);
+  const firstSymbol = Array.from(trimmed)[0];
+  const char = cjkMatch ? cjkMatch[0] : (firstSymbol || '安');
+  const code = char.codePointAt(0) ?? char.charCodeAt(0);
   const shichen = getShichenIndex(date);
 
   const lex = CEZI_LEXICON[char];
@@ -1027,11 +1056,15 @@ export const SHICHEN_OPTIONS: Array<{ index: number; label: string }> = [
 ];
 
 export function castBaZi(input: BaZiInput, now: Date = new Date()): DivinationResult {
-  const year = Math.max(1920, Math.min(2099, Math.floor(input.year)));
-  const month = Math.max(1, Math.min(12, Math.floor(input.month)));
+  const rawYear = Number.isFinite(input.year) ? Math.floor(input.year) : 1995;
+  const rawMonth = Number.isFinite(input.month) ? Math.floor(input.month) : 1;
+  const rawDay = Number.isFinite(input.day) ? Math.floor(input.day) : 1;
+  const rawShichen = Number.isFinite(input.shichenIndex) ? Math.floor(input.shichenIndex) : 7;
+  const year = Math.max(1920, Math.min(2099, rawYear));
+  const month = Math.max(1, Math.min(12, rawMonth));
   const maxDay = new Date(year, month, 0).getDate();
-  const day = Math.max(1, Math.min(maxDay, Math.floor(input.day)));
-  const shichenIdx0 = (((Math.floor(input.shichenIndex) - 1) % 12) + 12) % 12;
+  const day = Math.max(1, Math.min(maxDay, rawDay));
+  const shichenIdx0 = (((rawShichen - 1) % 12) + 12) % 12;
 
   // 1. 年柱（立春约 2/4 换年）
   const effectiveYear = month < 2 || (month === 2 && day < 4) ? year - 1 : year;

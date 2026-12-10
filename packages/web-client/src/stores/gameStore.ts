@@ -144,13 +144,13 @@ export const useGameStore = defineStore('game', () => {
     targets: [],
   });
 
-  const landmarks = ref<LandmarkSummary[]>([]);
+  const landmarks = shallowRef<LandmarkSummary[]>([]);
   const homeOpen = ref(true);
   const garageOpen = ref(false);
   const garageTab = ref<GarageTab>('modes');
   const lastLandmarkId = ref<string>(readStorage(STORAGE_KEYS.lastLandmark) ?? '');
   const notice = ref<{ title: string; body: string; count?: number } | null>(null);
-  const killFeed = ref<KillFeedItem[]>([]);
+  const killFeed = shallowRef<KillFeedItem[]>([]);
   const hitFeedback = ref<HitFeedbackEvent | null>(null);
   const playerHurtFlash = ref(false);
   const postcard = ref<{ dataUrl: string; filename: string } | null>(null);
@@ -176,7 +176,7 @@ export const useGameStore = defineStore('game', () => {
   const tabletopHud = shallowRef<TabletopHudSnapshot | null>(null);
   const chatOpen = ref(false);
   const sceneBarOpen = ref(false);
-  const divinationHistory = ref<DivinationResult[]>(loadDivinationHistory());
+  const divinationHistory = shallowRef<DivinationResult[]>(loadDivinationHistory());
 
   // 玩家个人名帖（昵称 / 头像 / 称号 / 签名）与 WebRTC P2P 多人联机状态
   const savedProfile = loadPlayerProfile();
@@ -186,9 +186,9 @@ export const useGameStore = defineStore('game', () => {
   const playerTitle = ref(savedProfile.title);
   const playerBio = ref(savedProfile.bio);
   const pendingInviteCode = ref('');
-  const chatBubbles = ref<ChatBubbleEvent[]>([]);
-  const matchResult = ref<MatchResultSummary | null>(null);
-  const room = ref<RoomSnapshot>({
+  const chatBubbles = shallowRef<ChatBubbleEvent[]>([]);
+  const matchResult = shallowRef<MatchResultSummary | null>(null);
+  const room = shallowRef<RoomSnapshot>({
     status: 'disconnected',
     roomCode: '',
     isHost: false,
@@ -203,7 +203,7 @@ export const useGameStore = defineStore('game', () => {
     errorMessage: '',
   });
 
-  function persistProfile() {
+  function persistProfile(): boolean {
     const snapshot: PlayerProfile = {
       nickname: playerNickname.value,
       avatarPreset: playerAvatarPreset.value,
@@ -211,25 +211,26 @@ export const useGameStore = defineStore('game', () => {
       title: playerTitle.value,
       bio: playerBio.value,
     };
-    writeJson(STORAGE_KEYS.profile, snapshot);
+    const savedProfileOk = writeJson(STORAGE_KEYS.profile, snapshot);
     writeStorage(STORAGE_KEYS.nickname, snapshot.nickname);
+    return savedProfileOk;
   }
 
   function setPlayerNickname(name: string) {
     const clean = sanitizeNickname(name);
     if (!clean) return;
     playerNickname.value = clean;
-    room.value.localPlayerName = clean;
+    room.value = { ...room.value, localPlayerName: clean };
     persistProfile();
   }
 
-  function updatePlayerProfile(patch: Partial<PlayerProfile>) {
+  function updatePlayerProfile(patch: Partial<PlayerProfile>): { changed: boolean; persisted: boolean } {
     let changed = false;
     if (patch.nickname !== undefined) {
       const clean = sanitizeNickname(patch.nickname);
       if (clean) {
         playerNickname.value = clean;
-        room.value.localPlayerName = clean;
+        room.value = { ...room.value, localPlayerName: clean };
         changed = true;
       }
     }
@@ -254,9 +255,8 @@ export const useGameStore = defineStore('game', () => {
       playerBio.value = sanitizeProfileBio(patch.bio);
       changed = true;
     }
-    if (changed) {
-      persistProfile();
-    }
+    const persisted = changed ? persistProfile() : false;
+    return { changed, persisted };
   }
 
   function resetCustomAvatar() {
@@ -360,12 +360,11 @@ export const useGameStore = defineStore('game', () => {
 
   function updateHud(snapshot: HudSnapshot) {
     hud.value = snapshot;
-    if (snapshot.visitedIds.length > visitedLandmarks.value.length) {
-      const newest =
-        snapshot.visitedIds.find((id) => !visitedLandmarks.value.includes(id)) ??
-        snapshot.visitedIds[snapshot.visitedIds.length - 1];
-      visitedLandmarks.value = [...snapshot.visitedIds];
-      if (newest) setLastLandmark(newest);
+    const prevSet = new Set(visitedLandmarks.value);
+    const newlyVisited = snapshot.visitedIds.filter((id) => !prevSet.has(id));
+    if (newlyVisited.length > 0) {
+      visitedLandmarks.value = Array.from(new Set([...visitedLandmarks.value, ...newlyVisited]));
+      setLastLandmark(newlyVisited[newlyVisited.length - 1]);
       persistUnlocks();
     }
   }

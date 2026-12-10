@@ -748,3 +748,128 @@ test('seamless multi-mode: coop armed sparring, live mode switch without match a
   room.requestBoardRide('ferris_test', 0);
   assert.equal(hostEnt.rideId, 'ferris_test', 'players should be allowed to board playground rides during combat');
 });
+
+test('room security & lifecycle: sanitizes malicious payloads, rate-limits fireworks, blocks unarmed fire, and ignores stale disconnect', () => {
+  const fake = createFakePlatform();
+  let fireworkCount = 0;
+  let lastFwPos = { x: 0, y: 0, z: 0 };
+  const room = new P2PRoomClient(
+    {
+      onFireworkCast: (_id, _tool, x, y, z) => {
+        fireworkCount++;
+        lastFwPos = { x, y, z };
+      },
+    },
+    null,
+    fake.platform,
+  );
+  const r = room as any;
+  r.status = 'connected';
+  r.isHost = true;
+  r.phase = 'lobby';
+  r.roomCode = 'SEC123';
+  r.localPlayerId = 'host-1';
+  r.hostEntities.set('host-1', {
+    id: 'host-1',
+    name: '房主',
+    isHost: true,
+    isBot: false,
+    team: 'none',
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot',
+    boatStyle: 'rowboat',
+    passengerOf: null,
+    seatIndex: -1,
+    rideId: null,
+    rideSeatIndex: -1,
+    vehicleHp: 0,
+    vehicleMaxHp: 0,
+    skinId: 'summer_lotus',
+    weaponId: 'spring_blaster',
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    kills: 0,
+    deaths: 0,
+    respawnTimer: 0,
+    respawnAt: 0,
+    lastFireAt: 0,
+    lastSeenAt: 0,
+    lastChatAt: 0,
+    vehicleDamagedRatio: 1,
+    vehicleDamagedAt: 0,
+    botHomeX: 0,
+    botHomeZ: 0,
+    botPhase: 0,
+    botFireCd: 0,
+  });
+
+  const makeConn = (peerId: string) => {
+    const handlers = new Map<string, (...args: any[]) => void>();
+    return {
+      peer: peerId,
+      open: true,
+      send: () => {},
+      close: () => {},
+      on: (ev: string, fn: (...args: any[]) => void) => handlers.set(ev, fn),
+      emit: (ev: string, ...args: any[]) => handlers.get(ev)?.(...args),
+    };
+  };
+
+  // 1) 非法原型键/未知 weaponId/skinId 被清洗为安全值
+  const conn1 = makeConn('guest-sec');
+  r.setupHostGuestConnection(conn1);
+  conn1.emit('data', {
+    type: 'join',
+    name: '访客',
+    skinId: 'constructor',
+    weaponId: '__proto__',
+  });
+  const ent = r.hostEntities.get('guest-sec');
+  assert.equal(ent.skinId, 'summer_lotus');
+  assert.equal(ent.weaponId, null);
+
+  // 2) 空手免伤玩家在自由切磋中不可开火伤害他人
+  ent.x = 0;
+  ent.y = 2;
+  ent.z = 8;
+  r.processAuthoritativeFire('guest-sec', 0, 2, 8, Math.PI, 'spring_blaster', 0);
+  assert.equal(r.hostEntities.get('host-1').hp, 100);
+
+  // 3) 死亡态客端发来的 state 包不能把载具写回复活
+  ent.alive = false;
+  ent.vehicle = 'foot';
+  ent.vehicleHp = 0;
+  conn1.emit('data', {
+    type: 'state',
+    x: 0,
+    y: 2,
+    z: 8,
+    yaw: 0,
+    vehicle: 'car',
+    skinId: 'toString',
+    weaponId: 'invalid_gun',
+  });
+  assert.equal(ent.vehicle, 'foot');
+  assert.equal(ent.vehicleHp, 0);
+  assert.equal(ent.skinId, 'summer_lotus');
+  assert.equal(ent.weaponId, null);
+
+  // 4) firework_cast 坐标钳位与速率限制
+  fake.advanceMs(500);
+  conn1.emit('data', { type: 'firework_cast', tool: 'gatling', x: 99999, y: 9999, z: -99999, dx: 10, dy: 0, dz: 0, seed: 1 });
+  conn1.emit('data', { type: 'firework_cast', tool: 'gatling', x: 0, y: 2, z: 0, dx: 0, dy: 1, dz: 0, seed: 2 });
+  assert.equal(fireworkCount, 1, 'burst firework_cast within rate limit window must be throttled');
+  assert.ok(lastFwPos.y <= 200 && Math.abs(lastFwPos.x) <= 2000);
+
+  // 5) 客端重连替换连接后，旧连接迟到的 close 不得误踢重连玩家
+  const conn2 = makeConn('guest-sec');
+  r.setupHostGuestConnection(conn2);
+  conn2.emit('data', { type: 'join', name: '访客', skinId: 'summer_lotus', weaponId: null });
+  conn1.emit('close');
+  assert.ok(r.hostEntities.has('guest-sec'), 'stale connection close must not evict reconnected guest');
+  assert.equal(r.guestConns.get('guest-sec'), conn2);
+});

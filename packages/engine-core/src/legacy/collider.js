@@ -438,18 +438,27 @@ export class WorldCollider {
 
   // 检测团团 / 载具 AABB（底面中心 x, y, z，水平半径 r，高度 h）是否与实体重叠
   // 当 r > 0.45（跑车/直升机）时补充中心与四边中点探测，彻底杜绝宽载具从正中穿过 1m 树干、灯杆或薄墙！
+  // 热路径零临时数组分配实现
   collidesBox(x, y, z, r = 0.42, h = 1.45) {
-    const ys = h > 1.65
-      ? [y + 0.002, y + h * 0.34, y + h * 0.67, y + h]
-      : [y + 0.002, y + h * 0.5, y + h];
-    const xs = r > 0.45 ? [x - r, x, x + r] : [x - r, x + r];
-    const zs = r > 0.45 ? [z - r, z, z + r] : [z - r, z + r];
-    for (let yi = 0; yi < ys.length; yi++) {
-      const cy = ys[yi];
-      for (let xi = 0; xi < xs.length; xi++) {
-        const cx = xs[xi];
-        for (let zi = 0; zi < zs.length; zi++) {
-          if (this.isSolid(cx, cy, zs[zi])) return true;
+    const wide = r > 0.45;
+    const tall = h > 1.65;
+    const yCount = tall ? 4 : 3;
+    const xCount = wide ? 3 : 2;
+    const zCount = wide ? 3 : 2;
+    for (let yi = 0; yi < yCount; yi++) {
+      const cy =
+        yi === 0
+          ? y + 0.002
+          : yi === yCount - 1
+            ? y + h
+            : tall
+              ? y + h * (yi === 1 ? 0.34 : 0.67)
+              : y + h * 0.5;
+      for (let xi = 0; xi < xCount; xi++) {
+        const cx = xi === 0 ? x - r : xi === xCount - 1 ? x + r : x;
+        for (let zi = 0; zi < zCount; zi++) {
+          const cz = zi === 0 ? z - r : zi === zCount - 1 ? z + r : z;
+          if (this.isSolid(cx, cy, cz)) return true;
         }
       }
     }
@@ -459,14 +468,12 @@ export class WorldCollider {
   // 检测脚底正下方是否有支撑（用于稳定站立，彻底杜绝地面上下抖动）
   hasGroundSupport(x, y, z, r = 0.42) {
     const checkY = y - 0.06;
-    const xs = [x - r, x + r];
-    const zs = [z - r, z + r];
-    for (const cx of xs) {
-      for (const cz of zs) {
-        if (this.isSolid(cx, checkY, cz)) return true;
-      }
-    }
-    return false;
+    return (
+      this.isSolid(x - r, checkY, z - r) ||
+      this.isSolid(x - r, checkY, z + r) ||
+      this.isSolid(x + r, checkY, z - r) ||
+      this.isSolid(x + r, checkY, z + r)
+    );
   }
 
   // 查找某 (x, z) 在当前高度 maxY 以下（含脚下）最近的站立地面高度
@@ -544,6 +551,8 @@ const SIGN_ATLAS_BUCKETS = {
 };
 const SIGN_FONT_REDRAW_LIST = [];
 let signFontRefreshScheduled = false;
+let signFontRafId = null;
+let signFontEpoch = 0;
 
 const ATLAS_BUCKET_SPEC = {
   hero: { w: 2048, h: 1024, maxAniso: 4 },
@@ -695,10 +704,35 @@ function buildTwoGroupSignBox(width, height, depth, tilt, uvRect = null, edgeHex
   return geo;
 }
 
+export function disposeSignboardCaches() {
+  signFontEpoch++;
+  signFontRefreshScheduled = false;
+  if (signFontRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(signFontRafId);
+  }
+  signFontRafId = null;
+  SIGN_FONT_REDRAW_LIST.length = 0;
+  for (const key of Object.keys(SIGN_ATLAS_BUCKETS)) {
+    const pages = SIGN_ATLAS_BUCKETS[key];
+    for (const page of pages) {
+      page.tex?.dispose?.();
+      page.mat?.dispose?.();
+    }
+    pages.length = 0;
+  }
+  SIGN_ATLAS_SLOT_CACHE.clear();
+  for (const mat of SIGN_EDGE_MAT_CACHE.values()) {
+    mat?.dispose?.();
+  }
+  SIGN_EDGE_MAT_CACHE.clear();
+}
+
 export function refreshSignboardsOnFontsReady() {
   if (signFontRefreshScheduled || typeof document === 'undefined' || !document.fonts?.ready) return;
   signFontRefreshScheduled = true;
+  const epoch = signFontEpoch;
   document.fonts.ready.then(() => {
+    if (epoch !== signFontEpoch) return;
     signFontRefreshScheduled = false;
     if (SIGN_FONT_REDRAW_LIST.length === 0) return;
     // 按图集页分组、按 2.2ms/帧时间片渐进重绘，且每页仅在全部槽位绘完后上传 1 次纹理！
@@ -718,6 +752,8 @@ export function refreshSignboardsOnFontsReady() {
     let pageIdx = 0;
     let drawIdx = 0;
     const step = () => {
+      signFontRafId = null;
+      if (epoch !== signFontEpoch) return;
       const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
       let drawnThisFrame = 0;
       while (pageIdx < pages.length) {
@@ -739,14 +775,14 @@ export function refreshSignboardsOnFontsReady() {
         break;
       }
       if (pageIdx < pages.length) {
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+        if (typeof requestAnimationFrame === 'function') signFontRafId = requestAnimationFrame(step);
         else step();
       }
     };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+    if (typeof requestAnimationFrame === 'function') signFontRafId = requestAnimationFrame(step);
     else step();
   }).catch(() => {
-    signFontRefreshScheduled = false;
+    if (epoch === signFontEpoch) signFontRefreshScheduled = false;
   });
 }
 

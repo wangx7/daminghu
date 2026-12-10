@@ -37,8 +37,8 @@ export function disposeObject3D(
         if (mat.userData?.keepAlive || options?.sharedMaterials?.includes(mat)) continue;
         if (disposeTextures) {
           const anyMat = mat as unknown as Record<string, unknown>;
-          for (const key of ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap']) {
-            disposeTexture(anyMat[key]);
+          for (const value of Object.values(anyMat)) {
+            disposeTexture(value);
           }
           // 同时释放 ShaderMaterial.uniforms 中的 DataTexture / CanvasTexture（防热销毁泄漏！）
           const uniforms = anyMat.uniforms as Record<string, { value?: unknown }> | undefined;

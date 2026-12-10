@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useSceneControls } from '../composables/useSceneControls';
 import HudIcon from './HudIcon.vue';
@@ -52,11 +52,14 @@ const shortMoonName = computed(() => {
 
 const pulsingSeal = ref<string | null>(null);
 let pulseTimer: number | null = null;
+let pulseRafId: number | null = null;
 
 function triggerSeal(id: string, fn: () => void) {
   pulsingSeal.value = null;
   fn();
-  requestAnimationFrame(() => {
+  if (pulseRafId !== null) window.cancelAnimationFrame(pulseRafId);
+  pulseRafId = window.requestAnimationFrame(() => {
+    pulseRafId = null;
     pulsingSeal.value = id;
     if (pulseTimer !== null) window.clearTimeout(pulseTimer);
     pulseTimer = window.setTimeout(() => {
@@ -65,6 +68,17 @@ function triggerSeal(id: string, fn: () => void) {
     }, 360);
   });
 }
+
+onBeforeUnmount(() => {
+  if (pulseRafId !== null) {
+    window.cancelAnimationFrame(pulseRafId);
+    pulseRafId = null;
+  }
+  if (pulseTimer !== null) {
+    window.clearTimeout(pulseTimer);
+    pulseTimer = null;
+  }
+});
 
 function toggleFireworksShow() {
   props.game?.toggleChaoranFireworks();

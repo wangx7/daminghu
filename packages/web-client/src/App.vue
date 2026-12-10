@@ -123,7 +123,7 @@ async function mountGame() {
         : undefined;
 
     const [{ DamingLakeGame: Game }] = await Promise.all([
-      import('@daminghu/engine-core'),
+      import('@daminghu/engine-core/game'),
       loadGameHud(),
     ]);
     if (signal.aborted) return;

@@ -30,11 +30,13 @@ export function readStorage(key: string): string | null {
   }
 }
 
-export function writeStorage(key: string, value: string): void {
+export function writeStorage(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
+    return true;
   } catch {
-    // 存储不可用时忽略
+    // 存储不可用或超出配额时静默降级并返回 false
+    return false;
   }
 }
 
@@ -49,8 +51,29 @@ export function readJson(key: string): any {
   }
 }
 
-export function writeJson(key: string, value: unknown): void {
-  writeStorage(key, JSON.stringify(value));
+export function writeJson(key: string, value: unknown): boolean {
+  try {
+    return writeStorage(key, JSON.stringify(value));
+  } catch {
+    return false;
+  }
+}
+
+export function readSessionStorage(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSessionStorage(key: string, value: string): boolean {
+  try {
+    sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 读取数字，缺失、非数字或超出 [min, max] 时返回 undefined。 */

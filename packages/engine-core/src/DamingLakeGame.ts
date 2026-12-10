@@ -92,7 +92,12 @@ import { SatelliteOverlay } from './survey/satelliteOverlay';
 import { SurveyLandmarkLoader } from './survey/surveyLandmarks';
 import { canStreamSurveyLandmark, SurveyLandmarkStreaming } from './survey/surveyStreaming';
 
-import { WorldCollider, ensureSnowMeshesBuilt, refreshSignboardsOnFontsReady } from './legacy/collider.js';
+import {
+  WorldCollider,
+  disposeSignboardCaches,
+  ensureSnowMeshesBuilt,
+  refreshSignboardsOnFontsReady,
+} from './legacy/collider.js';
 import { prepareTerrain } from './prepareTerrain';
 import { ChunkWorld, SEASON_PALETTES } from './legacy/world.js';
 import { VegetationSystem } from './legacy/vegetation.js';
@@ -332,7 +337,7 @@ export class DamingLakeGame {
         preparedTerrain = data;
       }).catch(() => {});
       const flushMacroTerrainIfReady = () => {
-        if (macroBuilt || !preparedTerrain) return;
+        if (game.disposed || macroBuilt || !preparedTerrain) return;
         game.world._buildMacroTerrain(preparedTerrain);
         macroBuilt = true;
       };
@@ -341,7 +346,8 @@ export class DamingLakeGame {
       await game.initStageRendererAndTerrainAsync(startStage);
       flushMacroTerrainIfReady();
       game.startLoadingPreviewLoop(flushMacroTerrainIfReady);
-      await game.initStageSurveyPreload(options, onProgress);
+      await game.initStageSurveyPreload(options, onProgress, signal);
+      signal?.throwIfAborted();
       flushMacroTerrainIfReady();
       game.renderLoadingPreview();
 
@@ -362,12 +368,13 @@ export class DamingLakeGame {
       game.renderLoadingPreview();
 
       await startStage(86, '请出团团与烟花天光、湖心棋牌…');
+      // 在创建 SkyAndLighting 之前停止预览循环，避免在 compileAsync 之前提前触发 sky.render() 引发主线程同步着色器编译
+      game.stopLoadingPreviewLoop();
       game.initStagePlayerAndSystems(options);
 
       await startStage(93, '铺就脚下荷塘，渲染首帧画卷…');
       game.initStageFinalize(options, false);
       await startStage(97, '点亮湖面光影，预热首帧画卷…');
-      game.stopLoadingPreviewLoop();
       // 首帧直接使用首页的相机和光照，精准承接加载预览的运镜位置与水面时间，零跳变自然完成加载。
       if (options.startHomeOrbit) {
         game.setHomeOrbit(true);
@@ -543,6 +550,7 @@ export class DamingLakeGame {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.sky?.resize?.(w, h);
     if (!this.sky && !this.loadingPreviewLights) {
       this.scene.background = new THREE.Color(0x9ecce8);
       this.scene.fog = new THREE.FogExp2(0xcde2ee, 0.0014);
@@ -602,6 +610,7 @@ export class DamingLakeGame {
   private async initStageSurveyPreload(
     options: DamingLakeGameOptions,
     onProgress?: (progress: GameInitProgress) => void,
+    signal?: AbortSignal,
   ) {
     this.satelliteOverlay = new SatelliteOverlay(this.scene, this.surveyAssetBaseUrl);
     const transcoder = options.surveyBasisTranscoder;
@@ -613,6 +622,7 @@ export class DamingLakeGame {
       this.surveyManifestFile,
     );
     const { landmarks } = await this.surveyLandmarks.readManifest();
+    signal?.throwIfAborted();
     if (this.disposed) return;
     const deferred = options.streamSurveyLandmarks && this.surveyManifestFile === 'landmarks.json' &&
       this.replacedLandmarkIds.size === 0 && landmarks.every((entry) => !entry.replaceId || entry.replaceId === entry.id)
@@ -633,6 +643,7 @@ export class DamingLakeGame {
         });
       },
     });
+    signal?.throwIfAborted();
     if (this.disposed) return;
     for (const id of res.replacedIds) {
       this.replacedLandmarkIds.add(id);
@@ -1096,9 +1107,13 @@ export class DamingLakeGame {
         transcoder && { ...transcoder, renderer: this.renderer },
         this.surveyManifestFile,
       );
-      void this.surveyLandmarks.loadAll().then(() => {
-        this.surveyLandmarks?.setWinter(SEASONS[this.seasonIdx] === 'winter');
-      });
+      void this.surveyLandmarks
+        .loadAll()
+        .then(() => {
+          if (this.disposed) return;
+          this.surveyLandmarks?.setWinter(SEASONS[this.seasonIdx] === 'winter');
+        })
+        .catch(() => {});
     }
     if (this.surveyOverlayOnStart) {
       void this.toggleSatelliteOverlay();
@@ -1525,7 +1540,11 @@ export class DamingLakeGame {
         this.setFireworkTool(null, true);
       }
       if (this.player.sittingSeat) {
-        this.player.sittingSeat = null;
+        if (typeof this.player._standUpFromSeat === 'function') {
+          this.player._standUpFromSeat(false);
+        } else {
+          this.player.sittingSeat = null;
+        }
       }
       if (this.player.activeEmote) {
         this.player.activeEmote = null;
@@ -1798,6 +1817,9 @@ export class DamingLakeGame {
     this.director.stopTour();
     if (this.combat.weaponId !== null) {
       this.setWeapon(null);
+    }
+    if (this.fireworkId !== null) {
+      this.setFireworkTool(null, true);
     }
     if (autoTeleport) {
       this.player._clearVehicles?.();
@@ -3838,6 +3860,8 @@ export class DamingLakeGame {
           this.player.root.rotation.set(0, this.player.yaw, 0);
         }
         this.player.updateCamera(this.camera, dt);
+        this.localChatBubble?.update(dt);
+        this.player._updateFx?.(dt);
       } else {
         this.player.update(dt, this.keys, this.elapsed, this.camera, this.sky.nightFactor, {
           joyX: this.virtualInput.moveX,
@@ -3892,7 +3916,9 @@ export class DamingLakeGame {
     }
 
     const remoteBallisticTargets =
-      this.room.active && (this.room.isCombatMatch || this.combat.weaponId !== null)
+      this.room.active &&
+      this.combat.hasActiveProjectiles() &&
+      (this.room.isCombatMatch || this.combat.weaponId !== null)
         ? this.remotePlayers.getBallisticTargets(
             this.room.localTeam,
             this.room.currentRoomMode,
@@ -3902,12 +3928,16 @@ export class DamingLakeGame {
     this.combat.update(dt, this.elapsed, this.player.pos, this.camera, remoteBallisticTargets);
     this.syncLocalNameplate();
 
+    if (inDirector) {
+      this.localChatBubble?.update(dt);
+    }
     if (!inDirector) {
       const chunkBudget = this.getChunkBuildBudget();
       // 人与人 / 人与 AI 实体零滞后防穿模推离（步行 1.95m / 跑车游船 2.85m，两轮迭代 + 法向速度消解，彻底消除贴脸穿模！）
       if (
         !this.localRideId &&
         !this.room.currentPassengerOf &&
+        !this.player.sittingSeat &&
         !this.player.ridingBus &&
         !this.player.ridingCruise &&
         this.player.ridingFerrisCabin < 0 &&
@@ -4122,6 +4152,7 @@ export class DamingLakeGame {
       () => this.surveyStreaming?.dispose(),
       () => this.surveyLandmarks?.dispose(),
       () => disposeObject3D(this.scene, { disposeTextures: true }),
+      disposeSignboardCaches,
       () => this.voxelMat?.dispose(),
       clearMinimapCache,
       () => this.renderer?.dispose(),

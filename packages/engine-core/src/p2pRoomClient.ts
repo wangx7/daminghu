@@ -6,6 +6,7 @@ import {
   BOT_SKINS,
   DEFAULT_ROOM_CONFIG,
   PEER_PREFIX,
+  SKIN_MAP,
   VALID_BOARD_GAMES,
   VALID_TEAMS,
   VALID_VEHICLES,
@@ -21,6 +22,9 @@ import {
   type BoardGameKind,
   type ChatBubbleEvent,
   type ClientToHostMsg,
+  type EmoteId,
+  type EquippedFireworkId,
+  type EquippedWeaponId,
   type FireworkToolId,
   type HostToClientMsg,
   type HuxinTableSeatOccupant,
@@ -31,6 +35,7 @@ import {
   type RoomMember,
   type RoomPhase,
   type RoomSnapshot,
+  type SkinId,
   type TeamId,
   type VehicleMode,
   type WeaponId,
@@ -66,10 +71,43 @@ import { createEmptySeatPose, rideKindToVehicleMode, type PublicRideRegistry } f
 export { compute3DRayHit, maskTableStateForSeat };
 export type { LocalPlayerNetState, P2PRoomCallbacks, PassengerSyncInfo, RideSyncInfo };
 
+const VALID_FIREWORK_TOOLS = new Set<FireworkToolId>(['gatling', 'sparkler', 'mortar', 'fountain']);
+const VALID_EMOTES = new Set<EmoteId>(['wave', 'cheer', 'clap', 'meditate']);
+const FIREWORK_CAST_MIN_INTERVAL_MS = 120;
+const GUEST_ACTION_MIN_INTERVAL_MS = 60;
+const PENDING_JOIN_TIMEOUT_MS = 8000;
+
+function sanitizeSkinId(raw: unknown): SkinId {
+  return typeof raw === 'string' && Object.prototype.hasOwnProperty.call(SKIN_MAP, raw)
+    ? (raw as SkinId)
+    : 'summer_lotus';
+}
+
+function sanitizeWeaponId(raw: unknown): EquippedWeaponId {
+  return typeof raw === 'string' && Object.prototype.hasOwnProperty.call(WEAPON_MAP, raw)
+    ? (raw as WeaponId)
+    : null;
+}
+
+function sanitizeFireworkId(raw: unknown): EquippedFireworkId {
+  return typeof raw === 'string' && VALID_FIREWORK_TOOLS.has(raw as FireworkToolId)
+    ? (raw as FireworkToolId)
+    : null;
+}
+
+function sanitizeEmoteId(raw: unknown): EmoteId | null {
+  return typeof raw === 'string' && VALID_EMOTES.has(raw as EmoteId) ? (raw as EmoteId) : null;
+}
+
 let peerCtorPromise: Promise<typeof Peer> | null = null;
 function loadPeerCtor(): Promise<typeof Peer> {
   if (!peerCtorPromise) {
-    peerCtorPromise = import('peerjs').then((m) => ((m as { default?: typeof Peer }).default ?? m) as typeof Peer);
+    peerCtorPromise = import('peerjs')
+      .then((m) => ((m as { default?: typeof Peer }).default ?? m) as typeof Peer)
+      .catch((err) => {
+        peerCtorPromise = null;
+        throw err;
+      });
   }
   return peerCtorPromise;
 }
@@ -83,6 +121,7 @@ export class P2PRoomClient {
   private connectEpoch = 0;
   private hostConn: DataConnection | null = null;
   private guestConns = new Map<string, DataConnection>();
+  private pendingConns = new Map<DataConnection, ReturnType<PlatformAdapter['setTimeout']>>();
 
   private status: RoomConnectionStatus = 'disconnected';
   private roomCode = '';
@@ -399,6 +438,7 @@ export class P2PRoomClient {
         this.bindVisibilityRecovery();
 
         peer.on('open', (id) => {
+          if (this.peer !== peer) return;
           this.clearJoinTimer();
           this.clearReconnectTimer();
           this.reconnectAttempts = 0;
@@ -486,7 +526,27 @@ export class P2PRoomClient {
       });
   }
 
+  private clearPendingConn(conn: DataConnection) {
+    const timer = this.pendingConns.get(conn);
+    if (timer !== undefined) {
+      this.platform.clearTimeout(timer);
+      this.pendingConns.delete(conn);
+    }
+  }
+
   private setupHostGuestConnection(conn: DataConnection) {
+    const joinDeadline = this.platform.setTimeout(() => {
+      this.pendingConns.delete(conn);
+      if (this.guestConns.get(conn.peer) !== conn) {
+        try {
+          conn.close();
+        } catch {
+          // 忽略已关闭连接错误
+        }
+      }
+    }, PENDING_JOIN_TIMEOUT_MS);
+    this.pendingConns.set(conn, joinDeadline);
+
     conn.on('data', (raw) => {
       const msg = raw as ClientToHostMsg;
       if (!msg || typeof msg !== 'object') return;
@@ -494,7 +554,10 @@ export class P2PRoomClient {
     });
 
     const onDisconnect = () => {
+      this.clearPendingConn(conn);
       const guestId = conn.peer;
+      // 防止旧连接迟到的 close/error 事件误踢已重连的新连接
+      if (this.guestConns.get(guestId) !== conn) return;
       const entity = this.hostEntities.get(guestId);
       this.guestConns.delete(guestId);
       if (entity) {
@@ -688,6 +751,15 @@ export class P2PRoomClient {
     this.unbindVisibility = null;
     this.hostConn?.close();
     this.hostConn = null;
+    for (const [c, timer] of this.pendingConns.entries()) {
+      this.platform.clearTimeout(timer);
+      try {
+        c.close();
+      } catch {
+        // 忽略已关闭连接错误
+      }
+    }
+    this.pendingConns.clear();
     for (const c of this.guestConns.values()) c.close();
     this.guestConns.clear();
     this.peer?.destroy();
@@ -1483,9 +1555,18 @@ export class P2PRoomClient {
     }
 
     if (msg.type === 'join') {
+      this.clearPendingConn(conn);
       // 幂等处理：若客户端因重发机制重复发送 join，直接重发 welcome 即可
       if (this.hostEntities.has(guestId)) {
+        const prevConn = this.guestConns.get(guestId);
         this.guestConns.set(guestId, conn);
+        if (prevConn && prevConn !== conn) {
+          try {
+            prevConn.close();
+          } catch {
+            // 忽略旧连接关闭错误
+          }
+        }
         const snap = this.getSnapshot();
         conn.send({
           type: 'welcome',
@@ -1545,8 +1626,8 @@ export class P2PRoomClient {
         rideSeatIndex: -1,
         vehicleHp: 0,
         vehicleMaxHp: 0,
-        skinId: msg.skinId,
-        weaponId: msg.weaponId,
+        skinId: sanitizeSkinId(msg.skinId),
+        weaponId: sanitizeWeaponId(msg.weaponId),
         hp: 100,
         maxHp: 100,
         alive: true,
@@ -1606,31 +1687,33 @@ export class P2PRoomClient {
         entity.vy = typeof msg.vy === 'number' && Number.isFinite(msg.vy) ? Math.max(-60, Math.min(60, msg.vy)) : 0;
         entity.vz = typeof msg.vz === 'number' && Number.isFinite(msg.vz) ? Math.max(-100, Math.min(100, msg.vz)) : 0;
       }
-      const nextVehicle = VALID_VEHICLES.has(msg.vehicle) ? msg.vehicle : entity.vehicle;
-      const prevVehicle = entity.vehicle;
-      entity.vehicle = nextVehicle;
-      if (prevVehicle !== nextVehicle) {
-        // 防止通过反复开关载具瞬间回满车血：若上一次载具受损未满 15 秒，再上车沿用受损血量比例！
-        if (entity.vehicleMaxHp > 0 && entity.vehicleHp < entity.vehicleMaxHp) {
-          entity.vehicleDamagedRatio = Math.max(0.15, entity.vehicleHp / entity.vehicleMaxHp);
-          entity.vehicleDamagedAt = nowMs;
-        }
-        const newMax = getVehicleMaxHp(nextVehicle);
-        entity.vehicleMaxHp = newMax;
-        const stillCooling = this.phase === 'playing' && nowMs - entity.vehicleDamagedAt < VEHICLE_REPAIR_COOLDOWN_MS;
-        entity.vehicleHp = newMax > 0 ? Math.round(newMax * (stillCooling ? entity.vehicleDamagedRatio : 1)) : 0;
-        if (getVehicleMaxPassengers(prevVehicle) > 0 && getVehicleMaxPassengers(nextVehicle) === 0) {
-          this.ejectPassengersOf(guestId, prevVehicle === 'heli' && entity.y > 5.5, '司机已离开载具');
+      if (entity.alive && !entity.passengerOf && !entity.rideId) {
+        const nextVehicle = VALID_VEHICLES.has(msg.vehicle) ? msg.vehicle : entity.vehicle;
+        const prevVehicle = entity.vehicle;
+        entity.vehicle = nextVehicle;
+        if (prevVehicle !== nextVehicle) {
+          // 防止通过反复开关载具瞬间回满车血：若上一次载具受损未满 15 秒，再上车沿用受损血量比例！
+          if (entity.vehicleMaxHp > 0 && entity.vehicleHp < entity.vehicleMaxHp) {
+            entity.vehicleDamagedRatio = Math.max(0.15, entity.vehicleHp / entity.vehicleMaxHp);
+            entity.vehicleDamagedAt = nowMs;
+          }
+          const newMax = getVehicleMaxHp(nextVehicle);
+          entity.vehicleMaxHp = newMax;
+          const stillCooling = this.phase === 'playing' && nowMs - entity.vehicleDamagedAt < VEHICLE_REPAIR_COOLDOWN_MS;
+          entity.vehicleHp = newMax > 0 ? Math.round(newMax * (stillCooling ? entity.vehicleDamagedRatio : 1)) : 0;
+          if (getVehicleMaxPassengers(prevVehicle) > 0 && getVehicleMaxPassengers(nextVehicle) === 0) {
+            this.ejectPassengersOf(guestId, prevVehicle === 'heli' && entity.y > 5.5, '司机已离开载具');
+          }
         }
       }
       if (msg.boatStyle === 'rowboat' || msg.boatStyle === 'swan') {
         entity.boatStyle = msg.boatStyle;
       }
-      entity.skinId = msg.skinId;
-      entity.weaponId = msg.weaponId;
-      entity.fireworkId = msg.fireworkId ?? null;
+      entity.skinId = sanitizeSkinId(msg.skinId);
+      entity.weaponId = sanitizeWeaponId(msg.weaponId);
+      entity.fireworkId = sanitizeFireworkId(msg.fireworkId);
       entity.sitting = !!msg.sitting;
-      entity.emote = msg.emote ?? null;
+      entity.emote = sanitizeEmoteId(msg.emote);
     } else if (msg.type === 'fire') {
       if (entity.alive && Number.isFinite(msg.yaw)) {
         const safePitch = typeof msg.pitch === 'number' && Number.isFinite(msg.pitch) ? msg.pitch : 0;
@@ -1661,27 +1744,38 @@ export class P2PRoomClient {
       }
     } else if (msg.type === 'firework_cast') {
       if (
-        (msg.tool === 'gatling' || msg.tool === 'sparkler' || msg.tool === 'mortar' || msg.tool === 'fountain') &&
+        VALID_FIREWORK_TOOLS.has(msg.tool) &&
         Number.isFinite(msg.x) &&
         Number.isFinite(msg.y) &&
-        Number.isFinite(msg.z)
+        Number.isFinite(msg.z) &&
+        nowMs - (entity.lastFireworkAt ?? 0) >= FIREWORK_CAST_MIN_INTERVAL_MS
       ) {
+        entity.lastFireworkAt = nowMs;
+        const rawDx = Number.isFinite(msg.dx) ? msg.dx : 0;
+        const rawDy = Number.isFinite(msg.dy) ? msg.dy : 1;
+        const rawDz = Number.isFinite(msg.dz) ? msg.dz : 0;
+        const dirLen = Math.hypot(rawDx, rawDy, rawDz);
+        const dx = dirLen > 1e-4 ? rawDx / dirLen : 0;
+        const dy = dirLen > 1e-4 ? rawDy / dirLen : 1;
+        const dz = dirLen > 1e-4 ? rawDz / dirLen : 0;
         const payload: HostToClientMsg = {
           type: 'firework_cast_broadcast',
           casterId: guestId,
           tool: msg.tool,
-          x: msg.x,
-          y: msg.y,
-          z: msg.z,
-          dx: Number.isFinite(msg.dx) ? msg.dx : 0,
-          dy: Number.isFinite(msg.dy) ? msg.dy : 1,
-          dz: Number.isFinite(msg.dz) ? msg.dz : 0,
-          seed: Number.isFinite(msg.seed) ? msg.seed : 0,
+          x: Math.max(WORLD.MIN_X, Math.min(WORLD.MAX_X, msg.x)),
+          y: Math.max(-3, Math.min(200, msg.y)),
+          z: Math.max(WORLD.MIN_Z, Math.min(WORLD.MAX_Z, msg.z)),
+          dx,
+          dy,
+          dz,
+          seed: Number.isFinite(msg.seed) ? Math.floor(msg.seed) : 0,
         };
         this.callbacks.onFireworkCast?.(guestId, payload.tool, payload.x, payload.y, payload.z, payload.dx, payload.dy, payload.dz, payload.seed);
         this.broadcastToGuests(payload);
       }
     } else if (msg.type === 'island_theme_request') {
+      if (nowMs - (entity.lastActionAt ?? 0) < GUEST_ACTION_MIN_INTERVAL_MS) return;
+      entity.lastActionAt = nowMs;
       const nextTheme: BoardGameKind | null = msg.theme && VALID_BOARD_GAMES.has(msg.theme) ? msg.theme : null;
       this.activeIslandTheme = nextTheme;
       this.callbacks.onIslandThemeSync?.(nextTheme, entity.name);
@@ -1734,6 +1828,7 @@ export class P2PRoomClient {
 
   private handleHostMessage(msg: HostToClientMsg) {
     if (msg.type === 'welcome') {
+      if (!msg.config || typeof msg.config !== 'object' || !Array.isArray(msg.members)) return;
       const wasConnected = this.status === 'connected';
       this.clearJoinTimer();
       this.clearJoinRetryTimer();
@@ -1750,14 +1845,16 @@ export class P2PRoomClient {
         this.callbacks.onNotice?.('已加入联机房间', `成功连入房间 ${this.roomCode}！`);
       }
     } else if (msg.type === 'room_sync') {
+      if (!msg.config || typeof msg.config !== 'object' || !Array.isArray(msg.members)) return;
       this.phase = msg.phase;
       this.config = { ...msg.config };
       this.guestMembers = msg.members;
-      this.redScore = msg.redScore;
-      this.blueScore = msg.blueScore;
-      this.timeRemainingSec = msg.timeRemainingSec;
+      this.redScore = Number.isFinite(msg.redScore) ? msg.redScore : this.redScore;
+      this.blueScore = Number.isFinite(msg.blueScore) ? msg.blueScore : this.blueScore;
+      this.timeRemainingSec = Number.isFinite(msg.timeRemainingSec) ? msg.timeRemainingSec : this.timeRemainingSec;
       this.emitRoom();
     } else if (msg.type === 'world_snapshot') {
+      if (!Array.isArray(msg.entities)) return;
       if (msg.worldRides) {
         this.callbacks.onWorldRidesSync?.(msg.worldRides);
       }
@@ -1767,24 +1864,21 @@ export class P2PRoomClient {
           present.add(ent.id);
           this.rideRegistry.forceSyncRider(ent.id, ent.rideId ?? null, ent.rideSeatIndex ?? -1);
         }
-        // 清理已离房玩家在本地设施座位表中的残留占用
-        for (const ride of this.rideRegistry.getAll()) {
-          for (const seatIdx of this.rideRegistry.getOccupiedSeats(ride.id)) {
-            const poseCheck = this.guestMembers.find((m) => this.rideRegistry?.getRiderAssignment(m.id)?.rideId === ride.id && this.rideRegistry?.getRiderAssignment(m.id)?.seatIndex === seatIdx);
-            if (poseCheck && !present.has(poseCheck.id)) {
-              this.rideRegistry.removeRider(poseCheck.id);
-            }
+        // 直接遍历注册表内所有已占座玩家 ID，确保先到的 room_sync 删成员后依然能清掉离房幽灵占座
+        for (const riderId of this.rideRegistry.getAllRiderIds()) {
+          if (!present.has(riderId)) {
+            this.rideRegistry.removeRider(riderId);
           }
         }
       }
       const prevSec = Math.ceil(this.timeRemainingSec);
       const prevScore = this.redScore * 1000 + this.blueScore;
-      this.redScore = msg.redScore;
-      this.blueScore = msg.blueScore;
-      this.timeRemainingSec = msg.timeRemainingSec;
+      this.redScore = Number.isFinite(msg.redScore) ? msg.redScore : this.redScore;
+      this.blueScore = Number.isFinite(msg.blueScore) ? msg.blueScore : this.blueScore;
+      this.timeRemainingSec = Number.isFinite(msg.timeRemainingSec) ? msg.timeRemainingSec : this.timeRemainingSec;
       const me = msg.entities.find((e) => e.id === this.localPlayerId);
       if (me) {
-        if (me.hp < this.localHp && this.phase === 'playing') {
+        if (me.hp < this.localHp && this.localAlive) {
           this.callbacks.onLocalDamaged?.(this.localHp - me.hp, me.hp);
         }
         this.localHp = me.hp;
@@ -1876,8 +1970,6 @@ export class P2PRoomClient {
       });
     } else if (msg.type === 'match_end') {
       this.phase = 'ended';
-    this.hostProjectiles = [];
-    this.matchEndAt = 0;
       this.emitRoom();
       this.callbacks.onMatchEnd?.(msg.result);
     } else if (msg.type === 'room_closed') {
@@ -1935,8 +2027,8 @@ export class P2PRoomClient {
     }
 
     const isFormalCombat = this.phase === 'playing' && this.config.mode !== 'coop_roam';
-    // 自由同游 / 游乐场 / 大厅准备期间，若双方均手持武器则支持随时自由切磋对战（空手赏景玩家 100% 免伤保护）！
-    if (!isFormalCombat && shooter.isBot) return;
+    // 自由同游 / 游乐场 / 大厅准备期间，若双方均手持武器则支持随时自由切磋对战（空手赏景玩家 100% 免伤且不可白嫖开火）！
+    if (!isFormalCombat && (shooter.isBot || shooter.weaponId === null)) return;
 
     const clampedPitch = Math.max(-1.15, Math.min(1.15, safePitch));
     const cosP = Math.cos(clampedPitch);
@@ -2102,12 +2194,26 @@ export class P2PRoomClient {
       target.respawnTimer = respawnSec;
       target.respawnAt = this.platform.now() + respawnSec * 1000;
 
-      // 淘汰时同步弹出车内乘客并清除自身乘客状态，避免幽灵座位卡死！
+      // 淘汰时同步弹出车内乘客并通知司机下车，清除自身乘客状态，避免幽灵座位或死态载具回写复活！
       if (getVehicleMaxPassengers(target.vehicle) > 0) {
-        this.ejectPassengersOf(target.id, target.vehicle === 'heli' && target.y > 5.5, '司机已被淘汰');
+        const autoPara = target.vehicle === 'heli' && target.y > 5.5;
+        this.ejectPassengersOf(target.id, autoPara, '司机已被淘汰');
         target.vehicle = 'foot';
         target.vehicleHp = 0;
         target.vehicleMaxHp = 0;
+        if (target.id === this.localPlayerId) {
+          this.callbacks.onForceExitVehicle?.(false, '已被淘汰，退出载具');
+        } else if (!target.isBot) {
+          const conn = this.guestConns.get(target.id);
+          if (conn?.open) {
+            conn.send({
+              type: 'force_exit_vehicle',
+              targetId: target.id,
+              autoParachute: false,
+              reason: '已被淘汰，退出载具',
+            } satisfies HostToClientMsg);
+          }
+        }
       }
       if (target.passengerOf) {
         target.passengerOf = null;

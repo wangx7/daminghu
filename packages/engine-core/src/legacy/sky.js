@@ -15,6 +15,7 @@ import {
   detectCurrentTimePeriod as sharedDetectCurrentTimePeriod,
   normalizeTimePeriod,
   computeJinanAstronomy,
+  toJinanClockDate,
   buildShowcaseMoonVectors,
   getRepresentativeDateForSeason,
   getRepresentativeHourForPeriod,
@@ -383,6 +384,7 @@ export class SkyAndLighting {
     const { bw, bh } = this._computeBloomSize(fullW, fullH);
 
     if (this.bloomPass) this.bloomPass.dispose();
+    if (this.outputPass) this.outputPass.dispose();
     if (this.composer) this.composer.dispose();
 
     const renderTarget = new THREE.WebGLRenderTarget(fullW, fullH, {
@@ -401,7 +403,8 @@ export class SkyAndLighting {
     this._syncBloomStrength();
     this.bloomPass.enabled = this.bloomEnabled;
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.outputPass);
     this._rtSamples = rtSamples;
   }
 
@@ -466,7 +469,9 @@ export class SkyAndLighting {
 
     let astro;
     if (this.liveAstronomy) {
-      astro = computeJinanAstronomy(now);
+      // 未显式传入日期时将实时 UTC 换算为济南北京时间（UTC+8），消除海外时区偏移
+      const liveDate = opts.date instanceof Date ? opts.date : toJinanClockDate(now);
+      astro = computeJinanAstronomy(liveDate);
     } else {
       const repDate = getRepresentativeDateForSeason(this.season, now.getFullYear());
       const repHour = getRepresentativeHourForPeriod(this.mode, repDate);
@@ -905,6 +910,7 @@ export class SkyAndLighting {
 
   dispose() {
     this.bloomPass?.dispose?.();
+    this.outputPass?.dispose?.();
     this.composer?.dispose?.();
     this.skyDome?.geometry?.dispose?.();
     this.skyDome?.material?.dispose?.();

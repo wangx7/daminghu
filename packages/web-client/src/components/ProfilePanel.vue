@@ -153,8 +153,14 @@ async function onAvatarFileChange(event: Event) {
   uploadError.value = '';
   try {
     const dataUrl = await cropImageToAvatarDataUrl(file);
-    store.updatePlayerProfile({ customAvatarDataUrl: dataUrl });
-    store.showNotice('头像已更换', '已自动居中裁剪并保存自定义头像！');
+    const { changed, persisted } = store.updatePlayerProfile({ customAvatarDataUrl: dataUrl });
+    if (!changed) {
+      uploadError.value = '头像图片体积过大或格式不受支持，请换一张图片重试。';
+    } else if (!persisted) {
+      store.showNotice('头像已临时生效', '当前浏览器存储空间不足或已禁用本地存档，刷新后需重新上传。');
+    } else {
+      store.showNotice('头像已更换', '已自动居中裁剪并保存自定义头像！');
+    }
   } catch (err) {
     uploadError.value = err instanceof Error ? err.message : '头像处理失败，请更换图片重试。';
   } finally {

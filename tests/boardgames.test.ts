@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BOARD_GAME_CATALOG } from '../packages/shared/src/index.ts';
+import {
+  BOARD_GAME_CATALOG,
+  VALID_BOARD_GAMES,
+  getMaxSeatsForBoardGame,
+} from '../packages/shared/src/index.ts';
 import { maskTableStateForSeat } from '../packages/engine-core/src/p2pRoomClient.ts';
 import { HuxinMagicArena, HUXIN_ARENA_CENTER } from '../packages/engine-core/src/boardgames/huxinMagicArena.ts';
 import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
@@ -230,19 +234,47 @@ test('HuxinMagicArena & 6 board/card game engines: light-sweep transform, Jungle
   const aiDiscard = pickMahjongAiDiscard(mj, 0);
   assert.ok(applyMahjongDiscard(mj, 0, aiDiscard));
 
-  // 8) 🛡️ 联机同桌与围观防窥脱敏校验（盲牌/底牌/对手手牌零泄露）
+  // 8) 🛡️ 联机同桌与围观防窥脱敏校验（盲牌/底牌/对手手牌/历史/刚摸牌零泄露）
   const maskedJg = maskTableStateForSeat('jungle', jgFlipped, 1) as typeof jgFlipped;
   assert.equal(maskedJg.board[0][0]?.rank, jgFlipped.board[0][0]?.rank, 'Revealed tile rank stays visible');
   assert.equal(maskedJg.board[1][1]?.rank, 1, 'Unrevealed blind tile rank is masked');
+  assert.ok((maskedJg.board[1][1]?.id ?? 0) < 0, 'Unrevealed blind tile id must be masked to prevent identity leak');
+  assert.deepEqual(maskedJg.history, [], 'Jungle history must be stripped so unrevealed tiles cannot be read');
 
   const maskedDdz = maskTableStateForSeat('doudizhu', ddz, 1) as typeof ddz;
   assert.equal(maskedDdz.hands[1][0].id, ddz.hands[1][0].id, 'Recipient sees own hand');
   assert.equal(maskedDdz.hands[0][0].label, '?', 'Opponent hand is masked');
   assert.equal(maskedDdz.hands[0].length, ddz.hands[0].length, 'Opponent card count is preserved');
 
-  const maskedMjSpectator = maskTableStateForSeat('mahjong', mj, -1) as typeof mj;
+  const mjWithSecret = {
+    ...mj,
+    turn: 0,
+    lastDrawnTile: 27,
+    claimSeat: null,
+    pendingClaims: ['hu'],
+    melds: [
+      [{ type: 'kong_an', tiles: [12, 12, 12, 12] }],
+      [],
+      [],
+      [],
+    ],
+  };
+  const maskedMjSpectator = maskTableStateForSeat('mahjong', mjWithSecret, -1) as typeof mjWithSecret;
   assert.equal(maskedMjSpectator.hands[0].length, 14, 'Spectator sees exact tile count');
   assert.ok(maskedMjSpectator.hands[0].every((t) => t === 0), 'Spectator cannot peek private tiles');
+  assert.equal(maskedMjSpectator.lastDrawnTile, null, 'Opponent lastDrawnTile must be masked');
+  assert.deepEqual(maskedMjSpectator.melds[0][0].tiles, [0, 0, 0, 0], 'Concealed kong tiles must be masked');
+  const maskedMjSeat0 = maskTableStateForSeat('mahjong', mjWithSecret, 0) as typeof mjWithSecret;
+  assert.equal(maskedMjSeat0.lastDrawnTile, 27, 'Active turn player keeps own lastDrawnTile');
+  assert.deepEqual(maskedMjSeat0.pendingClaims, [], 'null claimSeat must not match seat 0');
+
+  // 9) 棋牌目录与联机白名单/座位数严格同步（含第 7 款台球）
+  assert.equal(VALID_BOARD_GAMES.size, BOARD_GAME_CATALOG.length);
+  for (const g of BOARD_GAME_CATALOG) {
+    assert.equal(VALID_BOARD_GAMES.has(g.id), true, `${g.id} must be in VALID_BOARD_GAMES`);
+    assert.equal(getMaxSeatsForBoardGame(g.id), g.maxPlayers, `${g.id} seat limit must match catalog`);
+  }
+  assert.equal(getMaxSeatsForBoardGame('billiards'), 2);
 });
 
 test('boardgames polish: 6 dedicated BGM scenes, frustum-fit portrait camera, Checkers magnetic snap, Doudizhu redeal & 4P Mahjong claim priority', () => {

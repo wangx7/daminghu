@@ -54,9 +54,11 @@ export interface LocalRect {
  * 将 WGS84 经纬度转换为场景本地 XZ 坐标（米）。
  */
 export function wgs84ToLocal(lat: number, lng: number): LocalXZ {
+  const x = (lng - GEO_ORIGIN.lng) * M_PER_DEG_LNG;
+  const z = -(lat - GEO_ORIGIN.lat) * M_PER_DEG_LAT;
   return {
-    x: (lng - GEO_ORIGIN.lng) * M_PER_DEG_LNG || 0,
-    z: -(lat - GEO_ORIGIN.lat) * M_PER_DEG_LAT || 0,
+    x: x === 0 ? 0 : x,
+    z: z === 0 ? 0 : z,
   };
 }
 

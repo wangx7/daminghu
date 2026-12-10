@@ -29,7 +29,10 @@ import {
   castLiuYao,
   castMeiHua,
   castXiaoLiuRen,
+  classifyFortuneGreetingSlot,
+  compute3DRayHit,
   computeJinanAstronomy,
+  getFortuneNpcGreeting,
   detectCurrentFestival,
   detectCurrentSeason,
   detectCurrentTimePeriod,
@@ -347,4 +350,29 @@ test('player profile: presets, sanitizers and avatar validation', () => {
   const rolled = pickRandomNickname('明湖剑仙');
   assert.notEqual(rolled, '明湖剑仙');
   assert.ok(rolled.length >= 2 && rolled.length <= 12);
+});
+
+test('shared hardening: fortune greeting slots, BaZi NaN resilience, and ray hit normalization', () => {
+  // 新版五维天象标签：子丑·星河应判夜，辰巳·晴岚应判昼（不能被“辰”误判拂晓）
+  assert.equal(classifyFortuneGreetingSlot({ timePeriod: 'midnight', timeLabel: '子丑 · 星河' }), 'night');
+  assert.equal(classifyFortuneGreetingSlot({ timePeriod: 'morning', timeLabel: '辰巳 · 晴岚' }), 'day');
+  assert.equal(classifyFortuneGreetingSlot({ timePeriod: 'dawn', timeLabel: '卯时 · 破晓' }), 'dawn');
+  assert.equal(classifyFortuneGreetingSlot({ timeLabel: '子丑 · 星河' }), 'night');
+  assert.equal(classifyFortuneGreetingSlot({ timeLabel: '辰巳 · 晴岚' }), 'day');
+  assert.ok(
+    getFortuneNpcGreeting({ season: 'summer', timePeriod: 'midnight', timeLabel: '子丑 · 星河' }).line.includes('夜静星垂'),
+  );
+  assert.ok(
+    !getFortuneNpcGreeting({ season: 'summer', timePeriod: 'morning', timeLabel: '辰巳 · 晴岚' }).line.includes('晨露未晞'),
+  );
+
+  // castBaZi 面对 NaN / Infinity 表单脏输入不崩溃
+  const safeBz = castBaZi({ year: Number.NaN, month: Number.NaN, day: Number.POSITIVE_INFINITY, shichenIndex: Number.NaN, gender: 'female' });
+  assert.ok(safeBz.title.length > 0 && safeBz.baziInfo?.yearPillar.length === 2);
+
+  // compute3DRayHit 对非单位方向向量与零向量保持正确
+  const nonUnit = compute3DRayHit(0, 0, 0, 0, 0, 10, 50, 0, 0, 20, 1.5);
+  assert.equal(nonUnit.hit, true);
+  assert.ok(Math.abs(nonUnit.proj - 20) < 1e-6);
+  assert.equal(compute3DRayHit(0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 2).hit, false);
 });

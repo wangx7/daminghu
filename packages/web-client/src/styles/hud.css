@@ -50,7 +50,6 @@ html,body,#app {
   position:absolute;
   inset:0;
   pointer-events:none;
-  z-index:10
 }
 
 .hud-layer button,.hud-layer input,.hud-layer select,.hud-layer .interactive {
@@ -3366,7 +3365,10 @@ input[type=range]::-moz-range-thumb {
 }
 
 .game-stage.quality-low .menu-backdrop,.game-stage.quality-medium .menu-backdrop {
-  background:#f5f1e8f5
+  background-color:#e6f4ff;
+  background-image:linear-gradient(180deg,#d8efff 0%,#eef8ff 56%,#f8f3e4 100%);
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none
 }
 
 .game-stage.quality-low .modal-backdrop,.game-stage.quality-medium .modal-backdrop {
@@ -3391,14 +3393,12 @@ input[type=range]::-moz-range-thumb {
     max-width:calc(100vw - 144px)
   }
   .ride-control-bar {
-    top:calc(max(16px,env(safe-area-inset-top)) + 50px);
-    bottom:auto;
+    top:auto;
     max-width:calc(100vw - 24px);
     border-radius:var(--radius-lg)
   }
   .hud-hp {
-    top:calc(max(16px,env(safe-area-inset-top)) + 48px);
-    bottom:auto
+    top:auto
   }
   .notice-toast {
     max-width:calc(100vw - 24px);
@@ -3706,41 +3706,7 @@ input[type=range]::-moz-range-thumb {
   box-shadow: none;
 }
 
-.rpg-dialogue-layer .rpg-top-bar,
-.rpg-dialogue-layer .rpg-float-card,
-.rpg-dialogue-layer .rpg-dialogue-box {
-  background: var(--paper-elevated);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: none;
-  color: var(--ink);
-  font-family: var(--font-ui);
-  max-width: min(480px, 92vw);
-}
-
-.rpg-dialogue-layer .rpg-scene-tag,
-.rpg-dialogue-layer .ritual-title,
-.rpg-dialogue-layer .dlg-speaker,
-.rpg-dialogue-layer .dlg-text {
-  color: var(--ink);
-  text-shadow: none;
-}
-
-.rpg-dialogue-layer .rpg-voice-btn,
-.rpg-dialogue-layer .rpg-leave-btn,
-.rpg-dialogue-layer .rpg-choice-btn {
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  color: var(--ink);
-  box-shadow: none;
-}
-
-.rpg-dialogue-layer .rpg-choice-btn.primary {
-  background: var(--cinnabar);
-  border-color: var(--cinnabar);
-  color: var(--paper);
-}
+/* DivinationModal 已完全采用组件内 scoped 玄墨鎏金样式，不再由全局宣纸旧规则覆写 */
 
 .m-joy-zone {
   position: fixed;
@@ -5232,6 +5198,7 @@ input[type=range]::-moz-range-thumb {
 }
 
 .ride-control-bar {
+  top: auto;
   bottom: max(22px, env(safe-area-inset-bottom) + 8px);
   max-width: min(460px, calc(100vw - 340px));
   padding: 5px 12px;
@@ -5242,6 +5209,7 @@ input[type=range]::-moz-range-thumb {
 }
 
 .hud-hp {
+  top: auto;
   bottom: calc(68px + env(safe-area-inset-bottom));
 }
 
@@ -5308,11 +5276,13 @@ input[type=range]::-moz-range-thumb {
 
   .hud-bc,
   .ride-control-bar {
+    top: auto;
     bottom: calc(168px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 32px);
   }
 
   .hud-hp {
+    top: auto;
     bottom: calc(136px + env(safe-area-inset-bottom));
   }
 }

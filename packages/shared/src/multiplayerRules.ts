@@ -1,4 +1,4 @@
-import type { BoardGameKind } from './boardgames';
+import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from './boardgames';
 import type { MatchRankingEntry, MatchResultSummary, RoomMode } from './multiplayer';
 import type { SkinId, TeamId, VehicleMode } from './skins';
 
@@ -25,14 +25,7 @@ export const VALID_VEHICLES = new Set<VehicleMode>([
   'pirate',
   'swing',
 ]);
-export const VALID_BOARD_GAMES = new Set<BoardGameKind>([
-  'jungle',
-  'xiangqi',
-  'gomoku',
-  'checkers',
-  'doudizhu',
-  'mahjong',
-]);
+export const VALID_BOARD_GAMES = new Set<BoardGameKind>(BOARD_GAME_CATALOG.map((g) => g.id));
 
 export function generateRoomCode(): string {
   let out = '';
@@ -64,10 +57,7 @@ export function getVehicleCnName(v: VehicleMode): string {
 
 export function getMaxSeatsForBoardGame(game: BoardGameKind | null): number {
   if (!game) return 6;
-  if (game === 'jungle' || game === 'xiangqi' || game === 'gomoku') return 2;
-  if (game === 'doudizhu') return 3;
-  if (game === 'mahjong') return 4;
-  return 6;
+  return BOARD_GAME_MAP[game]?.maxPlayers ?? 6;
 }
 
 /**
@@ -86,10 +76,17 @@ export function compute3DRayHit(
   targetZ: number,
   hitRadius: number,
 ): { hit: boolean; proj: number; perpDist: number } {
+  const dirLen = Math.hypot(dirX, dirY, dirZ);
+  if (!Number.isFinite(dirLen) || dirLen < 1e-8) {
+    return { hit: false, proj: 0, perpDist: Infinity };
+  }
+  const ndx = dirX / dirLen;
+  const ndy = dirY / dirLen;
+  const ndz = dirZ / dirLen;
   const dx = targetX - originX;
   const dy = targetY - originY;
   const dz = targetZ - originZ;
-  const proj = dx * dirX + dy * dirY + dz * dirZ;
+  const proj = dx * ndx + dy * ndy + dz * ndz;
   if (proj < 0 || proj > maxRange) {
     return { hit: false, proj, perpDist: Infinity };
   }
@@ -115,10 +112,15 @@ export function maskTableStateForSeat(game: BoardGameKind | null, rawState: unkn
   if (game === 'jungle' && Array.isArray(s.board) && !s.winner) {
     return {
       ...s,
-      board: s.board.map((row: any[]) =>
-        row.map((cell) =>
-          cell && !cell.revealed ? { id: cell.id, side: 'red', rank: 1, revealed: false } : cell,
-        ),
+      history: [],
+      board: s.board.map((row: unknown[], rowIdx: number) =>
+        Array.isArray(row)
+          ? row.map((cell: any, colIdx: number) =>
+              cell && !cell.revealed
+                ? { id: -100 - rowIdx * 4 - colIdx, side: 'red', rank: 1, revealed: false }
+                : cell,
+            )
+          : row,
       ),
     };
   }
@@ -148,7 +150,19 @@ export function maskTableStateForSeat(game: BoardGameKind | null, rawState: unkn
     return {
       ...s,
       wall: Array.isArray(s.wall) ? new Array(s.wall.length).fill(0) : [],
-      pendingClaims: (s.claimSeat ?? 0) === recipientSeat ? s.pendingClaims : [],
+      lastDrawnTile: s.turn === recipientSeat ? s.lastDrawnTile : null,
+      pendingClaims: s.claimSeat === recipientSeat ? s.pendingClaims : [],
+      melds: Array.isArray(s.melds)
+        ? s.melds.map((seatMelds: any[], seatIdx: number) =>
+            seatIdx === recipientSeat || !Array.isArray(seatMelds)
+              ? seatMelds
+              : seatMelds.map((m: any) =>
+                  m && m.type === 'kong_an' && Array.isArray(m.tiles)
+                    ? { ...m, tiles: new Array(m.tiles.length).fill(0) }
+                    : m,
+                ),
+          )
+        : s.melds,
       hands: s.hands.map((hand: number[], seatIdx: number) =>
         seatIdx === recipientSeat ? hand : new Array(hand.length).fill(0),
       ),

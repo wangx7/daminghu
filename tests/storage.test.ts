@@ -106,4 +106,29 @@ test('game progress: sanitizes persisted preferences, unlocks and divination his
     loadDivinationHistory().map((result) => result.id),
     ['valid'],
   );
+
+  // 残缺的 baziInfo 与非法 movingLines/timestamp 应被安全清洗而不引发渲染崩溃
+  data.set(
+    STORAGE_KEYS.divination,
+    JSON.stringify([
+      {
+        id: 'corrupt-bazi',
+        method: 'bazi',
+        title: '八字',
+        fortune: '中吉',
+        poem: '诗',
+        yi: ['出行', 123],
+        ji: ['熬夜'],
+        timestamp: 'bad-ts',
+        movingLines: 'not-an-array',
+        baziInfo: { yearPillar: '甲子' },
+      },
+    ]),
+  );
+  const cleaned = loadDivinationHistory();
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].baziInfo, undefined);
+  assert.equal(cleaned[0].movingLines, undefined);
+  assert.equal(Number.isFinite(cleaned[0].timestamp), true);
+  assert.deepEqual(cleaned[0].yi, ['出行']);
 });

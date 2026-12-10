@@ -11,9 +11,17 @@ export function getP2PNetworkOptions(): P2PNetworkOptions {
   const rawIce = env.VITE_ICE_SERVERS?.trim();
   if (rawIce) {
     try {
-      const parsed = JSON.parse(rawIce);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        options.iceServers = parsed;
+      const parsed: unknown = JSON.parse(rawIce);
+      if (Array.isArray(parsed)) {
+        const validServers = parsed.filter((item): item is RTCIceServer => {
+          if (!item || typeof item !== 'object') return false;
+          const urls = (item as { urls?: unknown }).urls;
+          if (typeof urls === 'string') return urls.trim().length > 0;
+          return Array.isArray(urls) && urls.length > 0 && urls.every((u) => typeof u === 'string' && u.trim().length > 0);
+        });
+        if (validServers.length > 0) {
+          options.iceServers = validServers;
+        }
       }
     } catch {
       // 忽略格式无效的自定义 ICE 配置，回退默认配置

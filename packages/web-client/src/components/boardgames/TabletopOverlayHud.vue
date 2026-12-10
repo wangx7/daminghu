@@ -149,7 +149,11 @@ function onPowerInput(e: Event) {
 // 台球右侧竖向拉杆交互：按住下拉蓄力（实时同步 3D 球杆后拉），松手即击球，拉回顶部取消！
 function onCuePullDown(e: PointerEvent) {
   if (!snap.value.billiards?.isMyShot) return;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  } catch {
+    // 忽略指针捕获失败
+  }
   cuePulling.value = true;
   cuePullStartY.value = e.clientY;
   cuePullRatio.value = 0;
@@ -414,6 +418,7 @@ function claimLabel(kind: string, tiles: number[], discard: number): string {
       @pointermove.stop.prevent="onCuePullMove"
       @pointerup.stop.prevent="onCuePullUp"
       @pointercancel.stop.prevent="onCuePullUp"
+      @lostpointercapture.stop.prevent="onCuePullUp"
     >
       <div class="tt-cue-rail-label">{{ cuePulling ? (cuePullCanceled ? '取消' : `${Math.round(snap.billiards.power * 100)}%`) : '拉杆' }}</div>
       <div class="tt-cue-rail-track">

@@ -135,6 +135,10 @@ export class PublicRideRegistry {
     return Array.from(this.providers.values());
   }
 
+  getAllRiderIds(): string[] {
+    return Array.from(this.riderSeat.keys());
+  }
+
   getByKind(kind: PublicRideKind): PublicRideProvider[] {
     const list: PublicRideProvider[] = [];
     for (const r of this.providers.values()) {

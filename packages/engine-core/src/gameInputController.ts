@@ -46,7 +46,7 @@ export class GameInputController {
   private windowDisposers: Array<() => void> = [];
 
   private readonly handleMouseDown = (e: MouseEvent) => {
-    if (this.opts.isInputBlocked() || e.button !== 0) return;
+    if (this.opts.isInputBlocked() || e.button !== 0 || this.opts.huxinArena.stage !== 'idle') return;
     if (this.opts.hasFireworkTool()) {
       this.mouseAutoFire = true;
       this.opts.onFireHandheldFirework();
@@ -255,6 +255,7 @@ export class GameInputController {
   };
 
   private readonly handleWheel = (e: WheelEvent) => {
+    if (this.opts.isInputBlocked()) return;
     if (this.opts.huxinArena.stage !== 'idle') {
       this.opts.huxinArena.zoomTabletopCamera(e.deltaY * 0.0008);
       return;
@@ -292,6 +293,10 @@ export class GameInputController {
     listenWindow('pointercancel', this.handlePointerUp);
     listenWindow('blur', this.handleBlur);
     listenWindow('resize', this.handleResize);
+    const unbindVis = platform.onVisibilityChange?.((visible) => {
+      if (!visible) this.handleBlur();
+    });
+    if (unbindVis) this.windowDisposers.push(unbindVis);
 
     canvas.addEventListener('pointerdown', this.handlePointerDown);
     canvas.addEventListener('mousedown', this.handleMouseDown);

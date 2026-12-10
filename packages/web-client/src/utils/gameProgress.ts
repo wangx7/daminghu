@@ -56,20 +56,47 @@ export function loadGamePreferences(): SavedGamePreferences {
 export function loadDivinationHistory(): DivinationResult[] {
   const parsed = readJson(STORAGE_KEYS.divination);
   if (!Array.isArray(parsed)) return [];
-  return parsed
-    .filter(
-      (item): item is DivinationResult =>
-        !!item &&
-        typeof item === 'object' &&
-        typeof item.id === 'string' &&
-        typeof item.method === 'string' &&
-        typeof item.title === 'string' &&
-        typeof item.fortune === 'string' &&
-        typeof item.poem === 'string' &&
-        Array.isArray(item.yi) &&
-        Array.isArray(item.ji),
-    )
-    .slice(0, 12);
+  const clean: DivinationResult[] = [];
+  for (const raw of parsed) {
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      typeof raw.id !== 'string' ||
+      typeof raw.method !== 'string' ||
+      typeof raw.title !== 'string' ||
+      typeof raw.fortune !== 'string' ||
+      typeof raw.poem !== 'string' ||
+      !Array.isArray(raw.yi) ||
+      !Array.isArray(raw.ji)
+    ) {
+      continue;
+    }
+    const item: DivinationResult = {
+      ...(raw as DivinationResult),
+      timestamp: typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : Date.now(),
+      methodLabel: typeof raw.methodLabel === 'string' ? raw.methodLabel : '',
+      topicLabel: typeof raw.topicLabel === 'string' ? raw.topicLabel : '',
+      summary: typeof raw.summary === 'string' ? raw.summary : '',
+      analysis: typeof raw.analysis === 'string' ? raw.analysis : '',
+      topicAdvice: typeof raw.topicAdvice === 'string' ? raw.topicAdvice : '',
+      yi: raw.yi.filter((v: unknown): v is string => typeof v === 'string'),
+      ji: raw.ji.filter((v: unknown): v is string => typeof v === 'string'),
+    };
+    if (raw.movingLines !== undefined) {
+      item.movingLines = Array.isArray(raw.movingLines)
+        ? raw.movingLines.filter((n: unknown): n is number => typeof n === 'number' && Number.isFinite(n))
+        : undefined;
+    }
+    if (raw.baziInfo !== undefined) {
+      const b = raw.baziInfo;
+      if (!b || typeof b !== 'object' || !b.elementCounts || typeof b.elementCounts !== 'object') {
+        delete item.baziInfo;
+      }
+    }
+    clean.push(item);
+    if (clean.length >= 12) break;
+  }
+  return clean;
 }
 
 export function loadPlayerProfile(): PlayerProfile {

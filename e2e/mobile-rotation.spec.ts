@@ -1,12 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { PerspectiveCamera, Vector3 } from 'three';
+import { assertCleanDiagnostics, attachDiagnostics } from './helpers/diagnostics';
 
 const portrait = { width: 390, height: 844 };
 const landscape = { width: 844, height: 390 };
 const short = { width: 568, height: 260 };
 test.use({ viewport: portrait, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block' });
 
-test('boot splash and ready home overlay omit vertical title and stay unobstructed', async ({ page }) => {
+test('boot splash and ready home overlay omit vertical title and stay unobstructed', async ({ page, baseURL }) => {
+  const diag = attachDiagnostics(page, baseURL, { ignoreRequestPattern: /\.woff2$/ });
   let start!: () => void;
   const gate = new Promise<void>(resolve => { start = resolve; });
   await page.route('**/src/main.ts*', async route => { await gate; await route.continue(); });
@@ -26,9 +28,11 @@ test('boot splash and ready home overlay omit vertical title and stay unobstruct
   await page.setViewportSize(portrait);
   await expect(page.locator('.home-enter')).toBeVisible();
   await expect(page.locator('.home-title')).toHaveCount(0);
+  assertCleanDiagnostics(diag);
 });
 
-test('camera follows a late stage resize after rotation and keeps Tuantuan in frame', async ({ page }) => {
+test('camera follows a late stage resize after rotation and keeps Tuantuan in frame', async ({ page, baseURL }) => {
+  const diag = attachDiagnostics(page, baseURL);
   await page.goto('/');
   await page.locator('.home-enter').click({ timeout: 40_000 });
   await expect(page.locator('.menu-seal')).toBeVisible();
@@ -62,6 +66,7 @@ test('camera follows a late stage resize after rotation and keeps Tuantuan in fr
     await checkView();
   }
   await checkTitleAfterReload(page);
+  assertCleanDiagnostics(diag);
 });
 
 async function checkTitleAfterReload(page: Page) {

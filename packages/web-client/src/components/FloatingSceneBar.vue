@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import type { DamingLakeGame } from '@daminghu/engine-core';
 import { useSceneControls } from '../composables/useSceneControls';
 import HudIcon from './HudIcon.vue';
@@ -55,11 +55,14 @@ const shortMoonName = computed(() => {
 
 const pulsingSeal = ref<string | null>(null);
 let pulseTimer: number | null = null;
+let pulseRafId: number | null = null;
 
 function triggerSeal(id: string, fn: () => void) {
   pulsingSeal.value = null;
   fn();
-  requestAnimationFrame(() => {
+  if (pulseRafId !== null) window.cancelAnimationFrame(pulseRafId);
+  pulseRafId = window.requestAnimationFrame(() => {
+    pulseRafId = null;
     pulsingSeal.value = id;
     if (pulseTimer !== null) window.clearTimeout(pulseTimer);
     pulseTimer = window.setTimeout(() => {
@@ -68,6 +71,17 @@ function triggerSeal(id: string, fn: () => void) {
     }, 360);
   });
 }
+
+onBeforeUnmount(() => {
+  if (pulseRafId !== null) {
+    window.cancelAnimationFrame(pulseRafId);
+    pulseRafId = null;
+  }
+  if (pulseTimer !== null) {
+    window.clearTimeout(pulseTimer);
+    pulseTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -253,7 +267,7 @@ function triggerSeal(id: string, fn: () => void) {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--gold-bright);
+  color: var(--gold-bright, #f4c44e);
   font-family: inherit;
   cursor: pointer;
   transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
@@ -281,7 +295,7 @@ function triggerSeal(id: string, fn: () => void) {
     inset 0 0 0 2px rgba(7, 15, 30, 0.72),
     0 6px 18px rgba(0, 0, 0, 0.45),
     0 0 14px rgba(240, 202, 120, 0.22);
-  color: var(--gold-bright);
+  color: var(--gold-bright, #f4c44e);
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
@@ -311,7 +325,7 @@ function triggerSeal(id: string, fn: () => void) {
   transform: translateX(-50%);
   width: min(444px, calc(100vw - 440px));
   min-width: 368px;
-  z-index: 18;
+  z-index: var(--z-floating-bar, 28);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -354,7 +368,7 @@ function triggerSeal(id: string, fn: () => void) {
   border-radius: 50%;
   border: 1px solid rgba(240, 202, 120, 0.42);
   background: rgba(9, 20, 38, 0.72);
-  color: var(--gold-bright);
+  color: var(--gold-bright, #f4c44e);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -398,7 +412,7 @@ function triggerSeal(id: string, fn: () => void) {
   padding: 2px 0;
   border: none;
   background: transparent;
-  color: var(--text-main);
+  color: var(--ink, #26231f);
   font-family: inherit;
   cursor: pointer;
   outline: none;
@@ -418,7 +432,7 @@ function triggerSeal(id: string, fn: () => void) {
   place-items: center;
   border: 1.5px solid rgba(240, 202, 120, 0.48);
   background: radial-gradient(circle at 32% 26%, rgba(28, 52, 92, 0.85), rgba(8, 17, 34, 0.92));
-  color: var(--gold-bright);
+  color: var(--gold-bright, #f4c44e);
   box-shadow:
     inset 0 0 0 2px rgba(7, 15, 30, 0.68),
     0 5px 14px rgba(0, 0, 0, 0.45);
@@ -458,7 +472,7 @@ function triggerSeal(id: string, fn: () => void) {
 
 /* 各玉印氛围流光 */
 .sky-seal.aura-preset.active .seal-ring {
-  border-color: var(--gold-bright);
+  border-color: var(--gold-bright, #f4c44e);
   background: radial-gradient(circle at 32% 28%, rgba(235, 172, 62, 0.56), rgba(22, 32, 58, 0.92));
   box-shadow:
     inset 0 0 0 2px rgba(7, 15, 30, 0.55),
@@ -510,7 +524,7 @@ function triggerSeal(id: string, fn: () => void) {
 }
 
 .sky-seal.aura-moon.active .seal-ring {
-  border-color: var(--gold-bright);
+  border-color: var(--gold-bright, #f4c44e);
   background: radial-gradient(circle at 32% 28%, rgba(68, 86, 162, 0.66), rgba(9, 18, 38, 0.94));
 }
 

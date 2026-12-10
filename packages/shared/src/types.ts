@@ -1,5 +1,5 @@
 import type { MoonPhaseKey } from './astronomy';
-import type { FestivalKey, WeatherKey } from './environment';
+import type { FestivalKey, TimePeriodKey, WeatherKey } from './environment';
 import type {
   BgmScene,
   BoatStyle,
@@ -110,7 +110,7 @@ export interface HudSnapshot {
   aimTarget: AimTargetInfo | null;
   season: SeasonKey;
   seasonLabel: string;
-  timePeriod?: string;
+  timePeriod?: TimePeriodKey;
   timeLabel: string;
   weather?: WeatherKey;
   weatherLabel?: string;

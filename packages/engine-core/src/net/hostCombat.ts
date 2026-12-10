@@ -63,6 +63,7 @@ export function collectHostBallisticTargets(
 
 export function stepHostProjectiles(ctx: HostCombatContext, dt: number): void {
   if (ctx.hostProjectiles.length === 0) return;
+  const targetCache = new Map<string, BallisticTarget[]>();
   for (let i = ctx.hostProjectiles.length - 1; i >= 0; i--) {
     const p = ctx.hostProjectiles[i];
     const shooter = ctx.hostEntities.get(p.shooterId);
@@ -78,12 +79,22 @@ export function stepHostProjectiles(ctx: HostCombatContext, dt: number): void {
     const nextZ = prevZ + p.vz * dt;
     const groundY = Math.max(0.4, sampleTerrain(nextX, nextZ)?.height ?? 1.2);
 
-    const targets = shooter ? collectHostBallisticTargets(ctx, p.shooterId, shooter.team, weapon) : [];
+    let targets: BallisticTarget[] = [];
+    if (shooter) {
+      const cacheKey = `${p.shooterId}:${p.weaponId}`;
+      const cached = targetCache.get(cacheKey);
+      if (cached) {
+        targets = cached;
+      } else {
+        targets = collectHostBallisticTargets(ctx, p.shooterId, shooter.team, weapon);
+        targetCache.set(cacheKey, targets);
+      }
+    }
     const seg = resolveBallisticSegment(prevX, prevY, prevZ, nextX, nextY, nextZ, targets, ctx.collider, groundY);
     const outOfRange = Math.hypot(nextX - p.originX, nextY - p.originY, nextZ - p.originZ) > weapon.maxRange;
 
     if (seg.hitType !== 'none' || outOfRange || p.life <= 0) {
-      if (shooter) {
+      if (shooter && seg.hitType !== 'none') {
         if (weapon.splashRadius > 0) {
           for (const tgt of targets) {
             const tx = tgt.splashX ?? tgt.x;
@@ -150,7 +161,7 @@ export function stepHostBots(ctx: HostCombatContext, dt: number): void {
     const canBotStand = (cx: number, cz: number) => {
       const terr = sampleTerrain(cx, cz);
       if (terr?.isWater) return false;
-      const gy = Math.max(1.2, terr.height);
+      const gy = Math.max(1.2, terr?.height ?? 1.2);
       if (ctx.collider && ctx.collider.collidesBox(cx, gy + 0.05, cz, 0.52, 1.75)) return false;
       for (const other of all) {
         if (other.id === bot.id || !other.alive) continue;
@@ -185,6 +196,9 @@ export function stepHostBots(ctx: HostCombatContext, dt: number): void {
           const spreadYaw = bot.yaw + (Math.random() - 0.5) * 0.22;
           const aimPitch = Math.atan2(nearest.y - bot.y, Math.max(1, bestDist));
           ctx.fireFromBot(bot.id, bot.x, bot.y, bot.z, spreadYaw, bot.weaponId || 'spring_blaster', aimPitch);
+        } else {
+          // 视线被墙遮挡时稍作冷却，避免每帧 60Hz 重复体素射线空转
+          bot.botFireCd = 0.25 + Math.random() * 0.2;
         }
       }
     } else {

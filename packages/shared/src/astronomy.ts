@@ -154,6 +154,24 @@ export function toJulianDay(year: number, month: number, day: number, utcHour = 
 }
 
 /**
+ * 将实时 UTC 时间戳转换为济南北京时间（UTC+8）对应的本地日历 Date，
+ * 确保任意时区访客在实时天象模式下都能看到真实的济南日月与昼夜。
+ */
+export function toJinanClockDate(instant: Date = new Date()): Date {
+  const cstMs = instant.getTime() + DAMING_COORDS.tzOffsetHours * 3600_000;
+  const cst = new Date(cstMs);
+  return new Date(
+    cst.getUTCFullYear(),
+    cst.getUTCMonth(),
+    cst.getUTCDate(),
+    cst.getUTCHours(),
+    cst.getUTCMinutes(),
+    cst.getUTCSeconds(),
+    cst.getUTCMilliseconds(),
+  );
+}
+
+/**
  * 将本地 Date 的年月日时分秒按济南北京时间 (UTC+8) 转换为儒略日，消除不同时区机器测试漂移
  */
 function dateToJinanJD(date: Date, overrideLocalHour?: number): {

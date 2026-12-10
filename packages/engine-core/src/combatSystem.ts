@@ -1023,10 +1023,11 @@ export class CombatSystem {
       }
 
       const seg = resolveBallisticSegment(prevX, prevY, prevZ, curX, curY, curZ, segTargets, this.collider, groundY);
-      let hit = seg.hitType !== 'none';
+      const impacted = seg.hitType !== 'none';
+      const expired = !impacted && (p.mesh.position.distanceTo(p.origin) > p.weapon.maxRange || p.life <= 0);
       let directHitBotIndex = -1;
 
-      if (hit) {
+      if (impacted) {
         p.mesh.position.set(seg.impactX, seg.impactY, seg.impactZ);
         if (seg.hitType === 'target' && seg.targetId) {
           if (seg.targetId === '__player__') {
@@ -1057,12 +1058,8 @@ export class CombatSystem {
         }
       }
 
-      if (!hit && (p.mesh.position.distanceTo(p.origin) > p.weapon.maxRange || p.life <= 0)) {
-        hit = true;
-      }
-
-      if (hit) {
-        if (p.weapon.splashRadius > 0) {
+      if (impacted || expired) {
+        if (impacted && p.weapon.splashRadius > 0) {
           this.spawnSplash(p.mesh.position, p.weapon.color, p.weapon.splashRadius);
           // 荷花水炮落水溅射也可一次性抓鱼！
           if (p.fromPlayer) {
@@ -1104,7 +1101,7 @@ export class CombatSystem {
               );
             }
           }
-        } else {
+        } else if (impacted) {
           this.spawnSplash(p.mesh.position, p.weapon.color, 1.8);
         }
         this.scene.remove(p.mesh);
@@ -1252,6 +1249,10 @@ export class CombatSystem {
       this.bgm.playHit(false);
       this.emitHit(dmg, false, 'bot');
     }
+  }
+
+  hasActiveProjectiles(): boolean {
+    return this.projectiles.length > 0;
   }
 
   dispose() {

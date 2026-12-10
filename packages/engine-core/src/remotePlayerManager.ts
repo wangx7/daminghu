@@ -205,7 +205,7 @@ interface RemoteAvatar {
   parachuteShell: THREE.Group;
   labelSprite: THREE.Sprite;
   labelCanvas: HTMLCanvasElement;
-  labelCtx: CanvasRenderingContext2D;
+  labelCtx: CanvasRenderingContext2D | null;
   labelTex: THREE.CanvasTexture;
 
   skinId: SkinId;
@@ -378,15 +378,23 @@ export class RemotePlayerManager {
     root.rotation.y = snap.yaw;
 
     const avatarHolder = new THREE.Group();
-    const skin = SKIN_MAP[snap.skinId] || SKIN_MAP.summer_lotus;
+    const safeSkinId: SkinId =
+      typeof snap.skinId === 'string' && Object.prototype.hasOwnProperty.call(SKIN_MAP, snap.skinId)
+        ? snap.skinId
+        : 'summer_lotus';
+    const skin = SKIN_MAP[safeSkinId];
     const tuanMesh = buildSeasonalTuanMesh(skin);
     tuanMesh.position.y = 0.12;
     avatarHolder.add(tuanMesh);
     root.add(avatarHolder);
 
     const weaponHolder = new THREE.Group();
-    if (snap.weaponId) {
-      weaponHolder.add(buildWeaponMesh(WEAPON_MAP[snap.weaponId]));
+    const safeWeaponId: EquippedWeaponId =
+      typeof snap.weaponId === 'string' && Object.prototype.hasOwnProperty.call(WEAPON_MAP, snap.weaponId)
+        ? snap.weaponId
+        : null;
+    if (safeWeaponId) {
+      weaponHolder.add(buildWeaponMesh(WEAPON_MAP[safeWeaponId]));
     }
     root.add(weaponHolder);
 
@@ -405,7 +413,7 @@ export class RemotePlayerManager {
     root.add(carShell, heli.group, boatShell, swanBoatShell, parachuteShell);
 
     const labelCanvas = this.platform.createCanvas(420, 128);
-    const labelCtx = labelCanvas.getContext('2d')!;
+    const labelCtx = labelCanvas.getContext('2d');
     const labelTex = new THREE.CanvasTexture(labelCanvas);
     labelTex.needsUpdate = true;
     const spriteMat = new THREE.SpriteMaterial({
@@ -482,6 +490,7 @@ export class RemotePlayerManager {
 
   private redrawLabel(a: RemoteAvatar) {
     const ctx = a.labelCtx;
+    if (!ctx) return;
     const w = a.labelCanvas.width;
     const h = a.labelCanvas.height;
     ctx.clearRect(0, 0, w, h);
@@ -691,28 +700,36 @@ export class RemotePlayerManager {
       a.vehicleHp = snap.vehicleHp;
       a.vehicleMaxHp = snap.vehicleMaxHp;
 
-      if (a.skinId !== snap.skinId) {
-        a.skinId = snap.skinId;
+      const nextSkinId: SkinId =
+        typeof snap.skinId === 'string' && Object.prototype.hasOwnProperty.call(SKIN_MAP, snap.skinId)
+          ? snap.skinId
+          : 'summer_lotus';
+      if (a.skinId !== nextSkinId) {
+        a.skinId = nextSkinId;
         while (a.avatarHolder.children.length > 0) {
           const child = a.avatarHolder.children[0];
           a.avatarHolder.remove(child);
           disposeObject3D(child);
         }
-        const skin = SKIN_MAP[snap.skinId] || SKIN_MAP.summer_lotus;
+        const skin = SKIN_MAP[nextSkinId];
         const tuanMesh = buildSeasonalTuanMesh(skin);
         tuanMesh.position.y = 0.12;
         a.avatarHolder.add(tuanMesh);
       }
 
-      if (a.weaponId !== snap.weaponId) {
-        a.weaponId = snap.weaponId;
+      const nextWeaponId: EquippedWeaponId =
+        typeof snap.weaponId === 'string' && Object.prototype.hasOwnProperty.call(WEAPON_MAP, snap.weaponId)
+          ? snap.weaponId
+          : null;
+      if (a.weaponId !== nextWeaponId) {
+        a.weaponId = nextWeaponId;
         while (a.weaponHolder.children.length > 0) {
           const child = a.weaponHolder.children[0];
           a.weaponHolder.remove(child);
           disposeObject3D(child);
         }
-        if (snap.weaponId) {
-          a.weaponHolder.add(buildWeaponMesh(WEAPON_MAP[snap.weaponId]));
+        if (nextWeaponId) {
+          a.weaponHolder.add(buildWeaponMesh(WEAPON_MAP[nextWeaponId]));
         }
       }
 

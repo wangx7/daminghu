@@ -52,7 +52,11 @@ function pickPeriodFromClientX(clientX: number) {
 function handlePointerDown(e: PointerEvent) {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
   dragging.value = true;
-  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  } catch {
+    // 忽略指针捕获失败
+  }
   pickPeriodFromClientX(e.clientX);
 }
 
@@ -64,7 +68,26 @@ function handlePointerMove(e: PointerEvent) {
 function handlePointerEnd(e: PointerEvent) {
   if (!dragging.value) return;
   dragging.value = false;
-  (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+  try {
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+  } catch {
+    // 忽略释放失败
+  }
+}
+
+function handleKeyDown(e: KeyboardEvent) {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+  e.preventDefault();
+  const maxIdx = TIME_PERIOD_ORDER.length - 1;
+  let nextIdx = activeIndex.value;
+  if (e.key === 'ArrowLeft') nextIdx = Math.max(0, nextIdx - 1);
+  else if (e.key === 'ArrowRight') nextIdx = Math.min(maxIdx, nextIdx + 1);
+  else if (e.key === 'Home') nextIdx = 0;
+  else if (e.key === 'End') nextIdx = maxIdx;
+  const nextPeriod = TIME_PERIOD_ORDER[nextIdx];
+  if (nextPeriod && nextPeriod !== props.modelValue) {
+    emit('select', nextPeriod);
+  }
 }
 </script>
 
@@ -80,10 +103,12 @@ function handlePointerEnd(e: PointerEvent) {
       :aria-valuenow="activeIndex"
       :aria-valuetext="TIME_SHORT_LABELS[modelValue]"
       tabindex="0"
+      @keydown="handleKeyDown"
       @pointerdown="handlePointerDown"
       @pointermove="handlePointerMove"
       @pointerup="handlePointerEnd"
       @pointercancel="handlePointerEnd"
+      @lostpointercapture="handlePointerEnd"
     >
       <div class="sky-thread-line" aria-hidden="true" />
       <div class="sky-thread-nodes" aria-hidden="true">
@@ -135,7 +160,12 @@ function handlePointerEnd(e: PointerEvent) {
   align-items: center;
   cursor: grab;
   touch-action: none;
-  outline: none;
+}
+
+.sky-thread-hit:focus-visible {
+  outline: 2px solid var(--gold-bright, #f4c44e);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 .sky-thread-root.compact .sky-thread-hit {

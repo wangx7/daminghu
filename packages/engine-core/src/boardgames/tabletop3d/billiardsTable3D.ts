@@ -1187,7 +1187,15 @@ export class BilliardsTable3D implements ITabletop3DGame {
       this.performAction('restart');
       return;
     }
-    if (m?.action === 'placeCue' && this.state.phase === 'aiming' && this.state.turn === fromSeat && typeof m.x === 'number' && typeof m.z === 'number') {
+    if (
+      m?.action === 'placeCue' &&
+      this.state.phase === 'aiming' &&
+      this.state.turn === fromSeat &&
+      typeof m.x === 'number' &&
+      Number.isFinite(m.x) &&
+      typeof m.z === 'number' &&
+      Number.isFinite(m.z)
+    ) {
       if (setCueBallPosition(this.state, m.x, m.z)) {
         this.syncVisualsImmediate();
         this.mp.onPushState?.(serializeBilliardsState(this.state));
@@ -1196,7 +1204,12 @@ export class BilliardsTable3D implements ITabletop3DGame {
       return;
     }
     if (this.state.phase !== 'aiming' || this.state.turn !== fromSeat || this.shotAnim) return;
-    if (typeof m.angle === 'number' && typeof m.power === 'number') {
+    if (
+      typeof m.angle === 'number' &&
+      Number.isFinite(m.angle) &&
+      typeof m.power === 'number' &&
+      Number.isFinite(m.power)
+    ) {
       this.beginShot(m.angle, Math.min(1, Math.max(0.05, m.power)));
     }
   }

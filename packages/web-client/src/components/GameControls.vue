@@ -829,6 +829,16 @@ function onActionPointerMove(action: ActionSpec, e: PointerEvent) {
   if (action.kind === 'fire') onFireMove(e);
 }
 
+function onActionClick(action: ActionSpec, e: MouseEvent) {
+  // 仅响应键盘 Enter/Space 触发的合成点击（detail === 0），指针交互由 pointerdown/up 统一处理避免双触发
+  if (e.detail !== 0) return;
+  if (action.kind === 'tap') {
+    action.onTap?.();
+  } else if (action.kind === 'jump') {
+    props.game?.triggerJump();
+  }
+}
+
 function onActionPointerUp(action: ActionSpec, e: PointerEvent) {
   if (action.kind === 'fire') {
     onFireUp(e);
@@ -893,6 +903,39 @@ function onWindowKeyUp(e: KeyboardEvent) {
   if (pressedKeys[e.code]) pressedKeys[e.code] = false;
 }
 
+function onVisibilityChange() {
+  if (document.hidden) releaseAllInputs();
+}
+
+function onViewportResize() {
+  if (joyFloating.value) resetJoy();
+}
+
+watch(
+  () => actions.value.map((a) => `${a.kind}:${a.holdCode ?? ''}`).join('|'),
+  () => {
+    const hasFire = actions.value.some((a) => a.kind === 'fire');
+    if (held.Fire && !hasFire) {
+      onFireUp();
+    }
+    const hasJump = actions.value.some((a) => a.kind === 'jump');
+    if (held.Space && !hasJump) {
+      held.Space = false;
+      props.game?.setVirtualKey('Space', false);
+    }
+    const activeHoldCodes = new Set(
+      actions.value.filter((a) => a.kind === 'hold' && a.holdCode).map((a) => a.holdCode as string),
+    );
+    for (const code of Object.keys(held)) {
+      if (code === 'Fire' || code === 'Space') continue;
+      if (held[code] && !activeHoldCodes.has(code)) {
+        held[code] = false;
+        props.game?.setVirtualKey(code, false);
+      }
+    }
+  },
+);
+
 watch(
   () => isModalBlockingInput(),
   (blocked) => {
@@ -911,12 +954,18 @@ onMounted(() => {
   window.addEventListener('keydown', onWindowKeyDown, { passive: true });
   window.addEventListener('keyup', onWindowKeyUp, { passive: true });
   window.addEventListener('blur', releaseAllInputs);
+  window.addEventListener('resize', onViewportResize, { passive: true });
+  window.addEventListener('orientationchange', onViewportResize, { passive: true });
+  document.addEventListener('visibilitychange', onVisibilityChange);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onWindowKeyDown);
   window.removeEventListener('keyup', onWindowKeyUp);
   window.removeEventListener('blur', releaseAllInputs);
+  window.removeEventListener('resize', onViewportResize);
+  window.removeEventListener('orientationchange', onViewportResize);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
   releaseAllInputs();
 });
 </script>
@@ -979,6 +1028,7 @@ onBeforeUnmount(() => {
         :class="[`gc-slot-${act.slot}`, { active: isActionPressed(act) }]"
         :data-hotkey="act.hotkey"
         :aria-label="act.ariaLabel"
+        @click="(e) => onActionClick(act, e)"
         @pointerdown="(e) => onActionPointerDown(act, e)"
         @pointermove="(e) => onActionPointerMove(act, e)"
         @pointerup="(e) => onActionPointerUp(act, e)"

@@ -38,13 +38,26 @@ import {
 } from '../utils/hudIcons';
 import { STORAGE_KEYS, readNumber, writeStorage } from '../utils/storage';
 
-const Showcase3D = defineAsyncComponent(() => import('./Showcase3D.vue'));
-const QuizModal = defineAsyncComponent(() => import('./QuizModal.vue'));
-const DivinationModal = defineAsyncComponent(() => import('./DivinationModal.vue'));
-const MultiplayerPanel = defineAsyncComponent(() => import('./MultiplayerPanel.vue'));
-const ProfilePanel = defineAsyncComponent(() => import('./ProfilePanel.vue'));
-const MatchResultModal = defineAsyncComponent(() => import('./MatchResultModal.vue'));
-const TabletopOverlayHud = defineAsyncComponent(() => import('./boardgames/TabletopOverlayHud.vue'));
+function defineResilientAsyncComponent<T extends Parameters<typeof defineAsyncComponent>[0]>(loader: T) {
+  return defineAsyncComponent({
+    loader: loader as () => Promise<any>,
+    onError(_error, retry, fail, attempts) {
+      if (attempts <= 2) {
+        retry();
+      } else {
+        fail();
+      }
+    },
+  });
+}
+
+const Showcase3D = defineResilientAsyncComponent(() => import('./Showcase3D.vue'));
+const QuizModal = defineResilientAsyncComponent(() => import('./QuizModal.vue'));
+const DivinationModal = defineResilientAsyncComponent(() => import('./DivinationModal.vue'));
+const MultiplayerPanel = defineResilientAsyncComponent(() => import('./MultiplayerPanel.vue'));
+const ProfilePanel = defineResilientAsyncComponent(() => import('./ProfilePanel.vue'));
+const MatchResultModal = defineResilientAsyncComponent(() => import('./MatchResultModal.vue'));
+const TabletopOverlayHud = defineResilientAsyncComponent(() => import('./boardgames/TabletopOverlayHud.vue'));
 
 const props = defineProps<{
   game: DamingLakeGame | null;
@@ -395,7 +408,18 @@ function handleGlobalEsc(e: KeyboardEvent) {
   }
 }
 
+const isWideDesktop = ref(typeof window !== 'undefined' ? window.innerWidth >= 961 : true);
+let desktopMediaQuery: MediaQueryList | null = null;
+function syncWideDesktop() {
+  isWideDesktop.value = desktopMediaQuery ? desktopMediaQuery.matches : window.innerWidth >= 961;
+}
+
 onMounted(() => {
+  if (typeof window.matchMedia === 'function') {
+    desktopMediaQuery = window.matchMedia('(min-width: 961px)');
+    syncWideDesktop();
+    desktopMediaQuery.addEventListener?.('change', syncWideDesktop);
+  }
   document.addEventListener('fullscreenchange', syncFullscreenState);
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
   window.addEventListener('keydown', handleGlobalEsc);
@@ -423,6 +447,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  desktopMediaQuery?.removeEventListener?.('change', syncWideDesktop);
+  desktopMediaQuery = null;
   document.removeEventListener('fullscreenchange', syncFullscreenState);
   document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
   window.removeEventListener('keydown', handleGlobalEsc);
@@ -624,7 +650,14 @@ function downloadPostcard() {
       <div
         v-show="!store.divinationOpen && !store.magicArenaOpen"
         class="hud-play-layer"
-        :inert="store.garageOpen || store.divinationOpen || store.magicArenaOpen"
+        :inert="
+          store.garageOpen ||
+          store.divinationOpen ||
+          store.magicArenaOpen ||
+          !!store.activeQuiz ||
+          !!store.postcard ||
+          !!store.matchResult
+        "
       >
       <!-- 受击红边闪屏提示 -->
       <div v-if="store.playerHurtFlash" class="hurt-vignette" />
@@ -963,9 +996,9 @@ function downloadPostcard() {
             </nav>
 
             <div class="menu-body">
-              <!-- 行囊分组：桌面端左列 3D 预览，移动端隐藏 -->
+              <!-- 行囊分组：仅在桌面宽屏挂载 3D 预览，避免移动端隐藏状态下仍持续占用第二套 WebGL 上下文 -->
               <div v-if="activeSection === 'bag'" class="menu-bag-layout">
-                <div class="menu-bag-stage">
+                <div v-if="isWideDesktop" class="menu-bag-stage">
                   <Showcase3D
                     :skin-id="previewSkinId"
                     :weapon-id="previewWeaponId"

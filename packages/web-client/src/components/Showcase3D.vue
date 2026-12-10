@@ -153,7 +153,8 @@ onMounted(() => {
   let lastNow = start;
   const tick = (now: number) => {
     rafId = requestAnimationFrame(tick);
-    if (contextLost || !renderer || !scene || !camera) return;
+    if (contextLost || document.hidden || !renderer || !scene || !camera) return;
+    if ((hostRef.value?.clientWidth ?? 0) === 0 || (hostRef.value?.clientHeight ?? 0) === 0) return;
     const dt = Math.min(0.1, Math.max(0, (now - lastNow) * 0.001));
     lastNow = now;
     const t = (now - start) * 0.001;
