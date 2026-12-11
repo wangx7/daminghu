@@ -205,20 +205,38 @@ declare module './legacy/audio.js' {
 declare module './legacy/director.js' {
   import type * as THREE from 'three';
 
+  export interface TourShot {
+    title: string;
+    subtitle: string;
+    track?: 'cruise';
+    from: [number, number, number];
+    to: [number, number, number];
+    lookFrom: [number, number, number];
+    lookTo: [number, number, number];
+    duration: number;
+    timeMode: string;
+    chaoranLit: boolean;
+  }
+
+  export const TOUR_SHOTS: readonly TourShot[];
+
   export interface DirectorOptions {
     camera: THREE.Camera;
     world: unknown;
     sky: unknown;
+    getCruise?: () => { x: number; z: number; yaw: number } | null;
     onStateChange?: (active: boolean) => void;
     onCaptionChange?: (title: string, subtitle: string) => void;
   }
 
   export class DirectorMode {
     active: boolean;
+    shotIdx: number;
     shotTime: number;
     constructor(options: DirectorOptions);
     toggleTour(): boolean;
     stopTour(): void;
+    jumpToShot(shotIdx: number, shotTime?: number): void;
     getFocusPosition(): { x: number; z: number } | null;
     update(dt: number): boolean;
   }

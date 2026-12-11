@@ -1,7 +1,7 @@
-// 导演运镜巡游 & 浏览器一键录屏模块（自动运镜游览大明湖五大经典机位 + WebM 视频导出）
+// 导演运镜巡游 & 浏览器一键录屏模块（自动运镜游览大明湖六大经典机位 + 实时追画舫 + WebM 视频导出）
 import * as THREE from 'three';
 
-const TOUR_SHOTS = [
+export const TOUR_SHOTS = [
   {
     title: '第一幕 · 大明湖南门牌坊',
     subtitle: '步入泉城明珠，匾额古韵迎宾',
@@ -16,17 +16,29 @@ const TOUR_SHOTS = [
   {
     title: '第二幕 · 历下亭湖心古岛',
     subtitle: '海右此亭古，济南名士多',
-    from: [58, 22, 62],
-    to: [-42, 16, 48],
-    lookFrom: [0, 8, 0],
-    lookTo: [0, 8, 0],
-    duration: 7.5,
+    from: [56, 21, 60],
+    to: [-44, 15, 48],
+    lookFrom: [-3.4, 8.5, 1.4],
+    lookTo: [-3.4, 8.5, 1.4],
+    duration: 7.0,
     timeMode: 'noon',
     chaoranLit: false,
   },
   {
-    title: '第三幕 · 明湖画舫碧波泛舟',
+    title: '第三幕 · 遐园湖心江南水韵',
+    subtitle: '济南第一庭院，粉墙黛瓦映环波',
+    from: [-406, 24, 232],
+    to: [-296, 18, 12],
+    lookFrom: [-352, 8, 182],
+    lookTo: [-241.5, 9, -69.5],
+    duration: 8.0,
+    timeMode: 'morning',
+    chaoranLit: false,
+  },
+  {
+    title: '第四幕 · 明湖画舫碧波泛舟',
     subtitle: '四面荷花三面柳，一城山色半城湖',
+    track: 'cruise',
     from: [-135, 18, 128],
     to: [-235, 15, 112],
     lookFrom: [-185, 5, 118],
@@ -36,23 +48,23 @@ const TOUR_SHOTS = [
     chaoranLit: false,
   },
   {
-    title: '第四幕 · 超然楼华灯初上',
-    subtitle: '江北第一楼，夜色流金溢彩',
-    from: [396, 24, -10],
-    to: [436, 44, -125],
-    lookFrom: [512, 24, -70],
-    lookTo: [512, 28, -70],
+    title: '第五幕 · 超然楼华灯初上',
+    subtitle: '江北第一楼，东阙流金溢彩',
+    from: [606, 16, -24],
+    to: [600, 36, -114],
+    lookFrom: [513, 25, -69.5],
+    lookTo: [513, 30, -69.5],
     duration: 8.5,
     timeMode: 'evening',
     chaoranLit: true,
   },
   {
-    title: '第五幕 · 铁公祠与摩天轮晚照',
+    title: '第六幕 · 铁公祠与摩天轮晚照',
     subtitle: '夕阳熔金映明湖，古今交融泉城夜',
-    from: [-495, 22, -210],
-    to: [-645, 34, -205],
-    lookFrom: [-529, 9, -291],
-    lookTo: [-762, 22, -243],
+    from: [-492, 19, -215],
+    to: [-665, 32, -158],
+    lookFrom: [-532, 9, -290],
+    lookTo: [-758, 23, -243],
     duration: 8.0,
     timeMode: 'sunset',
     chaoranLit: true,
@@ -63,11 +75,18 @@ function easeInOut(t) {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
+function lerpAngle(a, b, t) {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
 export class DirectorMode {
-  constructor({ camera, world, sky, onStateChange, onCaptionChange }) {
+  constructor({ camera, world, sky, getCruise, onStateChange, onCaptionChange }) {
     this.camera = camera;
     this.world = world;
     this.sky = sky;
+    this.getCruise = getCruise || null;
     this.onStateChange = onStateChange;
     this.onCaptionChange = onCaptionChange;
 
@@ -75,6 +94,9 @@ export class DirectorMode {
     this.shotIdx = 0;
     this.shotTime = 0;
     this._appliedShot = -1;
+    this._savedSkyState = null;
+    this._cruiseYaw = null;
+    this._cruiseSide = 1;
 
     this.recording = false;
     this.recorder = null;
@@ -90,6 +112,12 @@ export class DirectorMode {
       return { x: this._vLook.x, z: this._vLook.z };
     }
     const shot = TOUR_SHOTS[this.shotIdx] || TOUR_SHOTS[0];
+    if (shot.track === 'cruise') {
+      const boat = this.getCruise?.();
+      if (boat && Number.isFinite(boat.x) && Number.isFinite(boat.z)) {
+        return { x: boat.x, z: boat.z };
+      }
+    }
     return { x: shot.lookFrom[0], z: shot.lookFrom[2] };
   }
 
@@ -100,17 +128,52 @@ export class DirectorMode {
   }
 
   startTour() {
+    if (!this.active && this.sky) {
+      this._savedSkyState = {
+        mode: this.sky.mode || 'morning',
+        liveAstronomy: Boolean(this.sky.liveAstronomy),
+        season: this.sky.season,
+        chaoranLit: Boolean(this.sky.chaoranLit),
+      };
+    }
     this.active = true;
     this.shotIdx = 0;
     this.shotTime = 0;
     this._appliedShot = -1;
+    this._cruiseYaw = null;
     this.onStateChange?.(true);
+  }
+
+  jumpToShot(shotIdx, shotTime = 0) {
+    const count = TOUR_SHOTS.length;
+    const clampedIdx = ((Math.floor(shotIdx) % count) + count) % count;
+    this.shotIdx = clampedIdx;
+    this.shotTime = Math.max(0, Math.min(shotTime, TOUR_SHOTS[clampedIdx].duration));
+    this._appliedShot = -1;
+    this._cruiseYaw = null;
+    if (this.active) {
+      this.update(0);
+    }
   }
 
   stopTour() {
     if (!this.active) return;
     this.active = false;
     if (this.recording) this.stopRecording();
+    const saved = this._savedSkyState;
+    this._savedSkyState = null;
+    if (saved && this.sky) {
+      if (saved.liveAstronomy) {
+        this.sky.liveAstronomy = true;
+      }
+      this.sky.setMode?.(saved.mode, {
+        preserveLive: saved.liveAstronomy,
+        season: saved.season,
+        ...(saved.liveAstronomy ? { date: new Date() } : {}),
+      });
+      this.sky.setChaoranLit?.(saved.chaoranLit);
+      this.sky.invalidateShadow?.();
+    }
     this.onStateChange?.(false);
   }
 
@@ -167,12 +230,27 @@ export class DirectorMode {
   update(dt) {
     if (!this.active) return false;
     const shot = TOUR_SHOTS[this.shotIdx];
+    const boat = shot.track === 'cruise' ? this.getCruise?.() : null;
+    const hasBoat = Boolean(
+      boat && Number.isFinite(boat.x) && Number.isFinite(boat.z) && Number.isFinite(boat.yaw),
+    );
+
     if (this._appliedShot !== this.shotIdx) {
       this._appliedShot = this.shotIdx;
       this.sky.setMode(shot.timeMode);
       this.sky.setChaoranLit(shot.chaoranLit);
-      // 远处已有完整地形底图，按帧预算补齐细节，避免切镜时一次性生成数十块。
-      this.world.primeAround(shot.from[0], shot.from[2], 1);
+      if (hasBoat) {
+        this._cruiseYaw = boat.yaw;
+        const rx = Math.sin(boat.yaw);
+        const rz = Math.cos(boat.yaw);
+        // 优先在朝向湖心一侧环绕跟拍，避免贴岸树影或建筑遮挡画舫
+        this._cruiseSide = rx * -boat.x + rz * -boat.z >= 0 ? 1 : -1;
+        this.world.primeAround(boat.x, boat.z, 1);
+      } else {
+        this._cruiseYaw = null;
+        // 远处已有完整地形底图，按帧预算补齐细节，避免切镜时一次性生成数十块。
+        this.world.primeAround(shot.from[0], shot.from[2], 1);
+      }
       this.onCaptionChange?.(shot.title, shot.subtitle);
     }
 
@@ -180,16 +258,39 @@ export class DirectorMode {
     const u = Math.min(1, this.shotTime / shot.duration);
     const e = easeInOut(u);
 
-    this._vPos.set(
-      THREE.MathUtils.lerp(shot.from[0], shot.to[0], e),
-      THREE.MathUtils.lerp(shot.from[1], shot.to[1], e),
-      THREE.MathUtils.lerp(shot.from[2], shot.to[2], e),
-    );
-    this._vLook.set(
-      THREE.MathUtils.lerp(shot.lookFrom[0], shot.lookTo[0], e),
-      THREE.MathUtils.lerp(shot.lookFrom[1], shot.lookTo[1], e),
-      THREE.MathUtils.lerp(shot.lookFrom[2], shot.lookTo[2], e),
-    );
+    if (hasBoat) {
+      if (this._cruiseYaw === null) {
+        this._cruiseYaw = boat.yaw;
+      } else if (dt > 0) {
+        const smooth = 1 - Math.exp(-Math.min(dt, 0.2) * 2.5);
+        this._cruiseYaw = lerpAngle(this._cruiseYaw, boat.yaw, smooth);
+      }
+      const fx = Math.cos(this._cruiseYaw);
+      const fz = -Math.sin(this._cruiseYaw);
+      const rx = Math.sin(this._cruiseYaw);
+      const rz = Math.cos(this._cruiseYaw);
+      const fwdDist = THREE.MathUtils.lerp(26, -14, e);
+      const sideDist = THREE.MathUtils.lerp(23, 29, e) * this._cruiseSide;
+      const camY = THREE.MathUtils.lerp(14.0, 11.5, e);
+
+      this._vPos.set(
+        boat.x + fx * fwdDist + rx * sideDist,
+        camY,
+        boat.z + fz * fwdDist + rz * sideDist,
+      );
+      this._vLook.set(boat.x + fx * 2.5, 4.2, boat.z + fz * 2.5);
+    } else {
+      this._vPos.set(
+        THREE.MathUtils.lerp(shot.from[0], shot.to[0], e),
+        THREE.MathUtils.lerp(shot.from[1], shot.to[1], e),
+        THREE.MathUtils.lerp(shot.from[2], shot.to[2], e),
+      );
+      this._vLook.set(
+        THREE.MathUtils.lerp(shot.lookFrom[0], shot.lookTo[0], e),
+        THREE.MathUtils.lerp(shot.lookFrom[1], shot.lookTo[1], e),
+        THREE.MathUtils.lerp(shot.lookFrom[2], shot.lookTo[2], e),
+      );
+    }
 
     this.camera.position.copy(this._vPos);
     this.camera.lookAt(this._vLook);

@@ -4,15 +4,15 @@ import { disposeObject3D } from '../threeDispose';
 import type { SurveyLandmarkLoader } from './surveyLandmarks';
 import { transformColliderBox, type ResolvedSurveyLandmark } from './surveyManifest';
 
-// 首屏核心必装顺序：先大明湖南门（出生点正前方 20m + 巡游第一幕），再按五幕导演巡游出场顺序与中轴地标依次拉取，
+// 首屏核心必装顺序：先大明湖南门（出生点正前方 20m + 巡游第一幕），再按六幕导演巡游出场顺序与中轴地标依次拉取，
 // 保证无论正常入园还是默认巡游模式，镜头所见核心地标 100% 首帧就绪、零闪换。
 export const STARTUP_LANDMARK_PRIORITY = [
   'southgate',       // 第一幕 · 大明湖南门牌坊（出生点正前方）
   'lixia_pavilion',  // 第二幕 · 历下亭
-  'huanbo_pavilion', // 第三幕视野 · 湖心亭/环波亭（魔方棋牌主馆）
-  'xiayuan',         // 第三幕视野 · 遐园（南门西侧紧邻）
-  'chaoran_tower',   // 第四幕 · 超然楼
-  'tiegongci',       // 第五幕 · 铁公祠
+  'huanbo_pavilion', // 第三幕 · 湖心亭/环波亭（魔方棋牌主馆）
+  'xiayuan',         // 第三幕 · 遐园（南门西侧紧邻）
+  'chaoran_tower',   // 第五幕 · 超然楼
+  'tiegongci',       // 第六幕 · 铁公祠
   'beijige',         // 湖心北望中轴天际线
   'sijia_paifang',   // 南门东侧紧邻视野
 ] as const;

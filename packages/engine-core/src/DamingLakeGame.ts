@@ -858,6 +858,7 @@ export class DamingLakeGame {
       camera: this.camera,
       world: this.world,
       sky: this.sky,
+      getCruise: () => this.coreRefs?.cruise ?? null,
       onStateChange: () => this.emitHud(),
       onCaptionChange: (title: string, subtitle: string) => {
         if (!this.homeOrbit) this.callbacks.onNotice?.(title, subtitle);
@@ -3336,7 +3337,10 @@ export class DamingLakeGame {
       isGuestSynced,
       livingActivity,
     );
-    this.districts.update(dt, this.simTime, lampFactor, this.player.pos, isGuestSynced, this.sky.nightFactor);
+    const districtFocus = this.director.active
+      ? (this.director.getFocusPosition() ?? this.camera.position)
+      : this.player.pos;
+    this.districts.update(dt, this.simTime, lampFactor, districtFocus, isGuestSynced, this.sky.nightFactor);
     this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal);
     this.fortuneNpc.update(
       this.elapsed,
