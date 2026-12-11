@@ -132,6 +132,26 @@ const POETRY_BANK: readonly QuizQuestion[] = [
     answerIndex: 0,
     explanation: '桃花潭水深千尺，不及汪伦送我情。',
   },
+  {
+    id: 'p13',
+    category: 'poetry',
+    badge: '超然楼展陈 · 木雕大屏',
+    prompt: '超然楼大厅正中矗立的巨型楠木高浮雕大屏叫什么名字？',
+    hint: '走进超然楼大厅正门抬头就能看到黑底金字横匾',
+    options: ['泉城揽胜', '清明上河图', '鹊华秋色', '明湖夜月'],
+    answerIndex: 0,
+    explanation: '《泉城揽胜》巨型楠木高浮雕大屏自上而下刻画了鹊华二山、大明湖、名泉古街与千佛山！',
+  },
+  {
+    id: 'p14',
+    category: 'poetry',
+    badge: '超然楼展陈 · 陶艺馆',
+    prompt: '超然楼二层北厅的陶艺馆，再现了哪部名著笔下的清末济南街巷？',
+    hint: '清末刘鹗所著，“家家泉水，户户垂杨”即出自此书',
+    options: ['老残游记', '儒林外史', '聊斋志异', '水浒传'],
+    answerIndex: 0,
+    explanation: '二层北厅「老残游记陶艺馆」用清末民初街巷与陶俑群像，还原了刘鹗《老残游记》里的老济南风情！',
+  },
 ];
 
 function shuffle<T>(arr: T[]): T[] {

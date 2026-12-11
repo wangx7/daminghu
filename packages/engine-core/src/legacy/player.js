@@ -877,8 +877,23 @@ export class TuanPlayer {
 
     const dChaoran = Math.hypot(this.pos.x - 512, this.pos.z + 70);
     if (dChaoran < 28 && !this.inBoat) {
-      if (this.pos.y >= 8 && this.pos.y <= 22) return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼电梯直达顶层观景回廊' };
-      if (this.pos.y >= 40) return { type: 'elevator_down', canAct: true, label: '按 E 键乘电梯返回一楼大厅与迎宾抱厦' };
+      const inChaoranInterior = Math.abs(this.pos.x - 512) <= 10.5 && Math.abs(this.pos.z + 70) <= 14.5;
+      if (this.pos.y >= 8 && this.pos.y < 23) {
+        if (inChaoranInterior) {
+          return { type: 'elevator_floor', targetY: 25.02, targetX: 509.5, targetZ: -69.5, targetYaw: Math.PI / 2, canAct: true, label: '按 E 键乘电梯上至三层·艺术茶室与《日月同辉》壁画' };
+        }
+        return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼电梯直达顶层观景回廊' };
+      }
+      if (this.pos.y >= 23 && this.pos.y < 29) {
+        return { type: 'elevator_floor', targetY: 31.02, targetX: 509.5, targetZ: -69.5, targetYaw: Math.PI / 2, canAct: true, label: '按 E 键乘电梯上至四层·泰山玉雕展厅' };
+      }
+      if (this.pos.y >= 29 && this.pos.y < 35) {
+        return { type: 'elevator_floor', targetY: 37.02, targetX: 509.5, targetZ: -69.5, targetYaw: Math.PI / 2, canAct: true, label: '按 E 键乘电梯上至五层·奇石化石展厅' };
+      }
+      if (this.pos.y >= 35 && this.pos.y < 41) {
+        return { type: 'elevator_up', canAct: true, label: '按 E 键乘电梯上至顶层·云端茶社与 360° 观景回廊' };
+      }
+      if (this.pos.y >= 41) return { type: 'elevator_down', canAct: true, label: '按 E 键乘电梯返回一楼大厅与迎宾抱厦' };
     }
 
     if (this.inBoat) {
@@ -964,6 +979,12 @@ export class TuanPlayer {
     if (hint.type === 'ferris_exit') {
       this.ridingFerrisCabin = -1;
       this.pos.set(-743, 2.5, -243);
+      this.velY = 0;
+      return true;
+    }
+    if (hint.type === 'elevator_floor') {
+      this.pos.set(hint.targetX, hint.targetY, hint.targetZ);
+      this.yaw = hint.targetYaw ?? Math.PI / 2;
       this.velY = 0;
       return true;
     }

@@ -159,54 +159,171 @@ function mergeCoplanarQuads(mesh) {
   const idx = geo.index;
   if (!pos || !nor || !col) return;
   const nTris = idx.count / 3;
-  // Drop buried bottom faces (y <= 0.05 && ny < -0.9) and merge identical axis-aligned grid quads along U
+  const colArr = col.array;
+  const isU8 = colArr instanceof Uint8Array;
+  const colStride = col.itemSize;
+  const getRGBA = (vi) => {
+    const o = vi * colStride;
+    if (isU8) return [colArr[o], colArr[o + 1], colArr[o + 2], 255];
+    return [
+      Math.max(0, Math.min(255, Math.round(colArr[o] * 255))),
+      Math.max(0, Math.min(255, Math.round(colArr[o + 1] * 255))),
+      Math.max(0, Math.min(255, Math.round(colArr[o + 2] * 255))),
+      255,
+    ];
+  };
+
+  // Drop buried bottom faces (y <= 0.05 && ny < -0.9) and greedily merge uniform-color axis-aligned 1x1 voxel quads
   const planes = new Map();
-  const keptTris = [];
-  for (let t = 0; t < nTris; t++) {
-    const a = idx.getX(t * 3), b = idx.getX(t * 3 + 1), c = idx.getX(t * 3 + 2);
-    const ny = nor.getY(a);
-    const ay = pos.getY(a), by = pos.getY(b), cy = pos.getY(c);
-    if (ny < -0.9 && ay <= 0.05 && by <= 0.05 && cy <= 0.05) continue;
-    keptTris.push(a, b, c);
-  }
-  if (keptTris.length < idx.count) {
-    // Rebuild compact vertex buffers for remaining triangles
-    const remap = new Int32Array(pos.count).fill(-1);
-    let next = 0;
-    const newIdx = new Uint32Array(keptTris.length);
-    for (let i = 0; i < keptTris.length; i++) {
-      const old = keptTris[i];
-      if (remap[old] === -1) remap[old] = next++;
-      newIdx[i] = remap[old];
+  const passthroughTris = [];
+  let mergedCount = 0;
+
+  for (let t = 0; t < nTris; ) {
+    const a0 = idx.getX(t * 3), b0 = idx.getX(t * 3 + 1), c0 = idx.getX(t * 3 + 2);
+    const ny0 = nor.getY(a0);
+    if (ny0 < -0.9 && pos.getY(a0) <= 0.05 && pos.getY(b0) <= 0.05 && pos.getY(c0) <= 0.05) {
+      t += 1;
+      continue;
     }
-    const newPos = new Float32Array(next * 3);
-    const newNor = new Float32Array(next * 3);
-    const newCol = new Uint8Array(next * 4);
-    const colArr = col.array;
-    const isU8 = colArr instanceof Uint8Array;
-    const colStride = col.itemSize;
-    for (let old = 0; old < pos.count; old++) {
-      const n = remap[old];
-      if (n === -1) continue;
-      newPos[n * 3] = pos.getX(old); newPos[n * 3 + 1] = pos.getY(old); newPos[n * 3 + 2] = pos.getZ(old);
-      newNor[n * 3] = nor.getX(old); newNor[n * 3 + 1] = nor.getY(old); newNor[n * 3 + 2] = nor.getZ(old);
-      if (isU8) {
-        newCol[n * 4] = colArr[old * colStride];
-        newCol[n * 4 + 1] = colArr[old * colStride + 1];
-        newCol[n * 4 + 2] = colArr[old * colStride + 2];
-        newCol[n * 4 + 3] = 255;
-      } else {
-        newCol[n * 4] = Math.round(colArr[old * colStride] * 255);
-        newCol[n * 4 + 1] = Math.round(colArr[old * colStride + 1] * 255);
-        newCol[n * 4 + 2] = Math.round(colArr[old * colStride + 2] * 255);
-        newCol[n * 4 + 3] = 255;
+    // Check if triangles t and t+1 form a uniform-color axis-aligned 1x1 voxel quad
+    if (t + 1 < nTris) {
+      const a1 = idx.getX((t + 1) * 3), b1 = idx.getX((t + 1) * 3 + 1), c1 = idx.getX((t + 1) * 3 + 2);
+      const nx = Math.round(nor.getX(a0)), ny = Math.round(nor.getY(a0)), nz = Math.round(nor.getZ(a0));
+      if (Math.abs(nx) + Math.abs(ny) + Math.abs(nz) === 1) {
+        const verts = new Set([a0, b0, c0, a1, b1, c1]);
+        if (verts.size === 4) {
+          const vList = Array.from(verts);
+          const cRef = getRGBA(vList[0]);
+          let sameCol = true;
+          let sameNor = true;
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (const vi of vList) {
+            const cc = getRGBA(vi);
+            if (cc[0] !== cRef[0] || cc[1] !== cRef[1] || cc[2] !== cRef[2]) { sameCol = false; break; }
+            if (Math.round(nor.getX(vi)) !== nx || Math.round(nor.getY(vi)) !== ny || Math.round(nor.getZ(vi)) !== nz) { sameNor = false; break; }
+            const px = pos.getX(vi), py = pos.getY(vi), pz = pos.getZ(vi);
+            if (px < minX) minX = px; if (px > maxX) maxX = px;
+            if (py < minY) minY = py; if (py > maxY) maxY = py;
+            if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+          }
+          if (sameCol && sameNor) {
+            const axis = nx !== 0 ? 0 : (ny !== 0 ? 1 : 2);
+            const sign = nx !== 0 ? nx : (ny !== 0 ? ny : nz);
+            const planeVal = axis === 0 ? Math.round(minX) : (axis === 1 ? Math.round(minY) : Math.round(minZ));
+            const u0 = axis === 0 ? Math.round(minY) : (axis === 1 ? Math.round(minZ) : Math.round(minX));
+            const u1 = axis === 0 ? Math.round(maxY) : (axis === 1 ? Math.round(maxZ) : Math.round(maxX));
+            const v0 = axis === 0 ? Math.round(minZ) : (axis === 1 ? Math.round(minX) : Math.round(minY));
+            const v1 = axis === 0 ? Math.round(maxZ) : (axis === 1 ? Math.round(maxX) : Math.round(maxY));
+            const planeErr = Math.abs((axis === 0 ? minX : (axis === 1 ? minY : minZ)) - planeVal);
+            if (planeErr < 1e-3 && u1 - u0 === 1 && v1 - v0 === 1) {
+              const key = axis + ',' + sign + ',' + planeVal + ',' + cRef[0] + ',' + cRef[1] + ',' + cRef[2];
+              let grid = planes.get(key);
+              if (!grid) {
+                grid = { axis, sign, planeVal, col: cRef, cells: new Map() };
+                planes.set(key, grid);
+              }
+              grid.cells.set(u0 + ',' + v0, [u0, v0]);
+              t += 2;
+              continue;
+            }
+          }
+        }
       }
     }
-    geo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(newNor, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(newCol, 4, true));
-    geo.setIndex(new THREE.BufferAttribute(newIdx, 1));
+    passthroughTris.push(a0, b0, c0);
+    t += 1;
   }
+
+  // Greedy 2D rectangle merging on each plane
+  const mergedQuads = [];
+  for (const grid of planes.values()) {
+    const sorted = Array.from(grid.cells.values()).sort((p, q) => (p[1] - q[1]) || (p[0] - q[0]));
+    const used = new Set();
+    for (const [u, v] of sorted) {
+      const k0 = u + ',' + v;
+      if (used.has(k0)) continue;
+      let w = 1;
+      while (grid.cells.has((u + w) + ',' + v) && !used.has((u + w) + ',' + v)) w++;
+      let h = 1;
+      outer: while (true) {
+        for (let du = 0; du < w; du++) {
+          const kk = (u + du) + ',' + (v + h);
+          if (!grid.cells.has(kk) || used.has(kk)) break outer;
+        }
+        h++;
+      }
+      for (let dv = 0; dv < h; dv++) {
+        for (let du = 0; du < w; du++) used.add((u + du) + ',' + (v + dv));
+      }
+      if (w * h > 1) mergedCount += (w * h - 1);
+      mergedQuads.push({ axis: grid.axis, sign: grid.sign, planeVal: grid.planeVal, col: grid.col, u, v, w, h });
+    }
+  }
+
+  if (mergedCount === 0 && passthroughTris.length + mergedQuads.length * 6 >= idx.count) return;
+
+  // Rebuild compact buffers from passthrough triangles + merged quads
+  const remap = new Int32Array(pos.count).fill(-1);
+  let next = 0;
+  for (let i = 0; i < passthroughTris.length; i++) {
+    const old = passthroughTris[i];
+    if (remap[old] === -1) remap[old] = next++;
+  }
+  const totalVerts = next + mergedQuads.length * 4;
+  const totalIdx = passthroughTris.length + mergedQuads.length * 6;
+  const newPos = new Float32Array(totalVerts * 3);
+  const newNor = new Float32Array(totalVerts * 3);
+  const newCol = new Uint8Array(totalVerts * 4);
+  const IndexArr = totalVerts <= 65535 ? Uint16Array : Uint32Array;
+  const newIdx = new IndexArr(totalIdx);
+
+  for (let old = 0; old < pos.count; old++) {
+    const n = remap[old];
+    if (n === -1) continue;
+    newPos[n * 3] = pos.getX(old); newPos[n * 3 + 1] = pos.getY(old); newPos[n * 3 + 2] = pos.getZ(old);
+    newNor[n * 3] = nor.getX(old); newNor[n * 3 + 1] = nor.getY(old); newNor[n * 3 + 2] = nor.getZ(old);
+    const cc = getRGBA(old);
+    newCol[n * 4] = cc[0]; newCol[n * 4 + 1] = cc[1]; newCol[n * 4 + 2] = cc[2]; newCol[n * 4 + 3] = 255;
+  }
+  let ii = 0;
+  for (let i = 0; i < passthroughTris.length; i++) newIdx[ii++] = remap[passthroughTris[i]];
+
+  let vi = next;
+  for (const q of mergedQuads) {
+    const base = vi;
+    const nrx = q.axis === 0 ? q.sign : 0;
+    const nry = q.axis === 1 ? q.sign : 0;
+    const nrz = q.axis === 2 ? q.sign : 0;
+    const corners = [
+      [q.u, q.v],
+      [q.u + q.w, q.v],
+      [q.u + q.w, q.v + q.h],
+      [q.u, q.v + q.h],
+    ];
+    for (let c = 0; c < 4; c++) {
+      const [cu, cv] = corners[c];
+      let px, py, pz;
+      if (q.axis === 0) { px = q.planeVal; py = cu; pz = cv; }
+      else if (q.axis === 1) { px = cv; py = q.planeVal; pz = cu; }
+      else { px = cu; py = cv; pz = q.planeVal; }
+      newPos[vi * 3] = px; newPos[vi * 3 + 1] = py; newPos[vi * 3 + 2] = pz;
+      newNor[vi * 3] = nrx; newNor[vi * 3 + 1] = nry; newNor[vi * 3 + 2] = nrz;
+      newCol[vi * 4] = q.col[0]; newCol[vi * 4 + 1] = q.col[1]; newCol[vi * 4 + 2] = q.col[2]; newCol[vi * 4 + 3] = 255;
+      vi++;
+    }
+    if (q.sign > 0) {
+      newIdx[ii++] = base; newIdx[ii++] = base + 1; newIdx[ii++] = base + 2;
+      newIdx[ii++] = base; newIdx[ii++] = base + 2; newIdx[ii++] = base + 3;
+    } else {
+      newIdx[ii++] = base + 3; newIdx[ii++] = base + 2; newIdx[ii++] = base;
+      newIdx[ii++] = base + 2; newIdx[ii++] = base + 1; newIdx[ii++] = base;
+    }
+  }
+
+  geo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(newNor, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(newCol, 4, true));
+  geo.setIndex(new THREE.BufferAttribute(newIdx, 1));
 }
 
 function compactVertexColors(root) {

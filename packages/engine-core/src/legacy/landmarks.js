@@ -75,7 +75,8 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
     return { group, glowMat, light };
   }
   const v = new Vox();
-  const vUpper = new Vox(); // 3~7 层与大歇山顶独立分网，使单网顶点数 <= 65535 自动走 Uint16 索引，直降 260+ KB！
+  const vMid = new Vox();   // 3~4 层艺术茶室与泰山玉雕展厅独立分网，确保每网顶点数 <= 65535 走 Uint16 索引
+  const vUpper = new Vox(); // 5~7 层奇石展厅、顶层茶社与大歇山顶独立分网
   const glow = new Vox();
 
   // E 区实景配色：深灰古铜（铜柱/铜瓦/铜栏/铜门/铜斗拱）+ 灰白花岗岩汉白玉台基（明度微提半档，日光下层次清晰可读）
@@ -233,14 +234,25 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
       }
     }
 
-    // 大厅东南/东北角常设樟木根雕与泰山玉雕展柜（贴近南北墙靠东角落 z=±12..13，彻底清开双侧楼梯口！）
-    // 东北角：樟木根雕《千福百财》玉白菜意象
+    // 大厅四角常设樟木根雕（《千福百财》《万马奔腾》《鲲鹏展翅》《龙吐九鲤》）与泉水展牌，贴墙布置不挡楼梯口
+    // 东北角：樟木根雕《千福百财》玉白菜意象 + 低矮红栏
     v.box(8, 8, -13, 9, 8, -12, ROSEWOOD);
-    v.set(9, 9, -13, JADE_GREEN).set(9, 10, -13, C.LEAF);
-    // 东南角：樟木根雕《万马奔腾》木雕意象
-    v.box(8, 8, 12, 9, 8, 13, ROSEWOOD);
-    v.box(9, 9, 12, 9, 10, 13, NANMU_HI);
-    // 西南角：室内观光电梯门意象（古铜金框 + 暖光楼层指示灯）
+    v.set(9, 9, -13, JADE_GREEN).set(8, 9, -13, C.LEAF).set(9, 10, -13, C.LEAF).set(9, 10, -12, INLAY_CREAM);
+    // 东南角：樟木根雕《万马奔腾》木雕群像
+    v.box(7, 8, 12, 9, 8, 13, ROSEWOOD);
+    v.box(8, 9, 12, 9, 10, 13, NANMU_HI).set(7, 9, 13, NANMU_L).set(9, 11, 13, NANMU_HI);
+    // 西北角：樟木根雕《鲲鹏展翅》意象
+    v.box(-9, 8, -13, -8, 8, -12, ROSEWOOD);
+    v.set(-9, 9, -13, NANMU_M).set(-9, 10, -13, NANMU_HI).set(-8, 10, -12, NANMU_L);
+    // 西南角：樟木根雕《龙吐九鲤》意象
+    v.box(-9, 8, 12, -8, 8, 13, ROSEWOOD);
+    v.set(-9, 9, 13, NANMU_L).set(-8, 10, 12, INLAY_GOLD).set(-9, 10, 12, NANMU_HI);
+    // 东侧门厅内壁两侧：泉水文化发光导览展牌（呼应一层泉水体验馆）
+    for (const sz of [-6, 6]) {
+      v.box(10, 9, sz - 1, 10, 11, sz + 1, BRONZE_TRIM);
+      glow.set(10, 10, sz, C.GLOW_WARM);
+    }
+    // 西南壁：室内观光电梯门意象（古铜金框 + 暖光楼层指示灯）
     v.box(-10, 8, 8, -10, 11, 10, BRONZE_TRIM);
     v.box(-10, 8, 9, -10, 10, 9, C.WIN_DARK);
     glow.set(-9, 11, 9, C.GLOW_WARM);
@@ -279,10 +291,29 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
     v.box(-5, 16, -6, -5, 16, 6, C.RED).box(5, 16, -6, 5, 16, 6, C.RED);
     for (const cx of [-5, 5]) for (const cz of [-7, 7]) v.set(cx, 16, cz, BRONZE_TRIM);
 
-    // 二层北厅「老残游记陶艺馆」微缩街巷展陈（背靠二层北外墙 z=-10，x∈[-7,-1]，y=16..17）
+    // 二层北厅「老残游记陶艺馆」微缩清末济南街巷展陈（背靠二层北外墙 z=-10，x∈[-7,-1]）
+    // 背景市井长卷壁画（青瓦白墙、垂柳与明湖水岸意象，y=16..19）
     for (let x = -7; x <= -1; x++) {
       v.set(x, 16, -10, ROSEWOOD);
-      if ((x & 1) === 0) v.set(x, 17, -10, CLAY_FIG); // 泥黄陶俑群像
+      v.set(x, 17, -10, INLAY_CREAM);
+      v.set(x, 18, -10, (x === -5 || x === -2) ? JADE_GREEN : BRONZE_TILE);
+      v.set(x, 19, -10, C.STONE);
+    }
+    // 红木展台与陶俑群像、老街摊棚与车马剪影（z=-9，不遮挡回廊通行 z=-8）
+    for (let x = -7; x <= -1; x++) {
+      v.set(x, 16, -9, ROSEWOOD);
+      if (x === -6 || x === -4 || x === -2) v.set(x, 17, -9, CLAY_FIG); // 泥黄陶俑人物
+      if (x === -5) v.set(x, 17, -9, NANMU_L).set(x, 18, -9, C.RED);      // 街市货摊与红布棚
+      if (x === -3) v.set(x, 17, -9, NANMU_D).set(x, 18, -9, CLAY_FIG);   // 车马行人剪影
+      if (x === -1) v.set(x, 17, -9, CLAY_FIG);
+    }
+    glow.set(-4, 19, -9, C.GLOW_WARM); // 陶艺馆顶部洗墙暖光
+
+    // 2F 东回廊登 3F 木梯（x=5..6, z=4..0 逐级向北升至 y=20，一步踏上 3F y=21 楼板，留出 x=7 东廊畅通！）
+    for (let step = 0; step < 5; step++) {
+      const sz = 4 - step;
+      const sy = 16 + step;
+      v.box(5, sy, sz, 6, sy, sz, C.WOOD_L);
     }
 
     // 室内中庭暖光宫灯（一层廊下与二层挑空天井四角，照亮室内大屏与拼花）
@@ -348,6 +379,19 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
   }
 
   // 3) 中部四层腰檐主阁（第 2..5 重正檐：fi = 0..3，适度收分 eave=2 保证即使走到石阶脚下 25m 近距仰视也 0 遮挡！）+ 顶层高敞观景主阁
+  // 全楼 2F~7F 室内全掏空并由室内木梯与观光电梯逐层贯通：2F 陶艺馆回廊 → 3F 艺术茶室与《日月同辉》壁画 → 4F 泰山玉雕展厅 → 5F 奇石化石展厅 → 顶层云端茶社直通 360° 室外观景廊！
+  const UPPER_MARBLE_BLK = 0x26292f;
+  const UPPER_ROSEWOOD = 0x521f18;
+  const UPPER_CREAM = 0xede6d6;
+  const UPPER_GOLD = 0xd9a841;
+  const UPPER_JADE = 0x4ca66b;
+  const UPPER_JADE_DARK = 0x265942;
+  const UPPER_SUN_RED = 0xd6452c;
+  const UPPER_MOON_SILVER = 0xe8eef5;
+  const UPPER_FOSSIL_SAND = 0xcbb894;
+  const UPPER_STONE_INK = 0x3b3d42;
+  const UPPER_NANMU = 0xb8814c;
+
   const upperFloors = [
     { y0: 15, h: 6, rx: 10, rz: 14, eave: 2, hasWaistEave: true },
     { y0: 21, h: 6, rx: 9,  rz: 13, eave: 2, hasWaistEave: true, hasMidPlaque: true },
@@ -363,7 +407,7 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
     const crx = fi === 4 ? 5 : f.rx - 2; // 顶层退缩核心墙至 ±5，留出宽敞无阻 360° 观景平座回廊
     const crz = f.rz - 3;
 
-    const dst = fi >= 1 ? vUpper : v;
+    const dst = fi === 0 ? v : (fi <= 2 ? vMid : vUpper);
     if (fi === 0) {
       // 二层中庭挑空层：外部保留平座廊道，内部 x∈[-7,7], z∈[-10,10] 掏空作为中庭挑空空间，顶面 y=20 设采光天窗
       for (let x = -f.rx; x <= f.rx; x++) {
@@ -394,15 +438,129 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
         }
       }
     } else {
-      dst.box(-f.rx, f.y0, -f.rz, f.rx, f.y0, f.rz, C.WOOD);
+      // 3F~顶层楼板：为下一层上来的室内木梯留出楼梯口净空
+      for (let x = -f.rx; x <= f.rx; x++) {
+        for (let z = -f.rz; z <= f.rz; z++) {
+          // 3F (fi=1) 留 2F 东廊楼梯口 x∈[5,6], z∈[0,4]；4F/5F/顶层 (fi>=2) 留南侧楼梯口 x∈[-1,3], z∈[5,6]
+          if (fi === 1 && x >= 5 && x <= 6 && z >= 0 && z <= 4) continue;
+          if (fi >= 2 && x >= -1 && x <= 3 && z >= 5 && z <= 6) continue;
+          const isInner = Math.abs(x) < crx && Math.abs(z) < crz;
+          let floorCol = C.WOOD;
+          if (isInner) {
+            if (fi === 1 || fi === 4) floorCol = C.WOOD_L; // 3F 艺术茶室与顶层茶社铺暖木地板
+            else floorCol = (Math.abs(x) === crx - 1 || Math.abs(z) === crz - 1) ? C.STONE : UPPER_MARBLE_BLK; // 4F/5F 展厅铺深灰石地+浅石收边
+          }
+          dst.set(x, f.y0, z, floorCol);
+        }
+      }
 
-      dst.box(-crx, f.y0 + 1, -crz, crx, yTop, crz, (x, y, z) => {
-        const onWall = Math.abs(x) === crx || Math.abs(z) === crz;
-        if (!onWall) return BRONZE_WALL;
-        if (y === yTop) return BRONZE_TRIM;
-        if (y > f.y0 + 1 && y < yTop && (((x + z) % 2) === 0)) return C.WIN_DARK;
-        return BRONZE_COL;
-      });
+      // 3F~顶层核心外墙（内部完全掏空，顶层东西两面留 3m×4m 敞开门洞直通 360° 室外观景回廊！）
+      for (let x = -crx; x <= crx; x++) {
+        for (let z = -crz; z <= crz; z++) {
+          const onWall = Math.abs(x) === crx || Math.abs(z) === crz;
+          if (!onWall) continue;
+          const isTopDoor = fi === 4 && Math.abs(x) === crx && Math.abs(z) <= 1;
+          for (let y = f.y0 + 1; y <= yTop; y++) {
+            if (isTopDoor && y <= f.y0 + 4) continue; // 顶层东西观景门洞
+            if (y === yTop) dst.set(x, y, z, BRONZE_TRIM);
+            else if (y > f.y0 + 1 && y < yTop && (((x + z) % 2) === 0)) dst.set(x, y, z, C.WIN_DARK);
+            else dst.set(x, y, z, BRONZE_COL);
+          }
+        }
+      }
+
+      // 室内逐层登楼木梯（3F→4F、4F→5F、5F→顶层，均设于南侧 z=5..6，x=3..-1，步高 1m）
+      if (fi >= 1 && fi <= 3) {
+        for (let step = 0; step < 5; step++) {
+          const sx = 3 - step;
+          const sy = f.y0 + 1 + step;
+          dst.box(sx, sy, 5, sx, sy, 6, C.WOOD_L);
+        }
+      }
+
+      // 各层室内展陈与防坠护栏
+      if (fi === 1) {
+        // === 3F：艺术茶室 + 西墙《日月同辉》大型壁画 + 南北壁「明湖八景」书画 ===
+        // 2F→3F 楼梯口防坠护栏（留 z=-1 出口畅通）
+        dst.box(4, f.y0 + 1, 0, 4, f.y0 + 1, 4, C.RED);
+        dst.box(5, f.y0 + 1, 5, 6, f.y0 + 1, 5, C.RED);
+        // 西墙巨幅壁画《日月同辉》（x=-6, z∈[-4,4], y=22..25）
+        for (let z = -4; z <= 4; z++) {
+          for (let y = f.y0 + 1; y <= f.y0 + 4; y++) {
+            const isBorder = Math.abs(z) === 4 || y === f.y0 + 1 || y === f.y0 + 4;
+            let col = UPPER_ROSEWOOD;
+            if (!isBorder) {
+              if (y >= f.y0 + 3 && z <= -1) col = (z === -2) ? UPPER_SUN_RED : UPPER_GOLD; // 左侧金红旭日
+              else if (y >= f.y0 + 3 && z >= 1) col = (z === 2) ? UPPER_MOON_SILVER : UPPER_CREAM; // 右侧皎洁明月
+              else col = ((z + y) & 1) ? UPPER_JADE_DARK : UPPER_NANMU; // 底部山海祥云
+            }
+            dst.set(-6, y, z, col);
+          }
+        }
+        glow.set(-5, f.y0 + 4, -3, C.GLOW_WARM).set(-5, f.y0 + 4, 3, C.GLOW_WARM);
+        // 南北两壁「明湖八景」书画挂轴
+        for (const sz of [-9, 9]) {
+          for (const cx of [-4, 0, 4]) {
+            dst.box(cx - 1, f.y0 + 2, sz, cx + 1, f.y0 + 4, sz, (x, y) =>
+              (y === f.y0 + 2 || y === f.y0 + 4) ? UPPER_ROSEWOOD : ((x === cx) ? UPPER_JADE : UPPER_CREAM));
+          }
+        }
+        // 中式红木茶室雅座（2 组茶桌 + 茶壶）
+        dst.box(-2, f.y0 + 1, -4, -1, f.y0 + 1, -3, UPPER_ROSEWOOD).set(-2, f.y0 + 2, -4, UPPER_CREAM);
+        dst.box(2, f.y0 + 1, -6, 3, f.y0 + 1, -5, UPPER_ROSEWOOD).set(2, f.y0 + 2, -6, UPPER_JADE);
+        // 3F 西南电梯门
+        dst.box(-6, f.y0 + 1, 7, -6, f.y0 + 3, 8, BRONZE_TRIM).box(-6, f.y0 + 1, 7, -6, f.y0 + 2, 7, C.WIN_DARK);
+        glow.set(-5, f.y0 + 4, 7, C.GLOW_WARM);
+        // 3F 暖光宫灯
+        for (const lx of [-3, 3]) for (const lz of [-4, 3]) glow.set(lx, yTop, lz, C.LANTERN);
+      } else if (fi === 2) {
+        // === 4F：泰山玉雕展厅（镇馆泰山玉雕玉玺碑 + 四组玉器展柜）===
+        dst.box(-1, f.y0 + 1, 4, 3, f.y0 + 1, 4, C.RED); // 3F→4F 楼梯口北栏
+        // 镇馆核心：泰山玉雕玉玺碑（x=-1..1, z=-3..-1）
+        dst.box(-1, f.y0 + 1, -3, 1, f.y0 + 1, -1, C.MARBLE);
+        dst.box(0, f.y0 + 2, -2, 0, f.y0 + 4, -2, UPPER_JADE_DARK);
+        dst.set(-1, f.y0 + 2, -2, UPPER_JADE).set(1, f.y0 + 2, -2, UPPER_JADE).set(0, f.y0 + 4, -1, UPPER_JADE);
+        dst.box(-1, f.y0 + 1, 0, 1, f.y0 + 1, 0, C.RED); // 前方隔离红栏
+        glow.set(0, yTop, -2, C.GLOW_WARM);
+        // 东西两侧玉雕展柜
+        for (const sx of [-5, 5]) {
+          dst.box(sx, f.y0 + 1, -4, sx, f.y0 + 1, -2, UPPER_ROSEWOOD);
+          dst.set(sx, f.y0 + 2, -3, UPPER_JADE).set(sx, f.y0 + 3, -3, UPPER_CREAM);
+          dst.box(sx, f.y0 + 1, 1, sx, f.y0 + 1, 2, UPPER_ROSEWOOD);
+          dst.set(sx, f.y0 + 2, 1, UPPER_JADE_DARK).set(sx, f.y0 + 2, 2, UPPER_JADE);
+        }
+        // 4F 西南电梯门
+        dst.box(-6, f.y0 + 1, 6, -6, f.y0 + 3, 7, BRONZE_TRIM).box(-6, f.y0 + 1, 6, -6, f.y0 + 2, 6, C.WIN_DARK);
+        glow.set(-5, f.y0 + 4, 6, C.GLOW_WARM);
+        for (const lx of [-3, 3]) for (const lz of [-3, 2]) glow.set(lx, yTop, lz, C.LANTERN);
+      } else if (fi === 3) {
+        // === 5F：奇石化石展厅（镇馆雄狮钟乳石 + 化石/灵璧石/水晶展柜）===
+        dst.box(-1, f.y0 + 1, 4, 3, f.y0 + 1, 4, C.RED); // 4F→5F 楼梯口北栏
+        // 镇馆核心：雄狮钟乳石奇石（x=-1..1, z=-3..-1）
+        dst.box(-1, f.y0 + 1, -3, 1, f.y0 + 1, -1, UPPER_ROSEWOOD);
+        dst.box(-1, f.y0 + 2, -2, 1, f.y0 + 2, -2, UPPER_FOSSIL_SAND);
+        dst.set(0, f.y0 + 3, -2, UPPER_FOSSIL_SAND).set(-1, f.y0 + 3, -2, UPPER_CREAM).set(0, f.y0 + 4, -2, UPPER_CREAM);
+        glow.set(0, yTop, -2, C.GLOW_WARM);
+        // 两侧化石真品与奇石展柜
+        dst.box(-4, f.y0 + 1, -4, -4, f.y0 + 1, -2, UPPER_ROSEWOOD).set(-4, f.y0 + 2, -3, UPPER_STONE_INK).set(-4, f.y0 + 3, -3, UPPER_STONE_INK);
+        dst.box(4, f.y0 + 1, -4, 4, f.y0 + 1, -2, UPPER_ROSEWOOD).set(4, f.y0 + 2, -3, UPPER_FOSSIL_SAND).set(4, f.y0 + 3, -3, UPPER_CREAM);
+        dst.box(-4, f.y0 + 1, 1, -4, f.y0 + 1, 2, UPPER_ROSEWOOD).set(-4, f.y0 + 2, 1, UPPER_MOON_SILVER);
+        dst.box(4, f.y0 + 1, 1, 4, f.y0 + 1, 2, UPPER_ROSEWOOD).set(4, f.y0 + 2, 1, UPPER_GOLD);
+        // 5F 西北电梯门
+        dst.box(-5, f.y0 + 1, -6, -5, f.y0 + 3, -5, BRONZE_TRIM).box(-5, f.y0 + 1, -6, -5, f.y0 + 2, -6, C.WIN_DARK);
+        glow.set(-4, f.y0 + 4, -6, C.GLOW_WARM);
+        for (const lx of [-2, 2]) for (const lz of [-3, 2]) glow.set(lx, yTop, lz, C.LANTERN);
+      } else if (fi === 4) {
+        // === 顶层（6/7F）：云端观景茶社（东西门洞直通 360° 室外回廊）===
+        // 5F→顶层楼梯口防护栏（留西侧 x=-2 出口畅通）
+        dst.box(-1, f.y0 + 1, 4, 4, f.y0 + 1, 4, C.RED);
+        dst.box(4, f.y0 + 1, 5, 4, f.y0 + 1, 6, C.RED);
+        // 北侧云端品茗茶台与木凳
+        dst.box(-1, f.y0 + 1, -4, 1, f.y0 + 1, -3, UPPER_ROSEWOOD);
+        dst.set(0, f.y0 + 2, -3, UPPER_JADE).set(-1, f.y0 + 2, -4, UPPER_CREAM);
+        dst.set(-2, f.y0 + 1, -3, UPPER_NANMU).set(2, f.y0 + 1, -3, UPPER_NANMU);
+        for (const lx of [-2, 2]) for (const lz of [-3, 3]) glow.set(lx, yTop - 1, lz, C.LANTERN);
+      }
     }
 
     // 平座连续铜雕栏板与外圈深灰古铜檐柱 + 铜斗拱（连续栏板贴合实景铜栏且消除孤立柱冗余侧面）
@@ -510,7 +668,8 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
 
   const group = new THREE.Group();
   group.add(v.mesh(solidMat, 0.025, glow, 0));
-  group.add(vUpper.mesh(solidMat, 0.025, glow));
+  group.add(vMid.mesh(solidMat, 0, glow));
+  group.add(vUpper.mesh(solidMat, 0, glow));
 
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -576,12 +735,48 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
   interiorScreenPlaque.position.set(-3.82, 15.8, 0.5);
   interiorScreenPlaque.rotation.y = Math.PI / 2;
 
-  group.add(crEastUpper, crEastLower, interiorScreenPlaque);
+  // 各层室内展厅主题横匾（2F 老残游记陶艺馆 / 3F 日月同辉 / 4F 泰山玉雕 / 5F 奇石化石展 / 顶层 云端茶社）
+  const interiorPotteryPlaque = createSignboard({
+    title: '老残游记陶艺馆', width: 3.6, height: 0.9,
+    bgColor: '#24140d', borderColor: '#d9a738', textColor: '#f7d87c', seal: '', emissiveIntensity: 0.22,
+  });
+  interiorPotteryPlaque.position.set(-3.5, 19.35, -8.85);
+
+  const interiorSunMoonPlaque = createSignboard({
+    title: '日月同辉', width: 3.2, height: 0.85,
+    bgColor: '#24140d', borderColor: '#d9a738', textColor: '#f7d87c', seal: '', emissiveIntensity: 0.22,
+  });
+  interiorSunMoonPlaque.position.set(-4.85, 25.4, 0.5);
+  interiorSunMoonPlaque.rotation.y = Math.PI / 2;
+
+  const interiorJadePlaque = createSignboard({
+    title: '泰山玉雕展', width: 3.0, height: 0.85,
+    bgColor: '#122920', borderColor: '#d9a738', textColor: '#e8f5d6', seal: '', emissiveIntensity: 0.22,
+  });
+  interiorJadePlaque.position.set(0.5, 31.4, -7.85);
+
+  const interiorStonePlaque = createSignboard({
+    title: '奇石化石展', width: 3.0, height: 0.85,
+    bgColor: '#1f1b18', borderColor: '#d9a738', textColor: '#f7d87c', seal: '', emissiveIntensity: 0.22,
+  });
+  interiorStonePlaque.position.set(0.5, 37.4, -6.85);
+
+  const interiorTeaPlaque = createSignboard({
+    title: '云端茶社', width: 2.8, height: 0.85,
+    bgColor: '#24140d', borderColor: '#d9a738', textColor: '#f7d87c', seal: '', emissiveIntensity: 0.22,
+  });
+  interiorTeaPlaque.position.set(0.5, 44.2, -5.85);
+
+  group.add(
+    crEastUpper, crEastLower, interiorScreenPlaque,
+    interiorPotteryPlaque, interiorSunMoonPlaque, interiorJadePlaque, interiorStonePlaque, interiorTeaPlaque,
+  );
 
   const snowMesh = buildSnowCap(v, 4);
+  const snowMid = buildSnowCap(vMid, 4);
   const snowUpper = buildSnowCap(vUpper, 4);
-  group.add(snowMesh, snowUpper);
-  snowMeshes.push(snowMesh, snowUpper);
+  group.add(snowMesh, snowMid, snowUpper);
+  snowMeshes.push(snowMesh, snowMid, snowUpper);
 
   // 虚拟点光源描述：由 SkyAndLighting 全局 2 盏动态 PointLight 池统一接管，避免 6 盏常驻光源污染全部 PBR Shader
   const light = {
@@ -594,6 +789,7 @@ export function buildChaoranPavilion(solidMat, collider, snowMeshes, skipVisualA
 
   group.position.set(512, 3, -70);
   // 渲染分网（保 Uint16 索引压体积），碰撞合回同一 Vox 整体注册（保持单建筑语义零重叠）
+  for (const [k, col] of vMid.m) v.m.set(k, col);
   for (const [k, col] of vUpper.m) v.m.set(k, col);
   collider.registerVox(v, 512, 3, -70);
   return { group, glowMat, light };

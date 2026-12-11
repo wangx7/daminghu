@@ -143,6 +143,7 @@ export interface RooftopViewpoint {
 /** 精选绝佳楼顶/高台观景烟花机位（任意时刻一键登顶，支持全图任意地方放烟花看风景） */
 export const ROOFTOP_VIEWPOINTS: readonly RooftopViewpoint[] = [
   { id: 'roof_chaoran', name: '超然楼高台', subtitle: '43m 俯瞰全湖与小东湖', x: 519, y: 43.05, z: -69.5, yaw: -Math.PI / 2 },
+  { id: 'chaoran_hall', name: '超然楼大厅', subtitle: '泉城揽胜木雕 · 七层展馆直达', x: 517.5, y: 11.05, z: -69.5, yaw: -Math.PI / 2 },
   { id: 'roof_beijige', name: '北极阁高台', subtitle: '北岸制高点望历下亭', x: 130, y: 12.1, z: -351, yaw: 0 },
   { id: 'roof_huibo', name: '汇波楼城头', subtitle: '汇波晚照与古城墙视角', x: 498, y: 16.5, z: -319, yaw: -0.4 },
   { id: 'roof_huxin', name: '湖心岛 · 湖心亭', subtitle: '星核魔方棋牌 + 二层 360° 观景露台', x: -242, y: 2.2, z: -56, yaw: Math.PI },

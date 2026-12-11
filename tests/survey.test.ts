@@ -389,7 +389,7 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.collidesBox(527.5, 11.02, -69.5, 0.38, 1.4), false, 'Chaoran 1F porch should be walkable');
     assert.equal(collider.hasGroundSupport(519.0, 43.02, -69.5, 0.38), true, 'Chaoran 7F gallery should support standing');
     assert.equal(collider.collidesBox(519.0, 43.02, -69.5, 0.38, 1.4), false, 'Chaoran 7F gallery should be walkable');
-    // 超然楼可进入中庭大厅：东/西正门可通行、黑大理石拼花中庭可站立、《泉城揽胜》大屏防穿屏、二层回廊可走、3~6层主阁仍实心
+    // 超然楼全楼 1F~顶层可进入展馆：东/西正门可通行、1F 拼花中庭可站立、《泉城揽胜》大屏防穿屏、2F~5F 与顶层云端茶社全层掏空可步入且电梯落点畅通
     assert.equal(collider.collidesBox(524.0, 11.02, -69.5, 0.38, 1.4), false, 'Chaoran east doorway should be open for entry');
     assert.equal(collider.collidesBox(502.0, 11.02, -69.5, 0.38, 1.4), false, 'Chaoran west doorway should be open');
     assert.equal(collider.hasGroundSupport(515.0, 11.02, -69.5, 0.38), true, 'Chaoran 1F atrium floor should support standing');
@@ -397,7 +397,18 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.isSolid(507.5, 14.0, -69.5), true, 'Chaoran interior woodcarving screen should be solid');
     assert.equal(collider.hasGroundSupport(519.5, 19.02, -69.5, 0.38), true, 'Chaoran 2F gallery should support standing');
     assert.equal(collider.collidesBox(519.5, 19.02, -69.5, 0.38, 1.4), false, 'Chaoran 2F gallery should be walkable');
-    assert.equal(collider.isSolid(513, 28, -69.5), true, 'Chaoran upper tower core (3F-6F) should remain solid');
+    // 3F 艺术茶室 / 4F 泰山玉雕展厅 / 5F 奇石化石展厅 / 顶层云端茶社均可站立、净空无阻且顶层东西门洞直通 360° 室外观景廊
+    for (const [floorName, fy] of [
+      ['3F tea & mural hall', 25.02],
+      ['4F Taishan jade hall', 31.02],
+      ['5F stone & fossil hall', 37.02],
+      ['Top cloud tea house', 43.02],
+    ] as const) {
+      assert.equal(collider.hasGroundSupport(509.5, fy, -69.5, 0.38), true, `Chaoran ${floorName} should support standing`);
+      assert.equal(collider.collidesBox(509.5, fy, -69.5, 0.38, 1.4), false, `Chaoran ${floorName} should be walkable`);
+    }
+    assert.equal(collider.collidesBox(517.5, 43.02, -69.5, 0.38, 1.4), false, 'Chaoran top east doorway to 360 gallery should be open');
+    assert.equal(collider.collidesBox(507.5, 43.02, -69.5, 0.38, 1.4), false, 'Chaoran top west doorway to 360 gallery should be open');
 
     // 3) 北极阁：南石阶全程连续可攀登，高台顶可站立，南门敞开，后墙实心
     for (let z = -340; z <= -331; z += 1.0) {

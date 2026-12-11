@@ -196,7 +196,7 @@ test('divination & quiz fixes: moving-line topicAdvice consistency, BaZi date cl
   assert.equal(bzStrongFavorable.fortune, '上上签');
 
   // 5) 古诗出题支持排除最近已出题 ID，避免连续抽到同一题
-  const exclude = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'];
+  const exclude = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11', 'p13', 'p14'];
   const picked = pickQuizQuestion('poetry', exclude);
   assert.equal(picked.id, 'p12');
 });
