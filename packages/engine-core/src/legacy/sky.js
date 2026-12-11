@@ -66,13 +66,13 @@ export const TIME_PRESETS = {
   },
   evening: {
     name: TIME_PERIOD_LABELS.evening,
-    skyTop: 0x091534, skyMid: 0x162b56, skyHor: 0x294478,
-    fog: 0x1d3560,
-    sunColor: 0xb2cdfc, sunIntensity: 0.94, sunPos: [-110, 175, 110],
-    hemiSky: 0x6285cc, hemiGround: 0x324768, hemiIntensity: 1.04,
-    waterShallow: 0x1e4068, waterDeep: 0x102544,
-    cloudColor: 0x3b578c, cloudOpacity: 0.45,
-    nightFactor: 0.92, lampFactor: 1.0, starBoost: 0.78, bloomStrength: 0.34,
+    skyTop: 0x061028, skyMid: 0x102248, skyHor: 0x223b6c,
+    fog: 0x182d54,
+    sunColor: 0xb2cdfc, sunIntensity: 0.92, sunPos: [-110, 175, 110],
+    hemiSky: 0x5c80c8, hemiGround: 0x2c4060, hemiIntensity: 0.96,
+    waterShallow: 0x1b3b62, waterDeep: 0x0d213d,
+    cloudColor: 0x344e82, cloudOpacity: 0.36,
+    nightFactor: 0.94, lampFactor: 1.0, starBoost: 1.08, bloomStrength: 0.42,
   },
   midnight: {
     name: TIME_PERIOD_LABELS.midnight,
@@ -81,8 +81,8 @@ export const TIME_PRESETS = {
     sunColor: 0x98bdf7, sunIntensity: 0.72, sunPos: [-85, 185, 130],
     hemiSky: 0x4a6aa8, hemiGround: 0x22334f, hemiIntensity: 0.84,
     waterShallow: 0x132b4a, waterDeep: 0x09172e,
-    cloudColor: 0x243860, cloudOpacity: 0.32,
-    nightFactor: 1.0, lampFactor: 0.22, starBoost: 1.38, bloomStrength: 0.26,
+    cloudColor: 0x243860, cloudOpacity: 0.26,
+    nightFactor: 1.0, lampFactor: 0.22, starBoost: 1.45, bloomStrength: 0.3,
   },
 };
 
@@ -108,6 +108,8 @@ export class SkyAndLighting {
    */
   constructor(scene, renderer, camera, waterUniforms, chaoran, initialQuality = 'high', initialMode = null) {
     this.scene = scene;
+    this.renderer = renderer;
+    this.camera = camera;
     this.waterUniforms = waterUniforms;
     this.chaoran = chaoran;
     this.quality = initialQuality;
@@ -210,8 +212,8 @@ export class SkyAndLighting {
             float n = fbmCloud(cuv);
             float cloudMask = smoothstep(0.54, 0.78, n) * smoothstep(0.04, 0.22, h) * (1.0 - smoothstep(0.65, 0.95, h));
             vec3 cloudCol = mix(vec3(1.0, 0.98, 0.96), uHor * 1.15, 0.35);
-            cloudCol = mix(cloudCol, vec3(0.14, 0.22, 0.38), uNight * 0.88);
-            col = mix(col, cloudCol, cloudMask * (0.58 - uNight * 0.30));
+            cloudCol = mix(cloudCol, vec3(0.11, 0.18, 0.34), uNight * 0.90);
+            col = mix(col, cloudCol, cloudMask * (0.56 - uNight * 0.40));
           }
 
           // 太阳光盘与丁达尔柔和光晕（仅白昼/晨昏显现，雨雪厚云时自动柔化隐去）
@@ -224,29 +226,14 @@ export class SkyAndLighting {
             col += uSunColor * (halo + disc * 1.15) * uSunVisible * skyClarity;
           }
 
-          // 深夜/新月柔光星河带（雨雪阴云遮挡星空；晴夜月弱时星河璀璨）
-          float starPresence = smoothstep(0.32, 0.92, uNight) * max(0.35, uStarBoost) * (1.18 - uMoonIllum * 0.32 * uMoonVisible) * skyClarity;
-          if (starPresence > 0.05 && h > 0.05) {
+          // 夜晚/深夜柔光星河带（雨雪阴云遮挡星空；晴夜与微雪夜均可见柔和星汉，清晰繁星由独立 Points 星穹呈现）
+          float starClarity = 1.0 - smoothstep(0.45, 0.96, uWeatherDim) * 0.88;
+          float starPresence = smoothstep(0.28, 0.88, uNight) * max(0.35, uStarBoost) * (1.16 - uMoonIllum * 0.24 * uMoonVisible) * starClarity;
+          if (starPresence > 0.05 && h > 0.04) {
             float mwPlane = abs(dot(d, normalize(vec3(0.58, 0.36, -0.73))));
-            float mwBand = exp(-mwPlane * mwPlane * 16.0) * smoothstep(0.08, 0.38, h);
+            float mwBand = exp(-mwPlane * mwPlane * 14.0) * smoothstep(0.06, 0.34, h);
             float mwTex = fbmCloud(d.xz * 2.8 + vec2(3.1, 7.4));
-            col += vec3(0.16, 0.24, 0.44) * mwBand * (0.35 + 0.65 * mwTex) * starPresence * 0.38;
-
-            // 细腻圆点繁星闪烁（多层密度：亮星 + 深夜微星）
-            vec3 starGrid = d * 240.0;
-            vec3 cell = floor(starGrid);
-            vec3 local = fract(starGrid) - 0.5;
-            float r = hash31(cell);
-            float starCutoff = mix(0.988, 0.978, clamp(uStarBoost - 0.5, 0.0, 1.0));
-            if (r > starCutoff) {
-              vec3 jitter = vec3(hash31(cell + 7.1), hash31(cell + 13.7), hash31(cell + 29.3)) - 0.5;
-              float dist = length(local - jitter * 0.45);
-              float starRadius = mix(0.09, 0.22, fract(r * 137.5));
-              float dotGlow = smoothstep(starRadius, 0.0, dist);
-              float tw = 0.58 + 0.42 * sin(uTime * (2.0 + fract(r * 53.0) * 2.6) + r * 900.0);
-              vec3 starCol = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 0.93, 0.78), fract(r * 97.3));
-              col += starCol * dotGlow * tw * starPresence * smoothstep(0.05, 0.22, h);
-            }
+            col += vec3(0.18, 0.28, 0.52) * mwBand * (0.35 + 0.65 * mwTex) * starPresence * 0.46;
           }
 
           // 物理月相渲染：用球面法线 N·uMoonLightDir 精确呈现蛾眉/上弦/凸月/满月/下弦/残月，绝不画反！
@@ -304,6 +291,9 @@ export class SkyAndLighting {
     this.skyDome.renderOrder = 1;
     this.skyDome.frustumCulled = false;
     scene.add(this.skyDome);
+
+    // 1b. 独立清晰璀璨星穹（1050 颗多星等闪烁繁星，屏幕像素级圆润星芒 + 无限远深度，绝不穿透建筑且白昼零 DrawCall）
+    this._initStarField(scene);
 
     // 2. 主光源与柔和环境光
     this.hemi = new THREE.HemisphereLight(0xa6dcff, 0x5d7d52, 0.84);
@@ -368,6 +358,178 @@ export class SkyAndLighting {
     };
   }
 
+  _initStarField(scene) {
+    const STAR_COUNT = 1550;
+    const RADIUS = 1800;
+    const positions = new Float32Array(STAR_COUNT * 3);
+    const sizes = new Float32Array(STAR_COUNT);
+    const colors = new Float32Array(STAR_COUNT * 3);
+    const seeds = new Float32Array(STAR_COUNT);
+
+    // 确定性伪随机，保证每次打开星空星座分布一致且美观
+    let rngState = 20260517;
+    const rand = () => {
+      rngState = (rngState * 1664525 + 1013904223) >>> 0;
+      return rngState / 4294967296;
+    };
+
+    // 银河平面法向（与 skyDome 银河带对齐）与正交基
+    const mwNormal = new THREE.Vector3(0.58, 0.36, -0.73).normalize();
+    const mwU = new THREE.Vector3(0, 1, 0).cross(mwNormal).normalize();
+    const mwV = new THREE.Vector3().crossVectors(mwNormal, mwU).normalize();
+    const dir = new THREE.Vector3();
+
+    // 4 种自然天文星色（银白、微蓝、暖金、淡琥珀）
+    const palette = [
+      [0.96, 0.98, 1.0],
+      [0.78, 0.89, 1.0],
+      [1.0, 0.93, 0.76],
+      [1.0, 0.84, 0.68],
+    ];
+
+    for (let i = 0; i < STAR_COUNT; i++) {
+      if (i < 420) {
+        // 银河带加密星群（始终保证地平线以上 y >= 0.045）
+        for (let tries = 0; tries < 8; tries++) {
+          const ang = rand() * Math.PI * 2;
+          const spread = (rand() + rand() - 1.0) * 0.24;
+          dir
+            .copy(mwU)
+            .multiplyScalar(Math.cos(ang))
+            .addScaledVector(mwV, Math.sin(ang))
+            .addScaledVector(mwNormal, spread)
+            .normalize();
+          if (dir.y >= 0.045) break;
+          dir.y = Math.abs(dir.y) + 0.05;
+          dir.normalize();
+        }
+      } else {
+        // 全天穹均匀散布（含低空地平线以上至天顶，确保平视古楼时背景夜空星光点点）
+        const y = 0.04 + Math.pow(rand(), 1.15) * 0.95;
+        const rHor = Math.sqrt(Math.max(0, 1 - y * y));
+        const theta = rand() * Math.PI * 2;
+        dir.set(Math.cos(theta) * rHor, y, Math.sin(theta) * rHor);
+      }
+
+      positions[i * 3] = dir.x * RADIUS;
+      positions[i * 3 + 1] = dir.y * RADIUS;
+      positions[i * 3 + 2] = dir.z * RADIUS;
+
+      // 三档星等尺寸：约 95 颗一等亮星 + 420 颗二等星座星 + 1035 颗细碎星辰
+      const tier = rand();
+      if (tier > 0.938) {
+        sizes[i] = 6.2 + rand() * 3.0;
+      } else if (tier > 0.66) {
+        sizes[i] = 3.4 + rand() * 2.1;
+      } else {
+        sizes[i] = 1.8 + rand() * 1.4;
+      }
+
+      const cIdx = tier > 0.92 ? (rand() > 0.48 ? 2 : 1) : Math.floor(rand() * palette.length);
+      const col = palette[cIdx];
+      colors[i * 3] = col[0];
+      colors[i * 3 + 1] = col[1];
+      colors[i * 3 + 2] = col[2];
+      seeds[i] = rand();
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+
+    this.starUniforms = {
+      uTime: { value: 0.0 },
+      uOpacity: { value: 0.0 },
+      uPixelRatio: { value: this._getComposerPixelRatio() },
+    };
+
+    const starMat = new THREE.ShaderMaterial({
+      uniforms: this.starUniforms,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      depthFunc: THREE.LessEqualDepth,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */`
+        attribute float aSize;
+        attribute vec3 aColor;
+        attribute float aSeed;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        varying float vSize;
+        varying float vHorizon;
+        void main() {
+          vec3 dir = normalize(position);
+          vHorizon = smoothstep(0.035, 0.16, dir.y);
+          float speed = 1.4 + aSeed * 2.4;
+          float wave = sin(uTime * speed + aSeed * 62.8318);
+          vTwinkle = 0.68 + 0.32 * wave;
+          vColor = aColor;
+          vSize = aSize;
+          vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = pos.xyww;
+          gl_PointSize = aSize * uPixelRatio * (0.9 + 0.16 * wave);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        varying float vSize;
+        varying float vHorizon;
+        void main() {
+          vec2 p = gl_PointCoord - 0.5;
+          float r = length(p) * 2.0;
+          if (r > 1.0) discard;
+          // 锐利星核 + 柔和星晕 + 亮星十字微芒
+          float core = exp(-r * r * 14.0);
+          float halo = exp(-r * r * 3.8) * 0.48;
+          float crossRay = 0.0;
+          if (vSize > 4.8) {
+            float ax = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 4.8);
+            float ay = exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 4.8);
+            crossRay = (ax + ay) * 0.42;
+          }
+          float intensity = (core + halo + crossRay) * vTwinkle * vHorizon * uOpacity;
+          if (intensity < 0.008) discard;
+          // 一等亮星轻微过曝以触发夜间柔和星芒 Bloom
+          float heroBoost = vSize > 5.0 ? 1.28 : 1.0;
+          gl_FragColor = vec4(vColor * heroBoost * intensity, clamp(intensity, 0.0, 1.0));
+        }
+      `,
+    });
+
+    this.starField = new THREE.Points(geo, starMat);
+    this.starField.name = 'NightStarField';
+    this.starField.renderOrder = 2;
+    this.starField.frustumCulled = false;
+    this.starField.visible = false;
+    scene.add(this.starField);
+  }
+
+  _syncStarFieldOpacity() {
+    if (!this.starUniforms || !this.starField) return;
+    const uNight = this.skyUniforms.uNight.value;
+    const uStarBoost = this.skyUniforms.uStarBoost.value;
+    const uWeatherDim = this.skyUniforms.uWeatherDim.value;
+    const uMoonIllum = this.skyUniforms.uMoonIllum.value;
+    const uMoonVisible = this.skyUniforms.uMoonVisible.value;
+
+    // 仅在厚云大雨/暴雪天气强遮挡；晴夜与微雪清夜仍可见清晰繁星
+    const weatherClear = 1.0 - Math.max(0, (uWeatherDim - 0.35) / 0.65) * 0.88;
+    const nightWeight = Math.max(0, Math.min(1, (uNight - 0.22) / 0.64));
+    const moonSoften = 1.0 - uMoonIllum * uMoonVisible * 0.18;
+    const opacity = Math.min(1.25, nightWeight * Math.max(0.35, uStarBoost) * weatherClear * moonSoften);
+
+    this.starUniforms.uOpacity.value = opacity;
+    this.starUniforms.uPixelRatio.value = this._getComposerPixelRatio();
+    this.starField.visible = opacity > 0.01;
+  }
+
   _syncBloomStrength() {
     if (!this.bloomPass) return;
     const base = TIME_PRESETS[this.mode]?.bloomStrength ?? 0.2;
@@ -410,7 +572,7 @@ export class SkyAndLighting {
 
   _getComposerPixelRatio() {
     const cap = this.quality === 'ultra' ? 2.35 : this.quality === 'high' ? 1.9 : this.quality === 'medium' ? 1.45 : 1.0;
-    return Math.min(this.renderer.getPixelRatio(), cap);
+    return Math.min(this.renderer?.getPixelRatio?.() ?? 1, cap);
   }
 
   registerDynamicLight(source) {
@@ -440,6 +602,9 @@ export class SkyAndLighting {
     const { bw, bh } = this._computeBloomSize(w, h);
     this.bloomPass.setSize(bw, bh);
     this._syncBloomStrength();
+    if (this.starUniforms) {
+      this.starUniforms.uPixelRatio.value = this._getComposerPixelRatio();
+    }
   }
 
   getModeName() {
@@ -571,6 +736,7 @@ export class SkyAndLighting {
     }
 
     this._forceShadowUpdate = true;
+    this._syncStarFieldOpacity();
     return astro;
   }
 
@@ -695,6 +861,7 @@ export class SkyAndLighting {
     this.skyUniforms.uNight.value = p.nightFactor;
     this.skyUniforms.uStarBoost.value = p.starBoost;
     this.skyUniforms.uWeatherDim.value = weatherDim;
+    this._syncStarFieldOpacity();
 
     this.waterUniforms.uSkyColor.value.copy(cFog);
     this.waterUniforms.uSunColor.value.copy(cSun);
@@ -806,6 +973,10 @@ export class SkyAndLighting {
   update(dt, playerPos) {
     this.skyUniforms.uTime.value += dt;
     this.skyDome.position.copy(playerPos);
+    if (this.starField) {
+      this.starField.position.copy(playerPos);
+      this.starUniforms.uTime.value = this.skyUniforms.uTime.value;
+    }
 
     const sx = Math.round(playerPos.x * 0.5) * 2;
     const sy = Math.round(playerPos.y * 0.5) * 2;
@@ -914,6 +1085,11 @@ export class SkyAndLighting {
     this.composer?.dispose?.();
     this.skyDome?.geometry?.dispose?.();
     this.skyDome?.material?.dispose?.();
+    if (this.starField) {
+      this.scene.remove(this.starField);
+      this.starField.geometry?.dispose?.();
+      this.starField.material?.dispose?.();
+    }
     this.sun?.shadow?.map?.dispose?.();
     if (this.poolLights) {
       for (const pl of this.poolLights) this.scene.remove(pl);

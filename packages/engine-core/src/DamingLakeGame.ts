@@ -3341,7 +3341,12 @@ export class DamingLakeGame {
       ? (this.director.getFocusPosition() ?? this.camera.position)
       : this.player.pos;
     this.districts.update(dt, this.simTime, lampFactor, districtFocus, isGuestSynced, this.sky.nightFactor);
-    this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal);
+    const chaoranViewer = this.director.active ? this.camera.position : this.player.pos;
+    const isInsideChaoran =
+      !this.director.active &&
+      Math.abs(chaoranViewer.x - 513) < 22 &&
+      Math.abs(chaoranViewer.z + 69.5) < 22;
+    this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal, isInsideChaoran);
     this.fortuneNpc.update(
       this.elapsed,
       dt,

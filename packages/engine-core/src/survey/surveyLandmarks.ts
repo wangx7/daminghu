@@ -476,26 +476,29 @@ export class SurveyLandmarkLoader {
   /**
    * 按昼夜与超然楼亮灯进度同步实测 glTF 地标中无贴图暖光材质的自发光强度。
    */
-  updateLighting(nightFactor: number, chaoranGlowVal = 0): void {
+  updateLighting(nightFactor: number, chaoranGlowVal = 0, isInsideChaoran = false): void {
     this.lastNightFactor = nightFactor;
     this.lastChaoranGlowVal = chaoranGlowVal;
-    // 遐园与超然楼天光/室内漫反射补光：白天柔和抬亮背光古铜立面与六层室内展馆，夜晚保持温润层次感
+    // 遐园与超然楼昼夜漫反射补光：
+    // - 白天柔和抬亮背光古铜立面与六层室内展馆
+    // - 夜晚楼外大幅收敛（仅留极微弱环境轮廓），凸显超然楼金色飞檐与华灯明暗对比；步入楼内时自动提亮保证展陈清晰
     const nf = Math.max(0, Math.min(1, nightFactor));
     this.xiayuanFillUniform.value = 0.26 * (1 - nf) + 0.03 * nf;
     const chaoranWeight = Math.max(0, chaoranGlowVal);
-    this.chaoranFillUniform.value = 0.30 * (1 - nf) + (0.14 + 0.14 * chaoranWeight) * nf;
+    const chaoranNightFill = isInsideChaoran ? 0.18 + 0.06 * chaoranWeight : 0.028 + 0.022 * chaoranWeight;
+    this.chaoranFillUniform.value = 0.28 * (1 - nf) + chaoranNightFill * nf;
     if (this.disposed || this.emissiveControls.length === 0) return;
 
     const windowWeight = nightFactor > 0.05 ? Math.pow(nightFactor, 1.35) : 0;
 
     for (const ctrl of this.emissiveControls) {
       if (ctrl.kind === 'chaoran') {
-        ctrl.mat.emissiveIntensity = 0.03 + chaoranWeight * 0.85;
+        ctrl.mat.emissiveIntensity = 0.03 + chaoranWeight * 1.18;
         if (ctrl.dayColor) {
           ctrl.mat.color.copy(ctrl.dayColor).lerp(ctrl.baseColor, Math.min(1, chaoranWeight * 1.15));
         }
       } else if (ctrl.kind === 'chaoran_interior') {
-        ctrl.mat.emissiveIntensity = 0.72 + Math.max(nf, chaoranWeight) * 0.24;
+        ctrl.mat.emissiveIntensity = 0.72 + Math.max(nf, chaoranWeight) * 0.28;
       } else if (ctrl.kind === 'lixia_window') {
         ctrl.mat.emissiveIntensity = windowWeight * 1.1;
         if (ctrl.dayColor) {
