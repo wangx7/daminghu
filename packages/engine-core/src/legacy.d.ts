@@ -219,6 +219,7 @@ declare module './legacy/director.js' {
     constructor(options: DirectorOptions);
     toggleTour(): boolean;
     stopTour(): void;
+    getFocusPosition(): { x: number; z: number } | null;
     update(dt: number): boolean;
   }
 }

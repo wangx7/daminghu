@@ -20,7 +20,12 @@ import {
   transformColliderBox,
 } from '../packages/engine-core/src/survey/surveyManifest.ts';
 import { SurveyLandmarkLoader } from '../packages/engine-core/src/survey/surveyLandmarks.ts';
-import { canStreamSurveyLandmark, SurveyLandmarkStreaming } from '../packages/engine-core/src/survey/surveyStreaming.ts';
+import {
+  STARTUP_LANDMARK_PRIORITY,
+  canStreamSurveyLandmark,
+  sortStartupSurveyLandmarks,
+  SurveyLandmarkStreaming,
+} from '../packages/engine-core/src/survey/surveyStreaming.ts';
 import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
@@ -996,6 +1001,91 @@ test('survey streaming swaps only an unoccupied fallback and leaves unrelated co
     streaming.dispose();
     loader.dispose();
     shared.dispose();
+  }
+});
+
+test('survey startup ordering prioritizes southgate & tour landmarks and registers fallbacks for all 25 streamed landmarks', async () => {
+  const manifestPath = resolve(process.cwd(), 'packages/web-client/public/assets/survey/landmarks.json');
+  const rawJson = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const { landmarks } = parseLandmarkManifest(rawJson);
+
+  const deferred = landmarks.filter(canStreamSurveyLandmark);
+  const deferredSet = new Set(deferred);
+  const startup = sortStartupSurveyLandmarks(landmarks.filter((entry) => !deferredSet.has(entry)));
+
+  assert.deepEqual(
+    startup.map((entry) => entry.id),
+    [...STARTUP_LANDMARK_PRIORITY],
+    'startup core landmarks must start with southgate and follow the 5-shot tour priority order',
+  );
+  assert.equal(deferred.length, 25, 'all 25 non-core landmarks should stream in the background');
+
+  // Verify every single streamed landmark actually registers a procedural fallback in DistrictManager.mountCore()
+  withCanvasStub(() => {
+    const scene = new THREE.Scene();
+    const voxelMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider() as any;
+    const snowMeshes: THREE.Object3D[] = [];
+    const loader = new SurveyLandmarkLoader(scene, collider);
+    const streaming = new SurveyLandmarkStreaming(deferred, loader, collider, snowMeshes);
+    const registeredFallbackIds = new Set<string>();
+    const wrappedAddFallback: typeof streaming.addFallback = (parent, id, build, sharedMaterials) => {
+      registeredFallbackIds.add(id);
+      streaming.addFallback(parent, id, build, sharedMaterials);
+    };
+
+    try {
+      const districts = new DistrictManager({
+        scene,
+        voxelMat,
+        collider,
+        snowMeshes,
+        replacedLandmarkIds: new Set(startup.map((entry) => entry.id)),
+        addSurveyFallback: wrappedAddFallback,
+      });
+      districts.mountCore();
+      for (const entry of deferred) {
+        assert.equal(
+          registeredFallbackIds.has(entry.id),
+          true,
+          `streamed landmark "${entry.id}" must register a procedural fallback via addSurveyFallback`,
+        );
+      }
+    } finally {
+      streaming.dispose();
+      loader.dispose();
+      voxelMat.dispose();
+    }
+  });
+
+  // Verify priorityFocus (director tour camera) drives fetch order independently of player position
+  const fetchedOrder: string[] = [];
+  const { landmarks: twoEntries } = parseLandmarkManifest([
+    { id: 'zhenhulou', x: -100, z: 220, y: 2, model: 'zhenhulou.glb', colliders: [{ min: [0, 0, 0], max: [2, 2, 2] }] },
+    { id: 'shuiyunju', x: 760, z: -150, y: 2, model: 'shuiyunju.glb', colliders: [{ min: [0, 0, 0], max: [2, 2, 2] }] },
+  ]);
+  const scene2 = new THREE.Scene();
+  const collider2 = new WorldCollider();
+  const loader2 = new SurveyLandmarkLoader(scene2, collider2);
+  Object.assign(loader2, {
+    fetchLandmark: async (entry: { id: string }) => {
+      fetchedOrder.push(entry.id);
+      return new THREE.Group();
+    },
+  });
+  const streaming2 = new SurveyLandmarkStreaming(twoEntries, loader2, collider2, []);
+  const dummyMat = new THREE.MeshBasicMaterial();
+  for (const e of twoEntries) {
+    streaming2.addFallback(scene2, e.id, () => new THREE.Group(), [dummyMat]);
+  }
+  try {
+    // Player sits at South Gate (-217, 298), while tour camera looks east near Shuiyunju (750, -140)
+    streaming2.update({ x: -217, z: 298 }, () => [], { x: 750, z: -140 });
+    assert.equal(fetchedOrder[0], 'shuiyunju', 'tour camera focus should prioritize nearest landmark to camera');
+  } finally {
+    streaming2.dispose();
+    loader2.dispose();
+    dummyMat.dispose();
   }
 });
 

@@ -841,7 +841,7 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
   return g;
 }
 
-export function buildGates(solidMat, collider, snowMeshes, replacedIds = null) {
+export function buildGates(solidMat, collider, snowMeshes, replacedIds = null, addSurveyFallback = null) {
   const group = new THREE.Group();
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -851,18 +851,20 @@ export function buildGates(solidMat, collider, snowMeshes, replacedIds = null) {
 
   for (const gate of GATES) {
     if (replacedIds && (replacedIds.has(gate.id) || replacedIds.has(gate.name))) continue;
-    let mesh;
-    if (gate.style === 'paifang_7') mesh = buildPaifang7(gate, solidMat, glowMat, collider, snowMeshes);
-    else if (gate.style === 'swgate_complex') mesh = buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes);
-    else if (gate.style === 'north_city_arch') mesh = buildNorthCityArchGate(gate, solidMat, glowMat, collider, snowMeshes);
-    else if (gate.style === 'east_painted_gate') mesh = buildEastPaintedGate(gate, solidMat, glowMat, collider, snowMeshes);
-    else if (gate.style === 'se_plaza_gate') mesh = buildSePlazaGate(gate, solidMat, glowMat, collider, snowMeshes);
-    else if (gate.style === 'paifang_3') mesh = buildPaifang3(gate, solidMat, glowMat, collider, snowMeshes);
-    else if (gate.style === 'gatehouse_5') mesh = buildGateHouse(gate, solidMat, glowMat, collider, snowMeshes, true);
-    else if (gate.style === 'citygate') mesh = buildCityGate(gate, solidMat, glowMat, collider, snowMeshes);
-    else if (gate.style === 'garden_gate') mesh = buildGardenGate(gate, solidMat, glowMat, collider, snowMeshes);
-    else mesh = buildGateHouse(gate, solidMat, glowMat, collider, snowMeshes, false);
-    group.add(mesh);
+    const build = (snow) => {
+      if (gate.style === 'paifang_7') return buildPaifang7(gate, solidMat, glowMat, collider, snow);
+      if (gate.style === 'swgate_complex') return buildSwGateComplex(gate, solidMat, glowMat, collider, snow);
+      if (gate.style === 'north_city_arch') return buildNorthCityArchGate(gate, solidMat, glowMat, collider, snow);
+      if (gate.style === 'east_painted_gate') return buildEastPaintedGate(gate, solidMat, glowMat, collider, snow);
+      if (gate.style === 'se_plaza_gate') return buildSePlazaGate(gate, solidMat, glowMat, collider, snow);
+      if (gate.style === 'paifang_3') return buildPaifang3(gate, solidMat, glowMat, collider, snow);
+      if (gate.style === 'gatehouse_5') return buildGateHouse(gate, solidMat, glowMat, collider, snow, true);
+      if (gate.style === 'citygate') return buildCityGate(gate, solidMat, glowMat, collider, snow);
+      if (gate.style === 'garden_gate') return buildGardenGate(gate, solidMat, glowMat, collider, snow);
+      return buildGateHouse(gate, solidMat, glowMat, collider, snow, false);
+    };
+    if (addSurveyFallback) addSurveyFallback(group, gate.id, build, [solidMat, glowMat]);
+    else group.add(build(snowMeshes));
   }
   return { group, glowMat };
 }

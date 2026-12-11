@@ -44,7 +44,7 @@ export function mount({ scene, voxelMat, collider, snowMeshes, replacedLandmarkI
   const replaced = replacedLandmarkIds ? new Set(replacedLandmarkIds) : null;
 
   collider.beginScope?.(DISTRICT_ID);
-  const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
+  const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
   const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
   const fullBuildings = buildFullLakeBuildings(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
   const westNorth = buildWestNorthLandmarks(districtGroup, voxelMat, collider, snowMeshes);
@@ -77,7 +77,7 @@ export async function mountAsync(
 
   collider.beginScope?.(DISTRICT_ID);
   try {
-    const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced);
+    const landmarks = buildAllLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
     if (onStep) await onStep(1, 6);
     const extraLandmarks = buildExtraLandmarks(districtGroup, voxelMat, collider, snowMeshes, replaced, addSurveyFallback);
     if (onStep) await onStep(2, 6);

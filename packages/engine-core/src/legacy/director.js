@@ -84,6 +84,15 @@ export class DirectorMode {
     this._vLook = new THREE.Vector3();
   }
 
+  getFocusPosition() {
+    if (!this.active) return null;
+    if (this._appliedShot === this.shotIdx) {
+      return { x: this._vLook.x, z: this._vLook.z };
+    }
+    const shot = TOUR_SHOTS[this.shotIdx] || TOUR_SHOTS[0];
+    return { x: shot.lookFrom[0], z: shot.lookFrom[2] };
+  }
+
   toggleTour() {
     if (this.active) this.stopTour();
     else this.startTour();

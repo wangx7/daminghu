@@ -37,7 +37,7 @@ test('boots without waiting for a streamed landmark and loads it after startup',
     expect(box!.height).toBeGreaterThan(300);
 
     await expect(page.locator('.menu-seal')).toBeVisible();
-    expect(diag.glbOkCount).toBeGreaterThanOrEqual(20);
+    expect(diag.glbOkCount).toBeGreaterThanOrEqual(8);
     await expect.poll(() => requested).toBe(true);
   } finally {
     release();

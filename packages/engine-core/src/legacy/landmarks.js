@@ -708,8 +708,8 @@ function buildLixiaPavilion(solidMat, collider, snowMeshes, replacedIds = null) 
 }
 
 // ====== 3. 全部入口大门楼（已迁至数据驱动模块 js/gates.js，单点真值源）======
-function buildAllGates(solidMat, collider, snowMeshes, replacedIds = null) {
-  return buildGates(solidMat, collider, snowMeshes, replacedIds);
+function buildAllGates(solidMat, collider, snowMeshes, replacedIds = null, addSurveyFallback = null) {
+  return buildGates(solidMat, collider, snowMeshes, replacedIds, addSurveyFallback);
 }
 
 // ====== 4. 全部真实 OSM 园内桥梁（按 6 种大明湖真实桥型差异化建模：多孔石拱桥 / 平直石板桥 / 朱红木曲桥 / 遐园廊桥 / 双桥 / 单孔石拱桥）======
@@ -1150,7 +1150,7 @@ function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85, rid
   return state;
 }
 
-export function buildAllLandmarks(scene, solidMat, collider, snowMeshes, replacedIds = null) {
+export function buildAllLandmarks(scene, solidMat, collider, snowMeshes, replacedIds = null, addSurveyFallback = null) {
   const skipChaoran = !!(replacedIds && (replacedIds.has('chaoran_tower') || replacedIds.has('chaoran') || replacedIds.has('超然楼')));
   const chaoran = buildChaoranPavilion(solidMat, collider, snowMeshes, skipChaoran);
   scene.add(chaoran.group);
@@ -1158,7 +1158,7 @@ export function buildAllLandmarks(scene, solidMat, collider, snowMeshes, replace
   const lixia = buildLixiaPavilion(solidMat, collider, snowMeshes, replacedIds);
   scene.add(lixia.group);
 
-  const gates = buildAllGates(solidMat, collider, snowMeshes, replacedIds);
+  const gates = buildAllGates(solidMat, collider, snowMeshes, replacedIds, addSurveyFallback);
   scene.add(gates.group);
 
   const bridges = buildBridges(solidMat, collider, snowMeshes, replacedIds);

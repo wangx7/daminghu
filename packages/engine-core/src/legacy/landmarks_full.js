@@ -2030,20 +2030,26 @@ export function* buildFullLakeBuildingSteps(scene, solidMat, collider, snowMeshe
   const playground = buildNorthwestPlayground(scene, solidMat, glowMat, collider, snowMeshes);
   const ferris = playground.ferris;
   if (!has('ocean_world', '海底世界')) {
-    scene.add(buildOceanWorld(solidMat, glowMat, collider, snowMeshes));
+    const build = (snow) => buildOceanWorld(solidMat, glowMat, collider, snow);
+    if (addSurveyFallback) addSurveyFallback(scene, 'ocean_world', build, [solidMat, glowMat]);
+    else scene.add(build(snowMeshes));
   }
 
   yield 0.25;
   // 2. 北岸网红「湖畔雨荷」+ 明湖宝鼎
-  let yuhe;
-  if (has('yuhe', '湖畔雨荷')) {
-    yuhe = { group: new THREE.Group(), glowMat: new THREE.MeshStandardMaterial() };
-  } else {
-    yuhe = buildHupanYuhe(solidMat, collider, snowMeshes);
-    scene.add(yuhe.group);
+  let yuhe = { group: new THREE.Group(), glowMat: new THREE.MeshStandardMaterial() };
+  if (!has('yuhe', '湖畔雨荷')) {
+    const buildYuhe = (snow) => {
+      yuhe = buildHupanYuhe(solidMat, collider, snow);
+      return yuhe.group;
+    };
+    if (addSurveyFallback) addSurveyFallback(scene, 'yuhe', buildYuhe, [solidMat]);
+    else scene.add(buildYuhe(snowMeshes));
   }
   if (!has('minghu_ding', '明湖宝鼎')) {
-    scene.add(buildMinghuDing(solidMat, glowMat, collider, snowMeshes));
+    const build = (snow) => buildMinghuDing(solidMat, glowMat, collider, snow);
+    if (addSurveyFallback) addSurveyFallback(scene, 'minghu_ding', build, [solidMat, glowMat]);
+    else scene.add(build(snowMeshes));
   }
 
   // 3. 全园名楼与文化古建（按真实 OSM 坐标、1:1 逼近轮廓比例与朝向，零重叠校准）
@@ -2104,7 +2110,10 @@ export function* buildFullLakeBuildingSteps(scene, solidMat, collider, snowMeshe
   for (const [name, x, z, style] of pavilions) {
     const aliases = PAVILION_ALIASES[name] || [];
     if (has(name, ...aliases)) continue;
-    scene.add(buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, snowMeshes));
+    const primaryId = aliases[0];
+    const build = (snow) => buildScenicPavilion(name, x, z, style, solidMat, glowMat, collider, snow);
+    if (addSurveyFallback && primaryId) addSurveyFallback(scene, primaryId, build, [solidMat, glowMat]);
+    else scene.add(build(snowMeshes));
   }
 
   yield 0.85;

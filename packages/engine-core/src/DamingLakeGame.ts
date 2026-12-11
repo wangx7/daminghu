@@ -106,7 +106,7 @@ import { bakeSnowCapBatches, bakeStaticBatches, bakeStaticBatchesAsync } from '.
 import { disposeObject3D } from './threeDispose';
 import { SatelliteOverlay } from './survey/satelliteOverlay';
 import { SurveyLandmarkLoader } from './survey/surveyLandmarks';
-import { canStreamSurveyLandmark, SurveyLandmarkStreaming } from './survey/surveyStreaming';
+import { canStreamSurveyLandmark, sortStartupSurveyLandmarks, SurveyLandmarkStreaming } from './survey/surveyStreaming';
 
 import {
   WorldCollider,
@@ -648,7 +648,10 @@ export class DamingLakeGame {
       this.surveyStreaming = new SurveyLandmarkStreaming(deferred, this.surveyLandmarks, this.collider, this.snowMeshes);
     }
     const deferredEntries = new Set(deferred);
-    const res = await this.surveyLandmarks.loadEntries(landmarks.filter((entry) => !deferredEntries.has(entry)), {
+    const startupLandmarks = sortStartupSurveyLandmarks(
+      landmarks.filter((entry) => !deferredEntries.has(entry)),
+    );
+    const res = await this.surveyLandmarks.loadEntries(startupLandmarks, {
       budgetMs: 10000,
       onProgress: (p) => {
         const pct = p.total > 0 ? 18 + Math.round((p.completed / p.total) * 15) : 33;
@@ -3316,6 +3319,7 @@ export class DamingLakeGame {
     if (this.startupFrames >= 4 && this.surveyStreaming?.update(
       this.player.pos,
       () => this.room.active ? this.remotePlayers.getMinimapDots().filter((player) => player.alive) : [],
+      this.director.getFocusPosition() ?? this.player.pos,
     )) {
       this.sky.invalidateShadow();
     }

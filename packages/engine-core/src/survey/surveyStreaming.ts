@@ -4,13 +4,55 @@ import { disposeObject3D } from '../threeDispose';
 import type { SurveyLandmarkLoader } from './surveyLandmarks';
 import { transformColliderBox, type ResolvedSurveyLandmark } from './surveyManifest';
 
-// 只延后能独立替换程序建筑与碰撞体的地标。
+// 首屏核心必装顺序：先大明湖南门（出生点正前方 20m + 巡游第一幕），再按五幕导演巡游出场顺序与中轴地标依次拉取，
+// 保证无论正常入园还是默认巡游模式，镜头所见核心地标 100% 首帧就绪、零闪换。
+export const STARTUP_LANDMARK_PRIORITY = [
+  'southgate',       // 第一幕 · 大明湖南门牌坊（出生点正前方）
+  'lixia_pavilion',  // 第二幕 · 历下亭
+  'huanbo_pavilion', // 第三幕视野 · 湖心亭/环波亭（魔方棋牌主馆）
+  'xiayuan',         // 第三幕视野 · 遐园（南门西侧紧邻）
+  'chaoran_tower',   // 第四幕 · 超然楼
+  'tiegongci',       // 第五幕 · 铁公祠
+  'beijige',         // 湖心北望中轴天际线
+  'sijia_paifang',   // 南门东侧紧邻视野
+] as const;
+
+const STARTUP_PRIORITY_INDEX = new Map<string, number>(
+  STARTUP_LANDMARK_PRIORITY.map((id, idx) => [id, idx]),
+);
+const DEFAULT_SPAWN_POS = { x: -217, z: 298 };
+
+// 其余能独立替换程序建筑与碰撞体的非首屏/远端地标，启动后按距当前视野焦点由近到远后台流式替换。
 const STREAMED_LANDMARKS = new Set([
-  'jiaxuan', 'tiegongci', 'shuiyunju', 'quehuaju',
+  // 5 座非南门外围园门
+  'northgate', 'eastgate', 'southwestgate', 'southeastgate', 'oldeastgate',
+  // 12 座环湖/东扩独立地标
+  'jiaxuan', 'nanfengci', 'oushenci', 'huibolou', 'mingchang', 'mingchang_stele',
+  'kuixu', 'quehua_paifang', 'shuiyunju', 'laoshe', 'qiuliu', 'quehuaju',
+  // 8 座环湖名楼/节点
   'minghuju', 'zhenhulou', 'minghulou', 'pingyuanlou',
+  'ocean_world', 'yuhe', 'minghu_ding', 'tianxin_pavilion',
 ]);
 const CONCURRENCY = 2;
 const SWAP_CLEARANCE = 8;
+
+export function sortStartupSurveyLandmarks(
+  entries: readonly ResolvedSurveyLandmark[],
+  focusPos: { x: number; z: number } = DEFAULT_SPAWN_POS,
+): ResolvedSurveyLandmark[] {
+  return entries.slice().sort((a, b) => {
+    const pa = STARTUP_PRIORITY_INDEX.get(a.id);
+    const pb = STARTUP_PRIORITY_INDEX.get(b.id);
+    if (pa !== undefined || pb !== undefined) {
+      if (pa === undefined) return 1;
+      if (pb === undefined) return -1;
+      return pa - pb;
+    }
+    const da = (a.x - focusPos.x) ** 2 + (a.z - focusPos.z) ** 2;
+    const db = (b.x - focusPos.x) ** 2 + (b.z - focusPos.z) ** 2;
+    return da - db;
+  });
+}
 
 export function canStreamSurveyLandmark(entry: ResolvedSurveyLandmark): boolean {
   return STREAMED_LANDMARKS.has(entry.id) &&
@@ -103,12 +145,16 @@ export class SurveyLandmarkStreaming {
     }
   }
 
-  update(player: Position, getOtherPlayers: () => readonly Position[]): boolean {
+  update(
+    player: Position,
+    getOtherPlayers: () => readonly Position[],
+    priorityFocus: Position = player,
+  ): boolean {
     while (this.inFlight < CONCURRENCY && this.unrequested.length > 0) {
       let nearest = 0;
       let distance = Infinity;
       for (const [index, entry] of this.unrequested.entries()) {
-        const d = (entry.x - player.x) ** 2 + (entry.z - player.z) ** 2;
+        const d = (entry.x - priorityFocus.x) ** 2 + (entry.z - priorityFocus.z) ** 2;
         if (d < distance) {
           nearest = index;
           distance = d;
