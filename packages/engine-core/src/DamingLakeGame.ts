@@ -3294,7 +3294,8 @@ export class DamingLakeGame {
     const throttleHome = this.homeOrbit && !this.renderPaused && !this.room.active;
     if (throttleHome && !this.renderCadence.shouldRender(now, this.getRenderIntervalMs(now))) return;
     if (!this.renderPaused) this.loopTimings.record(now);
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, rawDt);
     this.elapsed += dt;
     const isGuestSynced = this.room.active && !this.room.isHostAuthority;
     if (isGuestSynced && this.remoteTargetSimTime !== null) {
@@ -3548,7 +3549,7 @@ export class DamingLakeGame {
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
     this.festivals?.update(dt, this.elapsed, lampFactor);
     this.minghuShow.update(dt, this.elapsed);
-    this.huxinArena.update(dt, this.elapsed, focusPos.x, focusPos.z);
+    this.huxinArena.update(dt, this.elapsed, focusPos.x, focusPos.z, rawDt);
     this.handheldFireworks.update(dt, this.player.pos.x, this.player.pos.z);
     this.chaoranFireworks.update(dt);
     this.sky.setFxBloomActive(

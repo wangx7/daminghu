@@ -1268,7 +1268,13 @@ export class HuxinMagicArena {
     return true;
   }
 
-  public update(dt: number, elapsed: number, focusX = HUXIN_ARENA_CENTER.x, focusZ = HUXIN_ARENA_CENTER.z) {
+  public update(
+    dt: number,
+    elapsed: number,
+    focusX = HUXIN_ARENA_CENTER.x,
+    focusZ = HUXIN_ARENA_CENTER.z,
+    wallDt = dt,
+  ) {
     const safeDt = Math.min(0.05, Math.max(0, dt));
 
     // 台球局隐藏圆玉台与茶具，换上落地实木台球桌；其余时刻恢复（木质麻将桌与斗地主牌桌隐藏外圈霓虹光环以免违和）
@@ -1324,9 +1330,10 @@ export class HuxinMagicArena {
     }
     this.tableAuraMat.opacity = 0.42 + Math.sin(elapsed * 3.0) * 0.14;
 
-    // 2. 更新 3D 全岛流光扫描波 + 波前同步显形主题奇观
+    // 2. 更新 3D 全岛流光扫描波 + 波前同步显形主题奇观（按真实流逝时间推进，避免低帧率/软件渲染把 1.45s 过渡拉长数十秒）
     if (this.transforming) {
-      this.sweepAge += safeDt;
+      const sweepStep = Math.max(safeDt, Math.min(this.sweepDuration, Math.max(0, wallDt)));
+      this.sweepAge += sweepStep;
       const p = Math.min(1, this.sweepAge / this.sweepDuration);
       this.loadingProgress = Math.max(this.loadingProgress, Math.floor(18 + p * 68));
       const easeOut = 1 - Math.pow(1 - p, 2.4);
