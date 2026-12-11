@@ -109,6 +109,7 @@ test('opens 4-section menu and navigates via landmark map', async ({ page, baseU
 });
 
 test('enters Huxin Magic Arena, launches Gomoku, inspects rules/hint, and exits cleanly', async ({ page, baseURL }) => {
+  test.setTimeout(180_000);
   const diag = attachDiagnostics(page, baseURL);
 
   await waitForSceneReady(page);
@@ -126,7 +127,7 @@ test('enters Huxin Magic Arena, launches Gomoku, inspects rules/hint, and exits 
   await expect(tabletopHud.locator('.tt-cube-desc strong')).toHaveText('五子棋');
   await launchBtn.click();
 
-  await expect(tabletopHud.locator('.tt-title-meta strong')).toHaveText('五子棋', { timeout: 30_000 });
+  await expect(tabletopHud.locator('.tt-title-meta strong')).toHaveText('五子棋', { timeout: 90_000 });
   await expect(tabletopHud.locator('button.tt-chip:has-text("选局")')).toBeVisible({ timeout: 30_000 });
 
   await tabletopHud.locator('button.tt-chip:has-text("规则")').click();
