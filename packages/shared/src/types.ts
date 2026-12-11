@@ -87,6 +87,7 @@ export interface HudSnapshot {
   canSwitchRideSeat?: boolean;
   canToggleRideCamera?: boolean;
   rideFirstPerson?: boolean;
+  firstPerson?: boolean;
   canRingDingdangBell?: boolean;
   canLaunchCoaster?: boolean;
   dingdangVoiceEnabled?: boolean;

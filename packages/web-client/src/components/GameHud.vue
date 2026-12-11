@@ -36,7 +36,7 @@ import {
   getVehicleIcon,
   type HudIconName,
 } from '../utils/hudIcons';
-import { STORAGE_KEYS, readNumber, writeStorage } from '../utils/storage';
+import { STORAGE_KEYS, readNumber, readStorage, writeStorage } from '../utils/storage';
 
 function defineResilientAsyncComponent<T extends Parameters<typeof defineAsyncComponent>[0]>(loader: T) {
   return defineAsyncComponent({
@@ -154,18 +154,27 @@ function closeChatComposer() {
   keyboardOffsetPx.value = 0;
 }
 
-const firstPersonMode = ref(false);
+const firstPersonMode = computed(() => !!store.hud.firstPerson);
+let firstPersonHydrated = false;
+watch(
+  () => props.game,
+  (game) => {
+    if (!game) return;
+    const saved = readStorage(STORAGE_KEYS.firstPerson);
+    if (saved === '1' && !game.isFirstPerson()) {
+      game.toggleFirstPerson(true, { silent: true });
+    }
+    firstPersonHydrated = true;
+  },
+  { immediate: true },
+);
+watch(firstPersonMode, (next) => {
+  if (!firstPersonHydrated || !props.game) return;
+  writeStorage(STORAGE_KEYS.firstPerson, next ? '1' : '0');
+});
 
 function toggleFirstPersonMode() {
-  if (!props.game) return;
-  firstPersonMode.value = props.game.toggleFirstPerson();
-}
-
-function syncFirstPersonFromKey(e: KeyboardEvent) {
-  if (e.code !== 'KeyV' || e.repeat || !props.game) return;
-  requestAnimationFrame(() => {
-    if (props.game) firstPersonMode.value = props.game.isFirstPerson();
-  });
+  props.game?.toggleFirstPerson();
 }
 
 function toggleChatComposer() {
@@ -437,7 +446,6 @@ onMounted(() => {
   document.addEventListener('fullscreenchange', syncFullscreenState);
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
   window.addEventListener('keydown', handleGlobalEsc);
-  window.addEventListener('keydown', syncFirstPersonFromKey);
   window.visualViewport?.addEventListener('resize', updateKeyboardOffset);
   window.visualViewport?.addEventListener('scroll', updateKeyboardOffset);
   for (const evt of IDLE_EVENTS) {
@@ -467,7 +475,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', syncFullscreenState);
   document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
   window.removeEventListener('keydown', handleGlobalEsc);
-  window.removeEventListener('keydown', syncFirstPersonFromKey);
   window.visualViewport?.removeEventListener('resize', updateKeyboardOffset);
   window.visualViewport?.removeEventListener('scroll', updateKeyboardOffset);
   for (const evt of IDLE_EVENTS) {
@@ -837,19 +844,6 @@ function downloadPostcard() {
           >
             <span class="hud-quick-ico ico-chat"><HudIcon name="chat" size="xs" /></span>
             <span class="hud-quick-label">聊天</span>
-          </button>
-
-          <button
-            type="button"
-            @keydown.space.prevent
-            class="hud-quick-pill hud-fp-toggle interactive"
-            :class="{ active: firstPersonMode }"
-            aria-label="切换第一视角"
-            :title="firstPersonMode ? '当前第一视角 · 点击或按 V 切回第三视角' : '切换第一视角畅游大明湖（快捷键 V）'"
-            @click="toggleFirstPersonMode"
-          >
-            <span class="hud-quick-ico"><HudIcon name="eye" size="xs" /></span>
-            <span class="hud-quick-label">{{ firstPersonMode ? '第三视角' : '第一视角' }}</span>
           </button>
 
           <button
@@ -1434,6 +1428,16 @@ function downloadPostcard() {
                   </div>
 
                   <div class="btn-wrap" style="margin-top: 12px">
+                    <button
+                      class="guofeng-btn"
+                      :class="{ active: firstPersonMode }"
+                      aria-label="切换第一视角"
+                      title="切换第一视角或第三视角（快捷键 V）"
+                      @click="toggleFirstPersonMode"
+                    >
+                      <HudIcon name="eye" size="sm" />
+                      <span>视角模式：{{ firstPersonMode ? '第一视角' : '第三视角' }}</span>
+                    </button>
                     <button v-if="isDev" class="guofeng-btn" :class="{ active: perfVisible }" @click="togglePerfOverlay">
                       <HudIcon name="chart" size="sm" />
                       <span>帧率监测：{{ perfVisible ? '显示中' : '已隐藏' }}</span>
@@ -1561,8 +1565,8 @@ function downloadPostcard() {
                     </div>
                     <ul class="guide-list">
                       <li><b>移动轻功</b>：<kbd>W A S D</kbd> 或方向键行走，<kbd>Space</kbd> 三段轻功跳跃/水中上岸，<kbd>Shift</kbd> 加速奔跑/划船疾划。</li>
-                      <li><b>景区交互</b>：<kbd>E</kbd> 与道长问卦、入座魔方棋牌、坐荷花、登楼电梯、登船及乘坐游乐设施；<kbd>V</kbd> 近景围观棋局或导览镜头。</li>
-                      <li><b>休闲趣味</b>：<kbd>V</kbd> 切换第一/第三视角，<kbd>X</kbd> 随处坐下赏景，<kbd>H</kbd> 投喂锦鲤，<kbd>P</kbd> 定格宣纸明信片，<kbd>Esc</kbd> 打开/关闭「玩法」大厅。</li>
+                      <li><b>景区交互</b>：<kbd>E</kbd> 与道长问卦、入座魔方棋牌、坐荷花、登楼电梯、登船及乘坐游乐设施；<kbd>V</kbd> 近景围观棋局或切换过山车视角。</li>
+                      <li><b>休闲趣味</b>：<kbd>V</kbd> 切换第一/第三视角（亦可在「设置」中开关），<kbd>X</kbd> 随处坐下赏景，<kbd>H</kbd> 投喂锦鲤，<kbd>P</kbd> 定格宣纸明信片，<kbd>Esc</kbd> 打开/关闭「玩法」大厅。</li>
                     </ul>
                   </div>
 

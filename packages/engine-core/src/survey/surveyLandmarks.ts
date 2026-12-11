@@ -33,10 +33,13 @@ async function withDeadline<T>(
   }
 }
 const LIXIA_DAY_WINDOW_COLOR = new THREE.Color(0x304242);
-// 遐园实测模型：注入昼夜自适应柔和漫反射环境补光（解决朝东/朝北背光面黑成剪影的问题），并保留极暗阴角温和提亮
-function refineXiayuan(
+const CHAORAN_DAY_EAVE_COLOR = new THREE.Color(0x9a8974);
+// 遐园 / 超然楼实测模型：注入昼夜自适应柔和漫反射环境补光（解决背光立面与超然楼全楼室内展厅暗成剪影的问题）
+function refineAmbientFill(
   obj: THREE.Object3D,
   fillUniform: { value: number },
+  cacheKey: string,
+  minRoughness = 0.84,
 ): Array<[number, number, number, number, number, number]> {
   const seenMats = new Set<THREE.Material>();
   obj.traverse((child) => {
@@ -51,21 +54,21 @@ function refineXiayuan(
         // 避免触碰自发光暖灯材质（仅对建筑漫反射/牌匾材质加柔和天光间接补光）
         const isPureGlow = !mat.map && mat.emissiveIntensity > 0.05 && mat.emissive.r > 0.5;
         if (isPureGlow) continue;
-        mat.roughness = Math.max(mat.roughness, 0.84);
-        mat.metalness = Math.min(mat.metalness, 0.02);
+        mat.roughness = Math.max(mat.roughness, minRoughness);
+        mat.metalness = Math.min(mat.metalness, 0.04);
         const prevCompile = mat.onBeforeCompile;
-        mat.customProgramCacheKey = () => 'xiayuan_ambient_fill_v1';
+        mat.customProgramCacheKey = () => cacheKey;
         mat.onBeforeCompile = (shader, renderer) => {
           prevCompile?.call(mat, shader, renderer);
-          shader.uniforms.uXiayuanFill = fillUniform;
+          shader.uniforms.uLandmarkFill = fillUniform;
           shader.fragmentShader = shader.fragmentShader
             .replace(
               '#include <common>',
-              '#include <common>\nuniform float uXiayuanFill;',
+              '#include <common>\nuniform float uLandmarkFill;',
             )
             .replace(
               '#include <emissivemap_fragment>',
-              '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uXiayuanFill;',
+              '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uLandmarkFill;',
             );
         };
         mat.needsUpdate = true;
@@ -75,7 +78,7 @@ function refineXiayuan(
   return [];
 }
 
-type EmissiveControlKind = 'chaoran' | 'lixia_window' | 'yuhe' | 'generic';
+type EmissiveControlKind = 'chaoran' | 'chaoran_interior' | 'lixia_window' | 'yuhe' | 'generic';
 
 interface EmissiveControl {
   kind: EmissiveControlKind;
@@ -135,6 +138,7 @@ export class SurveyLandmarkLoader {
   private emissiveControls: EmissiveControl[] = [];
   private snowCapMeshes: THREE.Object3D[] = [];
   private xiayuanFillUniform = { value: 0.24 };
+  private chaoranFillUniform = { value: 0.28 };
   private isWinter = false;
   private lastNightFactor = 0;
   private lastChaoranGlowVal = 0;
@@ -324,7 +328,12 @@ export class SurveyLandmarkLoader {
       }
     });
     obj.updateMatrixWorld(true);
-    const extraColliders = entry.id === 'xiayuan' ? refineXiayuan(obj, this.xiayuanFillUniform) : [];
+    const extraColliders =
+      entry.id === 'xiayuan'
+        ? refineAmbientFill(obj, this.xiayuanFillUniform, 'xiayuan_ambient_fill_v1', 0.84)
+        : entry.id === 'chaoran_tower'
+          ? refineAmbientFill(obj, this.chaoranFillUniform, 'chaoran_ambient_fill_v1', 0.78)
+          : [];
 
     const scope = `survey_landmark:${entry.id}`;
     try {
@@ -442,11 +451,22 @@ export class SurveyLandmarkLoader {
           mat.emissiveIntensity > 0 &&
           mat.emissive.r > 0.5
         ) {
+          const isChaoranInterior =
+            kind === 'chaoran' &&
+            (mesh.name === 'chaoran_interior_glow' ||
+              mat.name === 'chaoran_interior_glow' ||
+              mat.emissiveIntensity >= 0.55);
+          const resolvedKind: EmissiveControlKind = isChaoranInterior ? 'chaoran_interior' : kind;
           this.emissiveControls.push({
-            kind,
+            kind: resolvedKind,
             mat,
             baseColor: mat.color.clone(),
-            dayColor: kind === 'lixia_window' ? LIXIA_DAY_WINDOW_COLOR.clone() : undefined,
+            dayColor:
+              resolvedKind === 'lixia_window'
+                ? LIXIA_DAY_WINDOW_COLOR.clone()
+                : resolvedKind === 'chaoran'
+                  ? CHAORAN_DAY_EAVE_COLOR.clone()
+                  : undefined,
           });
         }
       }
@@ -459,17 +479,23 @@ export class SurveyLandmarkLoader {
   updateLighting(nightFactor: number, chaoranGlowVal = 0): void {
     this.lastNightFactor = nightFactor;
     this.lastChaoranGlowVal = chaoranGlowVal;
-    // 遐园天光环境补光：白天柔和抬亮背光立面/黛瓦/太湖石，夜晚自然收敛凸显灯火
+    // 遐园与超然楼天光/室内漫反射补光：白天柔和抬亮背光古铜立面与六层室内展馆，夜晚保持温润层次感
     const nf = Math.max(0, Math.min(1, nightFactor));
     this.xiayuanFillUniform.value = 0.26 * (1 - nf) + 0.03 * nf;
+    const chaoranWeight = Math.max(0, chaoranGlowVal);
+    this.chaoranFillUniform.value = 0.30 * (1 - nf) + (0.14 + 0.14 * chaoranWeight) * nf;
     if (this.disposed || this.emissiveControls.length === 0) return;
 
     const windowWeight = nightFactor > 0.05 ? Math.pow(nightFactor, 1.35) : 0;
-    const chaoranWeight = Math.max(0, chaoranGlowVal);
 
     for (const ctrl of this.emissiveControls) {
       if (ctrl.kind === 'chaoran') {
         ctrl.mat.emissiveIntensity = 0.03 + chaoranWeight * 0.85;
+        if (ctrl.dayColor) {
+          ctrl.mat.color.copy(ctrl.dayColor).lerp(ctrl.baseColor, Math.min(1, chaoranWeight * 1.15));
+        }
+      } else if (ctrl.kind === 'chaoran_interior') {
+        ctrl.mat.emissiveIntensity = 0.72 + Math.max(nf, chaoranWeight) * 0.24;
       } else if (ctrl.kind === 'lixia_window') {
         ctrl.mat.emissiveIntensity = windowWeight * 1.1;
         if (ctrl.dayColor) {

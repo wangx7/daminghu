@@ -84,6 +84,7 @@ export const useGameStore = defineStore('game', () => {
     canSwitchRideSeat: false,
     canToggleRideCamera: false,
     rideFirstPerson: false,
+    firstPerson: false,
     canRingDingdangBell: false,
     canLaunchCoaster: false,
     dingdangVoiceEnabled: true,

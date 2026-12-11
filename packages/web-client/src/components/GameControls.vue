@@ -957,9 +957,22 @@ watch(
 );
 
 watch(
+  () => isPassiveRide.value,
+  (passive) => {
+    if (passive) {
+      resetJoy();
+    }
+  },
+);
+
+watch(
   () => store.hud.vehicle,
-  () => {
-    releaseAllInputs();
+  (nextVehicle, prevVehicle) => {
+    // 仅在离开直升机（长按 Space 爬升）时释放 Space，避免涉水/水中起跳（swim <-> foot）中断摇杆与三连跳！
+    if (prevVehicle === 'heli' && nextVehicle !== 'heli' && held.Space) {
+      held.Space = false;
+      props.game?.setVirtualKey('Space', false);
+    }
   },
 );
 
@@ -1035,7 +1048,7 @@ onBeforeUnmount(() => {
     <div class="gc-action-cluster" aria-label="快捷操作区">
       <button
         v-for="act in actions"
-        :key="act.id"
+        :key="`${act.slot}:${act.kind}`"
         type="button"
         class="gc-btn interactive fade-when-idle"
         :class="[`gc-slot-${act.slot}`, { active: isActionPressed(act) }]"

@@ -1221,7 +1221,7 @@ export class DamingLakeGame {
 
   rotateCamera(dx: number, dy: number) {
     this.lastInteractionAt = this.platform.now();
-    if (this.localRideId && this.player.activeRideKind === 'coaster' && this.player.rideFirstPerson) {
+    if (this.localRideId && this.player.isCoasterFirstPerson?.()) {
       this.player.fpLookYaw = THREE.MathUtils.clamp((this.player.fpLookYaw ?? 0) - dx * 0.0048, -1.85, 1.85);
       this.player.fpLookPitch = THREE.MathUtils.clamp((this.player.fpLookPitch ?? 0) + dy * 0.0038, -0.68, 0.72);
       return;
@@ -1242,17 +1242,49 @@ export class DamingLakeGame {
     return !!this.player?.firstPerson;
   }
 
-  toggleFirstPerson(force?: boolean): boolean {
+  toggleFirstPerson(force?: boolean, options?: { silent?: boolean }): boolean {
     if (!this.player) return false;
     const next = typeof force === 'boolean' ? force : !this.player.firstPerson;
+    if (next && this.director?.active && !options?.silent) {
+      this.director.stopTour();
+    }
     this.player.firstPerson = next;
-    if (this.camera) {
+    // 在过山车上显式切换全局视角时同步清除临时覆盖，确保与用户操作一致
+    if (this.player.activeRideKind === 'coaster') {
+      this.player.coasterViewOverride = null;
+      this.player.rideFirstPerson = next;
+    }
+    if (next) {
+      if (
+        this.player.inCar ||
+        this.player.inHeli ||
+        this.player.inBoat ||
+        this.player.activeRideId ||
+        this.player.ridingBus ||
+        this.player.ridingCruise ||
+        this.player.sittingSeat
+      ) {
+        this.player.camYaw = this.player.yaw + Math.PI;
+      }
+      this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch ?? 0.06, -0.35, 0.22);
+      this.player.fpLookYaw = 0;
+      this.player.fpLookPitch = 0;
+      this.player._fpQuatInit = false;
+      this.player.manualLookCooldown = 0;
+    } else if (this.player.tuanMesh) {
+      const keepHidden = !!this.player.isCoasterFirstPerson?.();
+      this.player.tuanMesh.visible = !keepHidden;
+    }
+    if (this.camera && !this.director?.active && this.huxinArena?.stage === 'idle') {
       this.player.updateCamera(this.camera, 0.016);
     }
-    this.callbacks.onNotice?.(
-      next ? '第一视角模式' : '第三视角模式',
-      next ? '已开启沉浸第一视角（按 V 或点右上角按钮切回）' : '已恢复第三人称跟拍视角',
-    );
+    this.emitHud(true);
+    if (!options?.silent) {
+      this.callbacks.onNotice?.(
+        next ? '第一视角模式' : '第三视角模式',
+        next ? '已开启沉浸第一视角（按 V 或在「设置」中切换）' : '已恢复第三人称跟拍视角',
+      );
+    }
     return next;
   }
 
@@ -1308,6 +1340,7 @@ export class DamingLakeGame {
       inCombatMode &&
       !this.homeOrbit &&
       !this.director.active &&
+      !this.player?.firstPerson &&
       !(this.room.isCombatMatch && !this.room.currentAlive);
     this.localNameplate.setVisible(visible);
     if (visible) {
@@ -1912,7 +1945,7 @@ export class DamingLakeGame {
 
   leaveHuxinMagicArena() {
     if (this.player.root) this.player.root.visible = true;
-    if (this.player.tuanMesh) this.player.tuanMesh.visible = true;
+    if (this.player.tuanMesh) this.player.tuanMesh.visible = !this.player.firstPerson;
     this.huxinArena.cancelPointerCardDrag();
     this.renderer.domElement.style.cursor = '';
     this.inputController?.resetTabletopGesture();
@@ -1926,6 +1959,9 @@ export class DamingLakeGame {
       this.player.onGround = false;
     }
     this.arenaSweepCamTimer = 0;
+    if (this.camera && this.player.firstPerson && !this.director?.active) {
+      this.player.updateCamera(this.camera, 0.016);
+    }
     this.emitHud(true);
   }
 
@@ -2473,7 +2509,12 @@ export class DamingLakeGame {
             z: this.player.pos.z,
           });
           this.player.pos.set(exit.x, exit.y, exit.z);
-          if (typeof exit.yaw === 'number') this.player.yaw = exit.yaw;
+          if (typeof exit.yaw === 'number') {
+            this.player.yaw = exit.yaw;
+            if (this.player.firstPerson) {
+              this.player.camYaw = exit.yaw + Math.PI;
+            }
+          }
           this.player.swimming = !!exit.swimming;
           this.player.velX = this.player.velY = this.player.velZ = 0;
         }
@@ -2584,16 +2625,20 @@ export class DamingLakeGame {
 
   toggleRideCamera() {
     if (!this.localRideId || this.player.activeRideKind !== 'coaster') return;
-    this.player.rideFirstPerson = !this.player.rideFirstPerson;
+    const currentlyFp = !!this.player.isCoasterFirstPerson?.();
+    const nextFp = !currentlyFp;
+    this.player.rideFirstPerson = nextFp;
+    // 仅覆盖本次过山车乘骑视角，保留玩家在「设置」中的全局 firstPerson 偏好
+    this.player.coasterViewOverride = nextFp ? 'fp' : 'tp';
     this.player.fpLookYaw = 0;
     this.player.fpLookPitch = 0;
     this.player._fpQuatInit = false;
     this.bgm.playUiClick();
     this.callbacks.onNotice?.(
       '过山车视角',
-      this.player.rideFirstPerson ? '已切换至【刺激第一人称前排视角】（拖动鼠标可自由环顾！）' : '已切换至【360° 全景追尾视角】',
+      nextFp ? '已切换至【刺激第一人称前排视角】（拖动鼠标可自由环顾！）' : '已切换至【360° 全景追尾视角】',
     );
-    this.emitHud();
+    this.emitHud(true);
   }
 
   ringDingdangBell() {
@@ -3011,7 +3056,6 @@ export class DamingLakeGame {
       else this.toggleSitAnywhere();
     }
     if (e.code === 'KeyT') this.cycleTime();
-    if (e.code === 'KeyV') this.toggleFirstPerson();
     if (e.code === 'KeyM') this.toggleMinghuShow();
     if (e.code === 'KeyK') this.toggleChaoranFireworks();
     if (e.code === 'KeyL') this.toggleChaoranLight();
@@ -3030,7 +3074,7 @@ export class DamingLakeGame {
       } else if (this.huxinArena.stage !== 'idle') {
         if (!e.repeat) this.useTabletopCameraControl();
       } else {
-        this.toggleDirector();
+        this.toggleFirstPerson();
       }
     }
     if (e.code === 'Escape') {
@@ -3397,6 +3441,13 @@ export class DamingLakeGame {
     this.syncLocalNameplate();
 
     if (inDirector) {
+      if (this.camera.near !== 0.5) {
+        this.camera.near = 0.5;
+        this.camera.updateProjectionMatrix();
+      }
+      if (this.player.tuanMesh && !this.player.tuanMesh.visible) {
+        this.player.tuanMesh.visible = true;
+      }
       this.localChatBubble?.update(dt);
     }
     if (!inDirector) {
@@ -3469,8 +3520,15 @@ export class DamingLakeGame {
             this.camera.fov = 56;
             this.camera.updateProjectionMatrix();
           }
-          if (this.player.tuanMesh && !this.player.tuanMesh.visible) {
-            this.player.tuanMesh.visible = true;
+          if (this.player.tuanMesh) {
+            const hideForFp = !!(
+              this.player.activeRideId && this.player.activeRideKind === 'coaster'
+                ? this.player.isCoasterFirstPerson?.()
+                : this.player.firstPerson
+            );
+            if (this.player.tuanMesh.visible === hideForFp) {
+              this.player.tuanMesh.visible = !hideForFp;
+            }
           }
           this.player.updateCamera(this.camera, dt);
         }

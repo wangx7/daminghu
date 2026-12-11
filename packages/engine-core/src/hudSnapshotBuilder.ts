@@ -179,6 +179,9 @@ export function resolveHudActionInfo(ctx: HudSnapshotContext): ResolvedActionInf
       case 'ferris_exit':
         actionLabel = '下摩天轮';
         break;
+      case 'elevator_floor':
+        actionLabel = hint.actionLabel || '乘电梯';
+        break;
       case 'elevator_up':
         actionLabel = '登7楼';
         break;
@@ -256,8 +259,9 @@ export function buildHudSnapshotIfChanged(
   const actionInfo = resolveHudActionInfo(ctx);
   const aimTarget = !ctx.director.active && ctx.combat.weaponId !== null ? ctx.resolveAimTarget() : null;
 
+  const coasterFp = !!ctx.player.isCoasterFirstPerson?.();
   // 静止且无移动目标/对局计时时跳过小地图数组合并、快照构造与 Vue 推送（15Hz -> 0Hz）
-  const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${ctx.localRideId ?? ''},${ctx.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${ctx.player.rideFirstPerson ? 1 : 0},${ctx.dingdangAudio.isVoiceEnabled() ? 1 : 0},${ctx.bgm.bgmEnabled ? 1 : 0},${ctx.bgm.sfxEnabled ? 1 : 0},${ctx.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${actionInfo.actionCanSpectate ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${ctx.sky.mode},${ctx.weatherKey},${ctx.festivalKey},${ctx.activeScenePresetId ?? ''},${ctx.liveEnvironment ? 1 : 0},${ctx.manualMoonPhase ?? 'auto'},${ctx.sky.chaoranLit ? 1 : 0},${ctx.minghuShow.active ? 1 : 0},${ctx.chaoranFireworks.active ? 1 : 0},${ctx.director.active ? 1 : 0},${ctx.combat.weaponId ?? ''},${ctx.fireworkId ?? ''},${ctx.player.sittingSeat ? 1 : 0},${ctx.player.activeEmote ?? ''},${ctx.skinId},${ctx.quality},${ctx.visitedIdsCache.length},${ctx.combat.scoreboard.birdsCaught},${ctx.combat.scoreboard.fishCaught},${ctx.combat.scoreboard.playerKills}`;
+  const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${ctx.localRideId ?? ''},${ctx.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${coasterFp ? 1 : 0},${ctx.player.firstPerson ? 1 : 0},${ctx.dingdangAudio.isVoiceEnabled() ? 1 : 0},${ctx.bgm.bgmEnabled ? 1 : 0},${ctx.bgm.sfxEnabled ? 1 : 0},${ctx.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${actionInfo.actionCanSpectate ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${ctx.sky.mode},${ctx.weatherKey},${ctx.festivalKey},${ctx.activeScenePresetId ?? ''},${ctx.liveEnvironment ? 1 : 0},${ctx.manualMoonPhase ?? 'auto'},${ctx.sky.chaoranLit ? 1 : 0},${ctx.minghuShow.active ? 1 : 0},${ctx.chaoranFireworks.active ? 1 : 0},${ctx.director.active ? 1 : 0},${ctx.combat.weaponId ?? ''},${ctx.fireworkId ?? ''},${ctx.player.sittingSeat ? 1 : 0},${ctx.player.activeEmote ?? ''},${ctx.skinId},${ctx.quality},${ctx.visitedIdsCache.length},${ctx.combat.scoreboard.birdsCaught},${ctx.combat.scoreboard.fishCaught},${ctx.combat.scoreboard.playerKills}`;
   if (!force && !hasMovingTargets && hudKey === lastHudKey) {
     return null;
   }
@@ -290,7 +294,8 @@ export function buildHudSnapshotIfChanged(
       activeRideCapacity,
       canSwitchRideSeat: !!activeRide?.supportsSeatSwitch,
       canToggleRideCamera: !!activeRide?.supportsFirstPerson,
-      rideFirstPerson: !!ctx.player.rideFirstPerson,
+      rideFirstPerson: coasterFp,
+      firstPerson: !!ctx.player.firstPerson,
       canRingDingdangBell: !!activeRide?.supportsBell,
       canLaunchCoaster,
       dingdangVoiceEnabled: ctx.dingdangAudio.isVoiceEnabled(),

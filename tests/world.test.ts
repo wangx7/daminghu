@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { WEAPON_MAP } from '../packages/shared/src/index.ts';
+import { SEASON_SKINS, WEAPON_MAP } from '../packages/shared/src/index.ts';
+import { applySkinToPlayer } from '../packages/engine-core/src/skinRenderer.ts';
 import { traceAuthoritativeBallistic, type BallisticTarget } from '../packages/engine-core/src/combatBallistics.ts';
 import { WorldCollider, ensureSnowMeshesBuilt } from '../packages/engine-core/src/legacy/collider.js';
 import { Bits, Vox } from '../packages/engine-core/src/legacy/voxel/vox.js';
@@ -1168,4 +1169,114 @@ test('TuanPlayer can stand up and walk freely after sitting on a lakeside bench 
     false,
     'standing position after jump exit must be collision-free',
   );
+});
+
+test('TuanPlayer water triple-jump advances smoothly with joystick and first-person driving stays aligned and unobstructed', () => {
+  const scene = new THREE.Scene();
+  const collider = new WorldCollider();
+  const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+  const player = new TuanPlayer(scene, solidMat, collider);
+  const camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.5, 2600);
+
+  // 1) 水中摇杆 + 三连跳：持续推摇杆前进并三连跳，必须保持向前位移且顺利跃离水面
+  const waterX = -180;
+  const waterZ = 0;
+  assert.equal(sampleTerrain(waterX, waterZ).isWater, true, 'open lake coordinate should be water');
+  player.teleport(waterX, waterZ, Math.PI);
+  assert.equal(player.swimming, true, 'open lake coordinate should start in swimming state');
+  player.camYaw = 0; // 面朝 -Z 前进
+  const startZ = player.pos.z;
+  player.triggerJump(); // 1段跳出水
+  assert.equal(player.swimming, false, 'jump from water should exit swimming');
+  assert.equal(player.jumpCount, 1);
+  for (let i = 0; i < 8; i++) {
+    player.update(0.03, {}, i * 0.03, camera, 0, { joyX: 0, joyY: 1 });
+  }
+  const afterFirstJumpZ = player.pos.z;
+  assert.ok(afterFirstJumpZ < startZ - 1.5, `expected forward motion after 1st water jump, got dz=${afterFirstJumpZ - startZ}`);
+
+  player.triggerJump(); // 2段跳
+  assert.equal(player.jumpCount, 2);
+  for (let i = 8; i < 16; i++) {
+    player.update(0.03, {}, i * 0.03, camera, 0, { joyX: 0, joyY: 1 });
+  }
+  player.triggerJump(); // 3段跳
+  assert.equal(player.jumpCount, 3);
+  for (let i = 16; i < 24; i++) {
+    player.update(0.03, {}, i * 0.03, camera, 0, { joyX: 0, joyY: 1 });
+  }
+  assert.ok(player.pos.z < afterFirstJumpZ - 3.5, 'joystick forward motion must continue through 2nd and 3rd jump');
+  assert.ok(player.pos.y > 2.5, `triple jump from water should reach high altitude, got y=${player.pos.y.toFixed(2)}`);
+
+  // 2) 第一视角开车：上车保留第一视角、视野无实心挡风遮挡、转向镜头随车同转、倒车不 180° 甩头
+  const landX = -217;
+  const landZ = 298;
+  player.teleport(landX, landZ, 0);
+  player.firstPerson = true;
+  player.camPitch = 0.6; // 模拟从第三人称俯视切入上车
+  assert.equal(player.toggleCar(), true, 'should enter car on dry land');
+  assert.equal(player.firstPerson, true, 'entering car must preserve firstPerson mode');
+  assert.ok(player.camPitch <= 0.25, 'entering car in firstPerson should clamp steep pitch');
+
+  // 跑车挡风玻璃必须使用半透明材质（绝不阻塞第一视角）
+  const transparentCarMeshes = player.car.group.children.filter(
+    (c: any) => c.isMesh && c.material && c.material.transparent === true,
+  );
+  assert.ok(transparentCarMeshes.length >= 1, 'sports car should have a translucent windshield mesh');
+
+  // 更新第一视角相机：眼高在跑车敞篷座舱驾驶位上方（~2.08m），近裁面收窄防穿模
+  player.updateCamera(camera, 0.016);
+  assert.equal(player.tuanMesh.visible, false, 'avatar body should be hidden in first person');
+  assert.ok(camera.position.y >= player.pos.y + 2.0, `car FP eye height should clear hood/seat, got offset=${(camera.position.y - player.pos.y).toFixed(2)}`);
+  assert.ok(camera.near < 0.3, 'first person should lower camera.near to prevent cockpit clipping');
+
+  // 加速并向右转向：相机朝向必须随车身 yaw 同步右转，而不是滞后留在原地
+  const yawBeforeTurn = player.yaw;
+  for (let i = 0; i < 25; i++) {
+    player.update(0.03, { KeyW: true, KeyD: true }, i * 0.03, camera, 0, null);
+  }
+  assert.ok(Math.abs(player.yaw - yawBeforeTurn) > 0.35, 'car should have turned significantly');
+  let headingErr = (player.yaw + Math.PI) - player.camYaw;
+  while (headingErr > Math.PI) headingErr -= Math.PI * 2;
+  while (headingErr < -Math.PI) headingErr += Math.PI * 2;
+  assert.ok(Math.abs(headingErr) < 0.08, `car FP camera yaw must track car heading during turns, err=${headingErr.toFixed(3)}`);
+
+  // 刹车并挂倒挡倒车：第一视角不得 180° 反向甩头
+  for (let i = 0; i < 45; i++) {
+    player.update(0.03, { KeyS: true }, 1.0 + i * 0.03, camera, 0, null);
+  }
+  assert.ok(player.carSpeed < -1, 'car should be reversing');
+  let revHeadingErr = (player.yaw + Math.PI) - player.camYaw;
+  while (revHeadingErr > Math.PI) revHeadingErr -= Math.PI * 2;
+  while (revHeadingErr < -Math.PI) revHeadingErr += Math.PI * 2;
+  assert.ok(Math.abs(revHeadingErr) < 0.15, `reversing in FP must not flip camera 180 deg, err=${revHeadingErr.toFixed(3)}`);
+
+  // 3) 换肤 / 传送 / 上下直升机与游乐设施 / 过山车临时切全景 均不得丢失全局 firstPerson
+  applySkinToPlayer(player, SEASON_SKINS[1]);
+  assert.equal(player.tuanMesh.visible, false, 'skin swap in firstPerson must keep avatar body hidden');
+
+  player.toggleCar(); // 下车
+  assert.equal(player.firstPerson, true, 'exiting car must keep firstPerson');
+  assert.equal(player.toggleHelicopter(), true, 'should enter helicopter');
+  assert.equal(player.firstPerson, true, 'entering helicopter must keep firstPerson');
+  player.teleport(landX, landZ, 0.5);
+  assert.equal(player.firstPerson, true, 'teleport must keep firstPerson');
+
+  // 乘坐过山车时默认继承第一视角，临时切全景不篡改全局 firstPerson，下车后恢复第一视角
+  player.setActiveRide('coaster_nw', 'coaster', '泉城飞龙过山车', 0);
+  assert.equal(player.firstPerson, true, 'boarding coaster must keep global firstPerson');
+  assert.equal(player.isCoasterFirstPerson(), true, 'coaster should inherit global firstPerson by default');
+  player.coasterViewOverride = 'tp';
+  assert.equal(player.isCoasterFirstPerson(), false, 'coaster panoramic override should switch to 3rd person');
+  player.updateCamera(camera, 0.016);
+  assert.equal(camera.near, 0.5, 'coaster temporary 3rd person should use default camera.near');
+  player.clearActiveRide();
+  assert.equal(player.firstPerson, true, 'leaving coaster must preserve global firstPerson');
+  player.updateCamera(camera, 0.016);
+  assert.ok(camera.near < 0.3, 'after leaving coaster, global firstPerson camera must resume immediately');
+
+  // 切回第三视角：恢复近裁面与角色网格可见性
+  player.firstPerson = false;
+  player.updateCamera(camera, 0.016);
+  assert.equal(camera.near, 0.5, 'third person should restore default camera.near');
 });

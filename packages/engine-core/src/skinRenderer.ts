@@ -151,6 +151,12 @@ export function applySkinToPlayer(player: any, skin: SkinConfig) {
     }
   }
   const nextMesh = buildSeasonalTuanMesh(skin);
+  const hideForFp = !!(
+    player.activeRideId && player.activeRideKind === 'coaster'
+      ? player.isCoasterFirstPerson?.()
+      : player.firstPerson
+  );
+  nextMesh.visible = !hideForFp;
   player.tuanMesh = nextMesh;
   player.root.add(nextMesh);
 

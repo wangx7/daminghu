@@ -114,10 +114,9 @@ function buildHelicopter(solidMat) {
   v.box(3, 0, -3, 3, 0, 3, DARK);
   v.box(-2, 1, -2, -2, 1, -2, DARK).box(2, 1, -2, 2, 1, -2, DARK);
   v.box(-2, 1, 2, -2, 1, 2, DARK).box(2, 1, 2, 2, 1, 2, DARK);
-  // 机身底盘与驾驶舱
+  // 机身底盘与驾驶舱（前挡风改为真半透明玻璃，确保第一视角直视前方零遮挡）
   v.box(-2, 2, -3, 2, 2, 4, RED);
   v.box(-2, 3, -3, 2, 4, -2, WHITE);
-  v.box(-2, 3, 3, 2, 4, 4, GLASS); // 挡风玻璃
   v.box(-2, 5, -2, 2, 5, 3, RED);  // 机顶
   // 细长尾梁与垂直尾翼
   v.box(0, 3, -9, 0, 4, -4, WHITE);
@@ -128,6 +127,28 @@ function buildHelicopter(solidMat) {
   const body = v.mesh(solidMat, 0.02);
   body.scale.setScalar(0.5);
   group.add(body);
+
+  // 半透明全景座舱前挡风玻璃 + 细立柱
+  const canopyGlassMat = new THREE.MeshStandardMaterial({
+    color: GLASS,
+    transparent: true,
+    opacity: 0.3,
+    roughness: 0.12,
+    metalness: 0.18,
+    depthWrite: false,
+  });
+  const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(2.44, 1.0, 0.14), canopyGlassMat);
+  canopyGlass.position.set(0.25, 2.0, 2.26);
+  canopyGlass.rotation.x = 0.22;
+  group.add(canopyGlass);
+  const strutMat = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.5 });
+  const strutGeo = new THREE.BoxGeometry(0.1, 1.02, 0.14);
+  for (const sx of [-0.95, 1.45]) {
+    const strut = new THREE.Mesh(strutGeo, strutMat);
+    strut.position.set(sx, 2.0, 2.26);
+    strut.rotation.x = 0.22;
+    group.add(strut);
+  }
 
   // 顶部高速主旋翼
   const rotorMat = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.4 });
@@ -199,7 +220,6 @@ function buildSportsCar(solidMat) {
   v.box(-2, 3, -4, 2, 3, -4, DARK); // 尾翼
   v.box(-2, 2, -1, -2, 2, 1, RED).box(2, 2, -1, 2, 2, 1, RED);
   v.box(-1, 2, -1, 1, 2, 0, SEAT);
-  v.box(-2, 3, 2, 2, 3, 2, GLASS);
 
   const group = new THREE.Group();
   const body = v.mesh(solidMat, 0.02);
@@ -208,6 +228,28 @@ function buildSportsCar(solidMat) {
   // Vox 网格每格占 [x, x+1]，[-2..2] 的几何中心在 +0.5，需平移 -0.5*sc 才能与车轮左右/前后 100% 居中对齐！
   body.position.set(-0.5 * sc, -0.08, -0.5 * sc);
   group.add(body);
+
+  // 跑车半透明前挡风玻璃 + 细 A 柱（第三视角通透立体，第一视角直视前方道路零遮挡）
+  const carGlassMat = new THREE.MeshStandardMaterial({
+    color: GLASS,
+    transparent: true,
+    opacity: 0.34,
+    roughness: 0.12,
+    metalness: 0.16,
+    depthWrite: false,
+  });
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.5, 0.12), carGlassMat);
+  windshield.position.set(0, 1.72, 1.08);
+  windshield.rotation.x = -0.26;
+  group.add(windshield);
+  const pillarMat = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.5 });
+  const pillarGeo = new THREE.BoxGeometry(0.1, 0.52, 0.13);
+  for (const px of [-1.24, 1.24]) {
+    const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+    pillar.position.set(px, 1.72, 1.08);
+    pillar.rotation.x = -0.26;
+    group.add(pillar);
+  }
 
   // 4 个正圆圆柱轮胎 + 亮银色轮毂盖（左右绝对对称、贴合车身两侧）
   const tireGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 14);
@@ -328,7 +370,9 @@ export class TuanPlayer {
     this.activeRideSeatIndex = -1;
     this.activeRidePose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, sitting: true, qx: 0, qy: 0, qz: 0, qw: 1, hasQuat: false };
     this.rideFirstPerson = false;
-    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
+    this.coasterViewOverride = null; // 过山车单次乘骑视角覆盖（'fp' | 'tp' | null），不篡改全局 firstPerson 设置
+    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或在「设置」中切换）
+    this._rideFpAligned = false;
     this.fpLookYaw = 0;
     this.fpLookPitch = 0;
     this._fpQuat = new THREE.Quaternion();
@@ -431,6 +475,13 @@ export class TuanPlayer {
     return this.boatStyle;
   }
 
+  isCoasterFirstPerson() {
+    if (!this.activeRideId || this.activeRideKind !== 'coaster') return false;
+    if (this.coasterViewOverride === 'fp') return true;
+    if (this.coasterViewOverride === 'tp') return false;
+    return !!(this.rideFirstPerson || this.firstPerson);
+  }
+
   setActiveRide(id, kind, name, seatIndex) {
     this._clearVehicles();
     this.swimming = false;
@@ -439,7 +490,8 @@ export class TuanPlayer {
     this.activeRideName = name;
     this.activeRideSeatIndex = seatIndex;
     this.rideFirstPerson = false;
-    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
+    this.coasterViewOverride = null;
+    this._rideFpAligned = false;
     this.fpLookYaw = 0;
     this.fpLookPitch = 0;
     this._fpQuatInit = false;
@@ -452,18 +504,32 @@ export class TuanPlayer {
     this.activeRideName = '';
     this.activeRideSeatIndex = -1;
     this.rideFirstPerson = false;
-    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
+    this.coasterViewOverride = null;
+    this._rideFpAligned = false;
     this.fpLookYaw = 0;
     this.fpLookPitch = 0;
     this._fpQuatInit = false;
-    this.tuanMesh.visible = true;
+    this.tuanMesh.visible = !this.firstPerson;
     this.root.rotation.order = 'XYZ';
     this.root.rotation.set(0, this.yaw, 0);
   }
 
   applyRidePose(pose, speed, t, dt, camera, nightFactor = 0) {
+    const prevYaw = this.yaw;
     this.pos.set(pose.x, pose.y, pose.z);
     this.yaw = pose.yaw;
+    if (this.firstPerson && this.activeRideKind !== 'coaster') {
+      if (!this._rideFpAligned) {
+        this.camYaw = this.yaw + Math.PI;
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch ?? 0.06, -0.35, 0.25);
+        this._rideFpAligned = true;
+      } else {
+        let dyaw = this.yaw - prevYaw;
+        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+        this.camYaw += dyaw;
+      }
+    }
     this.speed = speed || 0;
     this.activeRidePose.x = pose.x;
     this.activeRidePose.y = pose.y;
@@ -483,7 +549,7 @@ export class TuanPlayer {
     }
 
     if (camera) {
-      const inCoasterFP = this.activeRideKind === 'coaster' && this.rideFirstPerson;
+      const inCoasterFP = this.isCoasterFirstPerson();
       const targetFov = inCoasterFP
         ? 62 + Math.min(18, this.speed * 0.52)
         : 56 + Math.min(18, this.speed * 0.35);
@@ -512,7 +578,8 @@ export class TuanPlayer {
     this.activeRideName = '';
     this.activeRideSeatIndex = -1;
     this.rideFirstPerson = false;
-    this.firstPerson = false; // 全局第一视角畅游模式（按 V 键或 HUD 按钮一键切换）
+    this.coasterViewOverride = null;
+    this._rideFpAligned = false;
     this.sittingSeat = null;
     this.preSeatPos = null;
     this.carSpeed = 0;
@@ -552,6 +619,10 @@ export class TuanPlayer {
     this.heli.group.visible = true;
     this.velY = 5.0;
     this.pos.y += 0.6;
+    if (this.firstPerson) {
+      this.camYaw = this.yaw + Math.PI;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch ?? 0.06, -0.35, 0.22);
+    }
     return true;
   }
 
@@ -822,6 +893,10 @@ export class TuanPlayer {
     this.inCar = true;
     this.car.group.visible = true;
     this.carSpeed = 0; // 刺激战场手感：上车静止，按住前进才出发，稳稳可控！
+    if (this.firstPerson) {
+      this.camYaw = this.yaw + Math.PI;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch ?? 0.06, -0.3, 0.2);
+    }
     return true;
   }
 
@@ -875,20 +950,62 @@ export class TuanPlayer {
       return { type: 'ferris_enter', canAct: true, label: '按 E 键乘坐大明湖旋转摩天轮！' };
     }
 
-    const dChaoran = Math.hypot(this.pos.x - 512, this.pos.z + 70);
+    const dChaoran = Math.hypot(this.pos.x - 513, this.pos.z + 69.5);
     if (dChaoran < 28 && !this.inBoat) {
-      const inChaoranInterior = Math.abs(this.pos.x - 512) <= 10.5 && Math.abs(this.pos.z + 70) <= 14.5;
-      if (this.pos.y >= 8 && this.pos.y < 23) {
+      const inChaoranInterior = Math.abs(this.pos.x - 513) <= 10.5 && Math.abs(this.pos.z + 69.5) <= 14.5;
+      if (this.pos.y >= 8 && this.pos.y < 17) {
         if (inChaoranInterior) {
-          return { type: 'elevator_floor', targetY: 25.02, targetX: 509.5, targetZ: -69.5, targetYaw: Math.PI / 2, canAct: true, label: '按 E 键乘电梯上至三层·艺术茶室与《日月同辉》壁画' };
+          return {
+            type: 'elevator_floor',
+            actionLabel: '上2楼',
+            targetY: 19.02,
+            targetX: 519.5,
+            targetZ: -73.0,
+            targetYaw: -Math.PI / 2,
+            canAct: true,
+            label: '按 E 键乘电梯上至二层·中庭回廊与老残游记陶艺馆',
+          };
+        }
+        return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼电梯直达顶层观景回廊' };
+      }
+      if (this.pos.y >= 17 && this.pos.y < 23) {
+        if (inChaoranInterior) {
+          return {
+            type: 'elevator_floor',
+            actionLabel: '上3楼',
+            targetY: 25.02,
+            targetX: 511.5,
+            targetZ: -69.5,
+            targetYaw: -Math.PI / 2,
+            canAct: true,
+            label: '按 E 键乘电梯上至三层·艺术茶室与《日月同辉》壁画',
+          };
         }
         return { type: 'elevator_up', canAct: true, label: '按 E 键乘超然楼电梯直达顶层观景回廊' };
       }
       if (this.pos.y >= 23 && this.pos.y < 29) {
-        return { type: 'elevator_floor', targetY: 31.02, targetX: 509.5, targetZ: -69.5, targetYaw: Math.PI / 2, canAct: true, label: '按 E 键乘电梯上至四层·泰山玉雕展厅' };
+        return {
+          type: 'elevator_floor',
+          actionLabel: '上4楼',
+          targetY: 31.02,
+          targetX: 509.5,
+          targetZ: -69.5,
+          targetYaw: Math.PI * 0.65,
+          canAct: true,
+          label: '按 E 键乘电梯上至四层·泰山玉雕展厅',
+        };
       }
       if (this.pos.y >= 29 && this.pos.y < 35) {
-        return { type: 'elevator_floor', targetY: 37.02, targetX: 509.5, targetZ: -69.5, targetYaw: Math.PI / 2, canAct: true, label: '按 E 键乘电梯上至五层·奇石化石展厅' };
+        return {
+          type: 'elevator_floor',
+          actionLabel: '上5楼',
+          targetY: 37.02,
+          targetX: 509.5,
+          targetZ: -69.5,
+          targetYaw: Math.PI * 0.65,
+          canAct: true,
+          label: '按 E 键乘电梯上至五层·奇石化石展厅',
+        };
       }
       if (this.pos.y >= 35 && this.pos.y < 41) {
         return { type: 'elevator_up', canAct: true, label: '按 E 键乘电梯上至顶层·云端茶社与 360° 观景回廊' };
@@ -1021,6 +1138,10 @@ export class TuanPlayer {
         this.inBoat = true;
         this._syncBoatMeshVisibility();
         this.pos.y = 0.08;
+        if (this.firstPerson) {
+          this.camYaw = this.yaw + Math.PI;
+          this.camPitch = THREE.MathUtils.clamp(this.camPitch ?? 0.06, -0.3, 0.22);
+        }
         return true;
       }
       if (hint.dock) {
@@ -1038,6 +1159,10 @@ export class TuanPlayer {
       this.inBoat = true;
       this._syncBoatMeshVisibility();
       this.velY = 0;
+      if (this.firstPerson) {
+        this.camYaw = this.yaw + Math.PI;
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch ?? 0.06, -0.3, 0.22);
+      }
       return true;
     }
   }
@@ -1051,6 +1176,14 @@ export class TuanPlayer {
     });
   }
 
+  /**
+   * @param {number} dt
+   * @param {Record<string, boolean>} keys
+   * @param {number} t
+   * @param {THREE.PerspectiveCamera | null} camera
+   * @param {number} [nightFactor]
+   * @param {{ joyX: number, joyY: number } | null} [joy]
+   */
   update(dt, keys, t, camera, nightFactor = 0, joy = null) {
     // 0. 正在乘坐双层大画舫（明湖画舫 / 鹊华画舫）游湖！
     if (this.ridingCruise) {
@@ -1300,10 +1433,14 @@ export class TuanPlayer {
       this.nitro = THREE.MathUtils.lerp(this.nitro, targetBar, Math.min(1, dt * 6));
 
       // 转向（支持低速灵活倒车入库与高速稳定转向）
+      const prevCarYaw = this.yaw;
       const turnRate = this.drifting ? 2.75 : (2.15 - Math.min(0.75, Math.abs(this.carSpeed) * 0.02));
       const steerFactor = Math.min(1, Math.abs(this.carSpeed) / 2.2);
       if (steer !== 0 && steerFactor > 0.05) {
         this.yaw -= steer * turnRate * steerFactor * dt * (this.carSpeed >= 0 ? 1 : -1);
+      }
+      if (this.firstPerson) {
+        this.camYaw += this.yaw - prevCarYaw;
       }
       this.driftSlip = THREE.MathUtils.lerp(this.driftSlip, this.drifting ? -steer * 0.28 : 0, Math.min(1, dt * 10));
       this.car.group.rotation.y = this.driftSlip;
@@ -1403,6 +1540,15 @@ export class TuanPlayer {
       // 刺激战场沉浸车尾跟随（手动拖动看风景时暂停 1.6s，绝不抢镜头）
       if (this.manualLookCooldown > 0) {
         this.manualLookCooldown = Math.max(0, this.manualLookCooldown - dt);
+      } else if (this.firstPerson) {
+        // 第一视角驾驶：始终保持面向车头方向（倒车不 180° 甩头），行进时柔和回正视线
+        if (this.speed > 0.6) {
+          const followYaw = this.yaw + Math.PI;
+          let camDiff = followYaw - this.camYaw;
+          while (camDiff > Math.PI) camDiff -= Math.PI * 2;
+          while (camDiff < -Math.PI) camDiff += Math.PI * 2;
+          this.camYaw += camDiff * Math.min(1, dt * 5.2);
+        }
       } else if (this.speed > 2) {
         const followYaw = this.carSpeed >= 0 ? (this.yaw + Math.PI) : this.yaw;
         let camDiff = followYaw - this.camYaw;
@@ -1717,7 +1863,11 @@ export class TuanPlayer {
       this.root.rotation.order = 'XYZ';
       this.root.rotation.set(0, this.yaw, 0);
     }
-    const hideAvatarForFP = !!(this.firstPerson || (this.activeRideId && this.activeRideKind === 'coaster' && this.rideFirstPerson));
+    const hideAvatarForFP = !!(
+      this.activeRideId && this.activeRideKind === 'coaster'
+        ? this.isCoasterFirstPerson()
+        : this.firstPerson
+    );
     if (this.tuanMesh.visible === hideAvatarForFP) {
       this.tuanMesh.visible = !hideAvatarForFP;
     }
@@ -1873,7 +2023,11 @@ export class TuanPlayer {
 
   updateCamera(camera, dt = 0.016) {
     // 过山车第一人称震撼前排视角：严格右手正交基 + 丝滑四元数随轨俯仰/弯道内倾 + 支持鼠标自由左右环顾大明湖！
-    if (this.activeRideId && this.activeRideKind === 'coaster' && this.rideFirstPerson) {
+    if (this.isCoasterFirstPerson()) {
+      if (camera.near !== 0.22) {
+        camera.near = 0.22;
+        camera.updateProjectionMatrix();
+      }
       if (this.activeRidePose.hasQuat) {
         this._fpTargetQuat.set(
           this.activeRidePose.qx,
@@ -1924,20 +2078,64 @@ export class TuanPlayer {
       camera.up.set(0, 1, 0);
     }
 
-    // 全局第一视角畅游模式：人眼高度沉浸式漫游大明湖与超然楼室内（零门洞/柱体穿墙遮挡）
-    if (this.firstPerson) {
+    // 全局第一视角畅游模式：人眼高度沉浸式漫游大明湖、室内展厅与全载具驾驶舱（零挡风遮挡/零穿模）
+    // 注：在过山车上若玩家主动切到全景（coasterViewOverride === 'tp'），则跳过全局第一视角以保持全景追尾
+    if (this.firstPerson && !(this.activeRideId && this.activeRideKind === 'coaster' && this.coasterViewOverride === 'tp')) {
+      if (camera.near !== 0.22) {
+        camera.near = 0.22;
+        camera.updateProjectionMatrix();
+      }
       if (this.tuanMesh && this.tuanMesh.visible) this.tuanMesh.visible = false;
-      const eyeOffset = this.sittingSeat ? 1.25 : (this.inHeli ? 2.0 : (this.inCar || this.inBoat ? 1.45 : 1.62));
       const cp = Math.cos(this.camPitch);
       const fwdX = -Math.sin(this.camYaw) * cp;
       const fwdY = -Math.sin(this.camPitch);
       const fwdZ = -Math.cos(this.camYaw) * cp;
-      const eyeX = this.pos.x + fwdX * 0.16;
-      const eyeY = Math.max(1.05, this.pos.y + eyeOffset);
-      const eyeZ = this.pos.z + fwdZ * 0.16;
+      const sinY = Math.sin(this.yaw);
+      const cosY = Math.cos(this.yaw);
+
+      let eyeX = this.pos.x + fwdX * 0.16;
+      let eyeY = Math.max(0.85, this.pos.y + 1.62);
+      let eyeZ = this.pos.z + fwdZ * 0.16;
+
+      if (this.inCar) {
+        // 跑车驾驶位人眼高度：位于敞篷座舱中心略偏前，透过半透明风挡无遮挡俯瞰车头与道路
+        const localZ = 0.08;
+        eyeX = this.pos.x + sinY * localZ;
+        eyeY = this.pos.y + 2.08;
+        eyeZ = this.pos.z + cosY * localZ;
+      } else if (this.inHeli) {
+        // 直升机驾驶舱前排视角：对齐半透明前风挡与开敞侧窗，视野 270° 无遮挡
+        const localX = 0.25;
+        const localZ = 0.95;
+        eyeX = this.pos.x + localX * cosY + localZ * sinY;
+        eyeY = this.pos.y + 2.02;
+        eyeZ = this.pos.z - localX * sinY + localZ * cosY;
+      } else if (this.inBoat) {
+        // 游船视角：高于船舷，白天鹅脚踏船偏左驾座避开中央鹅颈遮挡
+        const localX = this.boatStyle === 'swan' ? -0.45 : 0;
+        const localZ = 0.15;
+        eyeX = this.pos.x + localX * cosY + localZ * sinY;
+        eyeY = this.pos.y + (this.boatStyle === 'swan' ? 1.92 : 1.85);
+        eyeZ = this.pos.z - localX * sinY + localZ * cosY;
+      } else if (this.activeRideId) {
+        eyeX = this.pos.x;
+        eyeY = this.pos.y + (this.activeRidePose.sitting ? 1.28 : 1.56);
+        eyeZ = this.pos.z;
+      } else if (this.sittingSeat) {
+        eyeX = this.pos.x;
+        eyeY = this.pos.y + 1.25;
+        eyeZ = this.pos.z;
+      } else if (this.swimming) {
+        eyeY = Math.max(0.68, this.pos.y + 1.12);
+      }
+
       camera.position.set(eyeX, eyeY, eyeZ);
       camera.lookAt(eyeX + fwdX * 50, eyeY + fwdY * 50, eyeZ + fwdZ * 50);
       return;
+    }
+    if (camera.near !== 0.5) {
+      camera.near = 0.5;
+      camera.updateProjectionMatrix();
     }
 
     const canOverShoulder =

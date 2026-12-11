@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   boardScore: 'daminghu_board_score_v1',
   bgmVolume: 'daminghu.bgmVol',
   aimSensitivity: 'daminghu.aimSensitivity',
+  firstPerson: 'daminghu.firstPerson',
   quality: 'daminghu.quality',
   lastLandmark: 'daminghu.lastLandmark',
 } as const;

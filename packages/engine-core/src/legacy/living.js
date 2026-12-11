@@ -97,7 +97,6 @@ function buildSightseeingBus(solidMat) {
   v.box(-2, 2, 4, 2, 3, 5, GREEN);
   v.box(-2, 2, 5, 2, 2, 5, CREAM);
   v.box(-1, 2, 5, 1, 2, 5, TRIM); // 金色复古车头格栅
-  v.box(-2, 4, 4, 2, 4, 4, GLASS); // 挡风玻璃
   // 车尾复古护板
   v.box(-2, 2, -5, 2, 3, -5, GREEN);
   v.box(-1, 3, -5, 1, 3, -5, CREAM);
@@ -126,6 +125,19 @@ function buildSightseeingBus(solidMat) {
   // Vox 格点 [-2..2] 中心在 +0.5，补偿 -0.5*sc 居中对齐车轮与座椅
   mesh.position.set(-0.5 * sc, 0.06, -0.5 * sc);
   grp.add(mesh);
+
+  // 半透明复古前挡风玻璃（乘坐第一视角可无遮挡直视前方环湖路）
+  const busGlassMat = new THREE.MeshStandardMaterial({
+    color: GLASS,
+    transparent: true,
+    opacity: 0.34,
+    roughness: 0.14,
+    metalness: 0.12,
+    depthWrite: false,
+  });
+  const busWindshield = new THREE.Mesh(new THREE.BoxGeometry(3.24, 0.66, 0.14), busGlassMat);
+  busWindshield.position.set(0, 3.03, 2.74);
+  grp.add(busWindshield);
 
   // 4 个复古旋转车轮 + 金色轮毂
   const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.28, 12);

@@ -254,8 +254,15 @@ function buildMiniCarShell(primaryHex: number): THREE.Group {
   );
   body.position.y = 0.56;
   const glass = new THREE.Mesh(
-    new THREE.BoxGeometry(1.75, 0.48, 0.25),
-    new THREE.MeshStandardMaterial({ color: 0x90e0ef, roughness: 0.2 }),
+    new THREE.BoxGeometry(1.75, 0.48, 0.14),
+    new THREE.MeshStandardMaterial({
+      color: 0x90e0ef,
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.14,
+      metalness: 0.15,
+      depthWrite: false,
+    }),
   );
   glass.position.set(0, 1.08, 0.85);
   g.add(body, glass);
