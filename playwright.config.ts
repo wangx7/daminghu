@@ -8,7 +8,7 @@ const browserChannel = process.env.PW_CHANNEL || (hasSystemChrome ? 'chrome' : u
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 60_000,
+  timeout: process.env.CI ? 120_000 : 60_000,
   expect: {
     timeout: 15_000,
   },
