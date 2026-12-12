@@ -5,7 +5,7 @@
 //      + 110m 级超高主喷泉与 21 组喷泉矩阵 + 12 道扇形摇摆喷泉 + 84m 雾化水幕 + 激光烟花
 import * as THREE from 'three';
 import { Vox, Bits } from './voxel/vox.js';
-import { createSignboard } from './collider.js';
+import { buildSnowCap, createSignboard } from './collider.js';
 
 export const MINGHU_SHOW_VIEW = {
   x: 75,
@@ -21,12 +21,14 @@ export class MinghuShow {
    * @param {{ enabled: boolean } | null} [sound]
    * @param {import('three').Material | null} [solidMat]
    * @param {import('./collider.js').WorldCollider | null} [collider]
+   * @param {import('three').Object3D[] | null} [snowMeshes]
    */
-  constructor(scene, sound = null, solidMat = null, collider = null) {
+  constructor(scene, sound = null, solidMat = null, collider = null, snowMeshes = null) {
     this.scene = scene;
     this.sound = sound;
     this.solidMat = solidMat || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.05 });
     this.collider = collider;
+    this.snowMeshes = snowMeshes;
     this.active = false;
     this.time = 0;
     this.liftProgress = 0;
@@ -131,6 +133,12 @@ export class MinghuShow {
     sign.rotation.y = Math.PI;
     standGrp.add(sign);
 
+    if (this.snowMeshes) {
+      const standSnow = buildSnowCap(v, 0);
+      standGrp.add(standSnow);
+      this.snowMeshes.push(standSnow);
+    }
+
     standGrp.position.set(SHOW_CENTER.x, 2, -322);
     this.permanentGroup.add(standGrp);
     if (this.collider) {
@@ -172,7 +180,14 @@ export class MinghuShow {
         v.box(-9, deckH + 6, -3, 9, deckH + 6, 3, ROOF);
         v.box(-7, deckH + 7, 0, 7, deckH + 7, 0, GOLD);
       }
-      return v.mesh(this.solidMat, 0.02);
+      const hullGroup = new THREE.Group();
+      hullGroup.add(v.mesh(this.solidMat, 0.02));
+      if (this.snowMeshes) {
+        const boatSnow = buildSnowCap(v, deckH + 1);
+        hullGroup.add(boatSnow);
+        this.snowMeshes.push(boatSnow);
+      }
+      return hullGroup;
     };
 
     // 主演艺大船（长 32m，停泊在喷泉阵与水雾的南侧，作为中后景核心水上舞台）

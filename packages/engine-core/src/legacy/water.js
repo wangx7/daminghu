@@ -193,8 +193,9 @@ export function createLakeWater(scene) {
           (w2 - 0.5) * 0.22 + cos(xz.y * 0.42 - uTime * 1.4) * 0.05
         ));
         float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 4.5);
-        vec3 skyTint = mix(uSkyColor, vec3(0.22, 0.70, 0.96), 0.42);
-        vec3 col = mix(baseCol, skyTint, clamp(fresnel * 0.26, 0.0, 0.30));
+        // 抑制冬雪灰白雾天对水面菲涅尔的发白漂洗，保持大明湖四季恒一的清澈泉水翡翠青与宝石蓝本色
+        vec3 skyTint = mix(uSkyColor, mix(uDeepColor, vec3(0.16, 0.66, 0.88), 0.55), 0.56);
+        vec3 col = mix(baseCol, skyTint, clamp(fresnel * 0.22, 0.0, 0.24));
 
         vec3 halfVec = normalize(uSunDir + viewDir);
         float spec = pow(max(dot(normal, halfVec), 0.0), 52.0);
@@ -341,14 +342,14 @@ export function createLakeWater(scene) {
           col += vec3(1.0, 0.72, 0.24) * band * (0.45 + 0.55 * inFront) * shimmer * uChaoranGlow * 1.35;
         }
 
-        // 12. 济南大明湖恒温泉水冬季不结冰：改为湖面低空氤氲流动的暖泉水汽薄纱
+        // 12. 济南大明湖恒温泉水冬季不结冰：保持清澈活水本色，仅贴近水面留极淡暖雾气息（主视觉“热气”由 3D 升腾水汽柱呈现）
         if (uSteamFactor > 0.01) {
-          float s1 = vnoise(vec2(xz.x * 0.045 + uTime * 0.16, xz.y * 0.045 - uTime * 0.11));
-          float s2 = vnoise(vec2(xz.x * 0.095 - uTime * 0.12, xz.y * 0.085 + uTime * 0.09));
-          float wisp = smoothstep(0.42, 0.78, s1 * 0.65 + s2 * 0.35);
-          float openWater = smoothstep(0.5, 6.0, waterDist);
-          vec3 steamCol = mix(vec3(0.86, 0.93, 0.99), uSkyColor * 0.85 + vec3(0.22), 0.45);
-          col = mix(col, steamCol, wisp * openWater * uSteamFactor * 0.36);
+          float s1 = vnoise(vec2(xz.x * 0.055 + uTime * 0.18, xz.y * 0.055 - uTime * 0.12));
+          float s2 = vnoise(vec2(xz.x * 0.11 - uTime * 0.14, xz.y * 0.095 + uTime * 0.10));
+          float wisp = smoothstep(0.48, 0.84, s1 * 0.65 + s2 * 0.35);
+          float openWater = smoothstep(0.6, 5.0, waterDist);
+          vec3 steamCol = mix(vec3(0.88, 0.95, 1.0), uSkyColor * 0.7 + vec3(0.26), 0.38);
+          col = mix(col, steamCol, wisp * openWater * uSteamFactor * 0.075);
         }
 
         // 13. 远景大气融合雾（推远雾起点，确保主湖中景碧蓝通透不泛白）

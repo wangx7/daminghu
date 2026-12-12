@@ -218,8 +218,8 @@ export const SEASON_PALETTES = {
     bankDark: linc(0x88847a),
     plaza1: linc(0xd4cebc),
     plaza2: linc(0xc4bdaa),
-    mud: linc(0x5b897e),
-    pebble: linc(0x90afa2),
+    mud: linc(0x4f8479),
+    pebble: linc(0x88a99b),
     dirt: linc(0x7d6548),
     willowLeaf: [0x82cf4a, 0x99dc5c, 0xffb7cc],
     lotusLeaf: [0x479e4a, 0x5ab056, 0x3b8c3f],
@@ -243,8 +243,8 @@ export const SEASON_PALETTES = {
     bankDark: linc(0x858076),
     plaza1: linc(0xd0cab9),
     plaza2: linc(0xc2bba9),
-    mud: linc(0x4e8378),
-    pebble: linc(0x88a89a),
+    mud: linc(0x4f8479),
+    pebble: linc(0x88a99b),
     dirt: linc(0x7d6548),
     willowLeaf: [0x4ca838, 0x5ec046, 0x3f912f],
     lotusLeaf: [0x359c42, 0x45b252, 0x2b8538],
@@ -270,8 +270,8 @@ export const SEASON_PALETTES = {
     bankDark: linc(0x787268),
     plaza1: linc(0xd9cfb8),
     plaza2: linc(0xc9bfa6),
-    mud: linc(0x58736c),
-    pebble: linc(0x859188),
+    mud: linc(0x4f8479),
+    pebble: linc(0x88a99b),
     dirt: linc(0x785c3e),
     willowLeaf: [0xe6a129, 0xd96226, 0xf2c037],
     lotusLeaf: [0x827e3b, 0x6f6b32, 0x9c8840],
@@ -282,24 +282,24 @@ export const SEASON_PALETTES = {
   winter: {
     name: '大明雪韵',
     icon: '❄️',
-    // 雪后初晴：清雅素雪草坡带淡淡晴空冷蓝阴影 + 「雪中清径」深青石步道强对比！
-    grass1: linc(0xf0f6fc),
-    grass2: linc(0xdde8f5),
-    grass3: linc(0xf9fcff),
-    groundAccent: [linc(0xd2e1f2), linc(0xffffff)],
-    groundAccentChance: 0.22,
-    groundAccentMix: 0.36,
-    path1: linc(0x7c8a9b),
-    path2: linc(0x6b788a),
-    pathJointTint: linc(0xeef5fc), // 清扫后深青石板缝间残留细雪
-    pathJointMix: 0.42,
-    pathScatter: linc(0xf2f8ff),
-    bank: linc(0x94a1b0),
-    bankDark: linc(0x758291),
-    plaza1: linc(0x9aa7b8),
-    plaza2: linc(0x8896a8),
-    mud: linc(0x537380),
-    pebble: linc(0x839ca8),
+    // 全景覆雪：草坡厚雪泛晴空冷蓝微影，步道/广场/驳岸顶面均落清雪并保留石板勾缝层次，湖底维持四季恒一泉水翠色
+    grass1: linc(0xf2f7fd),
+    grass2: linc(0xe0ebf7),
+    grass3: linc(0xfafdff),
+    groundAccent: [linc(0xd6e5f5), linc(0xffffff)],
+    groundAccentChance: 0.24,
+    groundAccentMix: 0.38,
+    path1: linc(0x8493a6),
+    path2: linc(0x738295),
+    pathJointTint: linc(0xf4f9ff), // 雪落石板缝间，雪后初晴保留可辨青石清径肌理
+    pathJointMix: 0.52,
+    pathScatter: linc(0xf8fcff),
+    bank: linc(0xd9e5f2),
+    bankDark: linc(0x7c8b9c),
+    plaza1: linc(0xcad8e8),
+    plaza2: linc(0xb8c8da),
+    mud: linc(0x4f8479),
+    pebble: linc(0x88a99b),
     dirt: linc(0x7a7f8a),
     willowLeaf: [0xeaf4ff, 0xd5e6f7, 0x9eb2c4],
     lotusLeaf: [0x8a7d68],
@@ -372,6 +372,7 @@ export class ChunkWorld {
     this.lastCX = null;
     this.lastCZ = null;
     this.season = resolvedSeason;
+    this.snowfallActive = false;
 
     // 注册全湖木栈道码头的永久 3D 支撑碰撞盒（按岸线泊船朝向自适应长轴，湖西专用石木码头由西区模块独立注册）
     if (this.collider) {
@@ -409,7 +410,7 @@ export class ChunkWorld {
   }
 
   // 仅生成可转移的数组；同步回退和季节切换也复用相同的网格算法。
-  static generateTerrain(season, grid = null) {
+  static generateTerrain(season, grid = null, snowfallActive = false) {
     const size = WORLD.CHUNK_SIZE;
     const chunksPerTile = 4;
     const minCX = Math.floor(WORLD.MIN_X / size);
@@ -445,28 +446,40 @@ export class ChunkWorld {
 
     const tiles = [];
     const P = SEASON_PALETTES[season];
+    const snowWhite = linc(0xf1f7fe);
     const pickTopColor = (wx, wz, h, type) => {
       const r = hash(wx, wz, 7);
       if (type === TERRAIN.WATER) return h >= -1 && r < 0.48 ? P.pebble : P.mud;
-      if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
-      if (type === TERRAIN.WALKWAY) return pathAt(P, wx, wz);
+      if (type === TERRAIN.STONE_BANK) {
+        const base = P.snow ? (r < 0.72 ? P.bank : mixRGB(P.bank, P.bankDark, 0.35)) : (r < 0.5 ? P.bank : P.bankDark);
+        return P.snow && snowfallActive ? mixRGB(base, snowWhite, 0.65) : base;
+      }
+      if (type === TERRAIN.WALKWAY) {
+        const base = pathAt(P, wx, wz);
+        return P.snow && snowfallActive ? mixRGB(base, snowWhite, 0.78) : base;
+      }
       if (type === TERRAIN.ROAD) {
         const t = hash(Math.floor(wx / 3), Math.floor(wz / 3), 29);
         const baseRoad = mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
-        // 冬季主环湖路保持清扫露出的深青石沥青（雪中清径），仅在零星处带薄霜微白
+        // 冬季环湖道路自然覆雪；降雪中进一步银装素裹，保留浅灰车辙层次
         if (P.snow) {
-          return hash(wx, wz, 71) > 0.9 ? mixRGB(baseRoad, linc(0xdbe8f6), 0.35) : baseRoad;
+          const snowCoat = snowfallActive
+            ? (hash(wx, wz, 71) > 0.4 ? 0.84 : 0.74)
+            : (hash(wx, wz, 71) > 0.55 ? 0.52 : 0.38);
+          return mixRGB(baseRoad, snowWhite, snowCoat);
         }
         return baseRoad;
       }
       if (type === TERRAIN.PLAZA) {
         // 西南门广场：4m×3m 条石错缝
+        let base;
         const swp = (wx + 866) ** 2 + (wz - 216) ** 2 < 36 * 36;
         if (swp) {
-          if ((wz % 3 + 3) % 3 === 0 || (wx % 4 + 4) % 4 === 0) return P.plaza2;
-          return P.plaza1;
+          base = ((wz % 3 + 3) % 3 === 0 || (wx % 4 + 4) % 4 === 0) ? P.plaza2 : P.plaza1;
+        } else {
+          base = plazaAt(P, wx, wz);
         }
-        return plazaAt(P, wx, wz);
+        return P.snow && snowfallActive ? mixRGB(base, snowWhite, 0.72) : base;
       }
       return grassAt(P, wx, wz);
     };
@@ -587,7 +600,7 @@ export class ChunkWorld {
     return { grid, tiles };
   }
 
-  _buildMacroTerrain(data = ChunkWorld.generateTerrain(this.season, this._macroGrid)) {
+  _buildMacroTerrain(data = ChunkWorld.generateTerrain(this.season, this._macroGrid, this.snowfallActive)) {
     if (this.disposed) return;
     this._macroGrid = data.grid;
     for (const { mesh } of this.macroTiles) {
@@ -782,6 +795,7 @@ export class ChunkWorld {
     if (!SEASON_PALETTES[seasonKey]) return;
     this.season = seasonKey;
     this.palette = SEASON_PALETTES[seasonKey];
+    if (!this.palette.snow) this.snowfallActive = false;
     this._syncHeroLotusSeason(!!this.palette.showLotus);
     for (const [, entry] of this.chunks) {
       this.group.remove(entry.group);
@@ -793,6 +807,25 @@ export class ChunkWorld {
     this.lastCZ = null;
     this._areaComplete = false;
     this.primeAround(px, pz, 1);
+  }
+
+  // 降雪中（微雪/鹅毛大雪）将步道、广场、驳岸与道路一并覆白，雪后初晴恢复「雪中清径」石板层次
+  setSnowfall(active, px, pz) {
+    const next = !!(active && this.palette?.snow);
+    if (this.snowfallActive === next) return;
+    this.snowfallActive = next;
+    for (const [, entry] of this.chunks) {
+      this.group.remove(entry.group);
+      entry.dispose();
+    }
+    this.chunks.clear();
+    this._buildMacroTerrain();
+    this.lastCX = null;
+    this.lastCZ = null;
+    this._areaComplete = false;
+    if (Number.isFinite(px) && Number.isFinite(pz)) {
+      this.primeAround(px, pz, 1);
+    }
   }
 
   update(px, pz, maxBuildPerFrame = 3, budgetMs = 3.0) {
@@ -920,6 +953,8 @@ export class ChunkWorld {
 
     const state = { v: 0, i: 0 };
     const P = this.palette;
+    const snowWhite = linc(0xf1f7fe);
+    const snowfallActive = this.snowfallActive;
     const NB = [[1, 0, 0, 1], [-1, 0, 0, -1], [0, 1, 2, 1], [0, -1, 2, -1]];
 
     const pickColor = (wx, wy, wz, h, type) => {
@@ -929,25 +964,36 @@ export class ChunkWorld {
         if (type === TERRAIN.STONE_BANK || type === TERRAIN.PLAZA || type === TERRAIN.ROAD) return r < 0.5 ? P.bank : P.bankDark;
         return P.dirt;
       }
-      if (type === TERRAIN.STONE_BANK) return r < 0.5 ? P.bank : P.bankDark;
-      if (type === TERRAIN.WALKWAY) return pathAt(P, wx, wz);
+      if (type === TERRAIN.STONE_BANK) {
+        const base = P.snow ? (r < 0.72 ? P.bank : mixRGB(P.bank, P.bankDark, 0.35)) : (r < 0.5 ? P.bank : P.bankDark);
+        return P.snow && snowfallActive ? mixRGB(base, snowWhite, 0.65) : base;
+      }
+      if (type === TERRAIN.WALKWAY) {
+        const base = pathAt(P, wx, wz);
+        return P.snow && snowfallActive ? mixRGB(base, snowWhite, 0.78) : base;
+      }
       if (type === TERRAIN.ROAD) {
         const t = hash(Math.floor(wx / 3), Math.floor(wz / 3), 29);
         const baseRoad = mixRGB(t < 0.5 ? ROAD_DARK_1 : ROAD_DARK_2, ROAD_DARK_1, 0.55);
-        // 冬季主环湖路保持清扫露出的深青石沥青（雪中清径），仅在零星处带薄霜微白
+        // 冬季环湖道路自然覆雪；降雪中进一步银装素裹，保留浅灰车辙层次
         if (P.snow) {
-          return hash(wx, wz, 71) > 0.9 ? mixRGB(baseRoad, linc(0xdbe8f6), 0.35) : baseRoad;
+          const snowCoat = snowfallActive
+            ? (hash(wx, wz, 71) > 0.4 ? 0.84 : 0.74)
+            : (hash(wx, wz, 71) > 0.55 ? 0.52 : 0.38);
+          return mixRGB(baseRoad, snowWhite, snowCoat);
         }
         return baseRoad;
       }
       if (type === TERRAIN.PLAZA) {
         // 西南门广场：与远景保持一致的 4m×3m 条石错缝
+        let base;
         const swp = (wx + 866) ** 2 + (wz - 216) ** 2 < 36 * 36;
         if (swp) {
-          if ((wz % 3 + 3) % 3 === 0 || (wx % 4 + 4) % 4 === 0) return P.plaza2;
-          return P.plaza1;
+          base = ((wz % 3 + 3) % 3 === 0 || (wx % 4 + 4) % 4 === 0) ? P.plaza2 : P.plaza1;
+        } else {
+          base = plazaAt(P, wx, wz);
         }
-        return plazaAt(P, wx, wz);
+        return P.snow && snowfallActive ? mixRGB(base, snowWhite, 0.72) : base;
       }
       return grassAt(P, wx, wz);
     };
@@ -1149,6 +1195,10 @@ export class ChunkWorld {
               addBox3D(b, facePosX ? jx - 0.45 : jx + 0.68, baseY + 0.55, jz - 1.2, 0.28, 0.9, 3.4, 0x87542b);
               addBox3D(b, jx - 0.35, baseY, jz - 1.2, 1.15, 0.85, 0.35, 0x5e3c24);
               addBox3D(b, jx - 0.35, baseY, jz + 1.85, 1.15, 0.85, 0.35, 0x5e3c24);
+              if (P.snow) {
+                addBox3D(b, jx - 0.28, baseY + 0.55, jz - 1.15, 1.06, 0.1, 3.3, 0xf2f8ff);
+                addBox3D(b, facePosX ? jx - 0.46 : jx + 0.67, baseY + 1.45, jz - 1.18, 0.3, 0.1, 3.36, 0xf5faff);
+              }
               if (this.collider) {
                 this.collider.addPropColumn(jx, baseY, baseY, jz);
                 propCoords.push([jx, jz]);
@@ -1165,6 +1215,10 @@ export class ChunkWorld {
               addBox3D(b, jx - 1.2, baseY + 0.55, facePosZ ? jz - 0.45 : jz + 0.68, 3.4, 0.9, 0.28, 0x87542b);
               addBox3D(b, jx - 1.2, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
               addBox3D(b, jx + 1.85, baseY, jz - 0.35, 0.35, 0.85, 1.15, 0x5e3c24);
+              if (P.snow) {
+                addBox3D(b, jx - 1.15, baseY + 0.55, jz - 0.28, 3.3, 0.1, 1.06, 0xf2f8ff);
+                addBox3D(b, jx - 1.18, baseY + 1.45, facePosZ ? jz - 0.46 : jz + 0.67, 3.36, 0.1, 0.3, 0xf5faff);
+              }
               if (this.collider) {
                 this.collider.addPropColumn(jx, baseY, baseY, jz);
                 propCoords.push([jx, jz]);
@@ -1181,6 +1235,11 @@ export class ChunkWorld {
             addBox3D(b, jx - 0.4, baseY + 1.0, jz - 0.4, 1.8, 0.32, 1.8, 0xedeae2); // 圆润厚石桌面
             addBox3D(b, jx - 1.8, baseY, jz + 0.1, 0.85, 0.65, 0.85, 0xc8c2b5);
             addBox3D(b, jx + 1.9, baseY, jz + 0.1, 0.85, 0.65, 0.85, 0xc8c2b5);
+            if (P.snow) {
+              addBox3D(b, jx - 0.38, baseY + 1.32, jz - 0.38, 1.76, 0.1, 1.76, 0xf5faff);
+              addBox3D(b, jx - 1.78, baseY + 0.65, jz + 0.12, 0.81, 0.08, 0.81, 0xf0f7ff);
+              addBox3D(b, jx + 1.92, baseY + 0.65, jz + 0.12, 0.81, 0.08, 0.81, 0xf0f7ff);
+            }
             if (this.collider) {
               this.collider.addPropColumn(jx, baseY, baseY + 1, jz);
               propCoords.push([jx, jz]);
@@ -1351,12 +1410,18 @@ export class ChunkWorld {
       const rx = ew ? 4 : 3;
       const rz = ew ? 3 : 4;
       addBox(dk.x - rx, 1, dk.z - rz, dk.x + rx, 1, dk.z + rz, 0x9c683e);
+      if (P.snow) {
+        addBox3D(b, dk.x - rx + 0.05, 2.0, dk.z - rz + 0.05, rx * 2 + 0.9, 0.1, rz * 2 + 0.9, 0xeef5fc);
+      }
       const piles = ew
         ? [[-4, -3], [4, -3], [0, -3], [-4, 3], [4, 3], [0, 3]]
         : [[-3, -4], [3, -4], [-3, 0], [3, 0], [-3, 4], [3, 4]];
       for (const [px, pz] of piles) {
         addBox(dk.x + px, -2, dk.z + pz, dk.x + px, 3, dk.z + pz, 0x5c3c24);
         addBox3D(b, dk.x + px + 0.1, 3.0, dk.z + pz + 0.1, 0.8, 0.25, 0.8, 0xd9a74a); // 桩帽铜箍
+        if (P.snow) {
+          addBox3D(b, dk.x + px + 0.12, 3.25, dk.z + pz + 0.12, 0.76, 0.12, 0.76, 0xf5faff);
+        }
       }
     }
 

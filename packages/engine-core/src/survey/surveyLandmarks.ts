@@ -9,6 +9,7 @@ import {
   transformColliderBox,
   type ResolvedSurveyLandmark,
 } from './surveyManifest';
+import { buildSurveyLandmarkSnowCap } from './surveySnowCap';
 
 const DEFAULT_LOAD_CONCURRENCY = 6;
 
@@ -137,6 +138,7 @@ export class SurveyLandmarkLoader {
   private manifestFile: string;
   private emissiveControls: EmissiveControl[] = [];
   private snowCapMeshes: THREE.Object3D[] = [];
+  private pendingAutoSnowRoots: Array<{ id: string; root: THREE.Object3D }> = [];
   private xiayuanFillUniform = { value: 0.24 };
   private chaoranFillUniform = { value: 0.28 };
   private isWinter = false;
@@ -388,7 +390,24 @@ export class SurveyLandmarkLoader {
     this.updateLighting(this.lastNightFactor, this.lastChaoranGlowVal);
     this.group.add(obj);
     obj.updateMatrixWorld(true);
+    if (snowCaps.length === 0) {
+      if (this.isWinter) {
+        this.attachAutoSnowCap(entry.id, obj);
+      } else {
+        this.pendingAutoSnowRoots.push({ id: entry.id, root: obj });
+      }
+    }
     return true;
+  }
+
+  private attachAutoSnowCap(id: string, root: THREE.Object3D): void {
+    const autoSnow = buildSurveyLandmarkSnowCap(root);
+    if (!autoSnow) return;
+    autoSnow.name = `snow-cap-auto-${id}`;
+    autoSnow.visible = this.isWinter;
+    root.add(autoSnow);
+    autoSnow.updateMatrixWorld(true);
+    this.snowCapMeshes.push(autoSnow);
   }
 
   private async loadModel(entry: ResolvedSurveyLandmark, modelUrl: string, signal: AbortSignal) {
@@ -513,11 +532,17 @@ export class SurveyLandmarkLoader {
   }
 
   /**
-   * 按季节同步控制实测 GLB 地标内嵌冬雪帽网格（snow-cap*）的显隐。
+   * 按季节同步控制实测 GLB 地标内嵌及自动生成的冬雪帽网格（snow-cap*）的显隐。
    */
   setWinter(isWinter: boolean): void {
     this.isWinter = isWinter;
     if (this.disposed) return;
+    if (isWinter && this.pendingAutoSnowRoots.length > 0) {
+      const pending = this.pendingAutoSnowRoots.splice(0);
+      for (const item of pending) {
+        this.attachAutoSnowCap(item.id, item.root);
+      }
+    }
     for (const sm of this.snowCapMeshes) {
       sm.visible = isWinter;
     }
@@ -529,6 +554,7 @@ export class SurveyLandmarkLoader {
     this.requests.abort();
     this.emissiveControls = [];
     this.snowCapMeshes = [];
+    this.pendingAutoSnowRoots = [];
     this.textureLoader?.dispose();
     for (const id of this.mountedIds) this.collider.clearScope(`survey_landmark:${id}`);
     this.mountedIds.clear();

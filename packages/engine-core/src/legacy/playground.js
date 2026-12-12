@@ -104,7 +104,7 @@ function buildFerrisWheel2(solidMat, glowMat, collider, snowMeshes) {
   baseG.set(-10, 2, 4, C.GLOW_WARM).set(10, 2, 4, C.GLOW_WARM).set(-10, 2, -4, C.GLOW_WARM).set(10, 2, -4, C.GLOW_WARM);
 
   const wheelGrp = new THREE.Group();
-  const baseGrp = placeVox(baseV, baseG, solidMat, glowMat, OX, 2, OZ, collider, snowMeshes, 18);
+  const baseGrp = placeVox(baseV, baseG, solidMat, glowMat, OX, 2, OZ, collider, snowMeshes, 1);
   const sign = createSignboard({ title: '明湖摩天轮', subtitle: '48座全景同乘', width: 4.4, height: 1.5, bgColor: '#3a1b45' });
   sign.position.set(0.5, 2.8, 5.25);
   baseGrp.add(sign);
@@ -377,6 +377,9 @@ function buildCarousel2(solidMat, collider, snowMeshes) {
     emissiveIntensity: 0.45,
   });
   spinGrp.add(canopyV.mesh(solidMat, 0.02), cGlow.mesh(cGlowMat, 0.01));
+  const canopySnow = buildSnowCap(canopyV, 7);
+  spinGrp.add(canopySnow);
+  snowMeshes.push(canopySnow);
 
   // 10 根固定金色立杆合批为 1 DrawCall
   const poleParts = [];
@@ -700,7 +703,7 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
   stV.box(-7, 8, -5, 7, 8, 5, C.GOLD);
   stG.set(-6, 6, 5, C.GLOW_WARM).set(0, 6, 5, C.GLOW_WARM).set(6, 6, 5, C.GLOW_WARM);
 
-  const stGrp = placeVox(stV, stG, solidMat, glowMat, ST_X, 2, ST_Z, collider, snowMeshes, 7);
+  const stGrp = placeVox(stV, stG, solidMat, glowMat, ST_X, 2, ST_Z, collider, snowMeshes, 4);
   const sign = createSignboard({ title: '泉城飞龙过山车', subtitle: '12座高空俯冲', width: 5.2, height: 1.65, bgColor: '#5c1414' });
   sign.position.set(0.5, 6.2, 6.25);
   stGrp.add(sign);
@@ -1122,7 +1125,7 @@ function buildRainbowSlideCastle(solidMat, glowMat, collider, snowMeshes) {
   v.box(-1, 14, -1, 1, 14, 1, C.BLUE_L);
   g.set(-4, 9, 4, C.GLOW_WARM).set(4, 9, 4, C.GLOW_WARM).set(-4, 9, -4, C.GLOW_WARM).set(4, 9, -4, C.GLOW_WARM);
 
-  const castleGrp = placeVox(v, g, solidMat, glowMat, OX, 2, OZ, collider, snowMeshes, 12);
+  const castleGrp = placeVox(v, g, solidMat, glowMat, OX, 2, OZ, collider, snowMeshes, 4);
   const sign = createSignboard({ title: '彩虹滑滑梯城堡', subtitle: '直滑·波浪·螺旋多人同滑', width: 5.0, height: 1.55, bgColor: '#254a78' });
   sign.position.set(0.5, 5.2, 6.25);
   castleGrp.add(sign);
@@ -1387,7 +1390,7 @@ function buildPirateShip(solidMat, glowMat, collider, snowMeshes) {
   v.box(-1, 14, -5, 1, 15, 5, C.GOLD);
   g.set(-5, 2, 5, C.LANTERN).set(5, 2, 5, C.LANTERN);
 
-  const baseGrp = placeVox(v, g, solidMat, glowMat, OX, 2, OZ, collider, snowMeshes, 14);
+  const baseGrp = placeVox(v, g, solidMat, glowMat, OX, 2, OZ, collider, snowMeshes, 2);
   const sign = createSignboard({ title: '明湖海盗船', subtitle: '8座龙舟摇摆', width: 4.2, height: 1.4, bgColor: '#4a1814' });
   sign.position.set(0.5, 2.75, 6.25);
   baseGrp.add(sign);

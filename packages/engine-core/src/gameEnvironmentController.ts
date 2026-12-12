@@ -89,18 +89,18 @@ export function syncEnvSpringLakeSteam(host: GameEnvironmentHost): void {
   let steam = 0.0;
   if (season === 'winter') {
     const byMode: Record<TimePeriodKey, number> = {
-      dawn: 0.85,
-      morning: 0.48,
-      noon: 0.26,
-      sunset: 0.56,
-      evening: 0.68,
-      midnight: 0.76,
+      dawn: 0.95,
+      morning: 0.78,
+      noon: 0.58,
+      sunset: 0.78,
+      evening: 0.86,
+      midnight: 0.9,
     };
     steam = byMode[mode];
-    if (host.weatherKey === 'light_snow') steam = Math.min(1.0, steam + 0.18);
-    else if (host.weatherKey === 'heavy_snow') steam = Math.min(1.0, steam + 0.34);
+    if (host.weatherKey === 'light_snow') steam = Math.min(1.0, steam + 0.12);
+    else if (host.weatherKey === 'heavy_snow') steam = Math.min(1.0, steam + 0.22);
   } else if (season === 'spring' && (mode === 'dawn' || host.weatherKey === 'light_rain')) {
-    steam = 0.26;
+    steam = 0.24;
   }
   host.water.uniforms.uSteamFactor.value = steam;
   host.weather?.setSteamIntensity?.(steam);
@@ -148,6 +148,11 @@ export function setEnvSeason(
     host.player.onGround = false;
   }
   host.world.setSeason(season, host.player.pos.x, host.player.pos.z);
+  host.world.setSnowfall?.(
+    season === 'winter' && (host.weatherKey === 'light_snow' || host.weatherKey === 'heavy_snow'),
+    host.player.pos.x,
+    host.player.pos.z,
+  );
   host.vegetation.setSeason(season);
   host.weather.setSeason(season);
   host.sky.syncAstronomy({ season, liveAstronomy: host.liveEnvironment });
@@ -212,6 +217,11 @@ export function setEnvWeather(
   host.weather.setWeather(weather);
   host.sky.setWeather(weather);
   host.sound.setWeather(weather);
+  host.world.setSnowfall?.(
+    weather === 'light_snow' || weather === 'heavy_snow',
+    host.player.pos.x,
+    host.player.pos.z,
+  );
   if (weather === 'thunderstorm') {
     if (host.chaoranFireworks.active) host.chaoranFireworks.toggle();
     if (host.minghuShow.active) host.minghuShow.toggle();
@@ -306,6 +316,7 @@ export function resetEnvToLive(host: GameEnvironmentHost): void {
   host.weather.setWeather('clear');
   host.sky.setWeather('clear');
   host.sound.setWeather('clear');
+  host.world.setSnowfall?.(false, host.player.pos.x, host.player.pos.z);
   if (host.voxelMat) host.voxelMat.roughness = 0.88;
   host.sky.setMode(livePeriod, { preserveLive: true, season: liveSeason, date: now });
   applyEnvFestivalMoonAndOverlay(host, liveFestival);

@@ -2,7 +2,7 @@
 // - 晴朗：春轻舞白柳絮与零星海棠瓣 | 夏夜流萤 | 秋金黄银杏与红枫落叶 | 冬晴清冽微霜
 // - 特定天气：烟雨小雨（斜细雨丝） | 雷雨交加（暴雨倾盆 + 远空闪电柱 + 天空瞬闪 + 延迟滚雷）
 //            | 微雪飘零（轻盈分层飘雪） | 鹅毛大雪（大片密集飞雪）
-// - 冬日不冻泉湖水汽：64 朵径向柔边 3D 半透明暖泉雾片贴近不冻水面袅袅升腾漂浮！
+// - 冬日不冻泉湖热气：260 缕程序化卷曲 3D 立体升腾暖泉水汽柱（面向相机自动立面，岸边平视与高空俯瞰均袅袅升腾！）
 import * as THREE from 'three';
 import { Bits, hash, uploadInstanceRange } from './voxel/vox.js';
 import { sampleTerrain } from './map_data.js';
@@ -17,7 +17,7 @@ export function detectCurrentSeason(date = new Date()) {
 
 const MAX_BITS = 980;
 const MAX_RAIN = 860;
-const MAX_STEAM = 64;
+const MAX_STEAM = 260;
 
 const _dummyPos = new THREE.Vector3();
 const _dummyQuat = new THREE.Quaternion();
@@ -108,11 +108,17 @@ export class SeasonWeather {
     this._boltSegGeo = segGeo;
     scene.add(this.boltGroup);
 
-    // 4. 冬日不冻泉湖 3D 飘浮水汽层（径向柔边 Shader，严格悬浮于开放水域上空 0.4~3.0m）
+    // 4. 冬日不冻泉湖 3D 升腾“热气”水汽柱（立面半公告牌 + 卷曲上涌噪声 Shader，贴水柔入、袅袅升腾至 4~7m）
     const steamGeo = new THREE.PlaneGeometry(1, 1);
-    steamGeo.rotateX(-Math.PI / 2);
+    steamGeo.translate(0, 0.5, 0); // 底部对齐 y=0 水面，向上自然升腾
+    this.steamMetaArray = new Float32Array(MAX_STEAM * 3); // [alphaWeight, seed, riseSpeed]
+    this.steamMetaAttr = new THREE.InstancedBufferAttribute(this.steamMetaArray, 3);
+    this.steamMetaAttr.setUsage(THREE.DynamicDrawUsage);
+    steamGeo.setAttribute('aSteamMeta', this.steamMetaAttr);
+
     this.steamUniforms = {
-      uColor: { value: new THREE.Color(0xeef6ff) },
+      uTime: { value: 0.0 },
+      uColor: { value: new THREE.Color(0xf2f8ff) },
       uOpacity: { value: 0.0 },
     };
     const steamMat = new THREE.ShaderMaterial({
@@ -121,23 +127,75 @@ export class SeasonWeather {
       depthWrite: false,
       side: THREE.DoubleSide,
       vertexShader: /* glsl */`
+        attribute vec3 aSteamMeta;
         varying vec2 vUv;
+        varying vec3 vMeta;
+        varying float vCamDist;
         void main() {
           vUv = uv;
-          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * viewMatrix * wp;
+          vMeta = aSteamMeta;
+          vec3 center = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          float width = length(instanceMatrix[0].xyz);
+          float height = length(instanceMatrix[1].xyz);
+
+          // 圆柱公告牌向右轴 + 兼顾平视立面与高空俯瞰的柔和倾角上轴，彻底杜绝平视成薄片消失！
+          vec3 rawRight = vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]);
+          float rLen = length(rawRight);
+          vec3 camRight = rLen > 0.001 ? (rawRight / rLen) : vec3(1.0, 0.0, 0.0);
+          vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+          vec3 upAxis = normalize(mix(vec3(0.0, 1.0, 0.0), camUp, 0.34));
+
+          vec3 worldPos = center + camRight * (position.x * width) + upAxis * (position.y * height);
+          vCamDist = length(cameraPosition - worldPos);
+          gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
         }
       `,
       fragmentShader: /* glsl */`
+        uniform float uTime;
         uniform vec3 uColor;
         uniform float uOpacity;
         varying vec2 vUv;
+        varying vec3 vMeta;
+        varying float vCamDist;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
         void main() {
-          vec2 p = vUv * 2.0 - 1.0;
-          float d2 = dot(p, p);
-          if (d2 > 1.0) discard;
-          float soft = pow(1.0 - d2, 2.2);
-          gl_FragColor = vec4(uColor, soft * uOpacity);
+          float seed = vMeta.y;
+          float riseSpd = vMeta.z;
+          // 柔和横向卷曲摆动，模拟暖泉热气在寒风中袅袅升腾
+          float curl = sin(vUv.y * 4.4 - uTime * 1.15 * riseSpd + seed) * 0.14 * vUv.y;
+          float x = (vUv.x - 0.5 + curl) * 2.0;
+          // 底部宽润贴水、上部微散化雾的优雅水汽羽轮廓
+          float halfWidth = mix(0.86, 1.05, vUv.y);
+          float nx = x / halfWidth;
+          float horizMask = pow(max(0.0, 1.0 - nx * nx), 1.85);
+          float vertMask = smoothstep(0.0, 0.24, vUv.y) * smoothstep(1.0, 0.22, vUv.y);
+
+          // 双层向上滚动程序化云雾纹理（零外部贴图）
+          vec2 nUv1 = vec2(vUv.x * 2.1 + seed * 0.37, vUv.y * 1.9 - uTime * 0.45 * riseSpd);
+          vec2 nUv2 = vec2(vUv.x * 4.2 - seed * 0.51 + uTime * 0.09, vUv.y * 3.5 - uTime * 0.72 * riseSpd);
+          float wisp = vnoise(nUv1) * 0.65 + vnoise(nUv2) * 0.35;
+          float density = smoothstep(0.16, 0.72, wisp) * horizMask * vertMask;
+
+          // 近身柔隐防穿脸 + 远景柔融防断层
+          float distFade = smoothstep(3.5, 11.0, vCamDist) * (1.0 - smoothstep(130.0, 200.0, vCamDist));
+          float alpha = density * vMeta.x * uOpacity * distFade;
+          if (alpha < 0.008) discard;
+          gl_FragColor = vec4(uColor, alpha);
         }
       `,
     });
@@ -151,11 +209,13 @@ export class SeasonWeather {
     this.steamWisps = [];
     for (let i = 0; i < MAX_STEAM; i++) {
       this.steamWisps.push({
-        ox: (hash(i, 21, 29) - 0.5) * 130,
-        oz: (hash(i, 22, 29) - 0.5) * 130,
-        baseSize: 10.0 + hash(i, 23, 29) * 16.0,
+        ox: (hash(i, 21, 29) - 0.5) * 172,
+        oz: (hash(i, 22, 29) - 0.5) * 172,
+        baseWidth: 6.8 + hash(i, 23, 29) * 8.4,
+        baseHeight: 4.2 + hash(i, 26, 29) * 4.4,
         ph: hash(i, 24, 29) * Math.PI * 2,
         drift: 0.55 + hash(i, 25, 29) * 0.75,
+        seed: hash(i, 27, 29) * 40.0,
       });
     }
   }
@@ -191,7 +251,7 @@ export class SeasonWeather {
     return 0.88;
   }
 
-  update(t, playerPos, nightFactor) {
+  update(t, playerPos, nightFactor, sunColor = null) {
     const dt = this._lastTime > 0 ? Math.min(0.1, Math.max(0, t - this._lastTime)) : 0.016;
     this._lastTime = t;
     const px = playerPos.x, py = playerPos.y || 0, pz = playerPos.z;
@@ -339,41 +399,56 @@ export class SeasonWeather {
       }
     }
 
-    // ===== 4. 冬日不冻泉湖 3D 飘浮水汽层（仅在水域低空袅袅飘散） =====
-    if (this.steamIntensity > 0.02 && py < 95) {
-      const altFade = py > 55 ? Math.max(0, 1 - (py - 55) / 40) : 1.0;
+    // ===== 4. 冬日不冻泉湖 3D 升腾“热气”水汽柱（仅在开放水面袅袅上涌） =====
+    if (this.steamIntensity > 0.02 && py < 145) {
+      const altFade = py > 95 ? Math.max(0, 1 - (py - 95) / 50) : 1.0;
       const steamCap = Math.min(MAX_STEAM, Math.round(MAX_STEAM * qScale));
-      const snowBoost = w === 'heavy_snow' ? 1.35 : (w === 'light_snow' ? 1.15 : 1.0);
-      this.steamUniforms.uOpacity.value = Math.min(0.46, 0.24 * this.steamIntensity * snowBoost * altFade);
-      // 夜间暖泉水汽柔和映出月蓝微光，白日呈清润素白
-      const cR = 0.93 - nightFactor * 0.34;
-      const cG = 0.96 - nightFactor * 0.26;
-      const cB = 1.0 - nightFactor * 0.14;
+      const snowBoost = w === 'heavy_snow' ? 1.24 : (w === 'light_snow' ? 1.12 : 1.0);
+      this.steamUniforms.uTime.value = t;
+      this.steamUniforms.uOpacity.value = Math.min(0.68, 0.54 * this.steamIntensity * snowBoost * altFade);
+
+      // 晨昏暖阳微染淡金，白日清润素白，夜间柔和映出月蓝微光
+      let cR = 0.94 - nightFactor * 0.36;
+      let cG = 0.97 - nightFactor * 0.28;
+      let cB = 1.0 - nightFactor * 0.14;
+      if (sunColor && nightFactor < 0.72) {
+        const sunMix = 0.28 * (1 - nightFactor);
+        cR = cR * (1 - sunMix) + Math.min(1, sunColor.r * 1.05) * sunMix;
+        cG = cG * (1 - sunMix) + Math.min(1, sunColor.g * 1.04) * sunMix;
+        cB = cB * (1 - sunMix) + Math.min(1, sunColor.b * 1.03) * sunMix;
+      }
       this.steamUniforms.uColor.value.setRGB(cR, cG, cB);
 
       let written = 0;
+      _dummyQuat.identity();
       for (let i = 0; i < steamCap; i++) {
         const sw = this.steamWisps[i];
-        const x = wrapAxis(sw.ox + t * 1.15 * sw.drift + Math.sin(t * 0.25 + sw.ph) * 4.5, px, 136);
-        const z = wrapAxis(sw.oz + t * 0.42 * sw.drift + Math.cos(t * 0.22 + sw.ph) * 3.8, pz, 136);
-        // 严格只在不冻水面生成水汽，绝不飘进陆地建筑内部！
+        const x = wrapAxis(sw.ox + t * 0.95 * sw.drift + Math.sin(t * 0.24 + sw.ph) * 4.2, px, 172);
+        const z = wrapAxis(sw.oz + t * 0.36 * sw.drift + Math.cos(t * 0.21 + sw.ph) * 3.6, pz, 172);
+        // 严格只在不冻水面生成热气，绝不飘进陆地建筑内部！
         if (!sampleTerrain(x, z).isWater) continue;
-        const cycle = (t * 0.14 * sw.drift + sw.ph / (Math.PI * 2)) % 1;
-        const y = 0.35 + cycle * 2.55;
-        const pulseScale = sw.baseSize * (0.72 + cycle * 0.58) * (w === 'heavy_snow' ? 1.18 : 1.0);
-        const fadeScale = Math.sin(cycle * Math.PI);
-        if (fadeScale < 0.08) continue;
+        const cycle = (t * 0.12 * sw.drift + sw.ph / (Math.PI * 2)) % 1;
+        const fadeWeight = Math.sin(cycle * Math.PI);
+        if (fadeWeight < 0.06) continue;
+        // 贴水面微抬 0.05m~0.9m 持续上涌，随生命周期轻盈舒展升高
+        const y = 0.05 + cycle * 1.1;
+        const wScale = sw.baseWidth * (0.78 + cycle * 0.42) * (w === 'heavy_snow' ? 1.15 : 1.0);
+        const hScale = sw.baseHeight * (0.74 + cycle * 0.56) * (w === 'heavy_snow' ? 1.18 : 1.0);
         _dummyPos.set(x, y, z);
-        _dummyEuler.set(0, sw.ph + t * 0.08, 0);
-        _dummyQuat.setFromEuler(_dummyEuler);
-        _dummyScale.set(pulseScale, 1, pulseScale * 0.78);
+        _dummyScale.set(wScale, hScale, 1);
         _dummyMat.compose(_dummyPos, _dummyQuat, _dummyScale);
-        this.steamMesh.setMatrixAt(written++, _dummyMat);
+        this.steamMesh.setMatrixAt(written, _dummyMat);
+        const mo = written * 3;
+        this.steamMetaArray[mo] = fadeWeight;
+        this.steamMetaArray[mo + 1] = sw.seed;
+        this.steamMetaArray[mo + 2] = sw.drift;
+        written++;
       }
       this.steamMesh.count = written;
       this.steamMesh.visible = written > 0;
       if (written > 0) {
         uploadInstanceRange(this.steamMesh.instanceMatrix, written * 16);
+        uploadInstanceRange(this.steamMetaAttr, written * 3);
       }
     } else if (this.steamMesh.visible) {
       this.steamMesh.count = 0;

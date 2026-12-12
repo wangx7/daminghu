@@ -1049,6 +1049,11 @@ test('Phase 2-4 scene redesign: snow-cleared winter paths, 3D unfrozen spring st
     weather.update(1.0, lakePos, 0.2);
     assert.equal(weather.steamMesh.visible, true, 'winter unfrozen lake steam wisps should be visible over open water');
     assert.ok(weather.steamMesh.count > 0);
+    assert.ok(weather.steamMesh.geometry.getAttribute('aSteamMeta'), '3D rising steam must carry per-instance meta attribute');
+
+    // 四季湖底与泉水基调一致，不结冰
+    assert.deepEqual(SEASON_PALETTES.winter.mud, SEASON_PALETTES.summer.mud, 'unfrozen spring-fed lakebed mud tone should stay consistent year-round');
+    assert.deepEqual(SEASON_PALETTES.winter.pebble, SEASON_PALETTES.summer.pebble, 'unfrozen spring-fed lakebed pebble tone should stay consistent year-round');
 
     weather.setSteamIntensity(0);
     weather.update(1.2, lakePos, 0.2);

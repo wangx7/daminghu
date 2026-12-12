@@ -4,11 +4,11 @@
 // 3. 大明湖正南门七楼大牌坊（面向正南迎客！正反双面蓝底金字「大明湖」+ 迎客亭房 + 石狮花坛）
 // 4. 北门 / 东门 / 老东门 + 真实 OSM 跨水桥梁 + 巡航画舫
 import * as THREE from 'three';
-import { Vox } from './voxel/vox.js';
+import { Vox, hash } from './voxel/vox.js';
 import {
   BRIDGES, CRUISE_MAIN_PATH, CRUISE_EAST_PATH, bridgeDeckHeight, buildCatmullSpline, getWaterSignedDist, getWaterPushDir, sampleTerrain,
 } from './map_data.js';
-import { buildSnowCap, createSignboard } from './collider.js';
+import { buildSnowCap, createLazySnowMesh, createSignboard } from './collider.js';
 import { buildGates } from './gates.js';
 import { buildLixiaPavilionIsland } from './lixia_island.js';
 import { buildRoofTiles } from './roof_tiles.js';
@@ -925,6 +925,42 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
       dMesh.name = 'BridgeDeck';
       dMesh.receiveShadow = true;
       bg.add(dMesh);
+
+      const deckSnow = createLazySnowMesh(() => {
+        const sPos = new Float32Array(deckPos.length);
+        const sNor = new Float32Array(deckNor.length);
+        const sCol = new Float32Array(deckCol.length);
+        for (let vi = 0; vi < deckPos.length; vi += 3) {
+          const isTop = deckNor[vi + 1] > 0.4;
+          sPos[vi] = deckPos[vi];
+          sPos[vi + 1] = deckPos[vi + 1] + (isTop ? 0.065 : 0.0);
+          sPos[vi + 2] = deckPos[vi + 2];
+          sNor[vi] = deckNor[vi];
+          sNor[vi + 1] = deckNor[vi + 1];
+          sNor[vi + 2] = deckNor[vi + 2];
+          const tone = hash(Math.floor(deckPos[vi]), Math.floor(deckPos[vi + 2]), 13) < 0.5 ? 0.96 : 0.91;
+          sCol[vi] = tone * 0.96;
+          sCol[vi + 1] = tone * 0.985;
+          sCol[vi + 2] = Math.min(1.0, tone * 1.02);
+        }
+        const sIdx = [];
+        for (let ti = 0; ti + 2 < deckIdx.length; ti += 3) {
+          const a = deckIdx[ti], b2 = deckIdx[ti + 1], c = deckIdx[ti + 2];
+          if (deckNor[a * 3 + 1] > 0.4 && deckNor[b2 * 3 + 1] > 0.4 && deckNor[c * 3 + 1] > 0.4) {
+            sIdx.push(a, b2, c);
+          }
+        }
+        const sg = new THREE.BufferGeometry();
+        sg.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+        sg.setAttribute('normal', new THREE.BufferAttribute(sNor, 3));
+        sg.setAttribute('color', new THREE.BufferAttribute(sCol, 3));
+        sg.setIndex(sIdx);
+        sg.computeBoundingBox();
+        sg.computeBoundingSphere();
+        return sg;
+      });
+      bg.add(deckSnow);
+      snowMeshes.push(deckSnow);
     }
     const snow = buildSnowCap(v, 2);
     bg.add(snow);
@@ -969,7 +1005,7 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
 }
 
 // ====== 5. 精雕 3D 双层古风「明湖画舫 / 鹊华画舫」大游船（可登船乘坐环游大明湖，100% 纯开阔深水航线！）======
-function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85, rideId = 'cruise_main', seatCapacity = 10) {
+function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85, rideId = 'cruise_main', seatCapacity = 10, snowMeshes = null) {
   const v = new Vox(), glow = new Vox();
   // 1) 宽阔船体（长 24 格 x∈[-11,12]，宽 9 格 z∈[-4,4]）
   v.box(-10, 0, -4, 10, 1, 4, C.WOOD_D);
@@ -1023,6 +1059,14 @@ function buildCruiseBoat(solidMat, boatTitle = '明湖画舫', scale = 0.85, rid
   bodyMesh.scale.setScalar(scale);
   bodyMesh.position.set(0, -0.3, 0);
   group.add(bodyMesh);
+
+  if (snowMeshes) {
+    const roofSnow = buildSnowCap(v, 7);
+    roofSnow.scale.setScalar(scale);
+    roofSnow.position.set(0, -0.3, 0);
+    group.add(roofSnow);
+    snowMeshes.push(roofSnow);
+  }
 
   const glowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -1167,11 +1211,11 @@ export function buildAllLandmarks(scene, solidMat, collider, snowMeshes, replace
   const mainSpline = buildCatmullSpline(CRUISE_MAIN_PATH, 560);
   const eastSpline = buildCatmullSpline(CRUISE_EAST_PATH, 280);
 
-  const cruise = buildCruiseBoat(solidMat, '明湖画舫', 0.85, 'cruise_main', 10);
+  const cruise = buildCruiseBoat(solidMat, '明湖画舫', 0.85, 'cruise_main', 10, snowMeshes);
   cruise.group.userData.noStaticBatch = true;
   scene.add(cruise.group);
 
-  const eastCruise = buildCruiseBoat(solidMat, '鹊华画舫', 0.68, 'cruise_east', 8);
+  const eastCruise = buildCruiseBoat(solidMat, '鹊华画舫', 0.68, 'cruise_east', 8, snowMeshes);
   eastCruise.speed = 5.0;
   eastCruise.group.userData.noStaticBatch = true;
   scene.add(eastCruise.group);

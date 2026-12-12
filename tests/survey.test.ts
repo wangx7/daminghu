@@ -20,6 +20,7 @@ import {
   transformColliderBox,
 } from '../packages/engine-core/src/survey/surveyManifest.ts';
 import { SurveyLandmarkLoader } from '../packages/engine-core/src/survey/surveyLandmarks.ts';
+import { buildSurveyLandmarkSnowCap } from '../packages/engine-core/src/survey/surveySnowCap.ts';
 import {
   STARTUP_LANDMARK_PRIORITY,
   canStreamSurveyLandmark,
@@ -1108,6 +1109,111 @@ test('survey deadline aborts a stalled GLB and keeps its procedural fallback', a
     assert.equal(loader.group.children.length, 0);
   } finally {
     globalThis.fetch = previousFetch;
+    loader.dispose();
+  }
+});
+
+test('surveySnowCap: covers sky-exposed roofs and outdoor terraces while keeping indoor floors and signboards snow-free', () => {
+  const root = new THREE.Group();
+  const solidMat = new THREE.MeshStandardMaterial({ color: 0x6b7280 });
+  const signMat = new THREE.MeshStandardMaterial({ map: new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1) });
+  const glowMat = new THREE.MeshStandardMaterial({ color: 0xffcc66, emissive: new THREE.Color(0xff9933), emissiveIntensity: 0.9 });
+
+  // 1) 室内外贯通的大底板（x∈[-6,6], z∈[-6,6], y=2）：中心 [-2,2]×[-2,2] 位于屋顶之下（室内），外圈为露空露台
+  const terrace = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, 12), solidMat);
+  terrace.position.set(0, 1.75, 0);
+  // 2) 上方屋顶（x∈[-2,2], z∈[-2,2], 顶面 y=8）：完全露空，同时遮蔽正下方室内地面
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(4, 0.6, 4), solidMat);
+  roof.position.set(0, 7.7, 0);
+  // 3) 书法牌匾与发光灯笼（位于建筑外侧露空处，必须跳过不被雪覆盖）
+  const signboard = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 0.2), signMat);
+  signboard.position.set(10, 5, 0);
+  const lantern = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), glowMat);
+  lantern.position.set(-10, 5, 0);
+  lantern.name = 'eave_glow';
+
+  root.add(terrace, roof, signboard, lantern);
+  const snowMesh = buildSurveyLandmarkSnowCap(root);
+  assert.ok(snowMesh, 'should generate a winter snow cap mesh for sky-exposed surfaces');
+
+  const pos = snowMesh.geometry.attributes.position;
+  assert.ok(pos.count > 0, 'snow cap geometry must contain triangles');
+
+  let roofSnowCount = 0;
+  let outerTerraceSnowCount = 0;
+  let indoorLeakCount = 0;
+  let skippedPropSnowCount = 0;
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (y > 7.9) roofSnowCount++;
+    if (y >= 1.9 && y <= 3.0 && (Math.abs(x) > 2.5 || Math.abs(z) > 2.5)) outerTerraceSnowCount++;
+    if (y >= 1.5 && y <= 4.0 && Math.abs(x) < 1.2 && Math.abs(z) < 1.2) indoorLeakCount++;
+    if (Math.abs(x) > 8.0) skippedPropSnowCount++;
+  }
+
+  assert.ok(roofSnowCount > 0, 'upper roof top must receive snow');
+  assert.ok(outerTerraceSnowCount > 0, 'sky-exposed outer terrace around roof must receive snow');
+  assert.equal(indoorLeakCount, 0, 'indoor floor directly beneath roof must have zero snow leakage');
+  assert.equal(skippedPropSnowCount, 0, 'textured signboards and emissive glow meshes must not be covered in snow');
+
+  snowMesh.geometry.dispose();
+  terrace.geometry.dispose();
+  roof.geometry.dispose();
+  signboard.geometry.dispose();
+  lantern.geometry.dispose();
+  solidMat.dispose();
+  signMat.map?.dispose();
+  signMat.dispose();
+  glowMat.dispose();
+});
+
+test('SurveyLandmarkLoader: lazily builds auto winter snow caps for GLBs without embedded snow-cap meshes and toggles visibility', () => {
+  const scene = new THREE.Scene();
+  const collider = new WorldCollider();
+  const loader = new SurveyLandmarkLoader(scene, collider);
+  const { landmarks } = parseLandmarkManifest([
+    { id: 'test_gate', x: 10, y: 2, z: -20, model: 'test_gate.glb' },
+    { id: 'test_winter_mount', x: 30, y: 2, z: -20, model: 'test_winter_mount.glb' },
+  ]);
+
+  const makeBuilding = () => {
+    const g = new THREE.Group();
+    const roof = new THREE.Mesh(
+      new THREE.BoxGeometry(6, 1, 4),
+      new THREE.MeshStandardMaterial({ color: 0x55606e }),
+    );
+    roof.position.set(0, 5, 0);
+    g.add(roof);
+    return g;
+  };
+
+  try {
+    // 1) 非冬季挂载：零预生成自动雪帽开销
+    const b1 = makeBuilding();
+    assert.equal(loader.mountLandmark(landmarks[0], b1), true);
+    assert.equal(b1.getObjectByName('snow-cap-auto-test_gate'), undefined, 'auto snow cap should stay lazy outside winter');
+
+    // 2) 切换冬季：惰性生成并显示自动雪帽
+    loader.setWinter(true);
+    const cap1 = b1.getObjectByName('snow-cap-auto-test_gate');
+    assert.ok(cap1, 'switching to winter must generate auto snow cap for GLB without embedded snow-cap');
+    assert.equal(cap1.visible, true);
+
+    // 3) 冬季期间新流式挂载的地标：立即生成并显示雪帽
+    const b2 = makeBuilding();
+    assert.equal(loader.mountLandmark(landmarks[1], b2), true);
+    const cap2 = b2.getObjectByName('snow-cap-auto-test_winter_mount');
+    assert.ok(cap2, 'landmark mounted during winter must immediately build auto snow cap');
+    assert.equal(cap2.visible, true);
+
+    // 4) 切回非冬季：自动雪帽隐藏
+    loader.setWinter(false);
+    assert.equal(cap1.visible, false);
+    assert.equal(cap2.visible, false);
+  } finally {
     loader.dispose();
   }
 });

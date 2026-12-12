@@ -923,6 +923,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
   const glowKit = new ArchMeshKit();
   const windowKit = new ArchMeshKit();
   const snowRecords = [];
+  const groundSnowCells = [];
   const rootGroup = new THREE.Group();
   const group = new THREE.Group();
   group.position.set(LIXIA_COURTYARD_TRANSFORM.ox, 0, LIXIA_COURTYARD_TRANSFORM.oz);
@@ -981,6 +982,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
     // 顶部石板铺面（y = 0，随 rootGroup.position.y = 3.04 恰高于地形 3.0 顶面 0.04m）
     const j = 0.985 + (hash(x * 3.1, z * 5.3, 1) * 0.03);
     groundKit.pushQuad([x, 0, z], [x, 0, z + 1], [x + 1, 0, z + 1], [x + 1, 0, z], col, j, [0, 1, 0]);
+    groundSnowCells.push([x, z]);
     // 仅在临岸外沿增加 0.06m 矮花岗岩压顶边线（不伸入下方地形立面，0 Z-fighting！）
     const edgeDrop = -0.055;
     if (!isIslandTop(x - 1, z)) groundKit.pushQuad([x, edgeDrop, z], [x, edgeDrop, z + 1], [x, 0, z + 1], [x, 0, z], PAL.STONE_MID, 0.88, [-1, 0, 0]);
@@ -1631,6 +1633,32 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
   });
   group.add(snowMesh);
   snowMeshes.push(snowMesh);
+
+  // 历下亭全岛露天庭院石板与码头冬季积雪覆盖层（避开建筑内部地坪，与全湖雪景融为一体）
+  const groundSnowMesh = createLazySnowMesh(() => {
+    const gsk = new ArchMeshKit();
+    const { ox, oz, rotY } = LIXIA_COURTYARD_TRANSFORM;
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    for (let i = 0; i < groundSnowCells.length; i++) {
+      const [x, z] = groundSnowCells[i];
+      const dx = x + 0.5 - ox;
+      const dz = z + 0.5 - oz;
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      // 避开历下亭八角亭心、名士轩、蔚蓝轩与御碑亭室内地坪，仅覆盖露天庭院与石阶岸畔
+      const inMainPavilion = Math.hypot(lx, lz) < 5.6;
+      const inMingshi = lx >= -9.8 && lx <= 9.8 && lz >= -25.2 && lz <= -16.8;
+      const inWeilan = lx >= -24.5 && lx <= -16.5 && lz >= -15.5 && lz <= 6.5;
+      const inStele = Math.hypot(lx + 10.5, lz - 13.0) < 4.5;
+      if (inMainPavilion || inMingshi || inWeilan || inStele) continue;
+      const c = hash(x * 1.9, z * 2.3, 11) < 0.5 ? 0xf2f8ff : 0xe3eef9;
+      gsk.pushQuad([x, 0.045, z], [x, 0.045, z + 1], [x + 1, 0.045, z + 1], [x + 1, 0.045, z], c, 1.0, [0, 1, 0]);
+    }
+    return gsk.geometry();
+  });
+  rootGroup.add(groundSnowMesh);
+  snowMeshes.push(groundSnowMesh);
 
   // 视觉微抬 +0.04m 消除岛面铺装与 ISLAND 草地顶面 (y=3.0) 的共面深度闪烁
   rootGroup.position.set(0, 3.04, 0);

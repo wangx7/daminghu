@@ -758,7 +758,7 @@ export class DamingLakeGame {
     // 在全部建筑与明湖秀看台注册碰撞后再构建全域植被，确保 0 树穿屋、0 树挡道！
     this.sound = new SoundEngine();
     this.bgm = new GuofengBgmEngine(this.platform);
-    this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider);
+    this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider, this.snowMeshes);
     this.vegetation = new VegetationSystem(this.scene, this.collider, SEASONS[this.seasonIdx]);
   }
 
@@ -785,7 +785,7 @@ export class DamingLakeGame {
     };
     this.sound = new SoundEngine();
     this.bgm = new GuofengBgmEngine(this.platform);
-    this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider);
+    this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider, this.snowMeshes);
     await startStage(79, '栽种满岸垂柳与湖畔荷塘…');
     this.vegetation = new VegetationSystem(this.scene, this.collider, SEASONS[this.seasonIdx]);
   }
@@ -3559,7 +3559,7 @@ export class DamingLakeGame {
     this.updateStaticBatchCulling(focusPos);
     this.vegetation.update(this.elapsed, this.camera, focusPos);
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
-    this.weather.update(this.elapsed, focusPos, this.sky.nightFactor);
+    this.weather.update(this.elapsed, focusPos, this.sky.nightFactor, this.sky.sun?.color);
     this.festivals?.update(dt, this.elapsed, lampFactor);
     this.minghuShow.update(dt, this.elapsed);
     this.huxinArena.update(dt, this.elapsed, focusPos.x, focusPos.z, rawDt);
