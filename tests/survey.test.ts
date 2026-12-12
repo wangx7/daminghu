@@ -716,6 +716,46 @@ test('lixia_island: windowGlowMat stays off during daytime and illuminates only 
   });
 });
 
+test('lixia_island: interior exhibits and steles render as FineVox 3D voxel paintings instead of flat text plaques', () => {
+  withCanvasStub(() => {
+    const solidMat = new THREE.MeshBasicMaterial();
+    const collider = new WorldCollider() as any;
+    const snowMeshes: THREE.Object3D[] = [];
+
+    const island = buildLixiaPavilionIsland(solidMat, collider, snowMeshes);
+    const artMeshes = new Map<string, THREE.Mesh>();
+    island.group.traverse((obj: THREE.Object3D) => {
+      if ((obj as THREE.Mesh).isMesh && obj.name.startsWith('lixia_art_')) {
+        artMeshes.set(obj.name, obj as THREE.Mesh);
+      }
+    });
+
+    const expectedArtNames = [
+      'lixia_art_banquet_mural',
+      'lixia_art_liqingzhao',
+      'lixia_art_xinqiji',
+      'lixia_art_lidu_stone_relief',
+      'lixia_art_heshaoji_stele',
+      'lixia_art_wobie_stele',
+      'lixia_art_east_corridor_stele',
+      'lixia_art_imperial_stele_face',
+      'lixia_art_lotus_moon',
+      'lixia_art_quehua_mist',
+    ];
+    let totalArtTriangles = 0;
+    for (const name of expectedArtNames) {
+      const mesh = artMeshes.get(name);
+      assert.ok(mesh, `expected FineVox voxel artwork "${name}" to be mounted on Lixia Island`);
+      const index = mesh.geometry.getIndex();
+      assert.ok(index && index.count > 0, `voxel artwork "${name}" must have non-empty geometry`);
+      totalArtTriangles += index.count / 3;
+    }
+    assert.ok(totalArtTriangles > 1000 && totalArtTriangles < 45000, `voxel artwork triangle budget should stay rich yet lightweight (got ${totalArtTriangles})`);
+
+    solidMat.dispose();
+  });
+});
+
 test('SurveyLandmarkLoader.updateLighting: suppresses lixia daytime orange glow and tracks chaoranGlowVal', () => {
   const scene = new THREE.Scene();
   const collider = new WorldCollider() as any;

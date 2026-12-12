@@ -810,7 +810,7 @@ export class DamingLakeGame {
     };
 
     this.initSky(options.startHomeOrbit ? 'morning' : this.initialTimePeriod);
-    this.weather = new SeasonWeather(this.scene, SEASONS[this.seasonIdx]);
+    this.weather = new SeasonWeather(this.scene, SEASONS[this.seasonIdx], this.collider);
     this.weather.setQuality(this.quality);
     this.weather.onLightningFlash = (strength: number) => {
       this.sky.triggerLightningFlash(strength);

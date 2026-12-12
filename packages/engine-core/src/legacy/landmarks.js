@@ -13,6 +13,11 @@ import { buildGates } from './gates.js';
 import { buildLixiaPavilionIsland } from './lixia_island.js';
 import { buildRoofTiles } from './roof_tiles.js';
 import { buildChaoranInteriorArt } from './chaoran_interior_art.js';
+import {
+  buildRefinedWestArchBridge,
+  getWestArchPlaqueConfig,
+  isRefinedWestArchBridge,
+} from './west_bridges.js';
 
 const C = {
   STONE: 0xd8d2c5,
@@ -763,14 +768,30 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
     };
 
     const isJiuquBridge = style === 'zigzag_wood';
+    const isHuxiBridge = b.name === '湖西桥';
+    const isYanboBridge = b.name === '烟波桥';
+    const isLiuanBridge = b.name === '柳岸桥';
+    const isRefinedWest = isRefinedWestArchBridge(b.name);
     for (let i = 0; i < len; i++) {
       const t = i / len;
       const exactTop = bridgeDeckHeight(b, t);
       const nextTop = bridgeDeckHeight(b, (i + 1) / len);
       // 下坡段也按较低端处理，避免结构体素穿过连续桥面。
       const y = Math.floor(Math.min(exactTop, nextTop) - 1);
-      const deckHex = (isYuexiaWhiteBridge || isJiuquBridge) ? C.MARBLE : ((i & 1) ? C.STONE : C.STONE_D);
-      pushDeckQuad(i, exactTop + 0.02, i + 1, nextTop + 0.02, -halfW, halfW + 1, deckHex);
+      const deckHex = (isYuexiaWhiteBridge || isJiuquBridge)
+        ? C.MARBLE
+        : isHuxiBridge
+          ? ((i & 1) ? 0xb4bec4 : 0x9da7ad)
+          : ((i & 1) ? C.STONE : C.STONE_D);
+      // 烟波桥实景细部：上下坡石阶前缘嵌黄色防滑条（B 区实景档案 09/10），与桥面齐平无缝拼接
+      if (isYanboBridge && i >= 1 && i <= len - 2 && Math.abs(i - (len - 1) * 0.5) >= 1.5) {
+        const splitTop = exactTop + (nextTop - exactTop) * 0.16;
+        pushDeckQuad(i, exactTop + 0.02, i + 0.16, splitTop + 0.02, -halfW, halfW + 1, C.ROOF_GOLD);
+        pushDeckQuad(i + 0.16, splitTop + 0.02, i + 1, nextTop + 0.02, -halfW, halfW + 1, deckHex);
+      } else {
+        pushDeckQuad(i, exactTop + 0.02, i + 1, nextTop + 0.02, -halfW, halfW + 1, deckHex);
+      }
+      if (isRefinedWest) continue;
 
       if (style === 'corridor') {
         v.box(i, y, -halfW, i, y, halfW, (x) => (x & 1) ? C.STONE : C.STONE_D);
@@ -872,27 +893,75 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
       } else {
         const deckColFn = isYuexiaWhiteBridge
           ? C.MARBLE
-          : (x) => ((x & 1) ? C.STONE : C.STONE_D);
+          : isHuxiBridge
+            ? (x) => ((x & 1) ? 0xb4bec4 : 0x9da7ad)
+            : (x) => ((x & 1) ? C.STONE : C.STONE_D);
         v.box(i, y, -halfW, i, y, halfW, deckColFn);
-        // 拱券：按正弦券线掏空券下净空（跨中留足通航净高，券肩留 1 格青灰券脸顺接桥台）
-        const archClearY = Math.ceil(1 + Math.sin(t * Math.PI) * (b.arch || 1.2));
-        const ringHex = isYuexiaWhiteBridge ? C.STONE : C.BRICK;
+        // 单孔石拱券：以平滑椭圆拱洞曲线掏空券下水面净空，两侧券肩实心顺接桥台，外沿勾勒清晰拱券石圈
+        const u = (i + 0.5) / len;
+        const sinArch = Math.sin(u * Math.PI);
+        const archRise = b.arch || 1.2;
+        // 湖西桥为平缓低拱、柳岸桥为小巧圆拱：拱洞顶点略高于常规系数，保证水面净空与拱券圆弧轮廓清晰
+        const vaultPeak = isHuxiBridge
+          ? Math.max(1.2, archRise + 0.65)
+          : isLiuanBridge
+            ? Math.max(1.1, archRise + 0.55)
+            : Math.max(0.8, archRise + 0.35);
+        const vaultY = Math.round(sinArch * vaultPeak);
+        const ringHex = isYuexiaWhiteBridge
+          ? C.STONE
+          : isHuxiBridge
+            ? 0xbec7cc
+            : isYanboBridge
+              ? C.MARBLE
+              : isLiuanBridge
+                ? C.STONE
+                : C.BRICK;
+        const abutmentHex = isYuexiaWhiteBridge
+          ? C.STONE_D
+          : isHuxiBridge
+            ? 0x9aa4aa
+            : isYanboBridge
+              ? C.STONE_D
+              : isLiuanBridge
+                ? C.STONE_D
+                : C.BRICK_D;
         if (i <= 1 || i >= len - 2) {
-          // 桥台：青灰条石，只到桥面下一格，不做成整面白墙
-          v.box(i, -2, -halfW, i, y - 1, halfW, isYuexiaWhiteBridge ? C.STONE_D : C.BRICK_D);
-        } else if (archClearY <= y - 1) {
-          v.box(i, Math.max(0, archClearY), -halfW, i, y - 1, halfW, ringHex);
+          // 两端实心青石桥台直入水下
+          v.box(i, -2, -halfW, i, y - 1, halfW, abutmentHex);
+        } else {
+          // 券肩实心腹墙（拱顶上方至桥面下，靠近两端自然弯落入水形成完整圆弧拱洞）
+          const spandrelLow = Math.max(0, vaultY);
+          if (spandrelLow <= y - 1) {
+            v.box(i, spandrelLow, -halfW, i, y - 1, halfW, abutmentHex);
+          }
+          // 两侧外立面加 1 格厚条石拱券圈，使侧面清晰呈现传统半月石拱轮廓
+          const ringY = Math.max(0, Math.min(y - 1, vaultY));
+          if (ringY <= y - 1) {
+            v.set(i, ringY, -halfW, ringHex).set(i, ringY, halfW, ringHex);
+          }
         }
         // 栏板：暗青石通栏，望柱严格左右对称且避开正中桥名牌匾；
         // 短跨桥仅两端桥头加柱头，避免 2m 高大白柱把短桥衬成碉堡。
         const distFromEnd = Math.min(i, len - 1 - i);
         const midDist = Math.abs(i - (len - 1) * 0.5);
-        const isPost = distFromEnd === 0 || (distFromEnd % 4 === 0 && midDist >= 1.5);
-        const postHex = isPost ? C.MARBLE : C.STONE_D;
+        const postStep = isHuxiBridge || isYanboBridge ? 3 : 4;
+        const isPost = distFromEnd === 0 || (distFromEnd % postStep === 0 && midDist >= 1.5);
+        const railHex = isHuxiBridge
+          ? 0x9aa6ad
+          : isYanboBridge
+            ? ((i & 1) ? C.STONE : C.BRICK) // 镂空长方栏板明暗交替节奏
+            : isLiuanBridge
+              ? C.STONE_D
+              : C.STONE_D;
+        const postHex = isPost
+          ? (isHuxiBridge ? 0xc8d1d6 : isLiuanBridge ? C.STONE : C.MARBLE)
+          : railHex;
         v.set(i, y + 1, -halfW, postHex).set(i, y + 1, halfW, postHex);
         railOnly.set(i, y + 1, -halfW, 1).set(i, y + 1, halfW, 1);
-        if (isPost && (distFromEnd === 0 || len >= 20)) {
-          v.set(i, y + 2, -halfW, C.MARBLE).set(i, y + 2, halfW, C.MARBLE);
+        if (isPost && (distFromEnd === 0 || len >= 20 || isYanboBridge)) {
+          v.set(i, y + 2, -halfW, isHuxiBridge ? 0xc8d1d6 : C.MARBLE)
+            .set(i, y + 2, halfW, isHuxiBridge ? 0xc8d1d6 : C.MARBLE);
           railOnly.set(i, y + 2, -halfW, 1).set(i, y + 2, halfW, 1);
         }
       }
@@ -914,7 +983,11 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
     }
 
     const bg = new THREE.Group();
-    bg.add(v.mesh(solidMat, 0.025));
+    if (isRefinedWest) {
+      bg.add(buildRefinedWestArchBridge(b, len, halfW, solidMat, railOnly));
+    } else {
+      bg.add(v.mesh(solidMat, 0.025));
+    }
     if (deckPos.length > 0) {
       const dGeo = new THREE.BufferGeometry();
       dGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3));
@@ -962,34 +1035,43 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
       bg.add(deckSnow);
       snowMeshes.push(deckSnow);
     }
-    const snow = buildSnowCap(v, 2);
-    bg.add(snow);
-    snowMeshes.push(snow);
+    if (!isRefinedWest) {
+      const snow = buildSnowCap(v, 2);
+      bg.add(snow);
+      snowMeshes.push(snow);
+    }
 
     // 七桥风月与玉带桥栏板中段双面汉白玉桥名刻石
     const NAMED_BRIDGES = new Set(['鹊华桥', '芙蓉桥', '秋柳桥', '百花桥', '水西桥', '湖西桥', '北池桥', '玉带桥', '柳岸桥', '烟波桥']);
     if (NAMED_BRIDGES.has(b.name)) {
-      const midY = Math.round(1.0 + b.arch) + 1.5;
-      const plaqueA = createSignboard({
-        title: b.name,
-        width: 2.6,
-        height: 0.9,
-        bgColor: '#dfd9cc',
-        borderColor: '#9a9282',
-        textColor: '#2d241c',
-        seal: '',
-      });
-      plaqueA.position.set(len * 0.5, midY, halfW + 1.18);
-      const plaqueB = createSignboard({
-        title: b.name,
-        width: 2.6,
-        height: 0.9,
-        bgColor: '#dfd9cc',
-        borderColor: '#9a9282',
-        textColor: '#2d241c',
-        seal: '',
-      });
-      plaqueB.position.set(len * 0.5, midY, -halfW - 0.18);
+      const westPlaque = getWestArchPlaqueConfig(b.name);
+      const midY = westPlaque
+        ? bridgeDeckHeight(b, 0.5) + westPlaque.yOffset
+        : Math.round(1.0 + b.arch) + 1.5;
+      const plaqueOpts = westPlaque
+        ? {
+          title: b.name,
+          width: westPlaque.width,
+          height: westPlaque.height,
+          bgColor: westPlaque.bgColor,
+          borderColor: westPlaque.borderColor,
+          textColor: westPlaque.textColor,
+          seal: '',
+        }
+        : {
+          title: b.name,
+          width: 2.6,
+          height: 0.9,
+          bgColor: '#dfd9cc',
+          borderColor: '#9a9282',
+          textColor: '#2d241c',
+          seal: '',
+        };
+      const plaqueOffsetZ = westPlaque ? 0.07 : 0.18;
+      const plaqueA = createSignboard(plaqueOpts);
+      plaqueA.position.set(len * 0.5, midY, halfW + 1 + plaqueOffsetZ);
+      const plaqueB = createSignboard(plaqueOpts);
+      plaqueB.position.set(len * 0.5, midY, -halfW - plaqueOffsetZ);
       plaqueB.rotation.y = Math.PI;
       bg.add(plaqueA, plaqueB);
     }

@@ -262,6 +262,7 @@ export class WorldCollider {
     let minX = Infinity, maxX = -Infinity;
     let minY = Infinity, maxY = -Infinity;
     let minZ = Infinity, maxZ = -Infinity;
+    const topYMap = new Map();
     vox.each((x, y, z) => {
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
@@ -269,12 +270,16 @@ export class WorldCollider {
       if (y > maxY) maxY = y;
       if (z < minZ) minZ = z;
       if (z > maxZ) maxZ = z;
+      const ck = (x + 16384) * 32768 + (z + 16384);
+      const prev = topYMap.get(ck);
+      if (prev === undefined || y + 1 > prev) topYMap.set(ck, y + 1);
     });
     if (minX === Infinity) return;
     const rad = Math.hypot(Math.max(Math.abs(minX), Math.abs(maxX + 1)) * scaleX,
       Math.max(Math.abs(minZ), Math.abs(maxZ + 1)));
     const vol = {
       vox,
+      topYMap,
       ox,
       oy,
       oz,
@@ -361,6 +366,61 @@ export class WorldCollider {
       }
     }
     return false;
+  }
+
+  // 查询 (wx, wz) 处所有建筑/屋檐/体素结构的最顶面遮挡高度（无遮挡返回 -Infinity，O(1) 空间网格查询）
+  // 供雨雪/落叶等气象粒子实时避让屋顶与室内空间，确保雨水与雪花绝不飘入房屋、亭台与廊下内部！
+  getShelterTopY(wx, wz) {
+    const ck = cellKey(Math.floor(wx / GRID_CELL), Math.floor(wz / GRID_CELL));
+    let topY = -Infinity;
+
+    const bBucket = this.boxGrid.get(ck);
+    if (bBucket) {
+      for (let i = 0; i < bBucket.length; i++) {
+        const b = bBucket[i];
+        if (b.maxY <= topY) continue;
+        if (wx < b.minX || wx > b.maxX || wz < b.minZ || wz > b.maxZ) continue;
+        if (b.oriented) {
+          const dx = wx - b.ox;
+          const dz = wz - b.oz;
+          const lx = dx * b.cos - dz * b.sin;
+          const lz = dx * b.sin + dz * b.cos;
+          if (lx < b.lMinX || lx > b.lMaxX || lz < b.lMinZ || lz > b.lMaxZ) continue;
+        }
+        topY = b.maxY;
+      }
+    }
+
+    const vBucket = this.volGrid.get(ck);
+    if (vBucket) {
+      for (let i = 0; i < vBucket.length; i++) {
+        const v = vBucket[i];
+        if (v.maxY <= topY) continue;
+        if (wx < v.minX || wx > v.maxX || wz < v.minZ || wz > v.maxZ) continue;
+        let lx = wx - v.ox;
+        let lz = wz - v.oz;
+        if (v.rotY !== 0) {
+          const rx = lx * v.cos - lz * v.sin;
+          const rz = lx * v.sin + lz * v.cos;
+          lx = rx;
+          lz = rz;
+        }
+        const ix = Math.floor(lx * v.invScaleX);
+        const iz = Math.floor(lz);
+        const localTop = v.topYMap.get((ix + 16384) * 32768 + (iz + 16384));
+        if (localTop !== undefined) {
+          const wy = v.oy + localTop;
+          if (wy > topY) topY = wy;
+        }
+      }
+    }
+
+    return topY;
+  }
+
+  // 判定世界坐标 (wx, wy, wz) 是否位于建筑屋顶/廊檐遮挡之下
+  isUnderRoof(wx, wy, wz, margin = 0.05) {
+    return this.getShelterTopY(wx, wz) > wy + margin;
   }
 
   // 3D 线段实心碰撞射线检测（用于子弹/弹道防穿墙与联机视线遮挡判定）

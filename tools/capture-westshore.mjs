@@ -11,9 +11,9 @@ mkdirSync(outDir, { recursive: true });
 const base = process.env.WS_URL || 'http://127.0.0.1:4173/';
 
 const SHOTS = [
-  { id: '01_liuan_from_south', title: '柳岸桥 岸上正面', camPos: [-824, 4.6, 198], lookAt: [-824, 2.0, 170], fov: 55 },
-  { id: '02_liuan_side', title: '柳岸桥 侧视（望拱洞与倒影）', camPos: [-840, 4.2, 176], lookAt: [-824, 2.2, 176], fov: 58 },
-  { id: '03_liuan_air', title: '柳岸桥 低空俯瞰', camPos: [-812, 22, 196], lookAt: [-826, 1.5, 174], fov: 52 },
+  { id: '01_liuan_from_south', title: '柳岸桥 岸上正面', camPos: [-824, 4.6, 138], lookAt: [-824, 2.0, 110], fov: 55 },
+  { id: '02_liuan_side', title: '柳岸桥 侧视（望拱洞与西侧锦鲤水湾倒影）', camPos: [-838, 4.2, 116], lookAt: [-824, 2.2, 116], fov: 58 },
+  { id: '03_liuan_air', title: '柳岸桥 低空俯瞰', camPos: [-812, 22, 136], lookAt: [-830, 1.5, 114], fov: 52 },
   { id: '04_from_sw_gate', title: '西南门内望柳岸桥', camPos: [-861, 4.6, 212], lookAt: [-828, 3.0, 180], fov: 62 },
   { id: '05_ouxiang_qu', title: '廊榭曲桥（藕香榭）', camPos: [-800, 16, 168], lookAt: [-812, 1.5, 187], fov: 52 },
   { id: '08_canal_air', title: '通航渠+双桥+进水闸 鸟瞰', camPos: [-812, 44, 92], lookAt: [-838, 1.0, 30], fov: 50 },

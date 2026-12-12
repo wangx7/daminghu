@@ -12,8 +12,8 @@ mkdirSync(outDir, { recursive: true });
 
 const SHOTS = [
   { id: '01_sw_gate_inside_wall', title: '1. 西南门进园（围墙已外移至西护城河外岸 -946）', camPos: [-862, 4.2, 206], lookAt: [-846, 3.8, 186], fov: 60 },
-  { id: '02_liuan_bridge_close', title: '2. 柳岸桥（岸上侧看券洞）', camPos: [-840, 4.0, 176], lookAt: [-824, 2.6, 176], fov: 55 },
-  { id: '03_liuan_bridge_aerial', title: '3. 柳岸桥+水湾+藕香榭鸟瞰', camPos: [-842, 32, 208], lookAt: [-822, 2.5, 180], fov: 55 },
+  { id: '02_liuan_bridge_close', title: '2. 柳岸桥（龙泉池东邻侧看券洞与叠石水湾）', camPos: [-838, 4.0, 116], lookAt: [-824, 2.6, 116], fov: 55 },
+  { id: '03_liuan_bridge_aerial', title: '3. 柳岸桥+锦鲤水湾+龙泉池鸟瞰', camPos: [-846, 32, 146], lookAt: [-830, 2.5, 114], fov: 55 },
   { id: '04_ouxiang_quqiao', title: '4. 廊榭曲桥（石构）', camPos: [-815, 7.5, 203], lookAt: [-807, 2.8, 184], fov: 55 },
   { id: '05_canal_moat_air', title: '5. 西护城河+实景通航渠+湖西桥+烟波桥 鸟瞰', camPos: [-855, 52, 68], lookAt: [-865, 1.0, 2], fov: 52 },
   { id: '06_huxi_side', title: '6. 湖西桥 侧视（OSM 实景位 x=-867）', camPos: [-846, 3.6, 5], lookAt: [-868, 3.0, 5], fov: 52 },
@@ -22,7 +22,7 @@ const SHOTS = [
 ];
 
 const WALKS = [
-  { id: 'walk_liuan_bridge', name: '柳岸桥南头→过桥→北头', from: [-824, 188], to: [-824, 163], maxMs: 7000 },
+  { id: 'walk_liuan_bridge', name: '柳岸桥南头→过桥→北头', from: [-824, 128], to: [-824, 103], maxMs: 7000 },
   { id: 'walk_sw_to_stele', name: '西南门内→直走《采桑子》词碑', from: [-862, 206], to: [-846, 192], maxMs: 6000 },
   { id: 'walk_quqiao_entry', name: '廊榭曲桥岸端→上桥直行', from: [-829, 191], to: [-811, 191], maxMs: 5500 },
   { id: 'walk_yanbo_bridge', name: '环湖道 南岸→过烟波桥→北岸', from: [-821, 20], to: [-821, -8], maxMs: 7000 },

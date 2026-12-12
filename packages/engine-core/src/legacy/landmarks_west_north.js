@@ -450,6 +450,94 @@ function buildLongquanPool(solidMat, glowMat, collider, snowMeshes) {
   });
   grp.position.set(-845, 2, 108);
   root.add(grp);
+
+  // 2b) 柳岸桥西侧锦鲤水湾：自然太湖石叠石驳岸 + 龙泉池东出跌水口 + 锦鲤群 + 桥西北「大明湖」立碑 + 双头古风路灯
+  // 对照实景图 A区 04_柳岸桥_水湾叠石宽幅.jpg / 06_柳岸桥_夜景圆月倒影_齐鲁壹点.jpg
+  {
+    const wb = new FineVox(0.25);
+    const wg = new FineVox(0.25);
+
+    // 1) 西端衔接龙泉池的叠石跌水口（水湾西岸 x≈-5.5, z≈-2.5 相对 (-833, 116)）
+    wb.taihuRockery([
+      { x: -5.4, z: -3.4, rx: 1.35, rz: 1.15, h: 1.85 },
+      { x: -5.8, z: -0.6, rx: 1.25, rz: 1.1, h: 1.45 },
+      { x: -4.2, z: -4.6, rx: 1.4, rz: 1.0, h: 1.25 },
+      // 北岸自然湖石驳岸（沿 z≈-4.6..-4.2 向东延伸，留出立碑前观景净空避免遮挡「大明湖」碑字）
+      { x: -1.8, z: -4.8, rx: 1.35, rz: 0.95, h: 0.95 },
+      { x: 0.6, z: -4.7, rx: 1.25, rz: 0.9, h: 0.85 },
+      { x: 2.1, z: -4.65, rx: 0.9, rz: 0.75, h: 0.55 },
+      // 南岸自然湖石驳岸（沿 z≈+4.5..+4.8 向东延伸至柳岸桥西南桥头）
+      { x: -4.5, z: 3.6, rx: 1.3, rz: 1.05, h: 1.1 },
+      { x: -2.0, z: 4.7, rx: 1.4, rz: 0.95, h: 0.95 },
+      { x: 0.6, z: 4.8, rx: 1.35, rz: 0.95, h: 0.85 },
+      { x: 3.2, z: 4.7, rx: 1.25, rz: 0.9, h: 0.95 },
+    ], F.TAIHU, 67);
+
+    // 跌水白沫（自西端叠石落入锦鲤湾）
+    wb.mBox(-5.0, -0.45, -2.4, -4.1, 0.25, -1.6, 0xdff6ff);
+    wb.mBox(-4.6, -0.55, -2.2, -3.7, -0.15, -1.7, 0xffffff);
+    wg.mBox(-4.8, -0.35, -2.3, -4.0, -0.2, -1.7, 0x7fe9ff);
+
+    // 2) 北岸临水青石压顶石矶平台（供游人观桥倒影与立碑）
+    wb.mBox(0.6, -0.8, -5.8, 5.2, 0.12, -4.4, F.STONE);
+    wb.mBox(0.6, 0.12, -4.65, 5.2, 0.22, -4.35, F.STONE_D);
+
+    // 3) 锦鲤水湾游鱼（潜于水面以下 y≈1.22..1.30 即相对 -0.78..-0.70，细小灵动不浮出水面）
+    const koiSpots = [
+      [-1.8, -0.8, 0xe84822], [-1.2, 0.6, 0xf27b26], [-0.4, -0.3, 0xf4f0e8],
+      [0.3, 1.1, 0xe84822], [1.1, -0.6, 0xf27b26], [1.8, 0.4, 0xe84822],
+      [2.4, -0.9, 0xf27b26], [2.9, 0.8, 0xf4f0e8], [0.8, 0.2, 0xe84822],
+      [-2.5, 1.2, 0xf27b26], [-0.6, 1.7, 0xe84822], [1.6, 1.5, 0xf27b26],
+    ];
+    for (const [kx, kz, kc] of koiSpots) {
+      wb.mBox(kx - 0.18, -0.78, kz - 0.06, kx + 0.18, -0.70, kz + 0.06, kc);
+      wb.mBox(kx + 0.16, -0.77, kz - 0.04, kx + 0.28, -0.71, kz + 0.04, 0xf5c89a);
+    }
+
+    // 4) 桥西北侧「大明湖」立碑（对照 06 图：石基座 + 竖式厚青石碑 + 碑底暖金地灯）
+    wb.mBox(2.4, 0.0, -6.3, 4.1, 0.38, -5.3, F.STONE_D);
+    wb.mBox(2.65, 0.38, -6.05, 3.85, 2.35, -5.55, 0x8f887b);
+    wb.mBox(2.58, 2.32, -6.10, 3.92, 2.48, -5.50, F.STONE);
+    wg.mBox(2.85, 0.40, -5.45, 3.65, 0.52, -5.30, 0xffbe55); // 碑前夜间洗墙地灯
+
+    // 5) 桥西侧南北双头古风路灯（对照 04 / 06 图）
+    for (const [lx, lz] of [[4.7, -5.2], [4.7, 5.2]]) {
+      wb.mBox(lx - 0.18, 0.0, lz - 0.18, lx + 0.18, 0.35, lz + 0.18, F.STONE_D);
+      wb.mBox(lx - 0.08, 0.35, lz - 0.08, lx + 0.08, 3.25, lz + 0.08, 0x3a2f2a);
+      wb.mBox(lx - 0.58, 2.98, lz - 0.06, lx + 0.58, 3.12, lz + 0.06, 0x3a2f2a);
+      for (const sx of [-0.46, 0.46]) {
+        wb.mBox(lx + sx - 0.14, 3.10, lz - 0.14, lx + sx + 0.14, 3.20, lz + 0.14, 0x3a2f2a);
+        wg.mBox(lx + sx - 0.11, 3.20, lz - 0.11, lx + sx + 0.11, 3.62, lz + 0.11, 0xffd573);
+        wb.mBox(lx + sx - 0.16, 3.62, lz - 0.16, lx + sx + 0.16, 3.74, lz + 0.16, 0x3a2f2a);
+      }
+    }
+
+    const bayGrp = placeFine(solidMat, glowMat, wb, wg, -833, 116, collider, snowMeshes, {
+      name: 'liuan-west-bay',
+      snowMinY: 1.5,
+      snowAllow: isGrayRoofHex,
+      colliders: [
+        [2.3, 0, -6.4, 4.2, 2.5, -5.45], // 大明湖石碑碰撞盒
+      ],
+      decorate: (rt) => {
+        const steleSign = createSignboard({
+          title: '大明湖',
+          width: 1.05,
+          height: 1.75,
+          vertical: true,
+          bgColor: '#7d7568',
+          borderColor: '#b5aa98',
+          textColor: '#d9532f',
+          seal: '',
+        });
+        steleSign.position.set(3.25, 1.38, -5.35);
+        rt.add(steleSign);
+      },
+    });
+    bayGrp.position.set(-833, 2, 116);
+    root.add(bayGrp);
+  }
+
   return root;
 }
 
@@ -899,16 +987,21 @@ function buildWestHistoricBuildings(solidMat, glowMat, collider, snowMeshes) {
     return grp;
   })());
 
-  // 西南门内迎门词碑影壁 (-842, 188)：1:1 复刻实景纯黑光面大理石毛泽东手书《采桑子·重阳》流金草书巨碑 + 两级条石台座 + 四周绿篱草坪！
+  // 西南门内迎门词碑影壁 (-842, 188)：1:1 复刻实景纯黑光面大理石毛泽东手书《采桑子·重阳》流金草书巨碑 + 外露浅灰花岗岩须弥台座 + 碑后翠竹绿篱
   {
     const v = new Vox(), g = new Vox();
-    // 环绕巨碑的茂密翠绿矮灌木绿篱与两级浅米灰条石须弥基座
-    v.box(-7, 0, -2, 7, 0, 2, (x, y, z) => (Math.abs(x) === 7 || Math.abs(z) === 2) ? 0x3b8c3f : C.STONE_D);
+    // 外露浅灰条石须弥台座（不再被整圈绿块糊住）
     v.box(-6, 0, -1, 6, 0, 1, (x, y, z) => ((x + z) & 1) ? C.STONE : C.STONE_D);
-    // 两级条石须弥座（碑身落在座顶，不再悬空）
-    v.box(-5.4, 0, -0.8, 5.4, 0, 0.8, C.STONE_D);
-    v.box(-5.2, 1, -0.7, 5.2, 1, 0.7, C.STONE);
-    // 10m 宽 × 3.2m 高纯黑光面大理石整碑
+    // 碑后与两侧外缘点缀低矮修剪绿篱（不遮挡正面与两侧条石台座）
+    v.box(-7, 0, -2, 7, 0, -2, 0x3b8c3f);
+    v.box(-7, 0, -1, -7, 0, 0, 0x3b8c3f);
+    v.box(7, 0, -1, 7, 0, 0, 0x3b8c3f);
+    // 碑后左右翠竹衬景
+    for (const bx of [-6, 6]) {
+      for (let by = 1; by <= 4; by++) v.set(bx, by, -2, (by & 1) ? 0x3f8f45 : 0x52a856);
+      v.box(bx - 1, 4, -2, bx + 1, 5, -2, 0x4ca14e);
+    }
+    // 10m 宽 × 4m 高纯黑光面大理石整碑（紧座于条石须弥座顶 y=1..4）
     v.box(-5, 1, 0, 5, 4, 0, 0x14171c);
     const sg = place(v, g, solidMat, glowMat, -842, 2, 188, collider, snowMeshes, 5, -0.35);
 
@@ -979,8 +1072,8 @@ function buildWestHistoricBuildings(solidMat, glowMat, collider, snowMeshes) {
         map: tex,
         toneMapped: false,
       });
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 3.0), mat);
-      plane.position.set(0, 2.5, 1.08);
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 3.2), mat);
+      plane.position.set(0.5, 3.0, 1.02);
       return plane;
     };
 
@@ -998,23 +1091,10 @@ function buildWestHistoricBuildings(solidMat, glowMat, collider, snowMeshes) {
         textColor: '#f5d77f',
         seal: '',
       });
-      frontPoem.position.set(0, 2.5, 0.42);
+      frontPoem.position.set(0.5, 3.0, 1.04);
       sg.add(frontPoem);
     }
-
-    const backPoem = createSignboard({
-      title: '胜似春光 寥廓江天万里霜',
-      subtitle: '湖光荷影 · 步移景异',
-      width: 8.0,
-      height: 2.2,
-      bgColor: '#16191e',
-      borderColor: '#b9994c',
-      textColor: '#f5d77f',
-      seal: '',
-    });
-    backPoem.position.set(0, 2.5, -1.08);
-    backPoem.rotation.y = Math.PI;
-    sg.add(backPoem);
+    // 实景背面保持素雅抛光黑大理石整面，不额外挂自编横匾
     root.add(sg);
   }
   return root;

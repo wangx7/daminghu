@@ -14,6 +14,11 @@ import * as THREE from 'three';
 import { Vox, hash } from './voxel/vox.js';
 import { sampleTerrain } from './map_data.js';
 import { createLazySnowMesh, createSignboard } from './collider.js';
+import {
+  addMingshiXuanVoxelGallery,
+  addLixiaIslandCourtyardVoxelArt,
+  buildImperialSteleFaceRelief,
+} from './lixia_voxel_art.js';
 
 const PAL = {
   // 地面铺装（实景浅灰大块花岗岩 + 西北码头/庭院轴线淡粉红彩石带）
@@ -809,9 +814,9 @@ function addMainPavilion(kit, glowKit, snowRecords, group, addSolidBox, windowKi
     kit.addSpanBox(outPts[i][0], outPts[i][1], inPts[i][0], inPts[i][1], 4.42, 0.24, 0.20, PAL.RED_D);
   }
 
-  // 1D) 下层正八角举折飞檐青瓦屋面（y = 4.68..7.05）
+  // 1D) 下层正八角举折飞檐青瓦屋面（y = 4.68..7.05；碰撞体完整覆盖八角回廊外檐以防雨雪漏入檐下）
   kit.addOctagonalCurvedRoof(snowRecords, cx, cz, 4.68, 7.05, 8.35, 4.35, 0.62, true);
-  addSolidBox(cx - 5.2, 4.8, cz - 5.2, cx + 5.2, 7.0, cz + 5.2);
+  addSolidBox(cx - 7.1, 4.9, cz - 7.1, cx + 7.1, 6.8, cz + 7.1);
 
   // 1E) 上层正八角明间亭身（青绿底鎏金框雕花窗罩 + 八根朱红角柱 + 第二重苏式彩画额枋，令“重檐”轮廓清朗挺拔！）
   const rUpper = 4.18;
@@ -1171,20 +1176,8 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
     msCoupletL.position.set(-2.0, yPlinth + 2.02, -24.22);
     group.add(msCoupletR, msCoupletL);
 
-    const liDuCarving = createSignboard({
-      title: '李邕 · 杜甫像', subtitle: '名士轩西壁石刻', width: 2.5, height: 1.48,
-      bgColor: '#2f3437', borderColor: '#8d887c', textColor: '#e7e1d3', seal: '',
-    });
-    liDuCarving.position.set(-8.98, yPlinth + 2.25, -29.2);
-    liDuCarving.rotation.y = Math.PI / 2;
-
-    const heShaojiStele = createSignboard({
-      title: '何绍基诗碑', subtitle: '名士轩东壁刻石', width: 2.5, height: 1.48,
-      bgColor: '#2f3437', borderColor: '#8d887c', textColor: '#e7e1d3', seal: '',
-    });
-    heShaojiStele.position.set(9.98, yPlinth + 2.25, -29.2);
-    heShaojiStele.rotation.y = -Math.PI / 2;
-    group.add(liDuCarving, heShaojiStele);
+    // 轩内五幅仿真精细体素画与高浮雕石刻（取代原扁平文字牌匾：北壁《历下亭宴集图》+《漱玉听荷图》+《稼轩看剑图》，西壁《李邕·杜甫像》青石浮雕，东壁《何绍基题咏历下亭石刻》）+ 红花梨条案与画廊暖光宫灯
+    addMingshiXuanVoxelGallery(group, kit, glowKit, solidMat, yPlinth);
   }
 
   // =========================================================================
@@ -1259,18 +1252,12 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
     southGateSignIn.rotation.y = Math.PI;
     group.add(gateCoupletR, gateCoupletL, southGateSignOut, southGateSignIn);
 
-    // 3B) 门东侧独立青石底座「历下亭」横式卧碑（实景位于南大门东侧外缘，两块青石墩托起米青石碑！）
+    // 3B) 门东侧独立青石底座「历下亭」横式卧碑（实景位于南大门东侧外缘，两块青石墩托起米青石碑，正面由 FineVox 仿真阴刻体素画呈现！）
     const wx = 8.4, wz = 20.55;
     kit.addBox(wx - 0.85, 0, wz, 0.42, 0.56, 0.58, PAL.STONE_MID);
     kit.addBox(wx + 0.85, 0, wz, 0.42, 0.56, 0.58, PAL.STONE_MID);
     kit.addBox(wx, 0.56, wz, 2.55, 1.12, 0.34, PAL.STONE_LIGHT);
     addSolidBox(wx - 1.3, 0, wz - 0.22, wx + 1.3, 1.72, wz + 0.22);
-    const wobieSign = createSignboard({
-      title: '历下亭记卧碑', width: 2.35, height: 0.96,
-      bgColor: '#d4cfc3', borderColor: '#8d877a', textColor: '#234a46', seal: '',
-    });
-    wobieSign.position.set(wx, 1.12, wz + 0.34);
-    group.add(wobieSign);
 
     // 3C) 西游廊（x ∈ [-13.4, -4.8], z ∈ [17.5, 20.3]，红柱 + 南侧红色低木美人靠栏杆 + 低于大门的青瓦双坡顶）
     const wcY = 0.42;
@@ -1306,14 +1293,7 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
       style: 'yingshan', ridgeAxis: 'x', cornerLift: 0.16, withBeasts: false,
     });
     addSolidBox(5.6, wcY + 3.2, 17.1, 13.3, wcY + 4.6, 20.7);
-
-    const eastCorridorStele = createSignboard({
-      title: '重修历下亭记', subtitle: '东廊嵌墙石刻', width: 2.3, height: 1.05,
-      bgColor: '#2e3338', borderColor: '#9b968a', textColor: '#e5dfd1', seal: '',
-    });
-    eastCorridorStele.position.set(9.4, wcY + 1.65, 19.65);
-    eastCorridorStele.rotation.y = Math.PI;
-    group.add(eastCorridorStele);
+    // 东游廊《重修历下亭记》嵌墙青石碑刻改由 FineVox 仿真浮雕呈现（见 addLixiaIslandCourtyardVoxelArt）
   }
 
   // =========================================================================
@@ -1346,8 +1326,15 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
     });
     addSolidBox(cx - 3.1, yBase + 3.8, cz - 3.1, cx + 3.1, yBase + 6.4, cz + 3.1);
 
-    // 亭内 1748 乾隆戊辰御题诗碑 + 透明玻璃护罩
+    // 亭内 1748 乾隆戊辰御题诗碑 + 透明玻璃护罩 + 东面鎏金御诗浮雕面
     addGlassCasedStele(kit, glassGroup, glassMat, cx, yBase, cz, 2.85, Math.PI / 2);
+    const impFace = buildImperialSteleFaceRelief(solidMat);
+    if (impFace) {
+      const s = 2.85 / 3.24;
+      impFace.position.set(cx + 0.16 * s, yBase + 1.59 * s, cz);
+      impFace.rotation.y = Math.PI / 2;
+      group.add(impFace);
+    }
     addSolidBox(cx - 0.45, yBase, cz - 0.72, cx + 0.45, yBase + 3.0, cz + 0.72);
 
     const stelePavSign = createSignboard({
@@ -1506,6 +1493,9 @@ export function buildLixiaPavilionIsland(solidMat, collider, snowMeshes, replace
     linhuSign.position.set(cx - 2.92, yBase + 3.36, cz);
     linhuSign.rotation.y = -Math.PI / 2;
     group.add(linhuSign);
+
+    // 南门卧碑、东游廊嵌墙石刻与临湖阁（杜公诗廊）南北内壁两幅仿真体素画
+    addLixiaIslandCourtyardVoxelArt(group, solidMat, { wcY: 0.42, linhuBaseY: yBase });
   }
 
   // =========================================================================

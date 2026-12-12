@@ -791,11 +791,21 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
   v.box(-6, 16, 0, 6, 16, 0, C.ROOF_GREEN_D);
   v.set(-12, 14, -5, C.ROOF_GREEN).set(12, 14, -5, C.ROOF_GREEN).set(-12, 14, 5, C.ROOF_GREEN).set(12, 14, 5, C.ROOF_GREEN);
 
-  // 左右两翼对称翠绿瓦配殿/游客中心与低连廊 + 门前标志性「云片造型罗汉松」花坛！
+  // 左右两翼对称翠绿瓦配殿（西翼：原售票处/游船票务窗口；东翼：游客服务中心/咨询窗口）+ 门前「云片造型罗汉松」花坛！
   for (const s of [-1, 1]) {
     const x0 = s < 0 ? -18 : 10;
     const x1 = s < 0 ? -10 : 18;
-    v.box(x0, 1, -5, x1, 5, 4, (x, y, z) => (x === x0 || x === x1 || Math.abs(z) === 5 || z === 4) ? C.RED : C.WALL_W);
+    const isWinX = (x) => (s < 0 ? (x === -16 || x === -15 || x === -13 || x === -12) : (x === 12 || x === 13 || x === 15 || x === 16));
+    v.box(x0, 1, -5, x1, 5, 4, (x, y, z) => {
+      if (z === 4 && (y === 2 || y === 3) && isWinX(x)) return 0x243647; // 售票/咨询暗青玻璃窗
+      if (x === x0 || x === x1 || Math.abs(z) === 5 || z === 4) return C.RED;
+      return C.WALL_W;
+    });
+    // 窗口外挑浅灰石窗台 + 窗内暖光
+    for (const wx of (s < 0 ? [-16, -15, -13, -12] : [12, 13, 15, 16])) {
+      v.set(wx, 1, 5, C.STONE);
+      glow.set(wx, 3, 3, 0xffd584);
+    }
     v.box(x0 - 1, 6, -6, x1 + 1, 6, 5, C.ROOF_GREEN);
     v.box(x0, 7, -4, x1, 7, 3, C.ROOF_GREEN_D);
     // 门前花坛 + 三层云片造型罗汉松（干、片相接，不再是三块悬空绿板）
@@ -810,6 +820,14 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
     v.set(px + 1, 10, 10, 0x347c31);                            // 顶芽
     glow.set(s * 5, 5, 8, C.LANTERN).set(s * 5, 6, -4, C.LANTERN);
   }
+
+  // 门前西侧「国家AAAAA级旅游景区」标识碑（x=-18..-16, z=11..12）与东侧景区导览牌（x=16..18, z=11..12）
+  v.box(-18, 1, 11, -16, 1, 12, C.STONE_D);
+  v.box(-18, 2, 11, -16, 4, 11, 0x4b3b30);
+  v.box(-18, 5, 11, -16, 5, 12, C.ROOF_GREEN);
+  v.box(16, 1, 11, 18, 1, 12, C.STONE_D);
+  v.box(16, 2, 11, 18, 4, 11, 0x35434f);
+  v.box(16, 5, 11, 18, 5, 12, C.ROOF_GREEN);
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
@@ -830,7 +848,21 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
   coupletR.position.set(2.5, 4.1, 8.22);
   const coupletL = createSignboard({ title: '一城山色半城湖', width: 0.56, height: 3.1, vertical: true, bgColor: '#161b18', borderColor: '#267355', textColor: '#86e2b3', seal: '' });
   coupletL.position.set(-1.5, 4.1, 8.22);
-  g.add(signF, signB, coupletR, coupletL);
+  // 二层西面内侧「迎旭」匾（实景四匾之一）
+  const signWest = createSignboard({ title: '迎旭', width: 2.8, height: 1.15, bgColor: '#8f1d18', borderColor: '#d4af37', textColor: '#f5d26b', seal: '' });
+  signWest.position.set(-9.25, 11.0, 0.5);
+  signWest.rotation.y = -Math.PI / 2;
+  // 西翼售票处匾（现大明湖主景区免费开放，保留原建筑售票窗口用于游船/联票）与东翼游客服务中心匾
+  const ticketSign = createSignboard({ title: '售票处', subtitle: '游船票务 · 主景区免费开放', width: 4.4, height: 1.1, bgColor: '#23303d', borderColor: '#c8a656', textColor: '#f4d982', seal: '' });
+  ticketSign.position.set(-13.5, 5.15, 5.22);
+  const serviceSign = createSignboard({ title: '游客服务中心', subtitle: '导览咨询 · 志愿服务', width: 4.4, height: 1.1, bgColor: '#23303d', borderColor: '#c8a656', textColor: '#f4d982', seal: '' });
+  serviceSign.position.set(14.5, 5.15, 5.22);
+  // 门前西侧「国家AAAAA级旅游景区 · 天下第一泉风景区」标志牌与东侧全景导览牌
+  const sign5A = createSignboard({ title: '国家AAAAA级旅游景区', subtitle: '天下第一泉风景区 · 大明湖', width: 2.9, height: 2.4, bgColor: '#7d1814', borderColor: '#e2bd59', textColor: '#ffe182', seal: '' });
+  sign5A.position.set(-16.5, 3.35, 12.22);
+  const guideSign = createSignboard({ title: '大明湖全景导览', subtitle: '西南门 · 免费开放景区', width: 2.9, height: 2.4, bgColor: '#1d3b4a', borderColor: '#c9a959', textColor: '#e8f1f5', seal: '' });
+  guideSign.position.set(17.5, 3.35, 12.22);
+  g.add(signF, signB, coupletR, coupletL, signWest, ticketSign, serviceSign, sign5A, guideSign);
 
   const snow = buildSnowCap(v, 6);
   g.add(snow);

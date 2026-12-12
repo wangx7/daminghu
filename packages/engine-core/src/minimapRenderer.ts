@@ -21,10 +21,11 @@ export const MINIMAP_BOUNDS = {
 export const MINIMAP_ASPECT =
   (MINIMAP_BOUNDS.MAX_X - MINIMAP_BOUNDS.MIN_X) / (MINIMAP_BOUNDS.MAX_Z - MINIMAP_BOUNDS.MIN_Z);
 
-// 全景导览图精选展示的核心地标（精简清晰、零拥挤叠字，其余地标可点选或悬停查看）
-const FEATURED_LANDMARK_IDS: ReadonlyArray<string> = [
+// 全景导览图优先展示的核心地标顺序（按重要度先放主景，其余全部地标自动补位避让防叠字）
+const PRIORITY_LANDMARK_IDS: ReadonlyArray<string> = [
   'chaoran',
   'lixia',
+  'huxin',
   'southgate',
   'beijige',
   'tiegongci',
@@ -37,6 +38,25 @@ const FEATURED_LANDMARK_IDS: ReadonlyArray<string> = [
   'eastgate',
   'qifeng',
   'xiayuan',
+  'tianxin',
+  'yuhe',
+  'laoshe',
+  'qiuliu',
+  'ocean_world',
+  'nanfengci',
+  'quehua',
+  'southwestgate',
+  'southeastgate',
+  'oldeastgate',
+  'sijia',
+  'kuixu',
+  'minghulou',
+  'zhenhulou',
+  'pingyuanlou',
+  'quehuaju',
+  'mingchang',
+  'minghu_ding',
+  'mingchang_stele',
 ];
 
 // 静态底图离屏缓存（避免 15~30Hz 重复绘制数百条 OSM 湖泊/岛屿/道路矢量路径！）
@@ -470,18 +490,53 @@ export function renderDamingMinimap(
       return true;
     };
 
-    for (const id of FEATURED_LANDMARK_IDS) {
+    const orderedIds: string[] = [];
+    const seenIds = new Set<string>();
+    for (const id of PRIORITY_LANDMARK_IDS) {
+      if (lmById.has(id) && !seenIds.has(id)) {
+        seenIds.add(id);
+        orderedIds.push(id);
+      }
+    }
+    for (const lm of LANDMARKS) {
+      if (!seenIds.has(lm.id)) {
+        seenIds.add(lm.id);
+        orderedIds.push(lm.id);
+      }
+    }
+
+    for (const id of orderedIds) {
       if (id === highlightedLandmarkId) continue;
       const lm = lmById.get(id);
       if (!lm) continue;
       const label = lm.name.split(' · ')[0].replace(/^大明湖/, '');
       const lx = toX(lm.x);
       const ly = toY(lm.z);
-      const offset = fontPx * 0.5 + 10;
-      const preferTop = id === 'beijige' || id === 'northgate' || id === 'huibolou' || id === 'eastgate';
-      const candidates = preferTop ? [ly - offset, ly + offset] : [ly + offset, ly - offset];
-      for (const cy of candidates) {
-        if (drawPillLabel(label, lx, cy, visitedIds.has(lm.id), false)) break;
+      const offsetY = fontPx * 0.5 + 9.5;
+      const textHalfW = ctx.measureText(label).width * 0.5 + 8;
+      const preferTop =
+        id === 'beijige' ||
+        id === 'northgate' ||
+        id === 'huibolou' ||
+        id === 'eastgate' ||
+        id === 'minghulou' ||
+        id === 'pingyuanlou' ||
+        id === 'ocean_world';
+      const candidates: Array<[number, number]> = preferTop
+        ? [
+            [lx, ly - offsetY],
+            [lx, ly + offsetY],
+            [lx + textHalfW + 4, ly],
+            [lx - textHalfW - 4, ly],
+          ]
+        : [
+            [lx, ly + offsetY],
+            [lx, ly - offsetY],
+            [lx + textHalfW + 4, ly],
+            [lx - textHalfW - 4, ly],
+          ];
+      for (const [cx, cy] of candidates) {
+        if (drawPillLabel(label, cx, cy, visitedIds.has(lm.id), false)) break;
       }
     }
 

@@ -29,9 +29,11 @@ export class SeasonWeather {
   /**
    * @param {THREE.Scene} scene
    * @param {string} [initialSeason]
+   * @param {{ getShelterTopY?: (x: number, z: number) => number } | null} [collider]
    */
-  constructor(scene, initialSeason = detectCurrentSeason()) {
+  constructor(scene, initialSeason = detectCurrentSeason(), collider = null) {
     this.scene = scene;
+    this.collider = collider;
     this.count = MAX_BITS;
     this.bits = new Bits(this.count);
     scene.add(this.bits.mesh);
@@ -224,6 +226,10 @@ export class SeasonWeather {
     this.season = season;
   }
 
+  setCollider(collider) {
+    this.collider = collider || null;
+  }
+
   setWeather(weather) {
     this.weather = weather || 'clear';
     if (this.weather !== 'thunderstorm') {
@@ -256,6 +262,7 @@ export class SeasonWeather {
     this._lastTime = t;
     const px = playerPos.x, py = playerPos.y || 0, pz = playerPos.z;
     const qScale = this._qualityScale();
+    const collider = this.collider && typeof this.collider.getShelterTopY === 'function' ? this.collider : null;
 
     const wrapAxis = (worldCoord, center, span) => {
       const half = span * 0.5;
@@ -280,6 +287,7 @@ export class SeasonWeather {
         const x = wrapAxis(p.ox + Math.sin(t * (isHeavy ? 1.3 : 0.75) + p.ph) * (isHeavy ? 4.2 : 2.8) + t * windX, px, 96);
         const z = wrapAxis(p.oz + Math.cos(t * 0.65 + p.ph) * 2.4 + t * windZ, pz, 96);
         const size = (isHeavy ? 0.34 : 0.22) * p.sz;
+        if (collider && y - size * 0.65 < collider.getShelterTopY(x, z)) continue;
         const col = p.cIdx === 0 ? 0xffffff : (p.cIdx === 1 ? 0xedf5ff : 0xdceafb);
         this.bits.add(x, y, z, size, col, 1.15, t * (isHeavy ? 1.8 : 0.9) + p.ph);
       }
@@ -306,6 +314,7 @@ export class SeasonWeather {
             const y = ((p.oy - t * 1.1 * p.spd) % 30 + 30) % 30 + 1;
             const x = wrapAxis(p.ox + Math.sin(t * 0.85 + p.ph) * 4.8 + t * 0.55, px, 90);
             const z = wrapAxis(p.oz + Math.cos(t * 0.65 + p.ph) * 4.2, pz, 90);
+            if (collider && y - 0.35 < collider.getShelterTopY(x, z)) continue;
             // 济南暮春以轻盈白柳絮为主，仅零星夹带淡粉海棠/嫩黄连翘花瓣
             const col = p.cIdx === 0 ? 0xffffff : (p.cIdx === 1 ? 0xf6f9f2 : 0xffd6e4);
             this.bits.add(x, y, z, 0.21 * altFade, col, 1.0, t * 1.8 + p.ph, 0.09);
@@ -317,6 +326,7 @@ export class SeasonWeather {
             const y = 1.5 + (p.oy % 9) + Math.sin(t * 2.1 + p.ph) * 0.9;
             const x = wrapAxis(p.ox * 0.8 + Math.sin(t * 0.6 + p.ph) * 3, px, 72);
             const z = wrapAxis(p.oz * 0.8 + Math.cos(t * 0.5 + p.ph) * 3, pz, 72);
+            if (collider && y - 0.35 < collider.getShelterTopY(x, z)) continue;
             const pulse = 0.7 + 0.6 * Math.sin(t * 4.2 + p.ph);
             this.bits.add(x, y, z, 0.22 * altFade, 0xd8ff66, 1.6 * pulse, t + p.ph);
           }
@@ -327,6 +337,7 @@ export class SeasonWeather {
             const y = ((p.oy - t * 1.9 * p.spd) % 30 + 30) % 30 + 1;
             const x = wrapAxis(p.ox + Math.sin(t * 1.05 + p.ph) * 5 + t * 0.55, px, 90);
             const z = wrapAxis(p.oz + Math.cos(t * 0.8 + p.ph) * 3, pz, 90);
+            if (collider && y - 0.35 < collider.getShelterTopY(x, z)) continue;
             const col = p.cIdx === 0 ? 0xf5b82e : (p.cIdx === 1 ? 0xe0642b : 0xffd452);
             this.bits.add(x, y, z, 0.28 * altFade, col, 1.0, t * 2.4 + p.ph, 0.08);
           }
@@ -346,20 +357,35 @@ export class SeasonWeather {
       _dummyQuat.setFromEuler(_dummyEuler);
       this.rainMesh.material.opacity = isStorm ? (0.58 - nightFactor * 0.12) : (0.42 - nightFactor * 0.1);
 
+      const sinTilt = Math.sin(tiltZ);
+      let written = 0;
       for (let i = 0; i < rainCap; i++) {
         const d = this.rainDrops[i];
         const spd = d.spd * (isStorm ? 1.45 : 0.92);
         const y = Math.max(0.6, wrapAxis(d.oy - t * spd, yCenter, 36));
         const x = wrapAxis(d.ox - t * windX, px, 84);
         const z = wrapAxis(d.oz + t * (isStorm ? 1.8 : 0.4), pz, 84);
+        const scaleY = d.len * (isStorm ? 1.45 : 0.95);
+        if (collider) {
+          const halfLen = 0.775 * scaleY;
+          const tipX = x + sinTilt * halfLen;
+          const shelterY = Math.max(
+            collider.getShelterTopY(x, z),
+            collider.getShelterTopY(tipX, z),
+          );
+          if (y - halfLen - 0.12 < shelterY) continue;
+        }
         _dummyPos.set(x, y, z);
-        _dummyScale.set(isStorm ? 1.25 : 0.85, d.len * (isStorm ? 1.45 : 0.95), isStorm ? 1.25 : 0.85);
+        _dummyScale.set(isStorm ? 1.25 : 0.85, scaleY, isStorm ? 1.25 : 0.85);
         _dummyMat.compose(_dummyPos, _dummyQuat, _dummyScale);
-        this.rainMesh.setMatrixAt(i, _dummyMat);
+        this.rainMesh.setMatrixAt(written, _dummyMat);
+        written++;
       }
-      this.rainMesh.count = rainCap;
-      this.rainMesh.visible = rainCap > 0;
-      uploadInstanceRange(this.rainMesh.instanceMatrix, rainCap * 16);
+      this.rainMesh.count = written;
+      this.rainMesh.visible = written > 0;
+      if (written > 0) {
+        uploadInstanceRange(this.rainMesh.instanceMatrix, written * 16);
+      }
     } else if (this.rainMesh.visible) {
       this.rainMesh.count = 0;
       this.rainMesh.visible = false;

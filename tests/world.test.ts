@@ -536,8 +536,11 @@ test('WorldCollider: wide vehicle center-pillar probe, static-only boat check, a
 });
 
 test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cruise clearance, Beijige steps, 2-slot signboards', () => {
-  // 1) 25 处地标 & 七桥风月完整名录
-  assert.equal(LANDMARKS.length, 24);
+  // 1) 34 处完整地标（含湖心亭、天心水面亭、海底世界、奎虚书藏、明湖楼、枕湖楼、平远楼等）& 七桥风月完整名录
+  assert.equal(LANDMARKS.length, 34);
+  for (const id of ['huxin', 'tianxin', 'ocean_world', 'kuixu', 'minghulou', 'minghu_ding', 'zhenhulou', 'pingyuanlou', 'quehuaju', 'mingchang_stele']) {
+    assert.ok(LANDMARKS.some((lm) => lm.id === id), `Missing landmark in LANDMARKS: ${id}`);
+  }
   for (const name of ['鹊华桥', '百花桥', '芙蓉桥', '水西桥', '湖西桥', '北池桥', '秋柳桥']) {
     assert.ok((BRIDGES as Array<{ name: string }>).some((b) => b.name === name), `Missing 七桥风月 bridge: ${name}`);
   }
@@ -673,6 +676,7 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
     for (const [bName, bx, bz] of [
       ['湖西桥', -867, 5],
       ['烟波桥', -821, 6],
+      ['柳岸桥', -824, 116],
       ['明湖西路桥', -910, 216],
       ['北门护城河桥', -60.5, -436],
       ['东门鹊华路护城河桥', 527.7, -423],
@@ -682,6 +686,25 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
     ] as Array<[string, number, number]>) {
       assert.ok(getBridgeHeight(bx, bz) !== null, `Moat bridge ${bName} at (${bx},${bz}) must provide deck height`);
     }
+
+    // 西岸三桥实景形制校验：烟波桥 ＞ 柳岸桥 ＞ 湖西桥（湖西桥平缓低拱，柳岸桥小巧，水西桥在湖内水街不可混淆）
+    const byName = new Map((BRIDGES as Array<{ name: string; style: string; x1: number; z1: number; z2: number; width: number; arch: number }>).map((b) => [b.name, b]));
+    const huxi = byName.get('湖西桥')!;
+    const yanbo = byName.get('烟波桥')!;
+    const liuan = byName.get('柳岸桥')!;
+    const shuixi = byName.get('水西桥')!;
+    assert.ok(huxi && yanbo && liuan && shuixi, 'West-bank bridges and Shuixi Bridge must exist');
+    assert.equal(huxi.style, 'arch', '湖西桥为平缓单孔低拱，非纯平梁');
+    assert.equal(yanbo.style, 'arch', '烟波桥为中型单孔拱');
+    assert.equal(liuan.style, 'arch', '柳岸桥为小巧单孔拱');
+    assert.ok(yanbo.arch > liuan.arch && liuan.arch > huxi.arch, `西岸三桥拱高应满足 烟波(${yanbo.arch}) > 柳岸(${liuan.arch}) > 湖西(${huxi.arch})`);
+    assert.ok(huxi.arch <= 1.2, `湖西桥应为平缓低拱，got arch=${huxi.arch}`);
+    assert.ok(yanbo.arch >= 1.8 && yanbo.arch <= 2.3, `烟波桥应为中型单孔拱（非浑圆大拱），got arch=${yanbo.arch}`);
+    assert.ok(liuan.width < yanbo.width, `柳岸桥体量应小于烟波桥，got ${liuan.width} vs ${yanbo.width}`);
+    assert.ok(huxi.x1 < -800 && shuixi.x1 > 300, '湖西桥在最西端、水西桥在湖内水街，位置不得混淆');
+    const liuanMidZ = (liuan.z1 + liuan.z2) / 2;
+    const yanboMidZ = (yanbo.z1 + yanbo.z2) / 2;
+    assert.ok(yanboMidZ < liuanMidZ && liuanMidZ < 160, `柳岸桥应位于烟波桥以南、藕香榭以北、龙泉池东邻，got z=${liuanMidZ}`);
 
     // 牌匾材质槽位 <= 2（DrawCall 降 67%）
     scene.traverse((obj: any) => {
@@ -1106,6 +1129,85 @@ test('Phase 2-4 scene redesign: snow-cleared winter paths, 3D unfrozen spring st
     assert.equal(root.children.length, 0, 'switching back to none must cleanly unmount and dispose festival meshes');
   } finally {
     festivals.dispose();
+  }
+});
+
+test('SeasonWeather + WorldCollider: rain, snow, and petals never enter under building roofs (AABB, OBB, Vox)', () => {
+  const collider = new WorldCollider() as any;
+
+  // 1) AABB 屋顶建筑：x ∈ [-10, 10], z ∈ [-10, 10], 屋顶 y ∈ [8, 11]
+  collider.addBoxVolume(-10, 8, -10, 10, 11, 10);
+  // 2) 旋转 OBB 屋顶建筑（模拟历下亭/名士轩旋转院落）：中心 (35, 0) 旋转 0.35 rad
+  collider.addOrientedBoxVolume(-8, 7, -6, 8, 10, 6, 35, 0, 0.35);
+  // 3) Vox 体素建筑（模拟超然楼/铁公祠等体素屋面）：中心 (0, 3, 40)，屋顶 y=9
+  const roofVox = new Vox();
+  roofVox.box(-6, 9, -6, 6, 10, 6, 0x556677);
+  collider.registerVox(roofVox, 0, 3, 40, 0.25);
+
+  assert.equal(collider.getShelterTopY(0, 0), 11, 'AABB roof should report exact top Y');
+  assert.equal(collider.isUnderRoof(0, 4, 0), true, 'interior under AABB roof must be sheltered');
+  assert.equal(collider.isUnderRoof(0, 14, 0), false, 'open sky above AABB roof is not sheltered');
+  assert.equal(collider.isUnderRoof(35, 4, 0), true, 'interior under rotated OBB roof must be sheltered');
+  assert.equal(collider.getShelterTopY(0, 40), 14, 'Vox roof should report oy + maxY + 1');
+  assert.equal(collider.isUnderRoof(0, 6, 40), true, 'interior under Vox roof must be sheltered');
+  assert.equal(collider.getShelterTopY(120, 120), -Infinity, 'open outdoor area should return -Infinity');
+
+  const scene = new THREE.Scene();
+  const weather = new SeasonWeather(scene, 'spring', collider) as any;
+  const mat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+
+  try {
+    // 校验小雨与雷雨：绝无雨丝落入 AABB / OBB / Vox 屋顶之下，同时室外依然正常下雨
+    for (const mode of ['light_rain', 'thunderstorm'] as const) {
+      weather.setWeather(mode);
+      weather.update(5.5, new THREE.Vector3(0, 4, 0), 0.2);
+      assert.ok(weather.rainMesh.count > 0, `${mode} should still emit outdoor raindrops`);
+      for (let i = 0; i < weather.rainMesh.count; i++) {
+        weather.rainMesh.getMatrixAt(i, mat);
+        mat.decompose(pos, quat, scale);
+        const halfLen = 0.775 * scale.y;
+        const shelterY = collider.getShelterTopY(pos.x, pos.z);
+        assert.ok(
+          pos.y - halfLen >= shelterY,
+          `${mode} raindrop #${i} at (${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}) leaked below roof top ${shelterY}`,
+        );
+      }
+    }
+
+    // 校验飘雪与大雪：绝无雪花进入室内
+    for (const mode of ['light_snow', 'heavy_snow'] as const) {
+      weather.setWeather(mode);
+      weather.update(6.5, new THREE.Vector3(0, 4, 0), 0.2);
+      assert.ok(weather.bits.mesh.count > 0, `${mode} should still emit outdoor snowflakes`);
+      for (let i = 0; i < weather.bits.mesh.count; i++) {
+        weather.bits.mesh.getMatrixAt(i, mat);
+        mat.decompose(pos, quat, scale);
+        const shelterY = collider.getShelterTopY(pos.x, pos.z);
+        assert.ok(
+          pos.y >= shelterY,
+          `${mode} snowflake #${i} at (${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}) leaked below roof top ${shelterY}`,
+        );
+      }
+    }
+
+    // 校验春季晴朗柳絮/花瓣也不穿屋顶进入室内
+    weather.setWeather('clear');
+    weather.update(7.5, new THREE.Vector3(0, 4, 0), 0.1);
+    assert.ok(weather.bits.mesh.count > 0, 'spring clear weather should still emit outdoor petals');
+    for (let i = 0; i < weather.bits.mesh.count; i++) {
+      weather.bits.mesh.getMatrixAt(i, mat);
+      mat.decompose(pos, quat, scale);
+      const shelterY = collider.getShelterTopY(pos.x, pos.z);
+      assert.ok(
+        pos.y >= shelterY,
+        `spring petal #${i} at (${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}) leaked below roof top ${shelterY}`,
+      );
+    }
+  } finally {
+    weather.dispose();
   }
 });
 
