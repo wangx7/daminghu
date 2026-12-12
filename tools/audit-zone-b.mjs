@@ -12,8 +12,8 @@ const base = process.env.DMH_URL || 'http://127.0.0.1:4173/';
 mkdirSync(outDir, { recursive: true });
 
 const SHOTS = [
-  { id: '01_ocean_world_front', title: '1. 济南海底世界 正面（x=-674.5, z=-284.5）', camPos: [-674, 8, -242], lookAt: [-674.5, 6, -284.5], fov: 55 },
-  { id: '02_ocean_world_aerial', title: '2. 济南海底世界 鸟瞰与周边路网', camPos: [-635, 38, -238], lookAt: [-674.5, 4, -284.5], fov: 55 },
+  { id: '01_ocean_world_front', title: '1. 济南海底世界 北侧入口', camPos: [-665.5, 4.2, -265.5], lookAt: [-665.5, 7, -250.5], fov: 78 },
+  { id: '02_ocean_world_aerial', title: '2. 济南海底世界 鸟瞰与周边路网', camPos: [-616, 43, -202], lookAt: [-665.5, 4, -242.5], fov: 55 },
   { id: '03_yuanyang_ting', title: '3. 鸳鸯亭与湖西码头 近景', camPos: [-780, 6, -42], lookAt: [-798, 3.5, -62], fov: 55 },
   { id: '04_minghuxilu_bridge', title: '4. 明湖西路桥（跨西护城河 x=-910, z=216）', camPos: [-910, 8, 246], lookAt: [-910, 2.5, 216], fov: 55 },
   { id: '05_huxi_yanbo_canal', title: '5. 西护城河+通航渠+湖西桥+烟波桥 鸟瞰', camPos: [-855, 52, 68], lookAt: [-865, 1.0, 2], fov: 52 },
@@ -26,7 +26,8 @@ const WALKS = [
   { id: 'walk_minghuxilu_bridge', name: '明湖西路桥 东岸→西岸', from: [-894, 216], to: [-926, 216], maxMs: 8000 },
   { id: 'walk_yuanyang_enter_south', name: '湖西码头北侧→南入口登台进鸳鸯亭(东南亭)', from: [-794.62, -52.5], to: [-794.62, -58.62], maxMs: 6000 },
   { id: 'walk_yuanyang_enter_west', name: '西岸步道→西入口登台进鸳鸯亭(西北亭)', from: [-807.5, -65.38], to: [-801.38, -65.38], maxMs: 6000 },
-  { id: 'walk_ocean_world_front', name: '海底世界南侧沿路步行', from: [-695, -264], to: [-655, -264], maxMs: 8000 },
+  { id: 'walk_ocean_world_road', name: '海底世界北侧环湖路东西通行', from: [-686, -265], to: [-646, -265], maxMs: 18000 },
+  { id: 'walk_ocean_world_front', name: '海底世界北侧步道 → 穿过亭阁进入海底隧道', from: [-665.5, -265], to: [-665.5, -238], maxMs: 15000 },
 ];
 
 const browser = await chromium.launch({

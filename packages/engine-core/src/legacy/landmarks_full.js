@@ -9,6 +9,7 @@ import { Vox, charMaterial } from './voxel/vox.js';
 import { buildSnowCap, createLazySnowMesh, createSignboard } from './collider.js';
 import { sampleTerrain, DOCKS, XIAODONGHU_BOARDWALKS } from './map_data.js';
 import { buildNorthwestPlayground } from './playground.js';
+import { buildOceanWorld } from './ocean_world.js';
 import { buildRoofTiles } from './roof_tiles.js';
 import { FineVox, DecorBuilder, registerBox } from './fine_vox.js';
 
@@ -58,33 +59,8 @@ function placeVox(v, g, solidMat, glowMat, x, y, z, collider, snowMeshes, minSno
 
 // 1. 西北角游乐园已独立模块化迁至 ./playground.js（摩天轮2.0 + 旋转木马2.0 + 过山车 + 滑滑梯 + 海盗船 + 秋千蹦床）
 
-// 2. 大明湖海底世界 (-675, 2, -285，按 OSM 37×34m 真实体量升级)
-export function buildOceanWorld(solidMat, glowMat, collider, snowMeshes) {
-  const v = new Vox(), g = new Vox();
-  v.box(-17, 0, -14, 17, 1, 14, C.STONE);
-  v.box(-15, 2, -12, 15, 8, 12, C.WALL_W);
-  // 蓝色波浪形现代屋顶
-  for (let x = -16; x <= 16; x++) {
-    const wy = 9 + Math.round(Math.sin(x * 0.42) * 2);
-    v.box(x, 8, -13, x, wy, 13, (x & 1) ? C.BLUE : C.BLUE_L);
-  }
-  // B 区实景纠偏：入口前蓝底红饰拱形钢架门楼（z=13..15）
-  for (const sx of [-6, 6]) {
-    v.box(sx, 2, 13, sx, 7, 14, C.BLUE);
-    v.set(sx, 8, 14, C.RED);
-  }
-  for (let x = -6; x <= 6; x++) {
-    const archY = Math.round(7.5 + Math.cos((x / 6) * (Math.PI / 2)) * 2.5);
-    v.set(x, archY, 14, C.RED);
-    v.set(x, archY - 1, 13, C.BLUE_L);
-  }
-  g.box(-12, 4, 13, -7, 5, 13, C.BLUE_L).box(7, 4, 13, 12, 5, 13, C.BLUE_L);
-  const grp = placeVox(v, g, solidMat, glowMat, -675, 2, -285, collider, snowMeshes, 8);
-  const sign = createSignboard({ title: '大明湖海底世界', width: 7.2, height: 2.0, bgColor: '#0e3a5c', textColor: '#a8e6ff' });
-  sign.position.set(0.5, 8.2, 15.18);
-  grp.add(sign);
-  return grp;
-}
+// 2. 大明湖海底世界 (-666, 2, -243，西北岸入水、亭阁朝北) 已独立模块化迁至 ./ocean_world.js（三重檐八角仿古亭阁入口 + 全量体素化两层室内外空间）
+export { buildOceanWorld };
 
 // 3. 北岸精雕「夏雨荷像 · 湖畔雨荷」主题网红打卡广场 (32, 2, -339)
 // 参照「团团」圆角体素审美（superellipsoid 平滑 Q 版圆脸 + 暖桃杏肤色 + 萌系小巧笑眼 + 月白青绿国风襦裙 + 盛放粉莲座，零重面闪烁！）

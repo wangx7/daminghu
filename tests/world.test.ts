@@ -535,6 +535,17 @@ test('WorldCollider: wide vehicle center-pillar probe, static-only boat check, a
   assert.equal(splashedIds.includes('behind_wall'), false, 'Target behind solid wall must be shielded from splash');
 });
 
+test('Ocean World faces the northern approach on the northwest shore', () => {
+  const museum = LANDMARKS.find((lm) => lm.id === 'ocean_world');
+  assert.ok(museum);
+  assert.deepEqual([museum.x, museum.z], [-665.5, -255.5]);
+  assert.equal(museum.spawnX, museum.x);
+  assert.ok((museum.spawnZ ?? museum.z) < museum.z);
+  assert.equal(museum.spawnYaw, 0);
+  assert.equal(sampleTerrain(museum.x, museum.spawnZ ?? museum.z).isWater, false);
+  assert.equal(sampleTerrain(museum.x, museum.z + 5).isWater, true, 'Pavilion center should extend over water');
+});
+
 test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cruise clearance, Beijige steps, 2-slot signboards', () => {
   // 1) 34 处完整地标（含湖心亭、天心水面亭、海底世界、奎虚书藏、明湖楼、枕湖楼、平远楼等）& 七桥风月完整名录
   assert.equal(LANDMARKS.length, 34);

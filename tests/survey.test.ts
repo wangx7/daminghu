@@ -612,8 +612,24 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.isSolid(-456.0, 8.0, 173.5), true, 'Kuixu central west wing should be solid');
     assert.equal(collider.isSolid(-452.0, 8.0, 163.5), false, 'Kuixu west courtyard recess should be open');
 
-    // 32) 济南海底世界：场馆主体实心
-    assert.equal(collider.isSolid(-674.5, 6.0, -284.5), true, 'Ocean World main hall should be solid');
+    // 32) 济南海底世界（西北岸临水，北侧入口、亭阁伸入荷区）：三重檐八角亭入口可步入、15m 拱形海底隧道畅通、上层海狮露台可站立、假山外墙与亭顶实心
+    assert.equal(collider.isSolidInStaticStructures(-665.5, 0.85, -228), true, 'Boat hull should meet the lakeside foundation');
+    assert.equal(collider.isSolidInStaticStructures(-665.5, 0.85, -225), false, 'Open water beyond the foundation should remain navigable');
+    assert.equal(collider.hasGroundSupport(-665.5, 3.05, -256.5, 0.42), true, 'Ocean World north pavilion red-carpet entrance should support standing');
+    assert.equal(collider.isSolid(-665.5, 4.5, -250.5), false, 'Ocean World north pavilion doorway should be open for entry');
+    assert.equal(collider.hasGroundSupport(-665.5, 3.05, -238.0, 0.42), true, 'Ocean World 15m underwater tunnel floor should support standing');
+    assert.equal(collider.isSolid(-665.5, 5.0, -238.0), false, 'Ocean World 15m underwater tunnel interior should be walkable');
+    for (const x of [-667.5, -663.5]) {
+      assert.equal(collider.isSolid(x, 5.0, -238.0), true, 'Ocean World tunnel tanks should block entry above the curb');
+    }
+    for (const x of [-671.0, -665.5, -660.0]) {
+      assert.equal(collider.isSolid(x, 4.5, -231.0), false, 'Ocean World tunnel exit should connect both galleries');
+    }
+    assert.equal(collider.isSolid(-657.5, 6.5, -234.0), true, 'Ocean World hanging jellyfish tank should be solid');
+    assert.equal(collider.hasGroundSupport(-656.5, 3.05, -235.5, 0.42), true, 'Ocean World jellyfish palace floor should support standing');
+    assert.equal(collider.hasGroundSupport(-665.5, 10.05, -238.0, 0.42), true, 'Ocean World upper performance terrace should support standing');
+    assert.equal(collider.isSolid(-649.5, 6.0, -238.0), true, 'Ocean World rockery outer wall should be solid');
+    assert.equal(collider.isSolid(-665.5, 12.0, -250.5), true, 'Ocean World octagonal pavilion roof should be solid');
 
     // 33) 湖畔雨荷：汉白玉池台可站立、雕像花灯主体实心防穿模
     assert.equal(collider.hasGroundSupport(32.5, 4.05, -329.0, 0.42), true, 'Yuhe marble terrace should support standing');

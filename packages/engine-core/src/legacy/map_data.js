@@ -458,6 +458,9 @@ export const OUXIANG_BRIDGE_PATH = [
   [-826, 191], [-809, 191], [-809, 183], [-804, 183], [-804, 179], [-801, 179],
 ];
 
+// 西北岸环湖路沿海底世界北侧通过。铺装、小地图和观光车共用绕行段。
+const OCEAN_APPROACH = [[-699, -256], [-686, -264], [-676, -265], [-655, -265]];
+
 const SOUTHWEST_WALKWAYS = [
   [
     [-874, 242], [-870, 229], [-866, 216], [-862, 205], [-862, 195],
@@ -471,7 +474,7 @@ const SOUTHWEST_WALKWAYS = [
 ];
 
 // 门内外铺装绕过词碑南侧，在曲桥岸端与沿湖支路相接。仅调整已有陆地。
-for (const line of SOUTHWEST_WALKWAYS) {
+for (const line of [...SOUTHWEST_WALKWAYS, OCEAN_APPROACH]) {
   const halfWidth = 2.5;
   for (let i = 1; i < line.length; i++) {
     const [x1, z1] = line[i - 1];
@@ -495,7 +498,11 @@ for (const line of SOUTHWEST_WALKWAYS) {
 
 // 供小地图直接渲染的真实水体（含修剪后外湖轮廓与补通支流）、14 座岛屿、真实建筑基底与全部园内主干道
 export const WATER_POLYS = [...CALIBRATED_WATER_POLYS, ...EXTRA_CANAL_POLYS];
-export const ROAD_LINES = [...OSM_DATA.roadLines, ...SOUTHWEST_WALKWAYS];
+const scenicRoads = OSM_DATA.roadLines.map(line => {
+  const i = line.findIndex(([x, z]) => x === -663.9 && z === -262.2);
+  return i < 0 ? line : [...line.slice(0, i), ...OCEAN_APPROACH, ...line.slice(i + 1)];
+});
+export const ROAD_LINES = [...scenicRoads, ...SOUTHWEST_WALKWAYS];
 export const BUILDING_POLYS = OSM_DATA.buildingPolys || [];
 // 取天地图 EPSG:4326 影像中清晰可见的石桥面横断，校准桥轴的东西、南北平移（米）。
 const BRIDGE_IMAGERY_OFFSETS = new Map([
@@ -671,7 +678,7 @@ export const RING_ROAD = [
   [-41, -383], [-59, -391], [-79, -391], [-87, -407], [-133, -407], [-189, -399], [-215, -389],
   [-247, -389], [-257, -379], [-293, -361], [-325, -353], [-353, -323], [-365, -317],
   [-384.4, -317], [-395.9, -320.1], [-419, -327], [-485, -337], [-581, -337], [-585, -329], [-585, -285],
-  [-601, -273], [-655, -267], [-679, -255], [-729, -245], [-777, -145], [-813, -53],
+  [-601, -273], ...[...OCEAN_APPROACH].reverse(), [-729, -245], [-777, -145], [-813, -53],
   [-815, -11], [-821, -3], [-821, 61], [-824, 91], [-824, 130], [-823, 233], [-819, 237],
   [-729, 237], [-689, 213], [-679, 219], [-663, 219], [-653, 227], [-637, 227],
   [-629, 233], [-617, 233], [-603, 247], [-603, 255], [-609, 261], [-609, 273],
@@ -751,6 +758,8 @@ export function buildCatmullSpline(points, samples = 480) {
 
 // 荷花塘分布区域（全部精准落在真实 OSM 水域内！）
 export const LOTUS_ZONES = [
+  { x: -694, z: -234, r: 10, smallPond: true }, // 海底世界西侧荷区
+  { x: -638, z: -242, r: 9, smallPond: true },  // 亭阁东侧水湾
   { x: -460, z: -185, r: 62 },  // 铁公祠小沧浪大片荷塘
   { x: -310, z: 105, r: 54 },   // 南门与翠柳屏南湾荷塘
   { x: -160, z: -200, r: 58 },  // 北岸荷花荡
@@ -916,9 +925,10 @@ export const LANDMARKS = [
     built: true,
   },
   {
-    id: 'ocean_world', name: '济南海底世界', tag: '西北岸展馆',
-    x: -675, z: -285, spawnX: -675, spawnZ: -264, spawnYaw: Math.PI,
-    poem: '位于大明湖西北岸的海洋科普展馆，毗邻铁公祠与大明湖游乐园。',
+    id: 'ocean_world', name: '济南海底世界', tag: '西北岸临水 · 湖中有海',
+    // 导航标记指向岸上门槛，亭阁中心在其南侧 5m，传送点留在环湖路。
+    x: -665.5, z: -255.5, spawnX: -665.5, spawnZ: -265, spawnYaw: 0,
+    poem: '坐落于大明湖西北岸，毗邻游乐园。从北侧环湖路向南，沿红毯走进伸向荷塘的三重檐八角亭，穿过亭阁便是海底展馆。馆内汇集 15 米拱形海底隧道、美人鱼剧场、梦幻莲花水母宫、活珊瑚与淡水展区，登梯可至上层海狮剧场、鳄鱼池与人鱼同乐露台。',
     built: true,
   },
   {

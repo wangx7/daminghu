@@ -784,14 +784,14 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
     }
     return C.WALL_W;
   });
-  // 二楼翠绿琉璃瓦重檐歇山大顶 + 绿瓦正脊翘角
+  // 二楼翠绿琉璃瓦卷棚歇山大顶（屋脊圆润双坡收顶，还原实景 2000 年重建形制）
   v.box(-12, 13, -5, 12, 13, 5, C.ROOF_GREEN);
   v.box(-10, 14, -4, 10, 14, 4, C.ROOF_GREEN_D);
   v.box(-8, 15, -2, 8, 15, 2, C.ROOF_GREEN);
-  v.box(-6, 16, 0, 6, 16, 0, C.ROOF_GREEN_D);
+  v.box(-7, 16, -1, 7, 16, 1, C.ROOF_GREEN_D);
   v.set(-12, 14, -5, C.ROOF_GREEN).set(12, 14, -5, C.ROOF_GREEN).set(-12, 14, 5, C.ROOF_GREEN).set(12, 14, 5, C.ROOF_GREEN);
 
-  // 左右两翼对称翠绿瓦配殿（西翼：原售票处/游船票务窗口；东翼：游客服务中心/咨询窗口）+ 门前「云片造型罗汉松」花坛！
+  // 左右两翼对称翠绿瓦配殿（西翼：原售票处/游船票务窗口；东翼：游客服务中心/咨询窗口）+ 门前精致「云片造型罗汉松」花坛（收窄宽度不遮两翼门匾）！
   for (const s of [-1, 1]) {
     const x0 = s < 0 ? -18 : 10;
     const x1 = s < 0 ? -10 : 18;
@@ -808,26 +808,27 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
     }
     v.box(x0 - 1, 6, -6, x1 + 1, 6, 5, C.ROOF_GREEN);
     v.box(x0, 7, -4, x1, 7, 3, C.ROOF_GREEN_D);
-    // 门前花坛 + 三层云片造型罗汉松（干、片相接，不再是三块悬空绿板）
-    const px = s * 11;
-    v.box(px - 3, 0, 7, px + 3, 1, 12, C.STONE);
-    v.box(px - 2, 1, 8, px + 2, 1, 11, 0x5c4a35);
+    // 门前花坛 + 紧凑云片造型罗汉松（贴门廊外侧 px=±10，正面不遮挡左右翼「售票处 / 游客服务中心」）
+    const px = s * 10;
+    v.box(px - 2, 0, 7, px + 2, 1, 11, C.STONE);
+    v.box(px - 1, 1, 8, px + 1, 1, 10, 0x5c4a35);
     for (let i = 0; i <= 4; i++) v.set(px, 2 + i, 9, C.WOOD);   // 主干
-    v.set(px + 1, 6, 9, C.WOOD).set(px + 1, 7, 9, C.WOOD);      // 斜出分枝
-    v.box(px - 3, 4, 7, px + 2, 5, 10, C.LEAF);                 // 下层云片（2 格厚）
-    v.box(px - 2, 6, 8, px + 3, 7, 11, 0x347c31);               // 中层云片
-    v.box(px - 1, 8, 9, px + 2, 9, 10, C.LEAF);                 // 上层云片
-    v.set(px + 1, 10, 10, 0x347c31);                            // 顶芽
+    v.box(px - 2, 4, 8, px + 1, 4, 10, C.LEAF);                 // 下层云片
+    v.box(px - 1, 6, 8, px + 2, 6, 10, 0x347c31);               // 中层云片
+    v.box(px - 1, 7, 9, px + 1, 8, 10, C.LEAF);                 // 上层云片
     glow.set(s * 5, 5, 8, C.LANTERN).set(s * 5, 6, -4, C.LANTERN);
   }
 
-  // 门前西侧「国家AAAAA级旅游景区」标识碑（x=-18..-16, z=11..12）与东侧景区导览牌（x=16..18, z=11..12）
-  v.box(-18, 1, 11, -16, 1, 12, C.STONE_D);
-  v.box(-18, 2, 11, -16, 4, 11, 0x4b3b30);
-  v.box(-18, 5, 11, -16, 5, 12, C.ROOF_GREEN);
-  v.box(16, 1, 11, 18, 1, 12, C.STONE_D);
-  v.box(16, 2, 11, 18, 4, 11, 0x35434f);
-  v.box(16, 5, 11, 18, 5, 12, C.ROOF_GREEN);
+  // 西南门外广场左侧「国家AAAAA级旅游景区」天然质感景石碑（置于开阔外广场 z=18..20，留出中轴通道且不挡背后售票处）
+  v.box(-11, 1, 18, -6, 1, 20, C.STONE_D);                      // 浅灰花岗岩底座
+  v.box(-10, 2, 19, -7, 4, 19, (x, y) => ((x + y) & 1) ? 0x8e877a : 0x7a7368); // 泰山石/青灰景石主石身
+  v.set(-11, 2, 19, 0x7a7368).set(-11, 3, 19, 0x8e877a);        // 左侧自然石肩
+  v.set(-6, 2, 19, 0x8e877a).set(-6, 3, 19, 0x7a7368);          // 右侧自然石肩
+  v.box(-9, 5, 19, -8, 5, 19, 0x9b9487);                        // 自然石峰顶
+  // 东侧广场边缘「大明湖全景导览」仿古绿瓦导览牌（移至外广场右缘 z=16..17，不遮东翼游客服务中心）
+  v.box(16, 1, 16, 18, 1, 17, C.STONE_D);
+  v.box(16, 2, 16, 18, 4, 16, 0x35434f);
+  v.box(16, 5, 16, 18, 5, 17, C.ROOF_GREEN);
 
   const g = new THREE.Group();
   g.add(v.mesh(solidMat, 0.03, glow), glow.mesh(glowMat, 0.01));
@@ -857,11 +858,11 @@ export function buildSwGateComplex(gate, solidMat, glowMat, collider, snowMeshes
   ticketSign.position.set(-13.5, 5.15, 5.22);
   const serviceSign = createSignboard({ title: '游客服务中心', subtitle: '导览咨询 · 志愿服务', width: 4.4, height: 1.1, bgColor: '#23303d', borderColor: '#c8a656', textColor: '#f4d982', seal: '' });
   serviceSign.position.set(14.5, 5.15, 5.22);
-  // 门前西侧「国家AAAAA级旅游景区 · 天下第一泉风景区」标志牌与东侧全景导览牌
-  const sign5A = createSignboard({ title: '国家AAAAA级旅游景区', subtitle: '天下第一泉风景区 · 大明湖', width: 2.9, height: 2.4, bgColor: '#7d1814', borderColor: '#e2bd59', textColor: '#ffe182', seal: '' });
-  sign5A.position.set(-16.5, 3.35, 12.22);
+  // 外广场左侧「国家AAAAA级旅游景区 · 天下第一泉风景区」景石标牌与东侧外广场全景导览牌
+  const sign5A = createSignboard({ title: '国家AAAAA级旅游景区', subtitle: '天下第一泉风景区 · 大明湖', width: 3.4, height: 2.1, bgColor: '#7d1814', borderColor: '#e2bd59', textColor: '#ffe182', seal: '' });
+  sign5A.position.set(-8.0, 3.35, 20.15);
   const guideSign = createSignboard({ title: '大明湖全景导览', subtitle: '西南门 · 免费开放景区', width: 2.9, height: 2.4, bgColor: '#1d3b4a', borderColor: '#c9a959', textColor: '#e8f1f5', seal: '' });
-  guideSign.position.set(17.5, 3.35, 12.22);
+  guideSign.position.set(17.5, 3.35, 17.22);
   g.add(signF, signB, coupletR, coupletL, signWest, ticketSign, serviceSign, sign5A, guideSign);
 
   const snow = buildSnowCap(v, 6);
