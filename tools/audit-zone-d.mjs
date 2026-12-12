@@ -31,7 +31,7 @@ const WALKS = [
   { id: 'walk_eastgate_bridge', name: '东门鹊华路护城河桥 南→北', from: [528, -408], to: [528, -438], maxMs: 9000 },
   { id: 'walk_nanfeng_court', name: '南丰祠南门→穿院落至祠堂前', from: [317, -298], to: [317, -313], maxMs: 8000 },
   { id: 'walk_mingchang_pass', name: '明昌钟亭 晏公台登台/观钟', from: [355, -316], to: [355, -325], maxMs: 7000 },
-  { id: 'walk_huibo_stairs', name: '汇波楼 东侧登城石阶上城台', from: [414, -372], to: [399, -378], maxMs: 9000 },
+  { id: 'walk_huibo_stairs', name: '汇波楼 西侧登城石阶上城台', from: [352.66, -395.38], to: [370.45, -388.7], maxMs: 9000 },
 ];
 
 const browser = await chromium.launch({

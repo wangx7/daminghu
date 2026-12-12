@@ -522,6 +522,10 @@ export const BRIDGES = [
     .filter((b) => b.style !== 'corridor')
     .map((b) => {
       if (b.name === '园内拱桥' && Math.abs(b.x1 - 372) < 3 && Math.abs(b.z1 - 48) < 3) {
+        return { ...b, name: '梅溪桥' };
+      }
+      // 老舍纪念馆南侧的水西桥，和水街以东的梅溪桥分别命名。
+      if (b.name === '园内拱桥' && Math.abs(b.x1 - 236) < 2 && Math.abs(b.z1 - 170) < 2) {
         return { ...b, name: '水西桥' };
       }
       if (b.name === '齐鲁桥') {
@@ -969,8 +973,8 @@ export const LANDMARKS = [
   },
   {
     id: 'mingchang_stele', name: '钟楼台基遗址', tag: '古城遗迹',
-    x: 60, z: 207, spawnX: 60, spawnZ: 225, spawnYaw: Math.PI,
-    poem: '南岸司家码头东侧古钟楼寺台基遗址，石碑铭记济南古城千年钟声旧事。',
+    x: 165.5, z: 212.5, spawnX: 165.5, spawnZ: 193, spawnYaw: 0,
+    poem: '明湖居南侧的钟楼寺台基遗址，石碑铭记济南古城千年钟声旧事。',
     built: true,
   },
 ];

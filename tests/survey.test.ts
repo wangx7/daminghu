@@ -427,10 +427,19 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     // 4) 铁公祠：南门与西廊圆洞门畅通，小沧浪台基可站立且亭内畅通，正殿实心
     assert.equal(collider.collidesBox(-528.5, 3.1, -283.5, 0.42, 1.45), false, 'Tiegongci south gate should be open');
     assert.equal(collider.collidesBox(-547.5, 3.1, -282.5, 0.42, 1.45), false, 'Tiegongci west moon gate arch should be open');
-    assert.equal(collider.hasGroundSupport(-528.5, 4.05, -277.5, 0.42), true, 'Xiaocanglang platform should support standing');
-    assert.equal(collider.collidesBox(-528.5, 4.2, -277.5, 0.42, 1.45), false, 'Xiaocanglang interior should be walkable');
+    assert.equal(collider.hasGroundSupport(-535.5, 4.05, -277.5, 0.42), true, 'Xiaocanglang platform should support standing');
+    assert.equal(collider.collidesBox(-535.5, 4.2, -277.5, 0.42, 1.45), false, 'Xiaocanglang interior should be walkable');
     assert.equal(collider.isSolid(-528.5, 6.0, -294.5), true, 'Tiegongci main hall should be solid');
 
+    assert.ok(collider.isSolid(-563.5, 12, -306.5), '湖山一览楼二层在正殿西侧');
+    assert.ok(!collider.isSolid(-510.5, 15, -296.5), '东侧不残留一览楼二层');
+    assert.ok(collider.hasGroundSupport(-510.5, 4.05, -295.5, 0.42), '佛公祠内有地坪');
+    for (let z = -290.5; z >= -298.5; z--) {
+      assert.ok(!collider.collidesBox(-510.5, 4.1, z, 0.42, 1.45), '佛公祠中门至内堂可走');
+    }
+    for (let z = -282.5; z <= -277.5; z++) {
+      assert.ok(collider.hasGroundSupport(-528.5, 4.05, z, 0.42), '南门至小沧浪游廊接引石台不能断开');
+    }
     // 5) 稼轩祠：北大门与纪念正厅北门畅通，三进临湖楼实心
     assert.equal(collider.collidesBox(-524.5, 3.1, 86.5, 0.42, 1.45), false, 'Jiaxuan north gate should be open');
     assert.equal(collider.collidesBox(-524.5, 4.2, 100.5, 0.42, 1.45), false, 'Jiaxuan memorial hall doorway should be open');
@@ -463,7 +472,7 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.isSolid(-213.5, 5.0, 278.5), true, 'Southgate east inner pillar should be solid');
     assert.equal(collider.isSolid(-229.5, 5.0, 281.5), true, 'Southgate west stele should be solid');
 
-    // 9) 汇波楼：旋转 OBB 下北水门拱洞畅通、东侧登城石阶可攀登、城头可站立、主楼实心
+    // 9) 汇波楼：旋转 OBB 下北水门拱洞畅通、西侧登城石阶可攀登、城头可站立、主楼实心
     const hbl = landmarks.find((lm) => lm.id === 'huibolou')!;
     const cosH = Math.cos(hbl.rotationY);
     const sinH = Math.sin(hbl.rotationY);
@@ -473,15 +482,19 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
       hbl.z - lx * sinH + lz * cosH,
     ];
     assert.equal(collider.isSolid(...hblWorld(0, 2.0, 4.0)), false, 'Huibolou water gate arch should be open');
-    assert.equal(collider.hasGroundSupport(...hblWorld(20.0, 5.05, 0), 0.35), true, 'Huibolou east stairs should be climbable');
+    for (let i = 0; i < 9; i++) {
+      assert.ok(collider.hasGroundSupport(...hblWorld(-34 + i, 1.05 + i, 0), 0.35), '汇波楼西阶每级均可站立');
+    }
+    assert.ok(collider.isSolid(...hblWorld(21, 8, 0)), '东侧城台与主体等高');
     assert.equal(collider.hasGroundSupport(...hblWorld(-8.0, 9.05, 6.5), 0.42), true, 'Huibolou city wall deck should support standing');
     assert.equal(collider.isSolid(...hblWorld(0, 11.0, 0)), true, 'Huibolou 1F body should be solid');
 
-    // 10) 明昌钟亭：晏公台高台可站立、南/西石阶可登台、钟亭四周畅通、悬钟实心，且南岸「明昌晨钟」古景碑保留完好
+    // 10) 明昌钟亭：晏公台高台可站立、南/西石阶可登台、钟亭四周畅通、悬钟实心，且南岸钟楼台基独立保留
     assert.equal(collider.hasGroundSupport(355.5, 5.05, -325.5, 0.42), true, 'Mingchang platform should support standing');
     assert.equal(collider.collidesBox(355.5, 5.2, -326.5, 0.42, 1.45), false, 'Mingchang walkway around bell should be open');
     assert.equal(collider.isSolid(355.5, 7.5, -330.5), true, 'Mingchang hanging iron bell should be solid');
-    assert.equal(collider.isSolid(59.5, 4.5, 206.5), true, 'South-shore mingchang_stele must remain intact when mingchang is replaced');
+    assert.equal(collider.isSolid(59.5, 4.5, 206.5), false, '旧址不能残留钟楼台基碰撞');
+    assert.equal(collider.isSolid(165.5, 4.5, 212.5), true, 'South-shore mingchang_stele must remain intact when mingchang is replaced');
 
     // 11) 藕神祠：实景北向院门与院内畅通、南侧祠堂实心
     assert.equal(collider.collidesBox(373.5, 3.1, -346.5, 0.42, 1.45), false, 'Oushenci north courtyard gate should be open');
@@ -564,6 +577,8 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.collidesBox(274.0, 4.2, 18.5, 0.42, 1.45), false, 'Qiuliu through-hall center passage should be open');
     assert.equal(collider.isSolid(284.0, 6.0, 18.5), true, 'Qiuliu third-courtyard main hall should be solid');
 
+    assert.ok(!collider.isSolid(284.5, 16.5, 18.5), '民俗院内不可残留原二层楼碰撞');
+
     // 26) 鹊华居：西院门畅通、二层主楼实心
     assert.equal(collider.collidesBox(660.5, 3.1, 92.5, 0.42, 1.45), false, 'Quehuaju west gate should be open');
     assert.equal(collider.isSolid(680.5, 12.0, 92.5), true, 'Quehuaju 2F main hall should be solid');
@@ -581,9 +596,9 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.isSolid(-246.5, 11.5, -70.0), false, 'Huanbo 2F flight shaft opening must stay passable');
     assert.equal(collider.isSolid(-235.5, 6.0, -63.5), true, 'Huanbo 1F corner pillar should be solid');
 
-    // 29) 明昌晨钟古碑：底座可站立、碑体实心
-    assert.equal(collider.hasGroundSupport(59.5, 3.05, 207.5, 0.42), true, 'Mingchang stele base should support standing');
-    assert.equal(collider.isSolid(59.5, 5.0, 206.5), true, 'Mingchang stele body should be solid');
+    // 29) 钟楼台基：台面可站立、南侧碑体实心
+    assert.equal(collider.hasGroundSupport(165.5, 8.05, 212.5, 0.42), true, 'Mingchang stele base should support standing');
+    assert.equal(collider.isSolid(165.5, 10.0, 215.5), true, 'Mingchang stele body should be solid');
 
     // 30) 遐园（民国 1:500 蓝图 + 冬季无叶正射校准）：东正门/博艺月洞门/省图廊门畅通、东西向明漪舫可步入、玉佩桥与抱璧堂中轴石桥可站立
     assert.equal(collider.collidesBox(-313.0, 3.1, 194.5, 0.42, 1.45), false, 'Xiayuan east gate doorway should be open');

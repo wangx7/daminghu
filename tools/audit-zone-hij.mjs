@@ -13,7 +13,7 @@ mkdirSync(outDir, { recursive: true });
 const SHOTS = [
   { id: '01_h_baihuazhou_aerial', title: 'H1. 百花洲 · 白雪楼 · 曲水亭 · 曲水亭街 全景（南门正南）', camPos: [-216, 30, 286], lookAt: [-216, 4, 326], fov: 60 },
   { id: '02_h_qushuiting_close', title: 'H2. 曲水亭 水中架空木敞厅与曲水河石桥（x=-222, z=324）', camPos: [-222, 9, 304], lookAt: [-222, 5, 324], fov: 55 },
-  { id: '03_i_qiuliuyuan', title: 'I1. 秋柳园 垂花大门 · 碑廊 · 二层秋柳诗社（x=274, z=18）', camPos: [242, 14, 24], lookAt: [274, 8, 18], fov: 55 },
+  { id: '03_i_qiuliuyuan', title: 'I1. 秋柳人家 垂花大门 · 碑廊 · 三进院落（x=274, z=18）', camPos: [242, 14, 24], lookAt: [274, 8, 18], fov: 55 },
   { id: '04_i_furong_meixi', title: 'I2. 芙蓉桥（七孔）与梅溪廊桥（x=349..372, z=43..56）', camPos: [365, 18, 92], lookAt: [358, 4, 48], fov: 55 },
   { id: '05_j_qiqu_outing', title: 'J1. 稼轩祠北 · 七曲白石桥与藕亭/九曲亭（x=-520, z=55）', camPos: [-492, 16, 40], lookAt: [-520, 4, 56], fov: 55 },
 ];

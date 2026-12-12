@@ -11,7 +11,7 @@ const base = process.env.DMH_URL || 'http://127.0.0.1:4173/';
 mkdirSync(outDir, { recursive: true });
 
 const SHOTS = [
-  { id: '01_bell_platform_aerial', title: 'G1. 明代钟楼寺钟楼台基 航拍（6.38m金字塔收分+32柱础+北侧台阶门楼）', camPos: [42, 22, 184], lookAt: [59, 6, 206], fov: 55 },
+  { id: '01_bell_platform_aerial', title: 'G1. 明代钟楼寺钟楼台基 航拍（6.38m金字塔收分+32柱础+北侧台阶门楼）', camPos: [148, 22, 190], lookAt: [165, 6, 212], fov: 55 },
   { id: '02_southgate_paifang', title: 'G2. 大明湖南门牌坊（三阶黄琉璃+两侧绿瓦门房+白石小桥）', camPos: [-216, 9, 306], lookAt: [-216, 6, 278], fov: 58 },
   { id: '03_minghuju_aerial', title: 'G3. 明湖居 四合院回字形天井戏台（x=154, z=155）', camPos: [154, 34, 122], lookAt: [154, 9, 155], fov: 55 },
   { id: '04_sijia_paifang', title: 'G4. 司家码头牌楼（水木明瑟匾+北渚横苍色/南山印翠痕联）', camPos: [2, 6.5, 134], lookAt: [2, 6, 152], fov: 55 },
@@ -20,7 +20,7 @@ const SHOTS = [
 
 const WALKS = [
   { id: 'walk_southgate', name: '大明湖南门牌坊 南→北穿过中门', from: [-216, 294], to: [-216, 266], maxMs: 9000 },
-  { id: 'walk_bell_platform', name: '明代钟楼台基 北侧石阶 东→西登台', from: [63, 196.5], to: [54.5, 196.5], maxMs: 9000 },
+  { id: 'walk_bell_platform', name: '明代钟楼台基 北侧石阶 东→西登台', from: [169, 202.5], to: [160, 202.5], maxMs: 9000 },
   { id: 'walk_sijia_paifang', name: '司家码头牌楼 南→北穿门洞', from: [2, 162], to: [2, 142], maxMs: 8000 },
   { id: 'walk_minghuju_enter', name: '明湖居 正门入四合院天井曲艺大厅', from: [152, 134], to: [153.5, 155], maxMs: 9000 },
 ];

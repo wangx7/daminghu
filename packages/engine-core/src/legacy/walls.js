@@ -1,9 +1,9 @@
 // 大明湖 5.0 空间围合、墙垣遮挡与湖畔烟火景观系统：
 // 1. 「一城山色半城湖」远景立体青翠群山（南望千佛山连绵峰峦、东北鹊山与华山单椒孤峰，360°消除世界平直边缘）
 // 2. 景区外围「粉墙黛瓦 · 什锦漏窗」围合景墙（自动避开大门、道路与水面）
-// 3. 北岸「汇波楼—北极阁—东门」明代历城古城墙延伸段（带雉堞垛口、拱券城门与登城石阶）
+// 3. 北水门城台由汇波楼模型统一构建
 // 4. 古典园林雕花影壁（照壁）、月洞门花墙与临水汉白玉望柱护栏
-// 5. 参考海报同款：湖畔繁花叠石茶寮果铺（竹筐鲜果莲蓬+挑檐暖灯笼+垂岸花藤+可坐茶凳）与水中双木桩导览牌
+// 5. 湖畔荷香茶社与大碗茶伞座与水中双木桩导览牌
 // 6. OSM 真实周边古建院落立体化（自动避让核心地标与环湖车道，补齐古街青砖灰瓦遮挡层次）
 import * as THREE from 'three';
 import { Vox, Builder, hash, linc } from './voxel/vox.js';
@@ -12,6 +12,7 @@ import {
   OUXIANG_XIE_POSITION,
 } from './map_data.js';
 import { buildSnowCap, createSignboard } from './collider.js';
+import { buildTeaSpots } from './lakeside_fixtures.js';
 import { GATES } from './gates.js';
 
 const C = {
@@ -31,13 +32,8 @@ const C = {
   WOOD_L: 0xa66e42,
   WOOD_D: 0x54341d,
   GOLD: 0xf0c24b,
-  AWH_RED: 0xd9483b,
-  AWH_CREAM: 0xfff5e4,
   VINE_G: 0x3da34d,
   VINE_L: 0x57bf62,
-  FLOWER_P: 0xff6b9d,
-  FLOWER_M: 0xe04882,
-  FLOWER_Y: 0xffd166,
   LANTERN: 0xff6b2b,
   GLOW_WARM: 0xffcf6e,
 };
@@ -205,11 +201,8 @@ function buildDistantMountains(solidMat) {
   return { group: grp, uniforms: mountainUniforms };
 }
 
-// 2. 景区外围「粉墙黛瓦 · 什锦漏窗」围合景墙 + 北岸明代历城古城墙延伸段
-function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
-  const v = new Vox();
-  const glow = new Vox();
-
+// 2. 景区外围「粉墙黛瓦 · 什锦漏窗」围合景墙
+function buildPerimeterWalls(solidMat, collider, snowMeshes) {
   // 检查某世界点是否允许砌外围景墙（全部大门留口从 js/gates.js 自动派生，改一处全场生效！）
   const gateOpenings = [
     ...GATES.map((g) => [g.x, g.z, g.openingRadius || 20]),
@@ -309,52 +302,9 @@ function buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes) {
   // 真实免费开放式边界：外移至西/东护城河外岸，不截断护城河主河道与东西通航支渠
   makeOpenStreetEdge(-840, 296, 650, 296);   // 南岸大明湖路/百花洲侧开放式街景边界
   makeOpenStreetEdge(-946, -290, -946, 350); // 西护城河外岸开放式街景边界
-  makeGardenWallRun(-142, -421, 195, -421);  // 北岸中段园林景墙（起自 x=-142 避开北护城河驳岸与南岸步道，东接北极阁后明代古城墙）
+  makeGardenWallRun(-142, -421, 195, -421);  // 北岸中段园林景墙（起自 x=-142 避开北护城河驳岸与南岸步道，止于北极阁以东）
   makeOpenStreetEdge(535, -380, 742, -380);  // 东北段开放绿道边界（避让东护城河与东泺河口）
   makeOpenStreetEdge(986, -378, 986, 350);   // 东护城河外岸开放式街景边界
-
-  // 北岸「明代历城古城墙」延伸段（北极阁北 x=205 -> 汇波楼 x=384 -> 东门西 x=492，z=-380）
-  // 真实垛口雉堞、5m宽青砖城台马道、通行拱券城门洞、登城慢坡石阶！
-  const cw = new Vox();
-  const cwGlow = new Vox();
-  const cwZ = -380;
-  for (let wx = 208; wx <= 490; wx++) {
-    // 精准避开旋转校准后的汇波楼本体与东侧登城石阶 (X[366..416])，无缝衔接古城墙！
-    if (wx >= 366 && wx <= 416) continue;
-    const t = sampleTerrain(wx, cwZ);
-    if (t.isWater) continue;
-    const isArchGate = Math.abs(wx - 272) <= 3 || Math.abs(wx - 442) <= 3 || nearRingRoad(wx, cwZ, 5.5);
-    const lx = wx - 350;
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let y = 0; y <= 7; y++) {
-        if (isArchGate && y <= 4) continue; // 宽敞拱券城门洞供行人与车辆穿行！
-        if (isArchGate && y === 5 && Math.abs(wx - 272) <= 2) continue;
-        cw.set(lx, y, dz, ((wx + y + dz) & 1) ? C.BRICK : C.BRICK_D);
-      }
-      // 城顶青砖马道
-      cw.set(lx, 8, dz, C.STONE_D);
-    }
-    // 南北两侧雉堞垛口（每 3 格留一箭垛豁口）
-    if (wx % 3 !== 0) {
-      cw.set(lx, 9, -2, C.BRICK).set(lx, 9, 2, C.BRICK);
-    }
-    if (wx % 18 === 0) {
-      cwGlow.set(lx, 8, 3, C.LANTERN).set(lx, 8, -3, C.LANTERN);
-    }
-  }
-  // 西端 (wx=200..207) 增设可步行攀登的登城石阶
-  for (let s = 0; s < 8; s++) {
-    const lx = (200 + s) - 350;
-    cw.box(lx, 0, -1, lx, s + 1, 1, C.STONE);
-  }
-  const cwGrp = new THREE.Group();
-  cwGrp.add(cw.mesh(solidMat, 0.025), cwGlow.mesh(glowMat, 0.01));
-  const cwSnow = buildSnowCap(cw, 7);
-  cwGrp.add(cwSnow);
-  snowMeshes.push(cwSnow);
-  cwGrp.position.set(350, 2, cwZ);
-  collider.registerVox(cw, 350, 2, cwZ);
-  wallGroups.add(cwGrp);
 
   return wallGroups;
 }
@@ -468,105 +418,13 @@ function buildGardenScreensAndBalustrades(solidMat, glowMat, collider, snowMeshe
   return group;
 }
 
-// 4. 参考海报灵魂还原：「湖畔繁花叠石茶寮果铺」+「水中双木桩原木导览牌」
-function buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMeshes) {
+// 4. 荷香茶社、大碗茶伞座+「水中双木桩原木导览牌」
+function buildLakesideTeaStallsAndWaterSigns(solidMat, collider, snowMeshes) {
   const group = new THREE.Group();
   const waterPosts = []; // 导出入水木桩坐标供水面 Shader 绘纯白同心涟漪圈！
 
-  // A) 湖畔繁花叠石茶寮/莲蓬鲜果小铺（100% 落在坚实岸边陆地，与得月亭/南门长堤零穿模且步行直达！）
-  const teaStalls = [
-    { id: 'stall_south', x: -196, z: 260, rotY: -Math.PI / 2, name: '荷香茶寮' },
-    { id: 'stall_sijia', x: 24,   z: 150, rotY: Math.PI,      name: '泉水大碗茶' },
-    { id: 'stall_chaoran', x: 468, z: -48, rotY: -Math.PI / 2, name: '明湖莲蓬铺' },
-    { id: 'stall_tiegong', x: -482, z: -280, rotY: 0.25,       name: '沧浪茶肆' },
-  ];
-
-  teaStalls.forEach((st, idx) => {
-    const v = new Vox(), g = new Vox();
-    // 1) 临水高低错落青灰叠石基座 + 原木栈台地板
-    for (let x = -5; x <= 5; x++) {
-      for (let z = -4; z <= 4; z++) {
-        v.box(x, -2, z, x, -1, z, ((x + z) & 1) ? C.STONE_D : C.PLINTH);
-        v.set(x, 0, z, ((x + z) % 3 === 0) ? C.WOOD : C.WOOD_L);
-      }
-    }
-    // 台缘错落叠石与垂挂入水侧的粉紫三角梅花藤（海报左岸点睛细节！）
-    for (const [rx, rz] of [[-5, 4], [-4, 4], [4, 4], [5, 4], [-5, 2], [-5, 3]]) {
-      v.box(rx, -2, rz + 1, rx, 0, rz + 1, C.PLINTH);
-      v.set(rx, 1, rz, C.VINE_G).set(rx, 0, rz + 1, C.VINE_L).set(rx, -1, rz + 1, C.FLOWER_P);
-      v.set(rx, 1, rz + 1, (rx & 1) ? C.FLOWER_P : C.FLOWER_M);
-    }
-    // 栈台边缘圆木短桩 + 垂坠麻绳护栏（正面留入口）
-    for (const px of [-5, -2, 2, 5]) {
-      v.box(px, 1, 4, px, 2, 4, C.WOOD_D);
-      v.set(px, 2, 4, C.GOLD);
-    }
-    v.box(-4, 1, 4, -3, 1, 4, 0xc99e67).box(3, 1, 4, 4, 1, 4, 0xc99e67); // 麻绳横链
-
-    // 2) 四根原木立柱 + 红白相间斜坡遮阳布棚 + 檐下暖黄纸灯笼
-    for (const [px, pz] of [[-4, -3], [4, -3], [-4, 2], [4, 2]]) {
-      v.box(px, 1, pz, px, 5, pz, C.WOOD_D);
-    }
-    for (let x = -5; x <= 5; x++) {
-      const stripe = Math.floor((x + 5) / 2) % 2 === 0 ? C.AWH_RED : C.AWH_CREAM;
-      for (let z = -4; z <= 3; z++) {
-        const ay = 6 - Math.floor((z + 4) * 0.28);
-        v.set(x, ay, z, stripe);
-      }
-    }
-    // 棚架横梁上攀爬的翠绿花藤与粉花簇
-    for (let x = -5; x <= 5; x += 2) {
-      v.set(x, 6, -3, C.VINE_G).set(x - 1, 5, 2, C.FLOWER_P);
-    }
-    // 挑檐下两盏暖光圆灯笼
-    g.set(-3, 4, 2, C.GLOW_WARM).set(3, 4, 2, C.GLOW_WARM);
-
-    // 3) 木柜台 + 3 只满载红苹果、金蜜橘、翠绿莲蓬的 3D 竹编果筐！
-    v.box(-3, 1, -2, 3, 2, -1, C.WOOD);
-    const fruits = [
-      { cx: -2, col1: 0xe63946, col2: 0xff595e }, // 红苹果筐
-      { cx: 0,  col1: 0xff9f1c, col2: 0xffbf69 }, // 金砂糖橘筐
-      { cx: 2,  col1: 0x52b788, col2: 0x74c69d }, // 新鲜翠绿莲蓬筐
-    ];
-    for (const fr of fruits) {
-      v.box(fr.cx - 1, 2, -2, fr.cx, 2, -1, 0xc69253);
-      v.set(fr.cx - 1, 3, -2, fr.col1).set(fr.cx, 3, -2, fr.col2);
-      v.set(fr.cx - 1, 3, -1, fr.col2).set(fr.cx, 3, -1, fr.col1);
-    }
-    // 摊前一对可坐圆木小茶凳！
-    v.set(-2, 1, 2, C.WOOD_L).set(2, 1, 2, C.WOOD_L);
-
-    const grp = new THREE.Group();
-    grp.add(v.mesh(solidMat, 0.025), g.mesh(glowMat, 0.01));
-    const sign = createSignboard({ title: st.name, width: 3.6, height: 1.2, bgColor: '#4a2511' });
-    sign.position.set(0.5, 4.65, 3.18);
-    grp.add(sign);
-
-    const snow = buildSnowCap(v, 5);
-    grp.add(snow);
-    snowMeshes.push(snow);
-    const baseH = Math.max(2, sampleTerrain(st.x, st.z).height);
-    grp.position.set(st.x, baseH, st.z);
-    grp.rotation.y = st.rotY;
-    // 仅按真实旋转角注册茶摊后半部柜台体素碰撞，留出前排茶凳与门头牌匾净空！
-    const stallCol = new Vox();
-    stallCol.box(-4, 0, -3, 4, 4, -1, 1);
-    collider.registerVox(stallCol, st.x, baseH, st.z, st.rotY);
-    // 注册茶铺前排可坐观湖木茶凳！
-    const cos = Math.cos(st.rotY), sin = Math.sin(st.rotY);
-    const sx = st.x + sin * 2.8, sz = st.z + cos * 2.8;
-    collider.addSeat({
-      id: `tea_seat_${idx}`,
-      type: 'bench',
-      label: `🍵 按 E 键在「${st.name}」湖畔茶座坐下歇脚赏湖`,
-      x: sx,
-      y: baseH + 1.05,
-      z: sz,
-      yaw: st.rotY,
-      interactRadius: 5.2,
-    });
-    group.add(grp);
-  });
+  // 12、13 号点未证实有独立固定商铺，不再生成摊棚和座位。
+  buildTeaSpots(group, collider, solidMat, snowMeshes);
 
   // B) 参考海报同款：「水中双木桩原木导览牌」（立于近岸浅水中，桩底带纯白同心水波圈！）
   const waterSigns = [
@@ -678,6 +536,7 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [75, -322, 32],   // 明湖秀看台
     [45, -379, 44],   // 济南天然奇石馆（新增）
     [142, 7, 26],     // 秋柳诗社（校准归位）
+    [413, 90, 20],   // 阁子前街 15 号院
     [337, 111, 28],   // 水街（新增）
     [99, 196, 20],    // 司家院（校准后）
     [88, 224, 18],    // 思敏楼（校准退让）
@@ -700,14 +559,15 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [-116, -355, 28], // 明湖楼（扩容）
     [498, -327, 32],  // 平远楼（北移避让葭芦洲）
     [350, -301, 16],  // 雨荷厅（避让生态鸟岛与南丰戏楼）
-    [513, -114, 20],  // 博艺堂（南连廊接超然楼北台基）
-    [513, -32, 20],   // 贺胜斋（南二层配殿）
+    [540, -109, 20],  // 博艺堂（超然楼东北）
+    [542, -30, 20],   // 贺胜斋（南二层配殿）
     [566, 107, 22],   // 烟雨堂（东移避让玉斌府）
     [373, -340, 16],  // 藕神祠
     [-369, 200, 62],  // 遐园全尺度大围合园区
     [-406, 190, 15],  // 尼山书院（东南红砖配楼）
     [-369, 154, 15],  // 国学讲堂（抱璧堂）
     [-389, 233, 14],  // 明漪舫（东西横置金丝榭南端）
+    [-564, -307, 12], // 湖山一览楼
     [165, 212, 18],   // 钟楼台基遗址
     [310, 24, 22],    // 柳茗居（东移避让秋柳人家）
     [458, 94, 16],    // 朗园
@@ -728,8 +588,7 @@ function buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes) {
     [225, -354, 16],  // 自然广场
     [-520, -262, 14], // 佛山倒影
     [582, -348, 22],  // 闻韶驿
-    [-196, 260, 14],  // 荷香茶寮
-    [-482, -280, 14], // 沧浪茶肆
+    [-196, 260, 14],  // 荷香茶社
     ...GATES.map((g) => [g.x, g.z, g.openingRadius || 20]),
   ];
 
@@ -895,13 +754,13 @@ export function buildLakeWallsAndScenery(scene, solidMat, collider, snowMeshes) 
   const mountains = buildDistantMountains(solidMat);
   scene.add(mountains.group);
 
-  const walls = buildPerimeterAndCityWalls(solidMat, glowMat, collider, snowMeshes);
+  const walls = buildPerimeterWalls(solidMat, collider, snowMeshes);
   scene.add(walls);
 
   const screens = buildGardenScreensAndBalustrades(solidMat, glowMat, collider, snowMeshes);
   scene.add(screens);
 
-  const { group: stallsAndSigns, waterPosts } = buildLakesideTeaStallsAndWaterSigns(solidMat, glowMat, collider, snowMeshes);
+  const { group: stallsAndSigns, waterPosts } = buildLakesideTeaStallsAndWaterSigns(solidMat, collider, snowMeshes);
   scene.add(stallsAndSigns);
 
   const courtyards = buildOsmCourtyardBuildings(solidMat, glowMat, collider, snowMeshes);

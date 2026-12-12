@@ -966,17 +966,21 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
         }
       }
     }
-    // I 区实景：梅溪桥（水西桥位）为全景区唯一带廊的桥——桥面一侧补卷棚顶四柱三开间观景木廊与长椅（不占主通道）
-    if (b.name === '水西桥' && len >= 10) {
+    // I 区实景：梅溪桥为全景区唯一带廊的桥——桥面一侧补卷棚顶四柱三开间观景木廊与长椅（不占主通道）
+    if (b.name === '梅溪桥' && len >= 10) {
       const cStart = Math.max(2, Math.floor(len * 0.2));
       const cEnd = Math.min(len - 3, Math.floor(len * 0.8));
       const midY = Math.round(bridgeDeckHeight(b, 0.5));
-      const corrZ = -halfW;
+      // 桥轴从北向南，局部 +Z 指西。四柱分三间，东半幅通行。
+      const corrZ = halfW;
+      const posts = new Set(Array.from({ length: 4 }, (_, j) => Math.round(cStart + j * (cEnd - cStart) / 3)));
       for (let i = cStart; i <= cEnd; i++) {
-        if (i === cStart || i === cEnd || i === Math.round((cStart + cEnd) / 2)) {
+        if (posts.has(i)) {
+          railOnly.box(i, midY + 1, corrZ, i, midY + 4, corrZ, 1);
           v.box(i, midY + 1, corrZ, i, midY + 4, corrZ, C.RED);
         }
-        v.set(i, midY + 1, corrZ + 1, C.WOOD);
+        v.set(i, midY + 1, corrZ - 1, C.WOOD);
+        railOnly.set(i, midY + 1, corrZ - 1, 1);
         v.box(i, midY + 5, corrZ - 1, i, midY + 5, corrZ + 1, C.ROOF);
         v.set(i, midY + 6, corrZ, C.BRICK);
       }
@@ -1042,7 +1046,7 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
     }
 
     // 七桥风月与玉带桥栏板中段双面汉白玉桥名刻石
-    const NAMED_BRIDGES = new Set(['鹊华桥', '芙蓉桥', '秋柳桥', '百花桥', '水西桥', '湖西桥', '北池桥', '玉带桥', '柳岸桥', '烟波桥']);
+    const NAMED_BRIDGES = new Set(['鹊华桥', '芙蓉桥', '秋柳桥', '百花桥', '梅溪桥', '水西桥', '湖西桥', '北池桥', '玉带桥', '柳岸桥', '烟波桥']);
     if (NAMED_BRIDGES.has(b.name)) {
       const westPlaque = getWestArchPlaqueConfig(b.name);
       const midY = westPlaque

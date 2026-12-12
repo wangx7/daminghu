@@ -390,6 +390,18 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
       }
     }
 
+    // 补图 01–13：撤掉的固定设施不能残留碰撞或交互点。
+    for (const [x, y, z] of [[255, 8, -380], [460, 8, -380], [-130, 9, 156], [469, 5, -48], [-482, 5, -282]]) {
+      assert.ok(!collider.isSolid(x, y, z), `旧墙或旧摊位碰撞残留 ${x},${z}`);
+    }
+    for (const id of ['tea_seat_0', 'tea_seat_1']) assert.ok(collider.seats.has(id));
+    for (const id of ['tea_seat_2', 'tea_seat_3']) assert.ok(!collider.seats.has(id));
+    for (let i = -5; i <= 2; i++) {
+      assert.ok(!collider.collidesBox(-218, 2.1, 168 - i, 0.42, 1.45), '南门码头通道');
+      assert.ok(!collider.collidesBox(626 + i, 2.1, -100, 0.42, 1.45), '超然楼码头通道');
+    }
+    assert.ok(collider.isSolid(-215.5, 3, 172), '荷花拱门立柱');
+    assert.ok(collider.isSolid(624, 3.05, -102.5), '候船栏杆');
     // 4C) 全园 200+ 块牌匾、对联与石碑正表面 100% 零埋墙
     let signboardTotal = 0;
     const wp = new THREE.Vector3();
@@ -640,6 +652,21 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
     districts.mountCore();
     new MinghuShow(scene, null, voxelMat, collider);
 
+    assert.equal(registered.filter(r => r.ox === 165 && r.oz === 212).length, 1, '只建一座钟楼台基');
+    assert.ok(!registered.some(r => r.ox === 59 && r.oz === 206));
+    assert.ok(registered.some(r => r.ox === 540 && r.oz === -109), '博艺堂应在超然楼东北');
+    assert.ok(registered.some(r => r.ox === 542 && r.oz === -30), '贺胜斋应在超然楼东南');
+    for (let x = 195; x <= 240; x++) {
+      assert.ok(!collider.collidesBox(x, 2.1, -4.5, 0.42, 1.45), '半壁廊中线应可连续行走');
+      assert.ok(collider.isSolid(x + 0.5, 7.5, -4.5), '半壁廊屋顶连续');
+    }
+
+    assert.ok(collider.isSolid(142.5, 14.5, 7.5), '秋柳诗社二层应在西院');
+    assert.ok(!collider.isSolid(284.5, 16.5, 18.5), '秋柳人家东院不重复建诗社');
+    assert.equal(registered.filter(r => Math.abs(r.ox - 413) <= 3 && Math.abs(r.oz - 90) <= 3).length, 1, '阁子前街15号院应替代通用院屋');
+    for (let z = 76; z <= 106; z++) {
+      assert.ok(!collider.collidesBox(413.5, 2.1, z, 0.42, 1.45), '南门至北房中轴通行');
+    }
     // 成对体素重叠核验（wy >= 2）
     let overlapPairs = 0;
     for (let i = 0; i < registered.length; i++) {
@@ -712,7 +739,9 @@ test('1:1 scene geometry audit: 0 building overlaps, 7 bridges, 25 landmarks, cr
     assert.ok(huxi.arch <= 1.2, `湖西桥应为平缓低拱，got arch=${huxi.arch}`);
     assert.ok(yanbo.arch >= 1.8 && yanbo.arch <= 2.3, `烟波桥应为中型单孔拱（非浑圆大拱），got arch=${yanbo.arch}`);
     assert.ok(liuan.width < yanbo.width, `柳岸桥体量应小于烟波桥，got ${liuan.width} vs ${yanbo.width}`);
-    assert.ok(huxi.x1 < -800 && shuixi.x1 > 300, '湖西桥在最西端、水西桥在湖内水街，位置不得混淆');
+    assert.ok(huxi.x1 < -800 && Math.abs(shuixi.x1 - 236) < 2 && shuixi.z1 > 160, '水西桥在老舍纪念馆南侧');
+    const meixi = byName.get('梅溪桥')!;
+    assert.ok(Math.abs(meixi.x1 - 372) < 2 && Math.abs(meixi.z1 - 48) < 2, '梅溪桥应在水街以东');
     const liuanMidZ = (liuan.z1 + liuan.z2) / 2;
     const yanboMidZ = (yanbo.z1 + yanbo.z2) / 2;
     assert.ok(yanboMidZ < liuanMidZ && liuanMidZ < 160, `柳岸桥应位于烟波桥以南、藕香榭以北、龙泉池东邻，got z=${liuanMidZ}`);
