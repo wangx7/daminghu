@@ -429,6 +429,39 @@ test('full-scene spatial calibration: rotated Vox math, Ring Road clearance, wat
     assert.ok(sampleTerrain(-210, 175).edgeDist < 38, 'Lakeside grass should have near-lake edgeDist < 38m');
     assert.ok(sampleTerrain(500, 340).edgeDist > 80, 'Outer urban block should have real edgeDist > 80m');
 
+    // 4D) 全部 44 座园内跨水桥桥下均须存在畅通水流，允许玩家游泳穿行（无低桥板封水或断流阻塞）
+    for (const b of BRIDGES as Array<{ name?: string; x1: number; z1: number; x2: number; z2: number; width: number }>) {
+      const dx = b.x2 - b.x1;
+      const dz = b.z2 - b.z1;
+      const span = Math.hypot(dx, dz) || 1;
+      const px = -dz / span;
+      const pz = dx / span;
+      const halfW = Math.max(2, Math.floor(b.width / 2));
+      const steps = Math.max(8, Math.ceil(span * 2));
+      let hasSwimmableChannel = false;
+      for (let i = 1; i < steps && !hasSwimmableChannel; i++) {
+        const t = i / steps;
+        const cx = b.x1 + dx * t;
+        const cz = b.z1 + dz * t;
+        if (!sampleTerrain(cx, cz).isWater) continue;
+        let clearAcross = true;
+        for (let d = -halfW; d <= halfW; d += 1.0) {
+          const wx = cx + px * d;
+          const wz = cz + pz * d;
+          if (!sampleTerrain(wx, wz).isWater || collider.collidesBox(wx, -0.35, wz, 0.38, 1.0)) {
+            clearAcross = false;
+            break;
+          }
+        }
+        if (clearAcross) hasSwimmableChannel = true;
+      }
+      assert.equal(
+        hasSwimmableChannel,
+        true,
+        `Bridge ${b.name || 'unnamed'} (${b.x1.toFixed(1)},${b.z1.toFixed(1)}) must have a clear swimmable water channel underneath`,
+      );
+    }
+
     //   - 桥梁桥头碰撞标高与 2.0m 岸地面无缝平接（消除 0.7m 踏空），北池桥单孔中心无误生落底桥墩
     const beichi = (BRIDGES as Array<any>).find((b) => b.name === '北池桥');
     assert.ok(beichi);

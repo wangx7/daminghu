@@ -2020,15 +2020,20 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
       // 桥头石灯笼点亮水面倒影
       d.stoneLantern(14.5, 0.0, -31.2, gd, 0.82);
     }
-    // 桥面碰撞：沿拱券余弦曲线切成 16 级台阶盒（级差 ≤0.30m，保持与测试点 (-387.5, 6.05, 174.5) 严格一致）
+    // 桥面碰撞：沿拱券余弦曲线切成 16 级台阶盒（级差 ≤0.30m，保持与测试点 (-387.5, 6.05, 174.5) 严格一致；拱洞下方按真实半圆券掏空供游泳/行舟穿行）
     {
       const x0 = 3.2, x1 = 13.8, nx = 16;
       for (let i = 0; i < nx; i++) {
         const lx0 = x0 + (x1 - x0) * i / nx;
         const lx1 = x0 + (x1 - x0) * (i + 1) / nx;
-        const nd = Math.min(1, Math.abs((lx0 + lx1) / 2 - 8.5) / 5.3);
+        const midX = (lx0 + lx1) * 0.5;
+        const nd = Math.min(1, Math.abs(midX - 8.5) / 5.3);
         const top = 4.02 * Math.cos(nd * Math.PI * 0.5);
-        registerBox(collider, ox, 2, oz, lx0, -1.8, -30.8, lx1, top + 0.02, -28.2);
+        const archRatio = Math.abs(midX - 8.5) / 2.4;
+        const botY = archRatio < 1
+          ? Math.min(top - 0.35, 2.35 * Math.sqrt(Math.max(0, 1 - archRatio * archRatio)))
+          : -1.8;
+        registerBox(collider, ox, 2, oz, lx0, botY, -30.8, lx1, top + 0.02, -28.2);
         registerBox(collider, ox, 2, oz, lx0, top, -30.8, lx1, top + 0.92, -30.55);
         registerBox(collider, ox, 2, oz, lx0, top, -28.45, lx1, top + 0.92, -28.2);
       }
@@ -2092,9 +2097,14 @@ export function buildXiayuan(solidMat, glowMat, collider, snowMeshes) {
       for (let i = 0; i < nx; i++) {
         const lx0 = x0 + (x1 - x0) * i / nx;
         const lx1 = x0 + (x1 - x0) * (i + 1) / nx;
-        const nd = Math.min(1, Math.abs((lx0 + lx1) / 2 - 8.5) / 4.3);
+        const midX = (lx0 + lx1) * 0.5;
+        const nd = Math.min(1, Math.abs(midX - 8.5) / 4.3);
         const top = 1.10 * Math.cos(nd * Math.PI * 0.5);
-        registerBox(collider, ox, 2, oz, lx0, -1.8, -0.75, lx1, top + 0.02, 1.75);
+        const archRatio = Math.abs(midX - 8.5) / 1.8;
+        const botY = archRatio < 1
+          ? Math.min(top - 0.30, 0.72 * Math.sqrt(Math.max(0, 1 - archRatio * archRatio)))
+          : -1.8;
+        registerBox(collider, ox, 2, oz, lx0, botY, -0.75, lx1, top + 0.02, 1.75);
         registerBox(collider, ox, 2, oz, lx0, top, -0.75, lx1, top + 0.52, -0.55);
         registerBox(collider, ox, 2, oz, lx0, top, 1.55, lx1, top + 0.52, 1.75);
       }

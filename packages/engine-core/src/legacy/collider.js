@@ -319,9 +319,9 @@ export class WorldCollider {
     if (!t.isWater && iy < t.height) return true;
     if (t.isWater && iy < t.height) return true;
 
-    // 2. 桥梁桥面厚度
+    // 2. 桥梁桥面厚度（0.85m 足够防穿模且为低拱/平板桥下留出完整游泳净空）
     const bh = getBridgeHeight(wx, wz);
-    if (bh !== null && wy <= bh && wy >= bh - 1.4) return true;
+    if (bh !== null && wy <= bh && wy >= bh - 0.85) return true;
 
     const ck = cellKey(Math.floor(wx / GRID_CELL), Math.floor(wz / GRID_CELL));
 

@@ -31,6 +31,7 @@ import { WorldCollider } from '../packages/engine-core/src/legacy/collider.js';
 import { DistrictManager } from '../packages/engine-core/src/legacy/districts/index.js';
 import { buildAllLandmarks } from '../packages/engine-core/src/legacy/landmarks.js';
 import { buildLixiaPavilionIsland } from '../packages/engine-core/src/legacy/lixia_island.js';
+import { sampleTerrain } from '../packages/engine-core/src/legacy/map_data.js';
 
 test('geo: origin maps to (0, 0) and unit step aligns with North=-Z / East=+X', () => {
   const origin = wgs84ToLocal(GEO_ORIGIN.lat, GEO_ORIGIN.lng);
@@ -616,6 +617,15 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.collidesBox(-388.5, 4.1, 233.5, 0.42, 1.45), false, 'Xiayuan east-west Mingyi Boat interior should be walkable');
     assert.equal(collider.hasGroundSupport(-387.5, 6.05, 174.5, 0.42), true, 'Xiayuan Yupei Bridge arch crest should support standing');
     assert.equal(collider.hasGroundSupport(-369.0, 5.05, 166.5, 0.42), true, 'Xiayuan Baobi Hall central axis bridge should support standing');
+    // 遐园玉带河三座跨水桥下须全部为水体且拱洞下方游泳畅通（无实心封洞碰撞盒与凸岸阻挡）
+    for (const [bLabel, bx, bz] of [
+      ['玉佩桥', -387.5, 174.5],
+      ['抱璧堂中轴石桥', -369.0, 166.5],
+      ['玉带河平拱石小桥', -387.5, 204.5],
+    ] as const) {
+      assert.equal(sampleTerrain(bx, bz).isWater, true, `Xiayuan ${bLabel} center (${bx},${bz}) must have water underneath`);
+      assert.equal(collider.collidesBox(bx, -0.35, bz, 0.38, 1.0), false, `Xiayuan ${bLabel} arch must allow swimming underneath`);
+    }
     assert.equal(collider.hasGroundSupport(-369.0, 3.05, 159.5, 0.42), true, 'Xiayuan Baobi Hall front steps should support standing');
     assert.equal(collider.isSolid(-324.5, 5.0, 194.5), true, 'Xiayuan east-gate Taihu rockery should be solid');
     assert.equal(collider.isSolid(-369.0, 5.5, 153.5), true, 'Xiayuan Baobi Hall (Guoxue Jiangtang) should be solid');

@@ -2004,12 +2004,13 @@ export class TuanPlayer {
       const tryHorizontal = (dx, dz) => {
         const tx = THREE.MathUtils.clamp(this.pos.x + dx, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
         const tz = THREE.MathUtils.clamp(this.pos.z + dz, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
-        if (!this.collider.collidesBox(tx, this.pos.y, tz, 0.38, 1.4)) {
+        const boxH = this.swimming ? 1.0 : 1.4;
+        if (!this.collider.collidesBox(tx, this.pos.y, tz, 0.38, boxH)) {
           this.pos.x = tx; this.pos.z = tz; return true;
         }
         if (this.onGround || this.swimming || this.climbingRide) {
           for (const lift of [0.55, 1.15]) {
-            if (!this.collider.collidesBox(tx, this.pos.y + lift, tz, 0.38, 1.4)) {
+            if (!this.collider.collidesBox(tx, this.pos.y + lift, tz, 0.38, boxH)) {
               this.pos.x = tx; this.pos.z = tz; this.pos.y += lift; return true;
             }
           }
