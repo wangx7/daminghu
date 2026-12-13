@@ -2057,10 +2057,10 @@ export function* buildFullLakeBuildingSteps(scene, solidMat, collider, snowMeshe
     ['晏公庙',  -572,  197, Math.PI,      false, 10,  5],
     ['柳茗居',   310,   24, Math.PI,      true,  13, 11],
     ['朗园',     458,   94, -Math.PI / 2, false,  9, 11],
-    ['司家院',    99,  196, Math.PI,      false,  9,  8],
+    ['司家院',    97,  197, Math.PI,      false,  7,  7],
     ['二郎庙',   327,   76, 0,            false,  5,  5],
     ['江西会馆',  73,  285, Math.PI,      false, 10,  8],
-    ['思敏楼',    88,  224, Math.PI,      true,  11,  8],
+    ['思敏楼',    90,  217, Math.PI,      true,  10,  5],
     ['玉斌府',   533,  110, Math.PI,      false,  9,  8],
   ];
   for (const [name, x, z, rotY, two, rx, rz] of halls) {
