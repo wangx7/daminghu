@@ -1063,23 +1063,47 @@ export function buildScenicPavilion(name, x, z, style, solidMat, glowMat, collid
         }
       }
     }
-    for (let px = -4; px <= 4; px++) for (let pz = -4; pz <= 4; pz++) {
-      if (Math.abs(px) * 0.85 + Math.abs(pz) <= 5.2) {
-        if (name === '九曲亭') v.box(px, -4, pz, px, -1, pz, C.STONE_D);
-        v.box(px, 0, pz, px, 1, pz, C.MARBLE);
+    if (name === '九曲亭') {
+      // 九曲亭：底面与七曲石桥桥面（y=3.0）严格齐平，6 根红柱旋转对齐东南桥轴（29.7°）使入亭口完全敞开零挡柱！
+      for (let px = -4; px <= 4; px++) for (let pz = -4; pz <= 4; pz++) {
+        if (Math.abs(px) * 0.85 + Math.abs(pz) <= 5.2) {
+          v.box(px, -4, pz, px, -1, pz, C.STONE_D);
+          v.set(px, 0, pz, ((px + pz) & 1) ? C.MARBLE : C.STONE);
+        }
       }
-    }
-    for (const [px, pz] of [[4, 0], [-4, 0], [2, 3], [-2, 3], [2, -3], [-2, -3]]) v.box(px, 2, pz, px, 6, pz, C.RED);
-    v.set(0, 2, 0, C.STONE).set(0, 2, 2, C.MARBLE).set(0, 2, -2, C.MARBLE);
-    for (let s = 0; s < 5; s++) {
-      const r = 5 - s;
-      for (let px = -r; px <= r; px++) for (let pz = -r; pz <= r; pz++) {
-        if (Math.abs(px) * 0.85 + Math.abs(pz) <= r * 1.25) v.set(px, 7 + s, pz, C.ROOF);
+      // 柱位顺桥轴旋转 30°：东南入桥口 (0,4)~(4,2) 之间净宽敞开，绝不挡路
+      for (const [px, pz] of [[0, 4], [4, 2], [4, -2], [0, -4], [-4, -2], [-4, 2]]) {
+        v.box(px, 1, pz, px, 5, pz, C.RED);
       }
+      // 仅在中心与西北侧设石桌石凳，东南入亭通道完全留空
+      v.set(0, 1, 0, C.STONE).set(-2, 1, 0, C.MARBLE).set(0, 1, -2, C.MARBLE);
+      for (let s = 0; s < 5; s++) {
+        const r = 5 - s;
+        for (let px = -r; px <= r; px++) for (let pz = -r; pz <= r; pz++) {
+          if (Math.abs(px) * 0.85 + Math.abs(pz) <= r * 1.25) v.set(px, 6 + s, pz, C.ROOF);
+        }
+      }
+      v.set(0, 11, 0, C.GOLD);
+      g.set(-3, 5, 2, C.LANTERN).set(3, 5, 2, C.LANTERN);
+      signY = 5.55; signZ = 5.18;
+    } else {
+      for (let px = -4; px <= 4; px++) for (let pz = -4; pz <= 4; pz++) {
+        if (Math.abs(px) * 0.85 + Math.abs(pz) <= 5.2) {
+          v.box(px, 0, pz, px, 1, pz, C.MARBLE);
+        }
+      }
+      for (const [px, pz] of [[4, 0], [-4, 0], [2, 3], [-2, 3], [2, -3], [-2, -3]]) v.box(px, 2, pz, px, 6, pz, C.RED);
+      v.set(0, 2, 0, C.STONE).set(0, 2, 2, C.MARBLE).set(0, 2, -2, C.MARBLE);
+      for (let s = 0; s < 5; s++) {
+        const r = 5 - s;
+        for (let px = -r; px <= r; px++) for (let pz = -r; pz <= r; pz++) {
+          if (Math.abs(px) * 0.85 + Math.abs(pz) <= r * 1.25) v.set(px, 7 + s, pz, C.ROOF);
+        }
+      }
+      v.set(0, 12, 0, C.GOLD);
+      g.set(-3, 6, 3, C.LANTERN).set(3, 6, 3, C.LANTERN);
+      signY = 6.12; signZ = 4.18;
     }
-    v.set(0, 12, 0, C.GOLD);
-    g.set(-3, 6, 3, C.LANTERN).set(3, 6, 3, C.LANTERN);
-    signY = 6.12; signZ = 4.18;
   } else {
     // 精巧四角攒尖亭（真实尺度 7×7m：百花亭、玉涵亭、悠然亭）
     v.box(-4, 0, -4, 4, 1, 4, C.MARBLE);
@@ -1563,10 +1587,20 @@ function buildLakeIslandLandscapes(solidMat, glowMat, collider, snowMeshes) {
     }
   };
 
-  // 9A) 翠柳屏岛 (-383, 72) —— 校准后对齐玉带三孔桥东桥头，十字花街广场 + 东北角灰瓦亭廊 + 四棵标志高柳
+  // 9A) 翠柳屏岛 (-383, 72) —— 校准后对齐玉带三孔桥东桥头，全岛平整台面 + 十字花街广场 + 东北角灰瓦亭廊 + 四棵标志高柳
   {
     const ox = -383, oz = 72;
     const v = new Vox(), g = new Vox();
+
+    // 0. 整岛统一平整台面（y=0 -> 世界顶面 y=3.0，与玉带桥落桥口齐平，彻底消除园路/广场/栈台之间 1m 高差沟壑！）
+    for (let dx = -21; dx <= 18; dx++) {
+      for (let dz = -13; dz <= 13; dz++) {
+        const tCell = sampleTerrain(ox + dx, oz + dz);
+        if (tCell && !tCell.isWater && tCell.height >= 2) {
+          v.set(dx, 0, dz, ((dx + dz) & 1) ? C.STONE_D : C.STONE);
+        }
+      }
+    }
 
     // 1. 西侧玉带桥落桥口 (-19, 5) -> 十字花街广场 (-2, 2) -> 东西贯通至 (14, 2)，南北步道 (-2, -10) <-> (-2, 11)
     stampPath(v, ox, oz, -19, 5, -2, 2, 1);

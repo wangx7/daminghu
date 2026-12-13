@@ -556,9 +556,9 @@ test('landmarks.original.json: parsed colliders preserve walkable stairs, doorwa
     assert.equal(collider.collidesBox(607.5, 3.1, 94.5, 0.42, 1.45), false, 'Quehua paifang west side arch should be open');
     assert.equal(collider.isSolid(609.5, 6.0, 94.5), true, 'Quehua paifang inner west pillar should be solid');
 
-    // 22) 司家码头牌楼：中门畅通、两侧朱红立柱实心
-    assert.equal(collider.collidesBox(2.5, 3.1, 152.5, 0.42, 1.45), false, 'Sijia paifang center arch should be open');
-    assert.equal(collider.isSolid(-2.5, 6.0, 152.5), true, 'Sijia paifang west pillar should be solid');
+    // 22) 司家码头牌楼：中门畅通、两侧朱红立柱实心（北移至码头石坪 z=148，避让南岸沥青主路）
+    assert.equal(collider.collidesBox(2.5, 3.1, 148, 0.42, 1.45), false, 'Sijia paifang center arch should be open');
+    assert.equal(collider.isSolid(-2.5, 6.0, 148), true, 'Sijia paifang west pillar should be solid');
 
     // 23) 水云居：-35.5° 旋转 OBB 下西向院门与主水榭中庭畅通、南北茶轩实心
     const syj = lmWorld('shuiyunju');

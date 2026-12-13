@@ -1427,3 +1427,60 @@ test('TuanPlayer water triple-jump advances smoothly with joystick and first-per
   player.updateCamera(camera, 0.016);
   assert.equal(camera.near, 0.5, 'third person should restore default camera.near');
 });
+
+test('TuanPlayer sports car enforces solid collisions against trees, buildings, pedestrians, and vehicles without tunneling', () => {
+  const scene = new THREE.Scene();
+  const mat = new THREE.MeshStandardMaterial();
+  const collider = new WorldCollider();
+  const player = new TuanPlayer(scene, mat, collider);
+  const camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.5, 500);
+
+  // 1) 不能穿树：在车正前方 z = 307 放置一棵树干圆柱，全油门 + 氮气冲刺绝不可穿过
+  const baseX = -217;
+  const baseZ = 298;
+  collider.addCylinder(baseX, baseZ + 9, 0.55, 0, 8);
+  player.teleport(baseX, baseZ, 0); // yaw=0 面朝 +Z
+  assert.equal(player.toggleCar(), true, 'should enter car on clear plaza');
+  for (let i = 0; i < 60; i++) {
+    player.update(0.033, { KeyW: true, ShiftLeft: true }, i * 0.033, camera, 0, null);
+  }
+  assert.ok(
+    player.pos.z < baseZ + 7.4,
+    `car front bumper must stop before tree trunk at z=${baseZ + 9}, got z=${player.pos.z.toFixed(2)}`,
+  );
+
+  // 2) 不能穿房子：在车前方放置实心建筑墙体，绝不可穿过或翻墙
+  const wallCollider = new WorldCollider();
+  wallCollider.addBoxVolume(baseX - 6, 0, baseZ + 8, baseX + 6, 10, baseZ + 12);
+  const wallPlayer = new TuanPlayer(scene, mat, wallCollider);
+  wallPlayer.teleport(baseX, baseZ, 0);
+  assert.equal(wallPlayer.toggleCar(), true);
+  for (let i = 0; i < 60; i++) {
+    wallPlayer.update(0.033, { KeyW: true, ShiftLeft: true }, i * 0.033, camera, 0, null);
+  }
+  assert.ok(
+    wallPlayer.pos.z < baseZ + 6.4,
+    `car must stop cleanly before building wall at z=${baseZ + 8}, got z=${wallPlayer.pos.z.toFixed(2)}`,
+  );
+  assert.ok(wallPlayer.pos.y < 3.0, `car must not climb onto building wall, got y=${wallPlayer.pos.y.toFixed(2)}`);
+
+  // 3) 不能穿人 / 不能穿车：通过 dynamicObstacleAt 模拟前方行人 (z+8) 与观光车
+  const dynCollider = new WorldCollider();
+  const dynPlayer = new TuanPlayer(scene, mat, dynCollider);
+  dynPlayer.dynamicObstacleAt = (wx: number, _wy: number, wz: number) => {
+    if (Math.hypot(wx - baseX, wz - (baseZ + 8)) <= 0.58) return 'ped';
+    return null;
+  };
+  dynPlayer.teleport(baseX, baseZ, 0);
+  assert.equal(dynPlayer.toggleCar(), true);
+  let gotImpact = false;
+  for (let i = 0; i < 60; i++) {
+    dynPlayer.update(0.033, { KeyW: true, ShiftLeft: true }, i * 0.033, camera, 0, null);
+    if (dynPlayer.consumeVehicleImpact()) gotImpact = true;
+  }
+  assert.ok(
+    dynPlayer.pos.z < baseZ + 6.5,
+    `car must not drive through pedestrian at z=${baseZ + 8}, got z=${dynPlayer.pos.z.toFixed(2)}`,
+  );
+  assert.equal(gotImpact, true, 'car collision should produce impact feedback (camera shake & bump audio)');
+});

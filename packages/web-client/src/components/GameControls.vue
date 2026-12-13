@@ -402,7 +402,7 @@ const actions = computed<ActionSpec[]>(() => {
     return list;
   }
 
-  // 模板 C：直升机飞行（3 键：爬升主 + 下降斜上 + 跳伞/下机正上）
+  // 模板 C：直升机飞行（4 键：爬升主 + 悬停刹车左 + 下降斜上 + 跳伞/下机正上）
   if (isHeli.value) {
     const exitLabel = isHeliHigh.value ? '跳伞' : '下机';
     list.push(
@@ -415,6 +415,17 @@ const actions = computed<ActionSpec[]>(() => {
         hotkey: 'Space',
         kind: 'jump',
         keyCodes: ['Space'],
+      },
+      {
+        id: 'heli-hover',
+        slot: 's3',
+        label: '悬停',
+        icon: 'qq-brake',
+        ariaLabel: '悬停刹车',
+        hotkey: 'Shift',
+        kind: 'hold',
+        holdCode: 'HeliBrake',
+        keyCodes: ['ShiftLeft', 'ShiftRight'],
       },
       {
         id: 'heli-down',

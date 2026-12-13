@@ -63,7 +63,9 @@ export function useMinimap(
     const { scale, toWorldX, toWorldZ } = getMinimapTransform(rect.width, rect.height);
     const worldX = toWorldX(px);
     const worldZ = toWorldZ(py);
-    const maxDistance = Math.min(115, Math.max(72, 18 / Math.max(scale, 0.05)));
+    const isTouch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches;
+    const hitPx = isTouch ? 26 : 18;
+    const maxDistance = Math.min(130, Math.max(78, hitPx / Math.max(scale, 0.05)));
 
     let best: { id: string; name: string } | null = null;
     let bestDistance = maxDistance;

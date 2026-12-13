@@ -1155,6 +1155,9 @@
 .menu-sheet .full-map-canvas {
   border-radius: 6px;
   border: 2px solid #1e293b;
+  background: #82ca78;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .menu-sheet .full-map-legend {

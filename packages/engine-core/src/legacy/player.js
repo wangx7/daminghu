@@ -117,7 +117,7 @@ function buildHelicopter(solidMat) {
   // 机身底盘与驾驶舱（前挡风改为真半透明玻璃，确保第一视角直视前方零遮挡）
   v.box(-2, 2, -3, 2, 2, 4, RED);
   v.box(-2, 3, -3, 2, 4, -2, WHITE);
-  v.box(-2, 5, -2, 2, 5, 3, RED);  // 机顶
+  v.box(-2, 5, -2, 2, 5, 2, RED);  // 机顶（前缘略收，确保第一视角高速俯冲时视野上沿零遮挡）
   // 细长尾梁与垂直尾翼
   v.box(0, 3, -9, 0, 4, -4, WHITE);
   v.box(0, 5, -9, 0, 7, -8, RED);
@@ -125,10 +125,13 @@ function buildHelicopter(solidMat) {
 
   const group = new THREE.Group();
   const body = v.mesh(solidMat, 0.02);
-  body.scale.setScalar(0.5);
+  const sc = 0.5;
+  body.scale.setScalar(sc);
+  // 居中修正，使座舱、挡风玻璃、操纵杆与主旋翼严格沿 X=0 左右对称
+  body.position.set(-0.5 * sc, 0, -0.5 * sc);
   group.add(body);
 
-  // 半透明全景座舱前挡风玻璃 + 细立柱
+  // 半透明全景座舱前挡风玻璃 + 细立柱（第一视角自动降透明度确保视野通透）
   const canopyGlassMat = new THREE.MeshStandardMaterial({
     color: GLASS,
     transparent: true,
@@ -137,20 +140,44 @@ function buildHelicopter(solidMat) {
     metalness: 0.18,
     depthWrite: false,
   });
-  const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(2.44, 1.0, 0.14), canopyGlassMat);
-  canopyGlass.position.set(0.25, 2.0, 2.26);
+  const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(2.44, 1.0, 0.12), canopyGlassMat);
+  canopyGlass.position.set(0, 2.0, 2.02);
   canopyGlass.rotation.x = 0.22;
   group.add(canopyGlass);
   const strutMat = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.5 });
-  const strutGeo = new THREE.BoxGeometry(0.1, 1.02, 0.14);
-  for (const sx of [-0.95, 1.45]) {
+  const strutGeo = new THREE.BoxGeometry(0.09, 1.02, 0.13);
+  for (const sx of [-1.2, 1.2]) {
     const strut = new THREE.Mesh(strutGeo, strutMat);
-    strut.position.set(sx, 2.0, 2.26);
+    strut.position.set(sx, 2.0, 2.02);
     strut.rotation.x = 0.22;
     group.add(strut);
   }
 
-  // 顶部高速主旋翼
+  // 座舱航电仪表台 + 可动周期变距操纵杆（纤巧低矮，第一视角视野开阔无压迫感）
+  const dashMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.55,
+    metalness: 0.2,
+  });
+  const dashBase = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.16, 0.34), dashMat);
+  dashBase.position.set(0, 1.36, 1.86);
+  dashBase.rotation.x = -0.18;
+  group.add(dashBase);
+  const heliLedMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const heliLed = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.045, 0.035), heliLedMat);
+  heliLed.position.set(0, 1.43, 1.69);
+  group.add(heliLed);
+
+  const cyclicStick = new THREE.Group();
+  cyclicStick.position.set(0, 1.14, 1.58);
+  const stickShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.36, 6), strutMat);
+  stickShaft.position.y = 0.18;
+  const stickGrip = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.085, 0.072), new THREE.MeshStandardMaterial({ color: RED, roughness: 0.45 }));
+  stickGrip.position.y = 0.37;
+  cyclicStick.add(stickShaft, stickGrip);
+  group.add(cyclicStick);
+
+  // 顶部高速主旋翼 + 轻量化高速旋翼模糊盘
   const rotorMat = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.4 });
   const mainRotor = new THREE.Group();
   mainRotor.position.set(0, 3.35, 0);
@@ -158,6 +185,18 @@ function buildHelicopter(solidMat) {
   const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 5.6), rotorMat);
   mainRotor.add(b1, b2);
   group.add(mainRotor);
+
+  const rotorDiscMat = new THREE.MeshBasicMaterial({
+    color: 0x1e293b,
+    transparent: true,
+    opacity: 0.18,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const rotorDisc = new THREE.Mesh(new THREE.RingGeometry(0.55, 2.78, 24), rotorDiscMat);
+  rotorDisc.rotation.x = -Math.PI / 2;
+  rotorDisc.position.set(0, 3.33, 0);
+  group.add(rotorDisc);
 
   // 尾部旋翼
   const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.35, 0.16), rotorMat);
@@ -172,7 +211,7 @@ function buildHelicopter(solidMat) {
   group.add(navL, navR);
 
   group.visible = false;
-  return { group, mainRotor, tailRotor };
+  return { group, mainRotor, tailRotor, rotorDisc, canopyGlassMat, cyclicStick, heliLedMat };
 }
 
 // 3. 彩色体素降落伞（弧形红黄蓝伞面 + 4 根伞绳）
@@ -251,6 +290,46 @@ function buildSportsCar(solidMat) {
     group.add(pillar);
   }
 
+  // 左右体素后视镜（第一视角自然框景，增强真实跑车座舱感）
+  const mirrorHousingMat = new THREE.MeshStandardMaterial({ color: RED, roughness: 0.45 });
+  const mirrorGlassMat = new THREE.MeshStandardMaterial({ color: 0xcbe9ff, roughness: 0.12, metalness: 0.72 });
+  for (const side of [-1, 1]) {
+    const mg = new THREE.Group();
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.15, 0.12), mirrorHousingMat);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.03), mirrorGlassMat);
+    glass.position.z = -0.055;
+    mg.add(housing, glass);
+    mg.position.set(side * 1.38, 1.54, 1.02);
+    mg.rotation.y = side * 0.18;
+    group.add(mg);
+  }
+
+  // 敞篷跑车中控台 + 发光转速/氮气灯条 + 可随转向真实转动的体素方向盘（纤巧比例，不遮挡 80% 路面视野）
+  const dashMat = new THREE.MeshStandardMaterial({ color: 0x1d222b, roughness: 0.62, metalness: 0.18 });
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.18, 0.36), dashMat);
+  dash.position.set(0, 1.42, 0.98);
+  group.add(dash);
+  const dashLedMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const dashLed = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.045, 0.035), dashLedMat);
+  dashLed.position.set(0, 1.49, 0.8);
+  group.add(dashLed);
+
+  const steeringWheel = new THREE.Group();
+  steeringWheel.position.set(0, 1.48, 0.72);
+  steeringWheel.rotation.x = -0.44;
+  steeringWheel.scale.setScalar(0.76);
+  const wheelRimMat = new THREE.MeshStandardMaterial({ color: 0x1b1f27, roughness: 0.5 });
+  const wheelAccentMat = new THREE.MeshStandardMaterial({ color: RED, roughness: 0.4 });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.034, 8, 18), wheelRimMat);
+  const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.04), wheelRimMat);
+  const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.04), wheelRimMat);
+  spokeV.position.y = -0.11;
+  const hub = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.06), wheelAccentMat);
+  const topMark = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.055), wheelAccentMat);
+  topMark.position.y = 0.24;
+  steeringWheel.add(rim, spokeH, spokeV, hub, topMark);
+  group.add(steeringWheel);
+
   // 4 个正圆圆柱轮胎 + 亮银色轮毂盖（左右绝对对称、贴合车身两侧）
   const tireGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 14);
   tireGeo.rotateZ(Math.PI / 2);
@@ -284,6 +363,27 @@ function buildSportsCar(solidMat) {
     decay: 1.4,
   };
 
+  // 夜景柔和前照灯光锥（第一视角夜晚绕湖兜风可见清晰路面光束）
+  const headlightCones = new THREE.Group();
+  const coneGeo = new THREE.ConeGeometry(1.55, 11.5, 14, 1, true);
+  coneGeo.rotateX(-Math.PI / 2);
+  const coneMat = new THREE.MeshBasicMaterial({
+    color: 0xfff3b8,
+    transparent: true,
+    opacity: 0.11,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  for (const sx of [-0.78, 0.78]) {
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.position.set(sx, 0.78, 8.1);
+    cone.rotation.x = 0.05;
+    headlightCones.add(cone);
+  }
+  headlightCones.visible = false;
+  group.add(headlightCones);
+
   // 红色刹车尾灯（严格左右对称贴合车尾）
   const tailMat = new THREE.MeshBasicMaterial({ color: 0x660000 });
   const tL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.12), tailMat);
@@ -293,7 +393,7 @@ function buildSportsCar(solidMat) {
 
   group.add(hL, hR, tL, tR);
   group.visible = false;
-  return { group, wheels, tailMat, headLight };
+  return { group, wheels, tailMat, headLight, carGlassMat, steeringWheel, dashLedMat, headlightCones };
 }
 
 export class TuanPlayer {
@@ -327,6 +427,32 @@ export class TuanPlayer {
     this.car = buildSportsCar(solidMat);
     this.root.add(this.car.group);
     this.root.add(this.car.headLight.anchor);
+
+    // 直升机低空地面/屋顶着陆辅助光环（低于 28m 自动投射到正下方表面，帮助第一视角精准降落）
+    this.landingRing = new THREE.Group();
+    this.landingOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ringOuter = new THREE.Mesh(new THREE.RingGeometry(1.45, 1.85, 24), this.landingOuterMat);
+    ringOuter.rotation.x = -Math.PI / 2;
+    const ringInner = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.65, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ringInner.rotation.x = -Math.PI / 2;
+    this.landingRing.add(ringOuter, ringInner);
+    this.landingRing.visible = false;
+    scene.add(this.landingRing);
 
     // 右手随身烟花挂点（独立于换肤网格，换装永不丢失）
     this.fireworkHolder = new THREE.Group();
@@ -389,6 +515,7 @@ export class TuanPlayer {
     this.onTrampolineBounce = null;
     this.trampolineCooldown = 0;
     this.playgroundRef = null;
+    this.dynamicObstacleAt = null; // 动态实体碰撞回调（叮铛车 OBB / 环湖行人 / AI / 联机玩家与载具）
     this.climbingRide = false;
     this.onMovingPlatform = false;
     this._lastRideSurfId = null;
@@ -403,6 +530,9 @@ export class TuanPlayer {
     this.carSpeed = 0;   // 跑车有向速率
     this.heliPitch = 0;
     this.heliRoll = 0;
+    this.heliAgl = 0;
+    this.heliHoverBraking = false;
+    this.paraDeployTimer = 0;
     this.walkPhase = 0;
 
     // 多级跳（三段跳）& 水中跃出保护
@@ -416,6 +546,21 @@ export class TuanPlayer {
     this.drifting = false;
     this.driftTime = 0;
     this.driftSlip = 0;       // 车身甩尾视觉偏航角
+    this.carSteerSmooth = 0;  // 方向盘与第一视角弯心微偏航平滑值
+    this.carPitchKick = 0;    // 加速抬头 / 急刹点头视觉角
+    this.carRearLook = false; // 第一视角按住 Q 快速回头查看后方
+    this.pendingImpactShake = 0;
+    this.pendingImpactIntensity = 0;
+    this.fpSmoothEyeY = 2;
+    this.fpEyeYInit = false;
+    this._fpCarRoll = 0;
+    this._fpCarPitch = 0;
+    this._fpHeliPitch = 0;
+    this._fpHeliRoll = 0;
+    this._fpElapsed = 0;
+    this._fpLocalEye = new THREE.Vector3();
+    this._fpHeliQuat = new THREE.Quaternion();
+    this._fpHeliEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
     // 相机在团团正南 (+Z) 后方，完整收入正南门大牌坊与大明湖全景
     this.camYaw = 0;
@@ -567,8 +712,14 @@ export class TuanPlayer {
     this.boat.group.visible = false;
     this.swanBoat.group.visible = false;
     this.inHeli = false; this.heli.group.visible = false;
+    this.heliHoverBraking = false;
+    if (this.landingRing) this.landingRing.visible = false;
     this.parachuting = false; this.parachute.visible = false;
+    this.paraDeployTimer = 0;
     this.inCar = false; this.car.group.visible = false;
+    if (this.car?.headlightCones) this.car.headlightCones.visible = false;
+    this.carRearLook = false;
+    this.fpEyeYInit = false;
     if (this.car?.headLight) this.car.headLight.intensity = 0;
     this.ridingBus = null;
     this.ridingFerrisCabin = -1;
@@ -586,22 +737,38 @@ export class TuanPlayer {
     this.root.rotation.order = 'XYZ';
   }
 
+  // 消费一次载具撞击反馈（供 DamingLakeGame 驱动镜头震动与碰撞低沉闷响）
+  consumeVehicleImpact() {
+    if (this.pendingImpactShake <= 0 && this.pendingImpactIntensity <= 0) return null;
+    const res = {
+      shake: this.pendingImpactShake,
+      intensity: this.pendingImpactIntensity,
+    };
+    this.pendingImpactShake = 0;
+    this.pendingImpactIntensity = 0;
+    return res;
+  }
+
   // 切换直升机 / 空中开降落伞
   toggleHelicopter() {
     if (this.inHeli) {
       this.inHeli = false;
       this.heli.group.visible = false;
-      // 高度超过 5.5 米跳机 -> 自动张开降落伞缓缓飘落！
+      this.heliHoverBraking = false;
+      if (this.landingRing) this.landingRing.visible = false;
+      // 高度超过 5.5 米跳机 -> 先经历 0.36s 自由落体再张开降落伞缓缓飘落！
       if (this.pos.y > 5.5) {
         this.parachuting = true;
-        this.parachute.visible = true;
-        this.velY = -4.0;
+        this.paraDeployTimer = 0.36;
+        this.parachute.visible = false;
+        this.velY = -7.5;
       }
       return false;
     }
     if (this.parachuting) {
       // 跳伞途中按 G 可以重新召唤直升机接住团团！
       this.parachuting = false;
+      this.paraDeployTimer = 0;
       this.parachute.visible = false;
       this.inHeli = true;
       this.heli.group.visible = true;
@@ -841,18 +1008,51 @@ export class TuanPlayer {
     }
   }
 
-  // 一键复位跑车（和平精英/刺激战场防卡死脱困）
+  // 跑车真实有向车身包络碰撞检测（9 点车体轮廓 × 2 层高度：防穿树、防穿人、防穿车、防穿房子！）
+  _carCollidesAt(cx, cy, cz, yaw = this.yaw, shrink = 0) {
+    const collider = this.collider;
+    const dyn = this.dynamicObstacleAt;
+    if (!collider && !dyn) return false;
+    const hw = Math.max(0.45, 1.12 - shrink);
+    const hl = Math.max(0.75, 2.06 - shrink);
+    const sinY = Math.sin(yaw);
+    const cosY = Math.cos(yaw);
+    // 局部坐标：fwd = (sinY, cosY), right = (cosY, -sinY)
+    const yLow = cy + 0.34;
+    const yHigh = cy + 1.16;
+    for (let xi = -1; xi <= 1; xi++) {
+      const lx = xi * hw;
+      for (let zi = -1; zi <= 1; zi++) {
+        const lz = zi === 0 ? 0 : (zi > 0 ? (xi === 0 ? hl + 0.14 : hl) : (xi === 0 ? -(hl + 0.08) : -hl));
+        const wx = cx + lx * cosY + lz * sinY;
+        const wz = cz - lx * sinY + lz * cosY;
+        if (collider) {
+          if (collider.isSolid(wx, yLow, wz, false) || collider.isSolid(wx, yHigh, wz, false)) {
+            return true;
+          }
+        }
+        if (dyn) {
+          if (dyn(wx, yLow, wz) || dyn(wx, yHigh, wz)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  // 一键复位跑车（和平精英/刺激战场防卡死脱困，基于完整车身包络寻找完全无碰撞路面）
   resetCarPosition() {
     if (!this.inCar) return;
     this.carSpeed = 0;
     this.velY = 0;
-    // 在周边 12m 内寻找无碰撞平整路面
-    for (let r = 2; r <= 12; r += 2) {
+    // 在周边 14m 内寻找无碰撞平整路面
+    for (let r = 2; r <= 14; r += 2) {
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
         const nx = this.pos.x + Math.cos(a) * r;
         const nz = this.pos.z + Math.sin(a) * r;
         const t = sampleTerrain(nx, nz);
-        if (!t.isWater && !this.collider.collidesBox(nx, t.height + 0.1, nz, 0.8, 1.3)) {
+        if (!t.isWater && !this._carCollidesAt(nx, t.height + 0.08, nz, this.yaw)) {
           this.pos.set(nx, t.height, nz);
           return;
         }
@@ -868,6 +1068,7 @@ export class TuanPlayer {
       this.car.group.visible = false;
       this.car.group.rotation.set(0, 0, 0);
       if (this.car.headLight) this.car.headLight.intensity = 0;
+      if (this.car.headlightCones) this.car.headlightCones.visible = false;
       this.carSpeed = 0;
       this.drifting = false;
       this.driftTime = 0;
@@ -889,7 +1090,35 @@ export class TuanPlayer {
     ) {
       return false;
     }
+    // 校验当前位置是否足够容纳完整跑车车身（贴墙/贴树时自动微调至 4m 内最近空旷路面，室内/狭小空间拒绝召车防穿墙）
+    let spawnX = this.pos.x;
+    let spawnY = this.pos.y;
+    let spawnZ = this.pos.z;
+    if (this._carCollidesAt(spawnX, spawnY, spawnZ, this.yaw)) {
+      let found = false;
+      for (let r = 1.2; r <= 4.2 && !found; r += 1.0) {
+        for (let i = 0; i < 8; i++) {
+          const ang = (i * Math.PI) / 4;
+          const cx = this.pos.x + Math.cos(ang) * r;
+          const cz = this.pos.z + Math.sin(ang) * r;
+          const t = sampleTerrain(cx, cz);
+          const bh = getBridgeHeight(cx, cz);
+          const cy = bh !== null ? bh : t.height;
+          if (t.isWater && bh === null) continue;
+          if (Math.abs(cy - this.pos.y) > 1.2) continue;
+          if (!this._carCollidesAt(cx, cy, cz, this.yaw)) {
+            spawnX = cx;
+            spawnY = cy;
+            spawnZ = cz;
+            found = true;
+            break;
+          }
+        }
+      }
+      if (!found) return false;
+    }
     this._clearVehicles();
+    this.pos.set(spawnX, spawnY, spawnZ);
     this.inCar = true;
     this.car.group.visible = true;
     this.carSpeed = 0; // 刺激战场手感：上车静止，按住前进才出发，稳稳可控！
@@ -927,9 +1156,9 @@ export class TuanPlayer {
     if (this.ridingCruise) return { type: 'cruise_exit', canAct: true, label: `正在乘坐双层「${this.ridingCruise.name || '明湖画舫'}」！按 E 键下船` };
     if (this.ridingFerrisCabin >= 0) return { type: 'ferris_exit', canAct: true, label: '正在乘坐大摩天轮观景！按 E 键下摩天轮' };
     if (this.ridingBus) return { type: 'bus', canAct: true, label: '按 F 键下观光车 · B 键切车速' };
-    if (this.inHeli) return { type: 'heli', canAct: false, label: 'WASD 加速巡航 · Space 爬升 · C 下降 · G/双击空格 跳伞降落' };
+    if (this.inHeli) return { type: 'heli', canAct: false, label: 'WASD 巡航 · Space 爬升 · C 下降 · Shift 悬停刹车 · V 切视角 · G 跳伞' };
     if (this.parachuting) return { type: 'para', canAct: false, label: '🪂 降落伞滑翔中！用 WASD 调整降落方位，稳稳降落' };
-    if (this.inCar) return { type: 'car', canAct: false, label: 'W 前进 · S 刹车/倒车 · A/D 转向 · Shift 加速 · Space 手刹 · X 复位 · R 下车' };
+    if (this.inCar) return { type: 'car', canAct: false, label: 'W/S 油门倒车 · A/D 转向 · Shift 氮气 · Space 漂移 · Q 后视 · V 切视角 · R 下车' };
 
     // 靠近巡航中的双层大画舫（主湖明湖画舫 / 小东湖鹊华画舫）-> 可登船游湖！
     const nearCruise = this._findNearbyCruise();
@@ -1262,9 +1491,13 @@ export class TuanPlayer {
     const fxCam = -Math.sin(this.camYaw), fzCam = -Math.cos(this.camYaw);
     const rxCam = Math.cos(this.camYaw), rzCam = -Math.sin(this.camYaw);
 
-    // 2. 直升机模式（修复阻力平衡公式！真实推背加速，最高 75 m/s ≈ 270 km/h，远快于跑车！）
+    // 2. 直升机模式（修复阻力平衡公式！真实推背加速，最高 75 m/s ≈ 270 km/h；支持 Shift/悬停键一键刹停悬停与低空着陆圈！）
     if (this.inHeli) {
-      const ACCEL = 58, MAX_SPD = 75, DRAG = 0.65;
+      const hoverBrake = !!(keys['ShiftLeft'] || keys['ShiftRight'] || keys['HeliBrake']);
+      this.heliHoverBraking = hoverBrake;
+      const ACCEL = hoverBrake ? 24 : 58;
+      const MAX_SPD = hoverBrake ? 14 : 75;
+      const DRAG = hoverBrake ? 4.4 : 0.65;
       const len = Math.hypot(fwd, right);
       let ax = 0, az = 0;
       if (len > 0.01) {
@@ -1274,6 +1507,10 @@ export class TuanPlayer {
       }
       this.velX += (ax - this.velX * DRAG) * dt;
       this.velZ += (az - this.velZ * DRAG) * dt;
+      if (hoverBrake && len <= 0.01 && Math.hypot(this.velX, this.velZ) < 0.35) {
+        this.velX = 0;
+        this.velZ = 0;
+      }
       const hSpd = Math.hypot(this.velX, this.velZ);
       if (hSpd > MAX_SPD) {
         this.velX = (this.velX / hSpd) * MAX_SPD;
@@ -1281,7 +1518,7 @@ export class TuanPlayer {
       }
       this.speed = Math.hypot(this.velX, this.velZ);
 
-      // 朝向平滑跟随飞行速度方向
+      // 朝向平滑跟随飞行速度方向；悬停刹车时柔和对齐当前视线方向，方便第一视角对准屋顶/码头
       if (this.speed > 1.5) {
         const targetYaw = Math.atan2(this.velX, this.velZ);
         let diff = targetYaw - this.yaw;
@@ -1290,14 +1527,22 @@ export class TuanPlayer {
         this.yaw += diff * Math.min(1, dt * 6);
         this.heliRoll = THREE.MathUtils.lerp(this.heliRoll, THREE.MathUtils.clamp(-diff * 0.5, -0.35, 0.35), dt * 6);
       } else {
-        this.heliRoll = THREE.MathUtils.lerp(this.heliRoll, 0, dt * 5);
+        if (this.firstPerson && hoverBrake) {
+          const aimYaw = this.camYaw + Math.PI;
+          let diff = aimYaw - this.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.yaw += diff * Math.min(1, dt * 5);
+        }
+        this.heliRoll = THREE.MathUtils.lerp(this.heliRoll, 0, dt * 6);
       }
-      this.heliPitch = THREE.MathUtils.lerp(this.heliPitch, Math.min(0.36, this.speed * 0.006), dt * 5);
+      const targetPitch = hoverBrake ? -Math.min(0.12, this.speed * 0.008) : Math.min(0.34, this.speed * 0.0055);
+      this.heliPitch = THREE.MathUtils.lerp(this.heliPitch, targetPitch, dt * 5.5);
 
       let targetVy = 0;
-      if (keys['Space']) targetVy = 30;
-      else if (keys['KeyC'] || keys['ControlLeft']) targetVy = -26;
-      this.velY = THREE.MathUtils.lerp(this.velY, targetVy, dt * 6);
+      if (keys['Space']) targetVy = hoverBrake ? 12 : 30;
+      else if (keys['KeyC'] || keys['ControlLeft']) targetVy = hoverBrake ? -9 : -26;
+      this.velY = THREE.MathUtils.lerp(this.velY, targetVy, dt * (hoverBrake ? 10 : 6));
 
       const nx = THREE.MathUtils.clamp(this.pos.x + this.velX * dt, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
       const nz = THREE.MathUtils.clamp(this.pos.z + this.velZ * dt, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
@@ -1310,13 +1555,55 @@ export class TuanPlayer {
       } else if (this.velY < 0) {
         // 向下降落触及屋顶或地面 -> 稳稳收起直升机落地！
         this.inHeli = false;
+        this.heliHoverBraking = false;
         this.heli.group.visible = false;
+        if (this.landingRing) this.landingRing.visible = false;
         this.velX = this.velY = this.velZ = 0;
+      }
+
+      // 计算实时离地/离屋顶高度 AGL + 更新低空着陆辅助光环 + 低空掠水下洗水花
+      if (this.inHeli) {
+        const terrBelow = sampleTerrain(this.pos.x, this.pos.z);
+        const structGround = this.collider ? this.collider.findGroundBelow(this.pos.x, this.pos.z, this.pos.y + 0.4) : -1;
+        const surfY = terrBelow.isWater ? Math.max(0.12, structGround) : Math.max(terrBelow.height, structGround);
+        this.heliAgl = Math.max(0, this.pos.y - surfY);
+        if (this.landingRing) {
+          const showRing = this.heliAgl < 28 && this.heliAgl > 0.2;
+          this.landingRing.visible = showRing;
+          if (showRing) {
+            this.landingRing.position.set(this.pos.x, surfY + 0.14, this.pos.z);
+            const readyToLand = this.heliAgl < 7.5 && this.speed < 8;
+            const pulse = 1 + Math.sin(t * (readyToLand ? 7 : 3.5)) * 0.08;
+            const distScale = THREE.MathUtils.clamp(0.75 + this.heliAgl * 0.035, 0.75, 1.65);
+            this.landingRing.scale.setScalar(distScale * pulse);
+            this.landingOuterMat.color.setHex(readyToLand ? 0x34d399 : 0x38bdf8);
+            this.landingOuterMat.opacity = readyToLand ? 0.72 : THREE.MathUtils.clamp(0.55 - this.heliAgl * 0.014, 0.18, 0.55);
+          }
+        }
+        // 低空掠过湖面时产生环状下洗气流白浪花
+        if (terrBelow.isWater && structGround < 0.2 && this.pos.y < 6.8 && Math.random() < 0.55) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 1.6 + Math.random() * 2.1;
+          this._spawnFx(this.pos.x + Math.cos(ang) * rad, 0.16, this.pos.z + Math.sin(ang) * rad, 0xe8f9ff, 1.4, 0.26);
+        }
       }
     }
 
-    // 3. 降落伞滑翔模式（可控方位精准降落！）
+    // 3. 降落伞滑翔模式（可控方位精准降落，含 0.36s 自由落体开伞过渡！）
     else if (this.parachuting) {
+      if (this.paraDeployTimer > 0) {
+        this.paraDeployTimer = Math.max(0, this.paraDeployTimer - dt);
+        this.parachute.visible = false;
+        this.velY = Math.max(-18, this.velY - 22 * dt);
+        if (this.paraDeployTimer === 0) {
+          this.parachute.visible = true;
+          this.velY = -3.2; // 开伞瞬间柔和拉拽减速
+          this.pendingImpactShake = Math.max(this.pendingImpactShake, 0.045);
+        }
+      } else {
+        this.parachute.visible = true;
+        this.velY = THREE.MathUtils.lerp(this.velY, -5.5, dt * 6);
+      }
       const GLIDE_SPD = 14;
       const len = Math.hypot(fwd, right);
       let tx = 0, tz = 0;
@@ -1332,7 +1619,6 @@ export class TuanPlayer {
       }
       this.velX = THREE.MathUtils.lerp(this.velX, tx, dt * 4);
       this.velZ = THREE.MathUtils.lerp(this.velZ, tz, dt * 4);
-      this.velY = -5.5; // 稳定缓降速率
       this.speed = Math.hypot(this.velX, this.velZ);
 
       const nx = THREE.MathUtils.clamp(this.pos.x + this.velX * dt, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
@@ -1386,6 +1672,8 @@ export class TuanPlayer {
       const handbrake = keys['Space'] || keys['CarDrift'];
       const keySteer = (steerR ? 1 : 0) - (steerL ? 1 : 0);
       const steer = keySteer !== 0 ? keySteer : THREE.MathUtils.clamp(joyX, -1, 1);
+      this.carSteerSmooth = THREE.MathUtils.lerp(this.carSteerSmooth, steer, Math.min(1, dt * 11));
+      this.carRearLook = !!(this.firstPerson && keys['KeyQ']);
 
       const wasDrifting = this.drifting;
       this.drifting = !!(handbrake && Math.abs(steer) > 0.15 && this.carSpeed > 7);
@@ -1408,6 +1696,8 @@ export class TuanPlayer {
       const braking = (rev && this.carSpeed > 0.5) || (handbrake && !this.drifting);
       this.car.tailMat.color.setHex(braking ? 0xff1111 : 0x660000);
       this.nitroTimer = boosting ? 0.2 : 0;
+      const targetPitchKick = braking ? 0.032 : boosting ? -0.028 : (gas && this.carSpeed < maxFwd - 2 ? -0.014 : 0);
+      this.carPitchKick = THREE.MathUtils.lerp(this.carPitchKick, targetPitchKick, Math.min(1, dt * 8));
 
       if (this.drifting) {
         // QQ飞车式丝滑甩尾：轻微减速保速度，不死刹
@@ -1432,12 +1722,16 @@ export class TuanPlayer {
       const targetBar = boosting ? Math.min(100, 35 + (Math.abs(this.carSpeed) / 34) * 65) : Math.min(72, (Math.abs(this.carSpeed) / 22) * 72);
       this.nitro = THREE.MathUtils.lerp(this.nitro, targetBar, Math.min(1, dt * 6));
 
-      // 转向（支持低速灵活倒车入库与高速稳定转向）
+      // 转向（支持低速灵活倒车入库与高速稳定转向；转向时校验车身不把车头/车尾甩进墙体或树干）
       const prevCarYaw = this.yaw;
       const turnRate = this.drifting ? 2.75 : (2.15 - Math.min(0.75, Math.abs(this.carSpeed) * 0.02));
       const steerFactor = Math.min(1, Math.abs(this.carSpeed) / 2.2);
       if (steer !== 0 && steerFactor > 0.05) {
-        this.yaw -= steer * turnRate * steerFactor * dt * (this.carSpeed >= 0 ? 1 : -1);
+        const candYaw = this.yaw - steer * turnRate * steerFactor * dt * (this.carSpeed >= 0 ? 1 : -1);
+        const alreadyStuck = this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, this.yaw);
+        if (alreadyStuck || !this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, candYaw)) {
+          this.yaw = candYaw;
+        }
       }
       if (this.firstPerson) {
         this.camYaw += this.yaw - prevCarYaw;
@@ -1445,66 +1739,122 @@ export class TuanPlayer {
       this.driftSlip = THREE.MathUtils.lerp(this.driftSlip, this.drifting ? -steer * 0.28 : 0, Math.min(1, dt * 10));
       this.car.group.rotation.y = this.driftSlip;
 
-      const stepX = Math.sin(this.yaw) * this.carSpeed * dt;
-      const stepZ = Math.cos(this.yaw) * this.carSpeed * dt;
-      const nx = THREE.MathUtils.clamp(this.pos.x + stepX, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
-      const nz = THREE.MathUtils.clamp(this.pos.z + stepZ, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
+      // 连续子步推进 + 真实 9 点有向车身碰撞（彻底杜绝 122km/h 穿树、穿人、穿车、穿房子！）
+      const totalStepX = Math.sin(this.yaw) * this.carSpeed * dt;
+      const totalStepZ = Math.cos(this.yaw) * this.carSpeed * dt;
+      const totalDist = Math.hypot(totalStepX, totalStepZ);
+      const subSteps = totalDist > 0.42 ? Math.min(8, Math.ceil(totalDist / 0.4)) : 1;
+      const subDx = totalStepX / subSteps;
+      const subDz = totalStepZ / subSteps;
+      const subDt = dt / subSteps;
 
-      // 1) 优先拱桥平滑弧面追踪
-      const nextBH = getBridgeHeight(nx, nz);
-      let moved = false;
-      if (nextBH !== null && Math.abs(nextBH - this.pos.y) <= 2.6) {
-        if (!this.collider.collidesBox(nx, nextBH + 0.25, nz, 0.7, 1.3)) {
-          this.pos.x = nx;
-          this.pos.z = nz;
-          this.pos.y = THREE.MathUtils.lerp(this.pos.y, nextBH, Math.min(1, dt * 18));
-          this.velY = 0;
-          moved = true;
+      let hitWall = false;
+      let hitPointX = this.pos.x;
+      let hitPointZ = this.pos.z;
+      let scraped = false;
+
+      for (let si = 0; si < subSteps; si++) {
+        const nx = THREE.MathUtils.clamp(this.pos.x + subDx, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
+        const nz = THREE.MathUtils.clamp(this.pos.z + subDz, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
+
+        // 1) 优先拱桥平滑弧面追踪
+        const nextBH = getBridgeHeight(nx, nz);
+        let moved = false;
+        if (nextBH !== null && Math.abs(nextBH - this.pos.y) <= 2.4) {
+          if (!this._carCollidesAt(nx, nextBH + 0.16, nz, this.yaw)) {
+            this.pos.x = nx;
+            this.pos.z = nz;
+            this.pos.y = THREE.MathUtils.lerp(this.pos.y, nextBH, Math.min(1, subDt * 18));
+            this.velY = 0;
+            moved = true;
+          }
+        }
+
+        // 2) 完整有向车身推进 -> 小矮台阶（<=0.52m）-> X/Z 切向擦墙滑动
+        if (!moved) {
+          const tryMove = (tx, tz) => {
+            if (!this._carCollidesAt(tx, this.pos.y, tz, this.yaw)) {
+              this.pos.x = tx;
+              this.pos.z = tz;
+              return true;
+            }
+            // 允许平滑驶上 1 格体素矮台阶/驳岸过渡（<= 1.05m），但墙体/树干/行人与车辆均 >= 1.8m 仍会被严格拦截！
+            if (!this._carCollidesAt(tx, this.pos.y + 1.05, tz, this.yaw)) {
+              this.pos.x = tx;
+              this.pos.z = tz;
+              this.pos.y += 1.05;
+              return true;
+            }
+            return false;
+          };
+
+          if (tryMove(nx, nz)) {
+            moved = true;
+          } else {
+            const okX = Math.abs(subDx) > 1e-5 ? tryMove(nx, this.pos.z) : false;
+            const okZ = Math.abs(subDz) > 1e-5 ? tryMove(this.pos.x, nz) : false;
+            if (okX || okZ) {
+              scraped = true;
+              moved = true;
+            } else {
+              // 极端情况：被移动叮铛车挤入轻微重叠时，允许用缩窄包络脱出（绝不穿透实心墙）
+              const curOverlapped = this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, this.yaw);
+              if (curOverlapped && !this._carCollidesAt(nx, this.pos.y, nz, this.yaw, 0.35)) {
+                this.pos.x = nx;
+                this.pos.z = nz;
+                moved = true;
+              } else {
+                hitWall = true;
+                hitPointX = this.pos.x + Math.sin(this.yaw) * (this.carSpeed >= 0 ? 2.1 : -2.1);
+                hitPointZ = this.pos.z + Math.cos(this.yaw) * (this.carSpeed >= 0 ? 2.1 : -2.1);
+                break;
+              }
+            }
+          }
         }
       }
 
-      // 2) X/Z 分轴独立滑动碰撞 + 卡边倒车脱困（仅允许从轻微擦挂处脱出，严禁倒车穿实心墙！）
-      if (!moved) {
-        const currentlyStuck = this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3);
-        const tryAxis = (tx, tz) => {
-          if (currentlyStuck && this.carSpeed < 0 && !this.collider.collidesBox(tx, this.pos.y, tz, 0.42, 1.3)) {
-            this.pos.x = tx; this.pos.z = tz; return true;
+      if (scraped && Math.abs(this.carSpeed) > 3) {
+        // 擦墙/擦车顺滑摩擦减速 + 轻微抖动
+        this.carSpeed *= Math.max(0.7, 1 - 2.6 * dt);
+        if (Math.abs(this.carSpeed) > 9) {
+          this.pendingImpactShake = Math.max(this.pendingImpactShake, 0.018);
+        }
+      }
+
+      if (hitWall) {
+        const impactSpd = Math.abs(this.carSpeed);
+        if (impactSpd > 3.5) {
+          for (let k = 0; k < 5; k++) {
+            this._spawnFx(hitPointX, this.pos.y + 0.95, hitPointZ, k % 2 ? 0xffe066 : 0xe2e8f0, 2.3, 0.24);
           }
-          if (!this.collider.collidesBox(tx, this.pos.y, tz, 0.72, 1.3)) {
-            this.pos.x = tx; this.pos.z = tz; return true;
-          }
-          if (!this.collider.collidesBox(tx, this.pos.y + 1.15, tz, 0.72, 1.3)) {
-            this.pos.x = tx; this.pos.z = tz; this.pos.y += 1.15; return true;
-          }
-          return false;
-        };
-        const okX = Math.abs(stepX) > 1e-5 ? tryAxis(nx, this.pos.z) : true;
-        const okZ = Math.abs(stepZ) > 1e-5 ? tryAxis(this.pos.x, nz) : true;
-        if (!okX && !okZ) {
-          if (Math.abs(this.carSpeed) > 6) {
-            for (let k = 0; k < 4; k++) this._spawnFx(nx, this.pos.y + 1.3, nz, 0x5cb342, 2.2, 0.24);
-          }
+          const norm = THREE.MathUtils.clamp((impactSpd - 3) / 26, 0.22, 1);
+          this.pendingImpactShake = Math.max(this.pendingImpactShake, 0.04 + norm * 0.11);
+          this.pendingImpactIntensity = Math.max(this.pendingImpactIntensity, norm);
+          // 轻微真实弹性回弹，避免车头死贴墙体/树干卡住
+          this.carSpeed = -Math.sign(this.carSpeed) * Math.min(4.2, impactSpd * 0.22);
+        } else {
           this.carSpeed = 0;
         }
+      }
 
-        const curBH = getBridgeHeight(this.pos.x, this.pos.z);
-        if (curBH !== null && Math.abs(curBH - this.pos.y) <= 1.2) {
-          this.pos.y = curBH;
-          this.velY = 0;
-        } else if (this.collider.hasGroundSupport(this.pos.x, this.pos.y, this.pos.z, 0.72) && this.velY <= 0) {
+      const curBH = getBridgeHeight(this.pos.x, this.pos.z);
+      if (curBH !== null && Math.abs(curBH - this.pos.y) <= 1.2) {
+        this.pos.y = curBH;
+        this.velY = 0;
+      } else if (this.collider.hasGroundSupport(this.pos.x, this.pos.y, this.pos.z, 0.72) && this.velY <= 0) {
+        this.velY = 0;
+      } else {
+        this.velY -= 24 * dt;
+        const ny = this.pos.y + this.velY * dt;
+        if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.72, 1.3)) {
+          this.pos.y = Math.floor(ny) + 1;
+          for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3); iter++) {
+            this.pos.y += 1;
+          }
           this.velY = 0;
         } else {
-          this.velY -= 24 * dt;
-          const ny = this.pos.y + this.velY * dt;
-          if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.72, 1.3)) {
-            this.pos.y = Math.floor(ny) + 1;
-            for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3); iter++) {
-              this.pos.y += 1;
-            }
-            this.velY = 0;
-          } else {
-            this.pos.y = ny;
-          }
+          this.pos.y = ny;
         }
       }
 
@@ -1820,11 +2170,14 @@ export class TuanPlayer {
       }
     }
 
-    // 高速驾驶/飞行时动态拉大 FOV 增强极致速度感！
+    // 高速驾驶/飞行时动态拉大 FOV 增强极致速度感！（第一视角氮气/小喷额外弹性拉升）
     if (camera) {
-      const targetFov = 56 + Math.min(18, this.speed * 0.28);
+      const boostFovBonus = this.inCar && this.firstPerson
+        ? ((this.nitroTimer > 0 ? 5.5 : 0) + (this.miniBoostTimer > 0 ? 3.5 : 0))
+        : 0;
+      const targetFov = 56 + Math.min(18, this.speed * 0.28) + boostFovBonus;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 5);
+        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 5.5);
         camera.updateProjectionMatrix();
       }
     }
@@ -1897,6 +2250,19 @@ export class TuanPlayer {
       this.heli.group.rotation.z = this.heliRoll;
       this.heli.mainRotor.rotation.y = t * 34;
       this.heli.tailRotor.rotation.x = t * 40;
+      if (this.heli.rotorDisc) this.heli.rotorDisc.rotation.z = -t * 18;
+      if (this.heli.canopyGlassMat) {
+        this.heli.canopyGlassMat.opacity = this.firstPerson ? 0.13 : 0.3;
+      }
+      if (this.heli.cyclicStick) {
+        this.heli.cyclicStick.rotation.x = THREE.MathUtils.clamp(this.heliPitch * 0.7, -0.28, 0.28);
+        this.heli.cyclicStick.rotation.z = THREE.MathUtils.clamp(this.heliRoll * 0.75, -0.28, 0.28);
+      }
+      if (this.heli.heliLedMat) {
+        this.heli.heliLedMat.color.setHex(
+          this.heliHoverBraking ? 0x34d399 : (this.heliAgl < 7.5 ? 0xfbbf24 : 0x38bdf8),
+        );
+      }
     } else if (this.parachuting) {
       this.tuanMesh.position.y = 0.15;
       this.tuanMesh.rotation.z = Math.sin(t * 3.2) * 0.12;
@@ -1904,6 +2270,19 @@ export class TuanPlayer {
     } else if (this.inCar) {
       this.tuanMesh.position.y = 0.95;
       this.car.headLight.intensity = nightFactor > 0.2 ? 32 : 0;
+      if (this.car.headlightCones) {
+        this.car.headlightCones.visible = nightFactor > 0.22;
+      }
+      if (this.car.carGlassMat) {
+        this.car.carGlassMat.opacity = this.firstPerson ? 0.14 : 0.34;
+      }
+      if (this.car.steeringWheel) {
+        this.car.steeringWheel.rotation.z = -this.carSteerSmooth * 0.85;
+      }
+      if (this.car.dashLedMat) {
+        const isBoost = this.nitroTimer > 0 || this.miniBoostTimer > 0;
+        this.car.dashLedMat.color.setHex(isBoost ? 0xffe066 : this.drifting ? 0xff7b54 : 0x38bdf8);
+      }
       for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.8;
     } else if (this.inBoat) {
       this.tuanMesh.position.y = 0.48;
@@ -2086,31 +2465,73 @@ export class TuanPlayer {
         camera.updateProjectionMatrix();
       }
       if (this.tuanMesh && this.tuanMesh.visible) this.tuanMesh.visible = false;
-      const cp = Math.cos(this.camPitch);
-      const fwdX = -Math.sin(this.camYaw) * cp;
-      const fwdY = -Math.sin(this.camPitch);
-      const fwdZ = -Math.cos(this.camYaw) * cp;
+      this._fpElapsed += Math.max(0.001, dt);
+      const safeDt = Math.max(0.001, Math.min(0.05, dt));
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
 
-      let eyeX = this.pos.x + fwdX * 0.16;
+      let viewYaw = this.camYaw;
+      let viewPitch = this.camPitch;
+      let camRoll = 0;
+
+      if (!this.fpEyeYInit) {
+        this.fpSmoothEyeY = this.pos.y;
+        this.fpEyeYInit = true;
+      }
+
+      let eyeX = this.pos.x;
       let eyeY = Math.max(0.85, this.pos.y + 1.62);
-      let eyeZ = this.pos.z + fwdZ * 0.16;
+      let eyeZ = this.pos.z;
 
       if (this.inCar) {
-        // 跑车驾驶位人眼高度：位于敞篷座舱中心略偏前，透过半透明风挡无遮挡俯瞰车头与道路
+        // 悬架平滑：吸收过台阶 +1.15m 与上下拱桥突变，彻底消除第一视角跳帧感
+        const suspRate = 1 - Math.exp(-14 * safeDt);
+        this.fpSmoothEyeY = THREE.MathUtils.lerp(this.fpSmoothEyeY, this.pos.y, suspRate);
+
+        // 跑车座舱驾驶位：方向盘上沿、发光仪表台与车头自然入画（占下沿 ~20%），前方道路视野极度开阔
         const localZ = 0.08;
+        const speedVib = Math.min(1, this.speed / 28) * Math.sin(this._fpElapsed * 32) * 0.006;
         eyeX = this.pos.x + sinY * localZ;
-        eyeY = this.pos.y + 2.08;
+        eyeY = this.fpSmoothEyeY + 2.06 + speedVib;
         eyeZ = this.pos.z + cosY * localZ;
+
+        // 柔和继承 40% 坡度俯仰 + 油门/刹车微仰俯 + 漂移轻微侧倾（<= 3.2°，临场感与防晕平衡）
+        const slopePitch = (this.car?.group?.rotation?.x ?? 0) * 0.4;
+        const targetFpPitch = slopePitch + this.carPitchKick;
+        this._fpCarPitch = THREE.MathUtils.lerp(this._fpCarPitch, targetFpPitch, 1 - Math.exp(-10 * safeDt));
+        const targetFpRoll = THREE.MathUtils.clamp(
+          this.driftSlip * 0.19 + this.carSteerSmooth * Math.min(1, this.speed / 22) * 0.022,
+          -0.06,
+          0.06,
+        );
+        this._fpCarRoll = THREE.MathUtils.lerp(this._fpCarRoll, targetFpRoll, 1 - Math.exp(-9 * safeDt));
+
+        // 过弯轻微看弯心（仅未手动转头且非倒车后视时生效）
+        const lookIntoTurn = this.manualLookCooldown <= 0 && !this.carRearLook
+          ? -this.carSteerSmooth * Math.min(1, this.speed / 18) * 0.065
+          : 0;
+        viewYaw = this.camYaw + lookIntoTurn + (this.carRearLook ? Math.PI : 0);
+        viewPitch = THREE.MathUtils.clamp(this.camPitch + (this.carRearLook ? 0 : this._fpCarPitch), -0.92, 0.85);
+        camRoll = this.carRearLook ? 0 : this._fpCarRoll;
       } else if (this.inHeli) {
-        // 直升机驾驶舱前排视角：对齐半透明前风挡与开敞侧窗，视野 270° 无遮挡
-        const localX = 0.25;
-        const localZ = 0.95;
-        eyeX = this.pos.x + localX * cosY + localZ * sinY;
-        eyeY = this.pos.y + 2.02;
-        eyeZ = this.pos.z - localX * sinY + localZ * cosY;
+        this.fpSmoothEyeY = this.pos.y;
+        // 将人眼位置锚定到直升机局部座舱坐标系（随 heliPitch / heliRoll 同步变换，前移避开机顶确保 100% 零遮挡）
+        this._fpHeliEuler.set(this.heliPitch, this.yaw, this.heliRoll, 'YXZ');
+        this._fpHeliQuat.setFromEuler(this._fpHeliEuler);
+        const rotorVib = (0.004 + Math.min(0.006, this.speed * 0.00012)) * Math.sin(this._fpElapsed * 46);
+        this._fpLocalEye.set(0, 1.98 + rotorVib, 1.18).applyQuaternion(this._fpHeliQuat);
+        eyeX = this.pos.x + this._fpLocalEye.x;
+        eyeY = this.pos.y + this._fpLocalEye.y;
+        eyeZ = this.pos.z + this._fpLocalEye.z;
+
+        // 阻尼继承 30% 机身俯仰与滚转，兼顾压坡度飞行质感与长时间游览防晕动
+        const damp = 1 - Math.exp(-8 * safeDt);
+        this._fpHeliPitch = THREE.MathUtils.lerp(this._fpHeliPitch, this.heliPitch * 0.3, damp);
+        this._fpHeliRoll = THREE.MathUtils.lerp(this._fpHeliRoll, this.heliRoll * 0.32, damp);
+        viewPitch = THREE.MathUtils.clamp(this.camPitch + this._fpHeliPitch, -1.05, 1.05);
+        camRoll = THREE.MathUtils.clamp(this._fpHeliRoll, -0.14, 0.14);
       } else if (this.inBoat) {
+        this.fpSmoothEyeY = this.pos.y;
         // 游船视角：高于船舷，白天鹅脚踏船偏左驾座避开中央鹅颈遮挡
         const localX = this.boatStyle === 'swan' ? -0.45 : 0;
         const localZ = 0.15;
@@ -2118,15 +2539,42 @@ export class TuanPlayer {
         eyeY = this.pos.y + (this.boatStyle === 'swan' ? 1.92 : 1.85);
         eyeZ = this.pos.z - localX * sinY + localZ * cosY;
       } else if (this.activeRideId) {
+        this.fpSmoothEyeY = this.pos.y;
         eyeX = this.pos.x;
         eyeY = this.pos.y + (this.activeRidePose.sitting ? 1.28 : 1.56);
         eyeZ = this.pos.z;
       } else if (this.sittingSeat) {
+        this.fpSmoothEyeY = this.pos.y;
         eyeX = this.pos.x;
         eyeY = this.pos.y + 1.25;
         eyeZ = this.pos.z;
       } else if (this.swimming) {
+        this.fpSmoothEyeY = this.pos.y;
+        const cp = Math.cos(viewPitch);
+        eyeX = this.pos.x - Math.sin(viewYaw) * cp * 0.16;
         eyeY = Math.max(0.68, this.pos.y + 1.12);
+        eyeZ = this.pos.z - Math.cos(viewYaw) * cp * 0.16;
+      } else {
+        this.fpSmoothEyeY = this.pos.y;
+        const cp = Math.cos(viewPitch);
+        eyeX = this.pos.x - Math.sin(viewYaw) * cp * 0.16;
+        eyeY = Math.max(0.85, this.pos.y + 1.62);
+        eyeZ = this.pos.z - Math.cos(viewYaw) * cp * 0.16;
+      }
+
+      const cp = Math.cos(viewPitch);
+      const fwdX = -Math.sin(viewYaw) * cp;
+      const fwdY = -Math.sin(viewPitch);
+      const fwdZ = -Math.cos(viewYaw) * cp;
+
+      if (Math.abs(camRoll) > 1e-4) {
+        const rightX = Math.cos(viewYaw);
+        const rightZ = -Math.sin(viewYaw);
+        const sinR = Math.sin(camRoll);
+        const cosR = Math.cos(camRoll);
+        camera.up.set(rightX * sinR, cosR, rightZ * sinR).normalize();
+      } else if (camera.up.y !== 1 || camera.up.x !== 0 || camera.up.z !== 0) {
+        camera.up.set(0, 1, 0);
       }
 
       camera.position.set(eyeX, eyeY, eyeZ);

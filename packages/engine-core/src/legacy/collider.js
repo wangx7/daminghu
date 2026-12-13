@@ -15,6 +15,7 @@ export class WorldCollider {
   constructor() {
     this.volumes = [];
     this.boxes = [];        // 高速实心 AABB 碰撞盒（码头、演艺船、桥栏、长墙垣等）
+    this.cylinders = [];    // 精确浮点圆柱碰撞体（真实树干半径与位置，彻底杜绝车/人穿树！）
     this.props = new Map(); // 动态 Chunk 树干与路灯杆碰撞表：key="ix,iz" -> { y0, y1 }
     this.lotusPads = new Map(); // 可踩踏 3D 弹性荷叶/王莲支撑表：id -> { id, x, z, r, topY, sink, mesh, baseY }
     this.canopyPads = [];       // 可站立 3D 树冠踏板（单向支撑：从下起跳穿过不顶头，落脚稳稳站立！）
@@ -23,6 +24,7 @@ export class WorldCollider {
     // 2D 空间网格哈希索引（32m×32m Cell，将 isSolid / getLotusPadAt / getCanopyPadAt 从 O(N) 降至 O(1)！）
     this.volGrid = new Map();
     this.boxGrid = new Map();
+    this.cylGrid = new Map();
     this.padGrid = new Map();
     this.canopyGrid = new Map();
 
@@ -104,6 +106,13 @@ export class WorldCollider {
 
   removePropColumn(ix, iz) {
     this.props.delete(propKey(ix, iz));
+  }
+
+  // 注册精确浮点圆柱碰撞体（用于真实树干，支持任意浮点坐标与树干半径）
+  addCylinder(x, z, r, y0, y1) {
+    const cyl = { x, z, r, rSq: r * r, y0, y1 };
+    this.cylinders.push(cyl);
+    this._insertGrid(this.cylGrid, x - r, x + r, z - r, z + r, cyl);
   }
 
   // 注册高速实心 AABB 碰撞盒
@@ -341,8 +350,18 @@ export class WorldCollider {
       }
     }
 
-    // 2.5 动态树干与路灯杆（O(1) 整数键查表，零字符串 GC！）
+    // 2.5 动态树干圆柱与路灯杆（O(1) 网格/整数键查表，零字符串 GC！）
     if (!ignoreProps) {
+      const cBucket = this.cylGrid.get(ck);
+      if (cBucket) {
+        for (let i = 0; i < cBucket.length; i++) {
+          const c = cBucket[i];
+          if (wy < c.y0 || wy > c.y1) continue;
+          const dx = wx - c.x;
+          const dz = wz - c.z;
+          if (dx * dx + dz * dz <= c.rSq) return true;
+        }
+      }
       const prop = this.props.get(propKey(ix, iz));
       if (prop && iy >= prop.y0 && iy <= prop.y1) return true;
     }

@@ -225,6 +225,16 @@ export function buildHudSnapshotIfChanged(
   const speedKmh = Math.round((ctx.player.speed || 0) * 3.6);
   const altitude = Math.max(0, ry);
   const nitroQ = Math.round(ctx.player.nitro ?? 75);
+  const carSpd = ctx.player.carSpeed ?? 0;
+  const carGear: 'D' | 'R' | 'N' = carSpd > 0.35 ? 'D' : carSpd < -0.35 ? 'R' : 'N';
+  const carDrifting = !!ctx.player.drifting;
+  const carBoosting = !!(ctx.player.inCar && ((ctx.player.nitroTimer ?? 0) > 0 || (ctx.player.miniBoostTimer ?? 0) > 0));
+  const heliPitchDeg = ctx.player.inHeli ? Math.round(((ctx.player.heliPitch ?? 0) * 180) / Math.PI) : 0;
+  const heliRollDeg = ctx.player.inHeli ? Math.round(((ctx.player.heliRoll ?? 0) * 180) / Math.PI) : 0;
+  const heliAgl = ctx.player.inHeli ? Math.max(0, Math.round(ctx.player.heliAgl ?? altitude)) : altitude;
+  const heliHoverBrake = !!(ctx.player.inHeli && ctx.player.heliHoverBraking);
+  const rawHeadingRad = ctx.player.firstPerson ? (ctx.player.camYaw ?? 0) + Math.PI : (ctx.player.yaw ?? 0);
+  const headingDeg = ((Math.round(((-rawHeadingRad * 180) / Math.PI)) % 360) + 360) % 360;
   const vehicle = ctx.getVehicleMode();
   const activeRide = ctx.localRideId ? ctx.rideRegistry.get(ctx.localRideId) : undefined;
   const isPersonalBoat = !activeRide && vehicle === 'boat' && !ctx.room.currentPassengerOf;
@@ -261,7 +271,7 @@ export function buildHudSnapshotIfChanged(
 
   const coasterFp = !!ctx.player.isCoasterFirstPerson?.();
   // 静止且无移动目标/对局计时时跳过小地图数组合并、快照构造与 Vue 推送（15Hz -> 0Hz）
-  const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${vehicle},${boatStyle},${ctx.localRideId ?? ''},${ctx.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${coasterFp ? 1 : 0},${ctx.player.firstPerson ? 1 : 0},${ctx.dingdangAudio.isVoiceEnabled() ? 1 : 0},${ctx.bgm.bgmEnabled ? 1 : 0},${ctx.bgm.sfxEnabled ? 1 : 0},${ctx.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${actionInfo.actionCanSpectate ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${ctx.sky.mode},${ctx.weatherKey},${ctx.festivalKey},${ctx.activeScenePresetId ?? ''},${ctx.liveEnvironment ? 1 : 0},${ctx.manualMoonPhase ?? 'auto'},${ctx.sky.chaoranLit ? 1 : 0},${ctx.minghuShow.active ? 1 : 0},${ctx.chaoranFireworks.active ? 1 : 0},${ctx.director.active ? 1 : 0},${ctx.combat.weaponId ?? ''},${ctx.fireworkId ?? ''},${ctx.player.sittingSeat ? 1 : 0},${ctx.player.activeEmote ?? ''},${ctx.skinId},${ctx.quality},${ctx.visitedIdsCache.length},${ctx.combat.scoreboard.birdsCaught},${ctx.combat.scoreboard.fishCaught},${ctx.combat.scoreboard.playerKills}`;
+  const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${carGear},${carDrifting ? 1 : 0},${carBoosting ? 1 : 0},${heliPitchDeg},${heliRollDeg},${heliAgl},${heliHoverBrake ? 1 : 0},${headingDeg},${vehicle},${boatStyle},${ctx.localRideId ?? ''},${ctx.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${coasterFp ? 1 : 0},${ctx.player.firstPerson ? 1 : 0},${ctx.dingdangAudio.isVoiceEnabled() ? 1 : 0},${ctx.bgm.bgmEnabled ? 1 : 0},${ctx.bgm.sfxEnabled ? 1 : 0},${ctx.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${actionInfo.actionCanSpectate ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${ctx.sky.mode},${ctx.weatherKey},${ctx.festivalKey},${ctx.activeScenePresetId ?? ''},${ctx.liveEnvironment ? 1 : 0},${ctx.manualMoonPhase ?? 'auto'},${ctx.sky.chaoranLit ? 1 : 0},${ctx.minghuShow.active ? 1 : 0},${ctx.chaoranFireworks.active ? 1 : 0},${ctx.director.active ? 1 : 0},${ctx.combat.weaponId ?? ''},${ctx.fireworkId ?? ''},${ctx.player.sittingSeat ? 1 : 0},${ctx.player.activeEmote ?? ''},${ctx.skinId},${ctx.quality},${ctx.visitedIdsCache.length},${ctx.combat.scoreboard.birdsCaught},${ctx.combat.scoreboard.fishCaught},${ctx.combat.scoreboard.playerKills}`;
   if (!force && !hasMovingTargets && hudKey === lastHudKey) {
     return null;
   }
@@ -283,6 +293,14 @@ export function buildHudSnapshotIfChanged(
       speedKmh,
       altitude,
       nitroRatio: (ctx.player.nitro ?? 75) / 100,
+      carGear,
+      carDrifting,
+      carBoosting,
+      heliPitchDeg,
+      heliRollDeg,
+      heliAgl,
+      heliHoverBrake,
+      headingDeg,
       vehicle,
       boatStyle,
       isPassenger: !!ctx.room.currentPassengerOf,

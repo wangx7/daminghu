@@ -405,6 +405,215 @@
     bottom: calc(168px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 32px);
   }
+}
 
-  
+/* 超窄竖屏手机（<= 380px）进一步收紧摇杆与操作簇，保证左右拇指区留白充裕 */
+@media (max-width: 380px) and (orientation: portrait) {
+  .game-controls-root {
+    --gc-edge-x: max(12px, env(safe-area-inset-left) + 4px);
+    --gc-edge-r: max(12px, env(safe-area-inset-right) + 4px);
+    --gc-edge-b: max(16px, env(safe-area-inset-bottom) + 6px);
+    --gc-joy: 94px;
+    --gc-knob: 38px;
+    --gc-p: 58px;
+    --gc-s: 42px;
+    --gc-r: 68px;
+    --gc-d: 48px;
+  }
+
+  .hud-bc,
+  .ride-control-bar {
+    bottom: calc(152px + env(safe-area-inset-bottom));
+  }
+}
+
+/* 触控端消除点击灰闪，提升响应手感 */
+@media (pointer: coarse) {
+  .gc-btn,
+  .gc-joy-pad {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .fp-reverse-hotkey {
+    display: none;
+  }
+}
+
+/* 第一视角跑车速度线 */
+.fp-speed-lines {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+  background:
+    repeating-conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0) 0deg 8deg,
+      rgba(224, 242, 254, 0.18) 8deg 8.9deg,
+      rgba(255, 255, 255, 0) 8.9deg 18deg
+    );
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent 46%, rgba(0, 0, 0, 0.85) 95%);
+  mask-image: radial-gradient(circle at 50% 50%, transparent 46%, rgba(0, 0, 0, 0.85) 95%);
+  animation: fp-speed-pulse 0.26s linear infinite;
+}
+
+.fp-speed-lines.boost {
+  background:
+    repeating-conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0) 0deg 6deg,
+      rgba(125, 211, 252, 0.28) 6deg 7deg,
+      rgba(255, 255, 255, 0) 7deg 14deg
+    );
+}
+
+@keyframes fp-speed-pulse {
+  0% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 0.92; transform: scale(1.025); }
+  100% { opacity: 0.55; transform: scale(1); }
+}
+
+/* 第一视角直升机航电 HUD */
+.fp-heli-avionics {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 13;
+}
+
+.fp-compass-pill {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(125, 211, 252, 0.36);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.fp-compass-sep {
+  opacity: 0.45;
+}
+
+.fp-compass-agl.land {
+  color: #6ee7b7;
+}
+
+.fp-horizon-frame {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  width: 210px;
+  height: 96px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  opacity: 0.88;
+  filter: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.72));
+}
+
+.fp-horizon-line {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  transition: transform 0.08s linear;
+}
+
+.fp-h-wing {
+  width: 62px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgba(240, 249, 255, 0.94);
+  box-shadow: 0 0 8px rgba(14, 165, 233, 0.65);
+}
+
+.fp-h-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 2px solid rgba(240, 249, 255, 0.96);
+}
+
+.fp-center-caret {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-left: 2.5px solid #fde047;
+  border-top: 2.5px solid #fde047;
+  transform: translateY(11px) rotate(45deg);
+}
+
+.fp-reverse-pill {
+  position: fixed;
+  top: max(58px, env(safe-area-inset-top) + 46px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(249, 115, 22, 0.86);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.25);
+}
+
+/* 手机竖屏：顶部航电罗盘与倒车提示避让左上名片和右上舆图 */
+@media (max-width: 640px) and (orientation: portrait) {
+  .fp-compass-pill {
+    top: calc(max(10px, env(safe-area-inset-top)) + 74px);
+    padding: 3px 10px;
+    font-size: 11px;
+  }
+
+  .fp-reverse-pill {
+    top: calc(max(10px, env(safe-area-inset-top)) + 74px);
+    font-size: 11px;
+  }
+
+  .fp-horizon-frame {
+    width: 168px;
+    height: 82px;
+  }
+
+  .fp-h-wing {
+    width: 48px;
+  }
+}
+
+/* 手机横屏紧凑高度适配 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .fp-compass-pill {
+    top: max(8px, env(safe-area-inset-top));
+    padding: 2.5px 9px;
+    font-size: 10.5px;
+  }
+
+  .fp-reverse-pill {
+    top: max(38px, env(safe-area-inset-top) + 32px);
+    font-size: 11px;
+  }
+
+  .fp-horizon-frame {
+    width: 164px;
+    height: 74px;
+  }
+
+  .fp-h-wing {
+    width: 46px;
+  }
 }

@@ -75,6 +75,14 @@ export interface HudSnapshot {
   speedKmh: number;
   altitude: number;
   nitroRatio: number;
+  carGear?: 'D' | 'R' | 'N';
+  carDrifting?: boolean;
+  carBoosting?: boolean;
+  heliPitchDeg?: number;
+  heliRollDeg?: number;
+  heliAgl?: number;
+  heliHoverBrake?: boolean;
+  headingDeg?: number;
   vehicle: VehicleMode;
   boatStyle?: BoatStyle;
   isPassenger: boolean;

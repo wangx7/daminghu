@@ -1023,6 +1023,37 @@ export class RemotePlayerManager {
     return { dx: pushX, dz: pushZ };
   }
 
+  // 检测世界坐标点 (wx, wy, wz) 是否撞到远端玩家或其驾驶的跑车/游船（支持有向车身 OBB 精准判定）
+  hitsRemotePoint(
+    wx: number,
+    wy: number,
+    wz: number,
+    ignoreDriverId: string | null = null,
+    localPlayerId = '',
+  ): boolean {
+    for (const a of this.avatars.values()) {
+      if (!a.alive || a.rideId) continue;
+      if (ignoreDriverId && a.id === ignoreDriverId) continue;
+      if (localPlayerId && a.passengerOf === localPlayerId) continue;
+      if (a.passengerOf && ignoreDriverId && a.passengerOf === ignoreDriverId) continue;
+      const ay = a.root.position.y;
+      if (wy < ay - 0.35 || wy > ay + 2.15) continue;
+      const dx = wx - a.root.position.x;
+      const dz = wz - a.root.position.z;
+      if (a.vehicle === 'car' || a.vehicle === 'boat') {
+        const yaw = a.root.rotation.y;
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        if (Math.abs(lx) <= 1.38 && Math.abs(lz) <= 2.38) return true;
+      } else {
+        if (dx * dx + dz * dz <= 0.62 * 0.62) return true;
+      }
+    }
+    return false;
+  }
+
   getMinimapDots(): MinimapTargetDot[] {
     const dots: MinimapTargetDot[] = [];
     for (const a of this.avatars.values()) {

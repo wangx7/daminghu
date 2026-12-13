@@ -167,44 +167,225 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawCompassBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, detailed: boolean) {
-  const r = detailed ? 10 : 5.2;
-  ctx.save();
-  ctx.translate(cx, cy);
+function drawVoxelBasemap(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  isDetailed: boolean,
+  toX: (x: number) => number,
+  toY: (z: number) => number,
+) {
+  // 统一国风 2.5D 体素舆图底图（右上角小舆图用 2px 精巧体素格，全屏大舆图用 4px 清晰体素块）
+  const cell = isDetailed ? 4 : 2;
+  const gw = Math.max(36, Math.round(w / cell));
+  const gh = Math.max(16, Math.round(h / cell));
+  const lowCanvas = createPlatformCanvas(gw, gh);
+  const lowCtx = lowCanvas?.getContext('2d');
+  if (!lowCanvas || !lowCtx) return;
 
-  ctx.fillStyle = 'rgba(13, 28, 28, 0.78)';
-  ctx.strokeStyle = 'rgba(217, 180, 104, 0.58)';
-  ctx.lineWidth = detailed ? 1.1 : 0.8;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  const sx = gw / Math.max(1, w);
+  const sy = gh / Math.max(1, h);
+  const gx = (wx: number) => Math.round(toX(wx) * sx);
+  const gy = (wz: number) => Math.round(toY(wz) * sy);
+
+  lowCtx.imageSmoothingEnabled = false;
+  lowCtx.lineJoin = 'miter';
+  lowCtx.lineCap = 'butt';
+
+  // 1. 晴朗青绿草坪底色 + 柔和草坪区块层次与点状树冠体素（清爽不杂乱）
+  lowCtx.fillStyle = '#82ca78';
+  lowCtx.fillRect(0, 0, gw, gh);
+
+  // 轻柔大块草地明暗色块（避免细密棋盘噪点）
+  lowCtx.fillStyle = '#75bf6d';
+  for (let y = 0; y < gh; y += 2) {
+    for (let x = 0; x < gw; x += 2) {
+      const hVal = ((x * 73 + y * 151) ^ (x * 19 - y * 37)) & 15;
+      if (hVal < 4) {
+        lowCtx.fillRect(x, y, 2, 2);
+      }
+    }
+  }
+  // 零星林荫深绿体素树丛点缀
+  lowCtx.fillStyle = '#5da95a';
+  for (let y = 1; y < gh - 1; y += 3) {
+    for (let x = 1; x < gw - 1; x += 3) {
+      const hVal = ((x * 131 + y * 257) ^ (x * 43 + y * 17)) & 31;
+      if (hVal === 3 || hVal === 17) {
+        lowCtx.fillRect(x, y, isDetailed ? 2 : 1, isDetailed ? 2 : 1);
+      }
+    }
+  }
+
+  // 2. 暖石驳岸外缘（1 体素宽，凸显体素岸线轮廓）
+  for (const poly of WATER_POLYS) {
+    if (!poly.length) continue;
+    lowCtx.beginPath();
+    lowCtx.moveTo(gx(poly[0][0]), gy(poly[0][1]));
+    for (let i = 1; i < poly.length; i++) lowCtx.lineTo(gx(poly[i][0]), gy(poly[i][1]));
+    lowCtx.closePath();
+    lowCtx.lineWidth = isDetailed ? 3 : 2;
+    lowCtx.strokeStyle = '#e7dec6';
+    lowCtx.stroke();
+  }
+
+  // 3. 大明湖三层体素水色（浅水青碧边缘 + 晴空湖蓝主体 + 2.5D 北岸水下投影）
+  for (const poly of WATER_POLYS) {
+    if (!poly.length) continue;
+    lowCtx.beginPath();
+    lowCtx.moveTo(gx(poly[0][0]), gy(poly[0][1]));
+    for (let i = 1; i < poly.length; i++) lowCtx.lineTo(gx(poly[i][0]), gy(poly[i][1]));
+    lowCtx.closePath();
+    lowCtx.fillStyle = '#3da6cc';
+    lowCtx.fill();
+    lowCtx.lineWidth = isDetailed ? 1.6 : 1.1;
+    lowCtx.strokeStyle = '#73d3e6';
+    lowCtx.stroke();
+  }
+
+  // 轻盈体素水波高光条（仅在开阔湖心点缀）
+  lowCtx.fillStyle = 'rgba(204, 245, 255, 0.52)';
+  for (let y = 3; y < gh - 3; y += isDetailed ? 5 : 4) {
+    for (let x = 4; x < gw - 6; x += isDetailed ? 9 : 7) {
+      const hVal = ((x * 97 + y * 61) ^ (x * 13)) & 15;
+      if (hVal === 2) {
+        const pxData = lowCtx.getImageData(x, y, 1, 1).data;
+        // 仅落在湖蓝水体区域内绘制水波高光
+        if (pxData[2] > 180 && pxData[1] > 140 && pxData[0] < 100) {
+          lowCtx.fillRect(x, y, isDetailed ? 3 : 2, 1);
+        }
+      }
+    }
+  }
+
+  // 4. 14 座 2.5D 立体体素湖心洲岛（南缘深水投影 + 深绿侧面厚度 + 翠绿顶面）
+  for (const poly of ISLAND_POLYS) {
+    if (!poly.length) continue;
+    // 2.5D 底部水影（向南偏移 1 格）
+    lowCtx.beginPath();
+    lowCtx.moveTo(gx(poly[0][0]), gy(poly[0][1]) + 1);
+    for (let i = 1; i < poly.length; i++) lowCtx.lineTo(gx(poly[i][0]), gy(poly[i][1]) + 1);
+    lowCtx.closePath();
+    lowCtx.fillStyle = '#247999';
+    lowCtx.fill();
+
+    // 岛屿本体
+    lowCtx.beginPath();
+    lowCtx.moveTo(gx(poly[0][0]), gy(poly[0][1]));
+    for (let i = 1; i < poly.length; i++) lowCtx.lineTo(gx(poly[i][0]), gy(poly[i][1]));
+    lowCtx.closePath();
+    lowCtx.fillStyle = '#92d682';
+    lowCtx.fill();
+    lowCtx.strokeStyle = '#4f9653';
+    lowCtx.lineWidth = 1;
+    lowCtx.stroke();
+  }
+
+  // 5. 暖青石环湖路与园内步道
+  lowCtx.strokeStyle = '#efe7d2';
+  lowCtx.lineWidth = isDetailed ? 1.4 : 1;
+  for (const line of SCENIC_ROAD_LINES) {
+    lowCtx.beginPath();
+    lowCtx.moveTo(gx(line[0][0]), gy(line[0][1]));
+    for (let i = 1; i < line.length; i++) lowCtx.lineTo(gx(line[i][0]), gy(line[i][1]));
+    lowCtx.stroke();
+  }
+
+  // 6. 跨水古桥与小东湖木栈桥（暖金体素桥板 + 深棕描边，在湖面上清晰醒目）
+  for (const b of BRIDGES) {
+    const x1 = gx(b.x1), y1 = gy(b.z1), x2 = gx(b.x2), y2 = gy(b.z2);
+    lowCtx.beginPath();
+    lowCtx.moveTo(x1, y1);
+    lowCtx.lineTo(x2, y2);
+    lowCtx.strokeStyle = '#6e4722';
+    lowCtx.lineWidth = isDetailed ? 2.6 : 1.8;
+    lowCtx.stroke();
+    lowCtx.strokeStyle = '#f8cf6a';
+    lowCtx.lineWidth = isDetailed ? 1.4 : 1;
+    lowCtx.stroke();
+  }
+  for (const [x1, z1, x2, z2] of XIAODONGHU_BOARDWALKS) {
+    lowCtx.beginPath();
+    lowCtx.moveTo(gx(x1), gy(z1));
+    lowCtx.lineTo(gx(x2), gy(z2));
+    lowCtx.strokeStyle = '#d99a54';
+    lowCtx.lineWidth = isDetailed ? 1.4 : 1;
+    lowCtx.stroke();
+  }
+
+  // 临近插值放大至目标画布，呈现干净锐利的国风体素方块轮廓
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(lowCanvas, 0, 0, gw, gh, 0, 0, w, h);
+
+  // 仅全屏大舆图叠加极淡体素经纬方格（4% 透明度，精致不抢眼）
+  if (isDetailed) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.045)';
+    const gridStep = cell * 4;
+    for (let x = gridStep; x < w; x += gridStep) ctx.fillRect(x, 0, 1, h);
+    for (let y = gridStep; y < h; y += gridStep) ctx.fillRect(0, y, w, 1);
+  }
+  ctx.restore();
+}
+
+function drawCompassBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, detailed: boolean) {
+  ctx.save();
+  if (!detailed) {
+    // 右上角体素小舆图：精致迷你体素指北块
+    const s = 11;
+    const x0 = Math.round(cx - s * 0.5);
+    const y0 = Math.round(cy - s * 0.5);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(x0 - 1, y0 - 1, s + 2, s + 3);
+    ctx.fillStyle = '#fffdf7';
+    ctx.fillRect(x0, y0, s, s);
+    // 红北蓝南体素像素针
+    ctx.fillStyle = '#e04f44';
+    ctx.fillRect(x0 + 4, y0 + 2, 3, 3);
+    ctx.fillRect(x0 + 5, y0 + 1, 1, 1);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(x0 + 4, y0 + 6, 3, 3);
+    ctx.restore();
+    return;
+  }
+
+  // 全屏体素大舆图：硬朗国风体素指北印章
+  const s = 22;
+  const x0 = Math.round(cx - s * 0.5);
+  const y0 = Math.round(cy - s * 0.5);
+  drawRoundedRect(ctx, x0, y0 + 2, s, s, 4);
+  ctx.fillStyle = '#1e293b';
   ctx.fill();
+  drawRoundedRect(ctx, x0, y0, s, s, 4);
+  ctx.fillStyle = '#fffdf7';
+  ctx.fill();
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
   // 北针（朱砂）
-  ctx.fillStyle = '#e04f44';
+  ctx.fillStyle = '#dc2626';
   ctx.beginPath();
-  ctx.moveTo(0, -r * 0.74);
-  ctx.lineTo(r * 0.27, 0);
-  ctx.lineTo(-r * 0.27, 0);
+  ctx.moveTo(cx, y0 + 3.5);
+  ctx.lineTo(cx + 3.8, cy);
+  ctx.lineTo(cx - 3.8, cy);
   ctx.closePath();
   ctx.fill();
 
-  // 南针（泥金）
-  ctx.fillStyle = '#e8cf96';
+  // 南针（墨青）
+  ctx.fillStyle = '#334155';
   ctx.beginPath();
-  ctx.moveTo(0, r * 0.7);
-  ctx.lineTo(r * 0.25, 0);
-  ctx.lineTo(-r * 0.25, 0);
+  ctx.moveTo(cx, y0 + s - 3.5);
+  ctx.lineTo(cx + 3.4, cy);
+  ctx.lineTo(cx - 3.4, cy);
   ctx.closePath();
   ctx.fill();
 
-  if (detailed) {
-    ctx.fillStyle = '#f3d796';
-    ctx.font = '600 9.5px WK, "PingFang SC", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText('北', 0, r + 2.5);
-  }
+  ctx.fillStyle = '#1e293b';
+  ctx.font = '800 10px WK, "PingFang SC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText('北', cx, y0 + s + 4);
   ctx.restore();
 }
 
@@ -377,53 +558,65 @@ export function renderDamingMinimap(
         const bctx = created.getContext('2d');
         if (bctx) {
           bctx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
-          drawStaticBasemap(bctx, w, h, isDetailed, toX, toY);
+          drawVoxelBasemap(bctx, w, h, isDetailed, toX, toY);
           BASEMAP_CACHE.set(cacheKey, created);
           cached = created;
         }
       }
     }
     if (cached) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
       ctx.drawImage(cached, 0, 0, w, h);
+      ctx.restore();
     } else {
-      drawStaticBasemap(ctx, w, h, isDetailed, toX, toY);
+      drawVoxelBasemap(ctx, w, h, isDetailed, toX, toY);
     }
   } else {
-    drawStaticBasemap(ctx, w, h, isDetailed, toX, toY);
+    drawVoxelBasemap(ctx, w, h, isDetailed, toX, toY);
   }
 
-  // 5. 景点圆点（已集印章鎏金点亮，悬停地标高亮光圈）
+  // 5. 景点体素标记（右上小舆图清爽精巧点位不遮湖面，全屏舆图用 2.5D 立体方块标）
   for (const lm of LANDMARKS) {
     const visited = visitedIds.has(lm.id);
     const isHovered = isDetailed && highlightedLandmarkId === lm.id;
     const lx = toX(lm.x);
     const ly = toY(lm.z);
 
-    if (isHovered) {
-      ctx.fillStyle = 'rgba(253, 224, 71, 0.28)';
-      ctx.beginPath();
-      ctx.arc(lx, ly, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fde68a';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(lx, ly, 7.5, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (isDetailed) {
-      ctx.fillStyle = visited ? 'rgba(245, 158, 11, 0.24)' : 'rgba(248, 250, 252, 0.14)';
-      ctx.beginPath();
-      ctx.arc(lx, ly, visited ? 6.2 : 4.8, 0, Math.PI * 2);
-      ctx.fill();
+    if (!isDetailed) {
+      // 小舆图仅用干净克制的 2.5~3px 方块标 + 极细底影，让湖面与洲岛主体清晰呼吸
+      const sz = visited ? 3 : 2;
+      const rx = Math.round(lx - sz * 0.5);
+      const ry = Math.round(ly - sz * 0.5);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.fillRect(rx, ry + 1, sz, sz);
+      ctx.fillStyle = visited ? '#f59e0b' : 'rgba(255, 253, 247, 0.88)';
+      ctx.fillRect(rx, ry, sz, sz);
+      continue;
     }
 
-    ctx.fillStyle = isHovered ? '#fef08a' : visited ? '#f59e0b' : isDetailed ? '#f8fafc' : 'rgba(255, 248, 228, 0.5)';
-    ctx.beginPath();
-    ctx.arc(lx, ly, isHovered ? 4.4 : isDetailed ? (visited ? 3.7 : 2.7) : visited ? 2.2 : 1.55, 0, Math.PI * 2);
-    ctx.fill();
-    if (isDetailed || visited) {
-      ctx.strokeStyle = 'rgba(10, 22, 24, 0.78)';
-      ctx.lineWidth = isDetailed ? 0.95 : 0.65;
-      ctx.stroke();
+    if (isHovered) {
+      const hs = 14;
+      const hx = Math.round(lx - hs * 0.5);
+      const hy = Math.round(ly - hs * 0.5);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.42)';
+      ctx.fillRect(hx, hy, hs, hs);
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(hx + 0.5, hy + 0.5, hs - 1, hs - 1);
+    }
+
+    const sz = isHovered ? 8 : visited ? 7 : 5.5;
+    const rx = Math.round(lx - sz * 0.5);
+    const ry = Math.round(ly - sz * 0.5);
+    // 2.5D 硬投影 + 深墨边框 + 鎏金/暖白方块
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(rx - 1, ry - 1, sz + 2, sz + 3);
+    ctx.fillStyle = isHovered ? '#fef08a' : visited ? '#f59e0b' : '#fffdf7';
+    ctx.fillRect(rx, ry, sz, sz);
+    if (visited && !isHovered) {
+      ctx.fillStyle = '#fde68a';
+      ctx.fillRect(rx + 1, ry + 1, 2, 2);
     }
   }
 
@@ -474,18 +667,24 @@ export function renderDamingMinimap(
         return false;
       }
 
-      drawRoundedRect(ctx, clampedX - halfW, clampedY - halfH, pillW, pillH, pillH * 0.5);
-      ctx.fillStyle = hovered ? 'rgba(138, 36, 26, 0.92)' : 'rgba(11, 24, 26, 0.74)';
+      const px0 = Math.round(clampedX - halfW);
+      const py0 = Math.round(clampedY - halfH);
+      const pw = Math.round(pillW);
+      const ph = Math.round(pillH);
+
+      // 体素风硬朗方角铭牌（浅奶白 / 暖金 / 朱砂悬停 + 深墨硬底影，与大厅体素卡片完全一致！）
+      drawRoundedRect(ctx, px0, py0 + 2, pw, ph, 4);
+      ctx.fillStyle = '#1e293b';
       ctx.fill();
-      ctx.strokeStyle = hovered
-        ? '#fde68a'
-        : visited
-          ? 'rgba(217, 180, 104, 0.58)'
-          : 'rgba(226, 240, 236, 0.22)';
-      ctx.lineWidth = hovered ? 1.15 : 0.8;
+
+      drawRoundedRect(ctx, px0, py0, pw, ph, 4);
+      ctx.fillStyle = hovered ? '#dc2626' : visited ? '#fef3c7' : 'rgba(255, 253, 247, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = hovered ? 1.6 : 1.25;
       ctx.stroke();
 
-      ctx.fillStyle = hovered ? '#fffbeb' : visited ? '#fde68a' : '#e8f3f0';
+      ctx.fillStyle = hovered ? '#fffbeb' : visited ? '#92400e' : '#1e293b';
       ctx.fillText(label, clampedX, clampedY + 0.4);
       return true;
     };
@@ -553,31 +752,57 @@ export function renderDamingMinimap(
     ctx.restore();
   }
 
-  // 7. 北极阁算卦道长标记（朱砂金圈）
+  // 7. 北极阁算卦道长标记（统一国风体素朱砂方印）
   const fx = toX(FORTUNE_NPC_POS.x);
   const fy = toY(FORTUNE_NPC_POS.z);
   ctx.save();
-  ctx.fillStyle = '#c81d25';
-  ctx.strokeStyle = '#fde68a';
-  ctx.lineWidth = isDetailed ? 1.4 : 1.1;
-  ctx.beginPath();
-  ctx.arc(fx, fy, isDetailed ? 5.4 : 3.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#fef9c3';
-  ctx.font = isDetailed ? 'bold 8.5px serif' : 'bold 6.2px serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('卦', fx, fy + 0.35);
+  if (!isDetailed) {
+    const rx = Math.round(fx - 2.5);
+    const ry = Math.round(fy - 2.5);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(rx - 1, ry - 1, 7, 8);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(rx, ry, 5, 5);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(rx + 2, ry + 2, 1, 1);
+  } else {
+    const s = 13;
+    const rx = Math.round(fx - s * 0.5);
+    const ry = Math.round(fy - s * 0.5);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(rx - 1, ry - 1, s + 2, s + 3);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(rx, ry, s, s);
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(rx + 1, ry + 1, s - 2, s - 2);
+    ctx.fillStyle = '#fef9c3';
+    ctx.font = '800 8.5px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('卦', fx, fy + 0.4);
+  }
   ctx.restore();
 
   // 8. AI 靶子 / 红蓝队员点位
   for (const t of targets) {
     if (!t.alive) continue;
-    ctx.fillStyle = t.team === 'red' ? '#ff4d6d' : t.team === 'blue' ? '#38bdf8' : '#fbbf24';
-    ctx.beginPath();
-    ctx.arc(toX(t.x), toY(t.z), isDetailed ? 3.8 : 2.7, 0, Math.PI * 2);
-    ctx.fill();
+    const tx = toX(t.x);
+    const ty = toY(t.z);
+    const fill = t.team === 'red' ? '#ff4d6d' : t.team === 'blue' ? '#38bdf8' : '#fbbf24';
+    if (!isDetailed) {
+      const rx = Math.round(tx - 2);
+      const ry = Math.round(ty - 2);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(rx - 1, ry - 1, 6, 6);
+      ctx.fillStyle = fill;
+      ctx.fillRect(rx, ry, 4, 4);
+    } else {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // 9. 玩家扇形视野光锥 + 鎏金导航箭头

@@ -155,6 +155,41 @@ function closeChatComposer() {
 }
 
 const firstPersonMode = computed(() => !!store.hud.firstPerson);
+const isDrivingCar = computed(
+  () => store.hud.vehicle === 'car' && !store.hud.isPassenger && !store.hud.activeRideId,
+);
+const isFlyingHeli = computed(
+  () => store.hud.vehicle === 'heli' && !store.hud.isPassenger && !store.hud.activeRideId,
+);
+const showCarSpeedLines = computed(
+  () =>
+    firstPersonMode.value &&
+    isDrivingCar.value &&
+    !store.hud.directorActive &&
+    (!!store.hud.carBoosting || store.hud.speedKmh >= 92),
+);
+const showHeliAvionics = computed(
+  () =>
+    firstPersonMode.value &&
+    isFlyingHeli.value &&
+    !store.hud.directorActive &&
+    !equippedWeapon.value,
+);
+const compassCardinal = computed(() => {
+  const deg = store.hud.headingDeg ?? 0;
+  const dirs = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
+  return dirs[Math.round(deg / 45) % 8];
+});
+const heliHorizonStyle = computed(() => {
+  const pitchPx = Math.max(-24, Math.min(24, (store.hud.heliPitchDeg ?? 0) * 1.1));
+  const rollDeg = Math.max(-22, Math.min(22, -(store.hud.heliRollDeg ?? 0) * 0.75));
+  return {
+    transform: `translate3d(0, ${pitchPx.toFixed(1)}px, 0) rotate(${rollDeg.toFixed(1)}deg)`,
+  };
+});
+const heliReadyToLand = computed(
+  () => isFlyingHeli.value && (store.hud.heliAgl ?? 99) < 8 && store.hud.speedKmh < 30,
+);
 let firstPersonHydrated = false;
 watch(
   () => props.game,
@@ -684,6 +719,44 @@ function downloadPostcard() {
       >
       <!-- 受击红边闪屏提示 -->
       <div v-if="store.playerHurtFlash" class="hurt-vignette" />
+
+      <!-- 第一视角跑车高速 / 氮气屏幕边缘速度线 -->
+      <div
+        v-if="showCarSpeedLines"
+        class="fp-speed-lines"
+        :class="{ boost: !!store.hud.carBoosting }"
+        aria-hidden="true"
+      />
+
+      <!-- 第一视角直升机轻量化航电 HUD（顶部罗盘 + 中央人工地平线） -->
+      <div v-if="showHeliAvionics" class="fp-heli-avionics" aria-hidden="true">
+        <div class="fp-compass-pill">
+          <HudIcon name="compass" size="xs" />
+          <span class="fp-compass-dir">{{ compassCardinal }}</span>
+          <span class="fp-compass-deg">{{ String(store.hud.headingDeg ?? 0).padStart(3, '0') }}°</span>
+          <span class="fp-compass-sep">·</span>
+          <span class="fp-compass-agl" :class="{ land: heliReadyToLand }">
+            AGL {{ store.hud.heliAgl ?? store.hud.altitude }}m
+          </span>
+        </div>
+        <div class="fp-horizon-frame">
+          <div class="fp-horizon-line" :style="heliHorizonStyle">
+            <span class="fp-h-wing left" />
+            <span class="fp-h-dot" />
+            <span class="fp-h-wing right" />
+          </div>
+          <span class="fp-center-caret" />
+        </div>
+      </div>
+
+      <!-- 第一视角跑车倒车提示 -->
+      <div
+        v-if="firstPersonMode && isDrivingCar && store.hud.carGear === 'R' && !store.hud.directorActive"
+        class="fp-reverse-pill"
+        aria-hidden="true"
+      >
+        倒车中<span class="fp-reverse-hotkey"> · 按住 Q 快速后视</span>
+      </div>
 
       <!-- 屏幕中央动态准星 + 实时锁敌距离/血条 + 命中叉 + 伤害飘字 -->
       <div

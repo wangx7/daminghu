@@ -804,7 +804,7 @@ export const LANDMARKS = [
   },
   {
     id: 'huxin', name: '湖心亭 · 环波亭', tag: '魔方棋牌馆',
-    x: -242, z: -69, spawnX: -237, spawnZ: -57, spawnYaw: Math.PI + 0.35,
+    x: -242, z: -69, spawnX: -239.5, spawnZ: -58, spawnYaw: Math.PI + 0.15,
     poem: '湖心孤岛双层重檐名亭，一层设 3D 星核魔方棋牌馆，二层 360° 观景露台可揽全湖烟波。',
     built: true,
   },

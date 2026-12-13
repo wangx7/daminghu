@@ -908,6 +908,45 @@ export class DamingLakeGame {
 
     // 挂载 WebRTC P2P 多人联机系统与 3D 远端角色管理器（传入碰撞器防子弹/角色穿模）
     this.remotePlayers = new RemotePlayerManager(this.scene, this.collider, this.platform);
+    // 注册跑车动态障碍回调：精确拦截泉水叮铛车（OBB）、环湖行人、AI 对手及联机好友/载具，彻底防穿人穿车
+    this.player.dynamicObstacleAt = (wx: number, wy: number, wz: number): string | null => {
+      const buses = this.living?.buses;
+      if (buses) {
+        for (let i = 0; i < buses.length; i++) {
+          const b = buses[i];
+          if (wy < b.y - 0.4 || wy > b.y + 3.6) continue;
+          const dx = wx - b.x;
+          const dz = wz - b.z;
+          if (dx * dx + dz * dz > 26) continue;
+          const cos = Math.cos(b.yaw);
+          const sin = Math.sin(b.yaw);
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+          if (Math.abs(lx) <= 1.52 && Math.abs(lz) <= 3.72) {
+            b.ringBell?.();
+            return 'bus';
+          }
+        }
+      }
+      const peds = this.living?.pedestrians;
+      if (peds) {
+        for (let i = 0; i < peds.length; i++) {
+          const p = peds[i];
+          if (wy < p.y - 0.3 || wy > p.y + 1.95) continue;
+          const dx = wx - p.x;
+          const dz = wz - p.z;
+          if (dx * dx + dz * dz <= 0.58 * 0.58) {
+            p.yielding = true;
+            return 'ped';
+          }
+        }
+      }
+      if (this.combat?.hitsBotPoint(wx, wy, wz, 0.65)) return 'bot';
+      if (this.remotePlayers?.hitsRemotePoint(wx, wy, wz, this.room?.currentPassengerOf ?? null, this.room?.currentPlayerId ?? '')) {
+        return 'remote';
+      }
+      return null;
+    };
     this.room = new P2PRoomClient({
       onRoomUpdate: (snap) => {
         if (snap.status === 'disconnected' || snap.status === 'error') {
@@ -3507,13 +3546,21 @@ export class DamingLakeGame {
             this.player.pos.z += totalDz;
             movedAny = true;
           }
-          // 消解朝向对手内部的水平残余速度分量，使贴身走位顺滑绕行不顶模
+          // 消解朝向对手内部的水平残余速度分量，使贴身走位顺滑绕行不顶模（开车时同步衰减 carSpeed）
           const nx = totalDx / pushLen;
           const nz = totalDz / pushLen;
           const inward = (this.player.velX || 0) * nx + (this.player.velZ || 0) * nz;
           if (inward < 0) {
             this.player.velX -= inward * nx;
             this.player.velZ -= inward * nz;
+          }
+          if (this.player.inCar) {
+            const carDirX = Math.sin(this.player.yaw);
+            const carDirZ = Math.cos(this.player.yaw);
+            const carInward = (carDirX * nx + carDirZ * nz) * (this.player.carSpeed || 0);
+            if (carInward < 0) {
+              this.player.carSpeed *= 0.25;
+            }
           }
         }
         if (movedAny) {
@@ -3550,6 +3597,14 @@ export class DamingLakeGame {
       this.syncFlightQuality();
       this.updateDynamicQualityGovernor(dt, now);
       this.world.update(this.player.pos.x, this.player.pos.z, chunkBudget.max, chunkBudget.budgetMs);
+      const vehicleImpact = this.player.consumeVehicleImpact?.();
+      if (vehicleImpact) {
+        this.camShake = Math.max(this.camShake, vehicleImpact.shake);
+        if (vehicleImpact.intensity > 0) {
+          this.sound.playCarBump?.(vehicleImpact.intensity);
+          this.platform.vibrate?.(Math.round(8 + vehicleImpact.intensity * 14));
+        }
+      }
       this.updateCameraEffects(dt);
       this.updateFiring(dt);
     }

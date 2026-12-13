@@ -535,6 +535,20 @@ export class CombatSystem {
     return { dx: pushX, dz: pushZ };
   }
 
+  // 检测世界坐标点 (wx, wy, wz) 是否撞到任意存活 AI 角色（供跑车真实多点车身碰撞调用）
+  hitsBotPoint(wx: number, wy: number, wz: number, extraR = 0.55): boolean {
+    const rSq = extraR * extraR;
+    for (let i = 0; i < this.bots.length; i++) {
+      const bot = this.bots[i];
+      if (!bot.alive) continue;
+      if (wy < bot.pos.y - 0.3 || wy > bot.pos.y + 2.0) continue;
+      const dx = wx - bot.pos.x;
+      const dz = wz - bot.pos.z;
+      if (dx * dx + dz * dz <= rSq) return true;
+    }
+    return false;
+  }
+
   private clearBots() {
     for (const b of this.bots) {
       b.nameplate.dispose();

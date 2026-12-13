@@ -1455,13 +1455,17 @@ export class VegetationSystem {
 
       this.placements.push({ x, y, z, species: speciesKey, proto: protoKey, height: targetH, tier });
 
-      // 注册真实 3D 树干碰撞柱（防穿树）+ 单向可站立树冠踏板（跳上/跳伞落树冠稳稳站立，树下起跳不顶头！）
+      // 注册真实 3D 树干圆柱碰撞体（精确浮点位置+真实树干半径，彻底防穿树）+ 单向可站立树冠踏板
       if (this.collider) {
         const ix = Math.round(x);
         const iz = Math.round(z);
         const y0 = Math.floor(y);
         const y1 = y0 + Math.max(4, Math.min(8, Math.round(targetH * 0.65)));
         this.collider.addPropColumn(ix, y0, y1, iz);
+        if (typeof this.collider.addCylinder === 'function') {
+          const trunkR = Math.max(0.45, Math.min(0.95, 0.44 * scaleXZ));
+          this.collider.addCylinder(x, z, trunkR, y0 - 0.5, y1);
+        }
         if (proto.canopyPads && typeof this.collider.addCanopyPad === 'function') {
           const cosY = Math.cos(yaw);
           const sinY = Math.sin(yaw);

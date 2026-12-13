@@ -2661,7 +2661,7 @@ export function buildSijiaPaifang(solidMat, glowMat, collider, snowMeshes) {
   v.box(-5, 9, -1, 5, 9, 1, TILE_GRAY);
   v.box(-3, 10, 0, 3, 10, 0, RIDGE_GRAY);
   g.set(-5, 7, -2, C.LANTERN).set(5, 7, -2, C.LANTERN);
-  const grp = finalizeBuilding(v, g, solidMat, glowMat, 2, 2, 152, collider, snowMeshes, 6);
+  const grp = finalizeBuilding(v, g, solidMat, glowMat, 2, 2, 148, collider, snowMeshes, 6);
   grp.add(buildRoofTiles(
     v,
     solidMat,

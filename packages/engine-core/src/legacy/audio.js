@@ -9,9 +9,11 @@ export class SoundEngine {
     this.master = null;
     this.noiseSource = null;
     this.engineOsc = null;
+    this.engineFilter = null;
     this.engineGain = null;
     this.heliOsc = null;
     this.heliLfo = null;
+    this.heliFilter = null;
     this.heliGain = null;
     this.heliOutGain = null;
     this.windGain = null;
@@ -87,24 +89,27 @@ export class SoundEngine {
       this.rainGain.connect(this.master);
       rainSrc.start();
 
-      // 2. 跑车引擎声（低通锯齿波，音调随速度实时变化）
+      // 2. 跑车引擎声（低通锯齿波，音调与滤频随速度/第一视角座舱实时变化）
       this.engineOsc = this.ctx.createOscillator();
       this.engineOsc.type = 'sawtooth';
       this.engineOsc.frequency.value = 55;
-      const engFilter = this.ctx.createBiquadFilter();
-      engFilter.type = 'lowpass';
-      engFilter.frequency.value = 260;
+      this.engineFilter = this.ctx.createBiquadFilter();
+      this.engineFilter.type = 'lowpass';
+      this.engineFilter.frequency.value = 260;
       this.engineGain = this.ctx.createGain();
       this.engineGain.gain.value = 0;
-      this.engineOsc.connect(engFilter);
-      engFilter.connect(this.engineGain);
+      this.engineOsc.connect(this.engineFilter);
+      this.engineFilter.connect(this.engineGain);
       this.engineGain.connect(this.master);
       this.engineOsc.start();
 
-      // 3. 直升机旋翼呼呼声（低频振荡 + LFO 脉冲调制 + 独立输出门控防止待机底噪泄露）
+      // 3. 直升机旋翼呼呼声（低频振荡 + LFO 脉冲调制 + 座舱低通滤波 + 独立输出门控）
       this.heliOsc = this.ctx.createOscillator();
       this.heliOsc.type = 'triangle';
       this.heliOsc.frequency.value = 46;
+      this.heliFilter = this.ctx.createBiquadFilter();
+      this.heliFilter.type = 'lowpass';
+      this.heliFilter.frequency.value = 340;
       this.heliGain = this.ctx.createGain();
       this.heliGain.gain.value = 0.5;
       this.heliLfo = this.ctx.createOscillator();
@@ -115,7 +120,8 @@ export class SoundEngine {
       lfoGain.connect(this.heliGain.gain);
       this.heliOutGain = this.ctx.createGain();
       this.heliOutGain.gain.value = 0;
-      this.heliOsc.connect(this.heliGain);
+      this.heliOsc.connect(this.heliFilter);
+      this.heliFilter.connect(this.heliGain);
       this.heliGain.connect(this.heliOutGain);
       this.heliOutGain.connect(this.master);
       this.heliOsc.start();
@@ -239,21 +245,55 @@ export class SoundEngine {
     });
   }
 
+  // 跑车碰撞低沉闷响（按撞击力度动态缩放）
+  playCarBump(intensity = 0.6) {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    try {
+      const now = this.ctx.currentTime;
+      const clamped = Math.max(0.15, Math.min(1, intensity));
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(115 + clamped * 45, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.16 + clamped * 0.18, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } catch (_) {}
+  }
+
   update(player) {
     if (!this.started || !this.ctx || !this.enabled) return;
     const now = this.ctx.currentTime;
-    // 跑车引擎随速度变调
+    const isFp = !!player.firstPerson;
+    // 跑车引擎随速度与氮气变调（第一视角略微收低频滤镜呈现座舱包围感）
     if (player.inCar) {
-      const freq = 52 + player.speed * 3.6;
+      const boostPitch = (player.nitroTimer > 0 || player.miniBoostTimer > 0) ? 26 : 0;
+      const freq = 52 + player.speed * 3.6 + boostPitch;
       this.engineOsc.frequency.setTargetAtTime(freq, now, 0.06);
-      this.engineGain.gain.setTargetAtTime(0.11 + Math.min(0.12, player.speed * 0.004), now, 0.08);
+      if (this.engineFilter) {
+        this.engineFilter.frequency.setTargetAtTime(
+          (isFp ? 210 : 280) + player.speed * 5.2 + boostPitch * 3.5,
+          now,
+          0.08,
+        );
+      }
+      this.engineGain.gain.setTargetAtTime(0.1 + Math.min(0.13, player.speed * 0.004), now, 0.08);
     } else {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
     }
-    // 直升机旋翼随速度加快频率（通过独立门控节点彻底静音待机状态）
+    // 直升机旋翼随速度与爬升加快频率（第一视角座舱低通更浑厚不刺耳）
     if (player.inHeli) {
-      this.heliLfo.frequency.setTargetAtTime(10 + player.speed * 0.14, now, 0.08);
-      this.heliOutGain.gain.setTargetAtTime(0.28, now, 0.1);
+      const climbBonus = Math.abs(player.velY || 0) * 0.08;
+      this.heliLfo.frequency.setTargetAtTime(10 + player.speed * 0.14 + climbBonus, now, 0.08);
+      if (this.heliFilter) {
+        this.heliFilter.frequency.setTargetAtTime(isFp ? 195 : 360, now, 0.12);
+      }
+      this.heliOutGain.gain.setTargetAtTime(isFp ? 0.24 : 0.28, now, 0.1);
     } else {
       this.heliOutGain.gain.setTargetAtTime(0, now, 0.1);
     }

@@ -828,10 +828,10 @@ function buildBridges(solidMat, collider, snowMeshes, replacedIds = null) {
           v.set(i, y + 1, -halfW, C.MARBLE).set(i, y + 1, halfW, C.MARBLE);
         }
       } else if (style === 'zigzag_wood') {
-        // 九曲亭白石入水曲桥（按实景改为白石桥面 + 汉白玉栏柱，栏杆碰撞末端退让 5 格避让九曲亭台基！）
+        // 九曲亭白石入水曲桥（按实景改为白石桥面 + 汉白玉栏柱，栏杆碰撞末端退让 6 格彻底让开九曲亭入口！）
         v.box(i, y, -halfW, i, y, halfW, (x) => (x & 1) ? C.MARBLE : C.STONE);
         v.box(i, y - 1, -halfW, i, y - 1, halfW, C.STONE_D);
-        if (i < len - 5) {
+        if (i < len - 6) {
           v.set(i, y + 1, -halfW, C.MARBLE).set(i, y + 1, halfW, C.MARBLE);
           railOnly.set(i, y + 1, -halfW, 1).set(i, y + 1, halfW, 1);
           if (i % 4 === 0) {
