@@ -1517,3 +1517,64 @@ test('TuanPlayer sports car enforces solid collisions against trees, buildings, 
   );
   assert.equal(gotImpact, true, 'car collision should produce impact feedback (camera shake & bump audio)');
 });
+
+test('one-pedal regen braking, motorcycle lean/narrow hull, and removed redundant visual effects', () => {
+  const scene = new THREE.Scene();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true });
+  const camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.5, 1000);
+  const collider = new WorldCollider();
+  const player = new TuanPlayer(scene, mat, collider);
+
+  // 1) 已清理多余夜景车灯椭圆光锥/点光与直升机地面着陆圆圈
+  assert.equal((player.car as any).headlightCones, undefined);
+  assert.equal((player.car as any).headLight, undefined);
+  assert.equal((player as any).landingRing, undefined);
+
+  // 2) 单踏板动能回收：按住油门提速后松手，不按任何刹车键也应在 0.8s 内稳稳自动停下
+  const baseX = -217;
+  const baseZ = 298;
+  player.teleport(baseX, baseZ, 0);
+  assert.equal(player.toggleCar(), true);
+  for (let i = 0; i < 45; i++) {
+    player.update(0.033, { KeyW: true }, i * 0.033, camera, 1, null);
+  }
+  assert.ok(player.speed > 15, `expected speed > 15 after accelerating, got ${player.speed.toFixed(2)}`);
+  for (let i = 0; i < 24; i++) {
+    player.update(0.033, {}, (45 + i) * 0.033, camera, 1, null);
+  }
+  assert.equal(player.speed, 0, `one-pedal regen braking should auto-stop within ~0.8s, got ${player.speed.toFixed(2)}`);
+
+  // 3) 切换体素摩托：压弯侧倾生效、四季皮肤可正常着色、且窄车身可穿过跑车过不去的 1.7m 窄门柱
+  const swapped = player.toggleLandVehicleStyle();
+  assert.equal(swapped.ok, true);
+  assert.equal(swapped.style, 'moto');
+  assert.equal(player.inMoto, true);
+  assert.equal(player.moto.group.visible, true);
+  assert.equal(player.car.group.visible, false);
+  applySkinToPlayer(player, SEASON_SKINS[0]!);
+
+  for (let i = 0; i < 25; i++) {
+    player.update(0.033, { KeyW: true, KeyD: true }, i * 0.033, camera, 0, null);
+  }
+  assert.ok(Math.abs(player.motoLean) > 0.15, `motorcycle should lean into corners, got ${player.motoLean.toFixed(3)}`);
+
+  // 窄通道对比：两侧柱距中心各 1.05m（净宽 1.7m），宽体跑车拦截、窄体摩托畅行
+  const gateCollider = new WorldCollider();
+  gateCollider.addBoxVolume(baseX - 1.5, 0, baseZ + 6, baseX - 0.85, 6, baseZ + 8);
+  gateCollider.addBoxVolume(baseX + 0.85, 0, baseZ + 6, baseX + 1.5, 6, baseZ + 8);
+  const gatePlayer = new TuanPlayer(scene, mat, gateCollider);
+  gatePlayer.teleport(baseX, baseZ, 0);
+  assert.equal(gatePlayer.toggleCar(), true);
+  for (let i = 0; i < 35; i++) {
+    gatePlayer.update(0.033, { KeyW: true }, i * 0.033, camera, 0, null);
+  }
+  assert.ok(gatePlayer.pos.z < baseZ + 5.0, `wide car should not pass narrow 1.7m gap, got z=${gatePlayer.pos.z.toFixed(2)}`);
+
+  gatePlayer.teleport(baseX, baseZ, 0);
+  gatePlayer.setLandVehicleStyle('moto');
+  assert.equal(gatePlayer.toggleCar(), true);
+  for (let i = 0; i < 45; i++) {
+    gatePlayer.update(0.033, { KeyW: true }, i * 0.033, camera, 0, null);
+  }
+  assert.ok(gatePlayer.pos.z > baseZ + 8.5, `narrow motorcycle should pass 1.7m gap cleanly, got z=${gatePlayer.pos.z.toFixed(2)}`);
+});

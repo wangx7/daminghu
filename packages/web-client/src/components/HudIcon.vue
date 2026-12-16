@@ -28,6 +28,11 @@ withDefaults(
       v-else-if="name === 'car'"
       d="M3 14l2-5h14l2 5v4h-2a2 2 0 1 1-4 0H9a2 2 0 1 1-4 0H3v-4z"
     />
+    <template v-else-if="name === 'moto'">
+      <circle cx="6.2" cy="16.8" r="3" />
+      <circle cx="18.2" cy="16.8" r="3" />
+      <path d="M6.2 16.8h4.6l2.8-5.6h3.2M13.6 11.2l-2.6-2.4H8.6m6.8 0l2.8 8M15 7.4h2.8" />
+    </template>
     <template v-else-if="name === 'tram'">
       <rect x="4" y="5" width="16" height="12" rx="2" />
       <path d="M4 11h16M7 17v2m10-2v2" />

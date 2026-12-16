@@ -111,7 +111,8 @@ declare module './legacy/vegetation.js' {
   export class VegetationSystem {
     constructor(scene: THREE.Scene, collider?: WorldCollider | null, initialSeason?: string);
     setSeason(seasonKey: string): void;
-    setQuality(level: 'low' | 'medium' | 'high'): void;
+    setMobileMode?(isMobile: boolean): void;
+    setQuality(level: 'low' | 'medium' | 'high' | 'ultra'): void;
     update(elapsed: number, camera?: THREE.Camera | null, focusPos?: THREE.Vector3 | null): void;
     getStats(): {
       totalTrees: number;
@@ -159,6 +160,7 @@ declare module './legacy/sky.js' {
       chaoran: unknown,
       initialQuality?: 'low' | 'medium' | 'high' | 'ultra',
       initialMode?: string | null,
+      isMobile?: boolean,
     );
     resize(w: number, h: number): void;
     getModeName(): string;
@@ -176,9 +178,10 @@ declare module './legacy/sky.js' {
     triggerLightningFlash(strength?: number): void;
     cycleMode(): string;
     setChaoranLit(lit: boolean): void;
-    setQuality(level: 'low' | 'medium' | 'high'): void;
+    setQuality(level: 'low' | 'medium' | 'high' | 'ultra'): void;
     registerDynamicLight(source: unknown): void;
     setFxBloomActive(active: boolean): void;
+    setGovernorPerfThrottle?(suppressBloom: boolean, slowShadows: boolean): void;
     invalidateShadow(): void;
     isBloomActive(): boolean;
     update(dt: number, focusPos: THREE.Vector3): void;

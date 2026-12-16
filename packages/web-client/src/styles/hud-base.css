@@ -3301,7 +3301,7 @@ input[type=range]::-moz-range-thumb {
 .hud-minimap-card {
   appearance: none;
   display: block;
-  width: 184px;
+  width: auto;
   padding: 4px;
   border-radius: 8px;
   border: 2.5px solid #1e293b;
@@ -3335,12 +3335,23 @@ input[type=range]::-moz-range-thumb {
     0 2px 0 #1e293b;
 }
 
+/* 独立定比容器承接边框与显式宽高，彻底避免 WebKit 下 canvas 固有像素属性与 aspect-ratio 冲突 */
+.hud-minimap-frame {
+  display: block;
+  width: 174px;
+  height: 73px;
+  border-radius: 4px;
+  border: 2px solid #1e293b;
+  background: #82ca78;
+  overflow: hidden;
+  line-height: 0;
+}
+
 .hud-minimap-canvas {
   display: block;
   width: 100%;
-  aspect-ratio: 1780 / 760;
-  border-radius: 4px;
-  border: 2px solid #1e293b;
+  height: 100%;
+  border: 0;
   background: #82ca78;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
@@ -3519,9 +3530,13 @@ input[type=range]::-moz-range-thumb {
   }
 
   .hud-minimap-card {
-    width: 146px;
     padding: 3px;
-    border-radius: 10px;
+    border-radius: 8px;
+  }
+
+  .hud-minimap-frame {
+    width: 136px;
+    height: 57px;
   }
 
   .hud-quick-bar {
@@ -3579,9 +3594,13 @@ input[type=range]::-moz-range-thumb {
   }
 
   .hud-minimap-card {
-    width: 132px;
     padding: 3px;
-    border-radius: 10px;
+    border-radius: 8px;
+  }
+
+  .hud-minimap-frame {
+    width: 122px;
+    height: 51px;
   }
 
   .hud-quick-bar {
@@ -3656,5 +3675,17 @@ input[type=range]::-moz-range-thumb {
   .context-prompt {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  /* 移动端移除实时 WebGL 画布上方常驻 HUD 的毛玻璃模糊，消除每帧 GPU 合成回读卡顿 */
+  .match-line,
+  .kill-item,
+  .chat-feed-item,
+  .context-prompt,
+  .ride-control-bar,
+  .mp-chat-toggle,
+  .fp-compass-pill {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }

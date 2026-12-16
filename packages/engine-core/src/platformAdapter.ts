@@ -158,8 +158,8 @@ export function createBrowserPlatformAdapter(): PlatformAdapter {
       if (!isMobile) {
         return cores >= 8 && dpr >= 1.5 ? 'ultra' : 'high';
       }
-      // iPhone 12 Pro Max (428×926, DPR=3, A14) 及同级高分屏旗舰手机/iPad 默认启用臻享超清 (high)
-      if ((dpr >= 2.5 && longEdge >= 800 && cores >= 4) || shortEdge >= 744) {
+      // 移动端默认优先保证 60fps 流畅体验（medium），仅平板大屏高核才默认 high；用户随时可在设置手动切换超清/原画
+      if (shortEdge >= 744 && cores >= 6) {
         return 'high';
       }
       if (dpr < 2 && cores <= 4) {

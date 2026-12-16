@@ -243,20 +243,26 @@ function drawVoxelBasemap(
     lowCtx.stroke();
   }
 
-  // 轻盈体素水波高光条（仅在开阔湖心点缀）
+  // 轻盈体素水波高光条（直接按水体路径裁剪绘制，零像素回读）
+  lowCtx.save();
+  lowCtx.beginPath();
+  for (const poly of WATER_POLYS) {
+    if (!poly.length) continue;
+    lowCtx.moveTo(gx(poly[0][0]), gy(poly[0][1]));
+    for (let i = 1; i < poly.length; i++) lowCtx.lineTo(gx(poly[i][0]), gy(poly[i][1]));
+    lowCtx.closePath();
+  }
+  lowCtx.clip();
   lowCtx.fillStyle = 'rgba(204, 245, 255, 0.52)';
   for (let y = 3; y < gh - 3; y += isDetailed ? 5 : 4) {
     for (let x = 4; x < gw - 6; x += isDetailed ? 9 : 7) {
       const hVal = ((x * 97 + y * 61) ^ (x * 13)) & 15;
       if (hVal === 2) {
-        const pxData = lowCtx.getImageData(x, y, 1, 1).data;
-        // 仅落在湖蓝水体区域内绘制水波高光
-        if (pxData[2] > 180 && pxData[1] > 140 && pxData[0] < 100) {
-          lowCtx.fillRect(x, y, isDetailed ? 3 : 2, 1);
-        }
+        lowCtx.fillRect(x, y, isDetailed ? 3 : 2, 1);
       }
     }
   }
+  lowCtx.restore();
 
   // 4. 14 座 2.5D 立体体素湖心洲岛（南缘深水投影 + 深绿侧面厚度 + 翠绿顶面）
   for (const poly of ISLAND_POLYS) {
@@ -389,114 +395,6 @@ function drawCompassBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number,
   ctx.restore();
 }
 
-function drawStaticBasemap(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  isDetailed: boolean,
-  toX: (x: number) => number,
-  toY: (z: number) => number,
-) {
-  // 0. 青绿园林底色（取代死黑空洞，让环湖绿地与水色自然相融）
-  const landGrad = ctx.createLinearGradient(0, 0, w, h);
-  landGrad.addColorStop(0, '#193531');
-  landGrad.addColorStop(0.5, '#1d3d37');
-  landGrad.addColorStop(1, '#152e2c');
-  ctx.fillStyle = landGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  const auraGrad = ctx.createRadialGradient(w * 0.48, h * 0.46, h * 0.08, w * 0.48, h * 0.5, w * 0.62);
-  auraGrad.addColorStop(0, 'rgba(72, 168, 154, 0.2)');
-  auraGrad.addColorStop(0.7, 'rgba(32, 92, 88, 0.08)');
-  auraGrad.addColorStop(1, 'rgba(10, 22, 24, 0.34)');
-  ctx.fillStyle = auraGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  // 1. 大明湖水体
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = isDetailed ? 'rgba(165, 232, 226, 0.28)' : 'rgba(150, 224, 220, 0.22)';
-  ctx.lineWidth = isDetailed ? 5.5 : 2.6;
-  for (const poly of WATER_POLYS) {
-    if (!poly.length) continue;
-    ctx.beginPath();
-    ctx.moveTo(toX(poly[0][0]), toY(poly[0][1]));
-    for (let i = 1; i < poly.length; i++) ctx.lineTo(toX(poly[i][0]), toY(poly[i][1]));
-    ctx.closePath();
-    ctx.stroke();
-  }
-
-  const waterGrad = ctx.createLinearGradient(0, 0, 0, h);
-  waterGrad.addColorStop(0, '#2a85a1');
-  waterGrad.addColorStop(0.55, '#21718c');
-  waterGrad.addColorStop(1, '#1a5b75');
-  ctx.fillStyle = waterGrad;
-  for (const poly of WATER_POLYS) {
-    if (!poly.length) continue;
-    ctx.beginPath();
-    ctx.moveTo(toX(poly[0][0]), toY(poly[0][1]));
-    for (let i = 1; i < poly.length; i++) ctx.lineTo(toX(poly[i][0]), toY(poly[i][1]));
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  ctx.strokeStyle = isDetailed ? 'rgba(176, 238, 244, 0.45)' : 'rgba(160, 228, 236, 0.3)';
-  ctx.lineWidth = isDetailed ? 1.15 : 0.7;
-  for (const poly of WATER_POLYS) {
-    if (!poly.length) continue;
-    ctx.beginPath();
-    ctx.moveTo(toX(poly[0][0]), toY(poly[0][1]));
-    for (let i = 1; i < poly.length; i++) ctx.lineTo(toX(poly[i][0]), toY(poly[i][1]));
-    ctx.closePath();
-    ctx.stroke();
-  }
-
-  // 2. 14 座湖心洲岛
-  const islandGrad = ctx.createLinearGradient(0, 0, 0, h);
-  islandGrad.addColorStop(0, '#3e996b');
-  islandGrad.addColorStop(1, '#2d7654');
-  ctx.fillStyle = islandGrad;
-  ctx.strokeStyle = isDetailed ? 'rgba(228, 242, 214, 0.56)' : 'rgba(210, 236, 198, 0.3)';
-  ctx.lineWidth = isDetailed ? 1.1 : 0.6;
-  for (const poly of ISLAND_POLYS) {
-    if (!poly.length) continue;
-    ctx.beginPath();
-    ctx.moveTo(toX(poly[0][0]), toY(poly[0][1]));
-    for (let i = 1; i < poly.length; i++) ctx.lineTo(toX(poly[i][0]), toY(poly[i][1]));
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // 3. 园内游步道与环湖路
-  ctx.strokeStyle = isDetailed ? 'rgba(236, 222, 186, 0.32)' : 'rgba(236, 222, 186, 0.22)';
-  ctx.lineWidth = isDetailed ? 1.2 : 0.75;
-  for (const line of SCENIC_ROAD_LINES) {
-    ctx.beginPath();
-    ctx.moveTo(toX(line[0][0]), toY(line[0][1]));
-    for (let i = 1; i < line.length; i++) ctx.lineTo(toX(line[i][0]), toY(line[i][1]));
-    ctx.stroke();
-  }
-
-  // 4. 跨水古桥与小东湖木栈桥（单源引用 XIAODONGHU_BOARDWALKS）
-  ctx.strokeStyle = isDetailed ? '#f5dca0' : 'rgba(245, 220, 160, 0.76)';
-  ctx.lineWidth = isDetailed ? 1.9 : 1.05;
-  for (const b of BRIDGES) {
-    ctx.beginPath();
-    ctx.moveTo(toX(b.x1), toY(b.z1));
-    ctx.lineTo(toX(b.x2), toY(b.z2));
-    ctx.stroke();
-  }
-  ctx.strokeStyle = isDetailed ? '#dda96b' : 'rgba(221, 169, 107, 0.68)';
-  ctx.lineWidth = isDetailed ? 1.5 : 0.85;
-  for (const [x1, z1, x2, z2] of XIAODONGHU_BOARDWALKS) {
-    ctx.beginPath();
-    ctx.moveTo(toX(x1), toY(z1));
-    ctx.lineTo(toX(x2), toY(z2));
-    ctx.stroke();
-  }
-}
-
 export function renderDamingMinimap(
   canvas: HTMLCanvasElement,
   playerX: number,
@@ -510,8 +408,8 @@ export function renderDamingMinimap(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // 自适应 Retina 高分屏 DPR（优先读 ResizeObserver 缓存，避免 15Hz 强制同步布局回流）
-  const dpr = Math.min(getDefaultPlatformAdapter().getDevicePixelRatio() || 1, 2.5);
+  // 自适应高分屏 DPR（右上角紧凑小舆图上限 1.5 减轻移动端像素负担，全屏大舆图上限 2.0）
+  const rawDpr = getDefaultPlatformAdapter().getDevicePixelRatio() || 1;
   const observed = CANVAS_OBSERVED.has(canvas);
   let cachedCss = observed ? CANVAS_CSS_SIZE.get(canvas) : undefined;
   if (!cachedCss) {
@@ -520,10 +418,18 @@ export function renderDamingMinimap(
     if (rawW > 0 && rawH > 0) {
       cachedCss = { w: rawW, h: rawH };
       if (observed) CANVAS_CSS_SIZE.set(canvas, cachedCss);
+    } else if (typeof canvas.getBoundingClientRect === 'function') {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        cachedCss = { w: rect.width, h: rect.height };
+        if (observed) CANVAS_CSS_SIZE.set(canvas, cachedCss);
+      }
     }
   }
   const cssW = cachedCss?.w ?? 0;
   const cssH = cachedCss?.h ?? 0;
+  const isDetailedPreview = detailed ?? (cssW > 0 ? cssW >= 420 : canvas.width >= 420);
+  const dpr = Math.min(rawDpr, isDetailedPreview ? 2.0 : 1.5);
   let w: number;
   let h: number;
   let effectiveDpr = 1;
@@ -825,19 +731,17 @@ export function renderDamingMinimap(
   ctx.fill();
 
   ctx.scale(arrowScale, arrowScale);
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = 3;
   ctx.fillStyle = '#fde047';
-  ctx.strokeStyle = '#78350f';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(0, -5.5);
   ctx.lineTo(4.1, 4.4);
   ctx.lineTo(0, 2.1);
   ctx.lineTo(-4.1, 4.4);
   ctx.closePath();
-  ctx.fill();
   ctx.stroke();
+  ctx.fill();
   ctx.restore();
 
   // 10. 左上角朱砂指北针

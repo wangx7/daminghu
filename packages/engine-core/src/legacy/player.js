@@ -346,45 +346,14 @@ function buildSportsCar(solidMat) {
     wheels.push(wg);
   }
 
-  // 前照大灯 + 夜景照明光束（严格左右对称贴合车头）
+  // 前照实体灯块（保留车头造型，不投射夜晚地面椭圆光锥/点光）
   const headMat = new THREE.MeshBasicMaterial({ color: 0xfff5b8 });
   const hL = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.12), headMat);
   hL.position.set(-0.78, 0.92, 2.36);
   const hR = hL.clone();
   hR.position.x = 0.78;
-  // 虚拟前照大灯锚点（交由 SkyAndLighting 动态点光源池复用，减少 PBR Shader 点光数量）
-  const headLightAnchor = new THREE.Object3D();
-  headLightAnchor.position.set(0, 1.3, 4.5);
-  const headLight = {
-    anchor: headLightAnchor,
-    color: new THREE.Color(0xfff0b0),
-    intensity: 0,
-    distance: 28,
-    decay: 1.4,
-  };
 
-  // 夜景柔和前照灯光锥（第一视角夜晚绕湖兜风可见清晰路面光束）
-  const headlightCones = new THREE.Group();
-  const coneGeo = new THREE.ConeGeometry(1.55, 11.5, 14, 1, true);
-  coneGeo.rotateX(-Math.PI / 2);
-  const coneMat = new THREE.MeshBasicMaterial({
-    color: 0xfff3b8,
-    transparent: true,
-    opacity: 0.11,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  for (const sx of [-0.78, 0.78]) {
-    const cone = new THREE.Mesh(coneGeo, coneMat);
-    cone.position.set(sx, 0.78, 8.1);
-    cone.rotation.x = 0.05;
-    headlightCones.add(cone);
-  }
-  headlightCones.visible = false;
-  group.add(headlightCones);
-
-  // 红色刹车尾灯（严格左右对称贴合车尾）
+  // 红色刹车/动能回收尾灯（严格左右对称贴合车尾）
   const tailMat = new THREE.MeshBasicMaterial({ color: 0x660000 });
   const tL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.12), tailMat);
   tL.position.set(-0.78, 0.92, -2.36);
@@ -393,7 +362,92 @@ function buildSportsCar(solidMat) {
 
   group.add(hL, hR, tL, tR);
   group.visible = false;
-  return { group, wheels, tailMat, headLight, carGlassMat, steeringWheel, dashLedMat, headlightCones };
+  return { group, wheels, tailMat, carGlassMat, steeringWheel, dashLedMat };
+}
+
+// 4B. 体素轻灵运动摩托（窄身双正圆宽胎 + 可转向车把 + 流线油箱 + 过弯压弯侧倾 + 氮气轻翘头，畅行窄路曲桥不卡树！）
+function buildMotorcycle(solidMat) {
+  const v = new Vox();
+  const BODY = 0xe63946, WHITE = 0xf8f9fa, DARK = 0x1e293b, SEAT = 0x3b2f2f, METAL = 0x94a3b8;
+  // 细长车身主骨架 + 引擎块 + 饱满流线油箱 + 骑行座垫 + 翘尾挡泥板
+  v.box(-1, 2, -2, 1, 2, 2, DARK);          // 引擎与下车架
+  v.box(-1, 3, 0, 1, 4, 2, BODY);           // 流线油箱与车头整流罩
+  v.set(0, 4, 2, WHITE).set(0, 4, 1, WHITE); // 油箱中央赛条
+  v.box(-1, 3, -3, 1, 3, -1, SEAT);         // 骑手与后座鞍垫
+  v.box(0, 4, -4, 0, 4, -3, BODY);          // 运动短尾翼
+  v.box(1, 1, -3, 1, 1, -1, METAL);         // 右侧镀铬排气管
+
+  const group = new THREE.Group();
+  const bodyMesh = v.mesh(solidMat, 0.02);
+  const sc = 0.34;
+  bodyMesh.scale.setScalar(sc);
+  bodyMesh.position.set(-0.5 * sc, 0.02, -0.5 * sc);
+  group.add(bodyMesh);
+
+  // 前后双正圆宽胎 + 亮银轮毂
+  const tireGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.28, 14);
+  tireGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.31, 8);
+  rimGeo.rotateZ(Math.PI / 2);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x161920, roughness: 0.88 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.28, metalness: 0.65 });
+  const wheels = [];
+  for (const wz of [1.02, -0.96]) {
+    const wg = new THREE.Group();
+    wg.add(new THREE.Mesh(tireGeo, tireMat), new THREE.Mesh(rimGeo, rimMat));
+    wg.position.set(0, 0.42, wz);
+    group.add(wg);
+    wheels.push(wg);
+  }
+
+  // 可转向车把总成（双前叉减震 + 宽把横杆 + 握把 + 透明运动小风挡 + 仪表灯条 + 实体前圆灯）
+  const handlebar = new THREE.Group();
+  handlebar.position.set(0, 1.38, 0.68);
+  const forkMat = new THREE.MeshStandardMaterial({ color: METAL, roughness: 0.32, metalness: 0.68 });
+  const gripMat = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.6 });
+  const forkGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.98, 6);
+  for (const fx of [-0.18, 0.18]) {
+    const fork = new THREE.Mesh(forkGeo, forkMat);
+    fork.position.set(fx, -0.48, 0.16);
+    fork.rotation.x = -0.32;
+    handlebar.add(fork);
+  }
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.075, 0.075), gripMat);
+  bar.position.set(0, 0.06, -0.02);
+  const gripL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.095, 0.095), new THREE.MeshStandardMaterial({ color: BODY, roughness: 0.45 }));
+  gripL.position.set(-0.46, 0.06, -0.04);
+  const gripR = gripL.clone();
+  gripR.position.x = 0.46;
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0x90e0ef,
+    transparent: true,
+    opacity: 0.36,
+    roughness: 0.12,
+    metalness: 0.18,
+    depthWrite: false,
+  });
+  const windscreen = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.34, 0.06), screenMat);
+  windscreen.position.set(0, 0.24, 0.14);
+  windscreen.rotation.x = -0.42;
+  const dashLedMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const dashLed = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.035), dashLedMat);
+  dashLed.position.set(0, 0.13, 0.06);
+  const headLamp = new THREE.Mesh(
+    new THREE.BoxGeometry(0.26, 0.22, 0.14),
+    new THREE.MeshBasicMaterial({ color: 0xfff5b8 }),
+  );
+  headLamp.position.set(0, -0.08, 0.26);
+  handlebar.add(bar, gripL, gripR, windscreen, dashLed, headLamp);
+  group.add(handlebar);
+
+  // 红色动能回收尾灯
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0x660000 });
+  const tailLamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.1), tailMat);
+  tailLamp.position.set(0, 1.18, -1.26);
+  group.add(tailLamp);
+
+  group.visible = false;
+  return { group, bodyMesh, wheels, handlebar, tailMat, dashLedMat, screenMat };
 }
 
 export class TuanPlayer {
@@ -426,33 +480,12 @@ export class TuanPlayer {
 
     this.car = buildSportsCar(solidMat);
     this.root.add(this.car.group);
-    this.root.add(this.car.headLight.anchor);
 
-    // 直升机低空地面/屋顶着陆辅助光环（低于 28m 自动投射到正下方表面，帮助第一视角精准降落）
-    this.landingRing = new THREE.Group();
-    this.landingOuterMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.52,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const ringOuter = new THREE.Mesh(new THREE.RingGeometry(1.45, 1.85, 24), this.landingOuterMat);
-    ringOuter.rotation.x = -Math.PI / 2;
-    const ringInner = new THREE.Mesh(
-      new THREE.RingGeometry(0.45, 0.65, 16),
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.55,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    ringInner.rotation.x = -Math.PI / 2;
-    this.landingRing.add(ringOuter, ringInner);
-    this.landingRing.visible = false;
-    scene.add(this.landingRing);
+    this.moto = buildMotorcycle(solidMat);
+    this.root.add(this.moto.group);
+    this.landVehicleStyle = 'car'; // 'car' | 'moto'
+    this.motoLean = 0;
+    this.motoWheelie = 0;
 
     // 右手随身烟花挂点（独立于换肤网格，换装永不丢失）
     this.fireworkHolder = new THREE.Group();
@@ -566,6 +599,7 @@ export class TuanPlayer {
     this.camYaw = 0;
     this.camPitch = 0.14;
     this.camDist = 15;
+    this.mobileLandscapeCamScale = 1.0; // 手机横屏自动拉近跟拍比例（由 DamingLakeGame.resize 同步）
     this.armed = false;          // 持枪状态：平滑切换越肩第三人称战斗视角（人物偏左下，绝不遮挡准星）
     this.aimBlend = 0;           // 0 = 漫游居中视角, 1 = 越肩射击视角
     this.manualLookCooldown = 0; // 玩家主动拖动镜头后暂缓跑车自动回正，绝不抢镜头！
@@ -574,6 +608,56 @@ export class TuanPlayer {
   }
 
   get flying() { return this.inHeli || this.parachuting; }
+  get inMoto() { return this.inCar && this.landVehicleStyle === 'moto'; }
+
+  _syncLandVehicleVisibility() {
+    this.car.group.visible = this.inCar && this.landVehicleStyle !== 'moto';
+    this.moto.group.visible = this.inCar && this.landVehicleStyle === 'moto';
+  }
+
+  _findFreeCarSpot(minRadius, maxRadius, step, useMoto, checkBridge = true) {
+    for (let r = minRadius; r <= maxRadius; r += step) {
+      for (let i = 0; i < 8; i++) {
+        const ang = (i * Math.PI) / 4;
+        const cx = this.pos.x + Math.cos(ang) * r;
+        const cz = this.pos.z + Math.sin(ang) * r;
+        const t = sampleTerrain(cx, cz);
+        const bh = checkBridge ? getBridgeHeight(cx, cz) : null;
+        const cy = bh !== null ? bh : t.height;
+        if (t.isWater && bh === null) continue;
+        if (checkBridge && Math.abs(cy - this.pos.y) > 1.2) continue;
+        if (!this._carCollidesAt(cx, cy + (checkBridge ? 0 : 0.08), cz, this.yaw, 0, useMoto)) {
+          return { x: cx, y: cy, z: cz };
+        }
+      }
+    }
+    return null;
+  }
+
+  setLandVehicleStyle(style) {
+    const next = style === 'moto' ? 'moto' : 'car';
+    if (next === this.landVehicleStyle) return true;
+    // 从窄身摩托切回宽体跑车时，若贴近障碍物则自动微调寻位防卡模
+    if (this.inCar && next === 'car' && this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, this.yaw, 0, false)) {
+      const spot = this._findFreeCarSpot(0.8, 3.0, 0.7, false, true);
+      if (!spot) return false;
+      this.pos.set(spot.x, spot.y, spot.z);
+    }
+    this.landVehicleStyle = next;
+    this.motoLean = 0;
+    this.motoWheelie = 0;
+    this.driftSlip = 0;
+    this.car.group.rotation.set(0, 0, 0);
+    this.moto.group.rotation.set(0, 0, 0);
+    this._syncLandVehicleVisibility();
+    return true;
+  }
+
+  toggleLandVehicleStyle() {
+    const next = this.landVehicleStyle === 'moto' ? 'car' : 'moto';
+    const ok = this.setLandVehicleStyle(next);
+    return { ok, style: this.landVehicleStyle };
+  }
 
   getStatusText() {
     if (this.activeRideId) {
@@ -599,7 +683,7 @@ export class TuanPlayer {
     }
     if (this.inHeli) return '🚁 驾驶直升机';
     if (this.parachuting) return '🪂 降落伞滑翔中';
-    if (this.inCar) return '🏎️ 敞篷跑车狂飙';
+    if (this.inCar) return this.inMoto ? '🏍️ 体素摩托压弯穿行' : '🏎️ 敞篷跑车狂飙';
     if (this.inBoat) return this.boatStyle === 'swan' ? '🦢 天鹅脚踏船游湖中' : '🛶 四人游湖船划桨中';
     if (this.swimming) return '🏊 湖中畅游中';
     return '🐾 漫步中';
@@ -713,14 +797,15 @@ export class TuanPlayer {
     this.swanBoat.group.visible = false;
     this.inHeli = false; this.heli.group.visible = false;
     this.heliHoverBraking = false;
-    if (this.landingRing) this.landingRing.visible = false;
     this.parachuting = false; this.parachute.visible = false;
     this.paraDeployTimer = 0;
-    this.inCar = false; this.car.group.visible = false;
-    if (this.car?.headlightCones) this.car.headlightCones.visible = false;
+    this.inCar = false;
+    this.car.group.visible = false;
+    this.moto.group.visible = false;
+    this.motoLean = 0;
+    this.motoWheelie = 0;
     this.carRearLook = false;
     this.fpEyeYInit = false;
-    if (this.car?.headLight) this.car.headLight.intensity = 0;
     this.ridingBus = null;
     this.ridingFerrisCabin = -1;
     this.ridingCruise = null;
@@ -755,7 +840,6 @@ export class TuanPlayer {
       this.inHeli = false;
       this.heli.group.visible = false;
       this.heliHoverBraking = false;
-      if (this.landingRing) this.landingRing.visible = false;
       // 高度超过 5.5 米跳机 -> 先经历 0.36s 自由落体再张开降落伞缓缓飘落！
       if (this.pos.y > 5.5) {
         this.parachuting = true;
@@ -1008,13 +1092,13 @@ export class TuanPlayer {
     }
   }
 
-  // 跑车真实有向车身包络碰撞检测（9 点车体轮廓 × 2 层高度：防穿树、防穿人、防穿车、防穿房子！）
-  _carCollidesAt(cx, cy, cz, yaw = this.yaw, shrink = 0) {
+  // 陆地载具真实有向车身包络碰撞检测（9 点轮廓 × 2 层高度：跑车宽稳，摩托窄体灵活穿小径！）
+  _carCollidesAt(cx, cy, cz, yaw = this.yaw, shrink = 0, useMoto = this.inMoto) {
     const collider = this.collider;
     const dyn = this.dynamicObstacleAt;
     if (!collider && !dyn) return false;
-    const hw = Math.max(0.45, 1.12 - shrink);
-    const hl = Math.max(0.75, 2.06 - shrink);
+    const hw = Math.max(0.32, (useMoto ? 0.54 : 1.12) - shrink);
+    const hl = Math.max(0.55, (useMoto ? 1.16 : 2.06) - shrink);
     const sinY = Math.sin(yaw);
     const cosY = Math.cos(yaw);
     // 局部坐标：fwd = (sinY, cosY), right = (cosY, -sinY)
@@ -1041,38 +1125,33 @@ export class TuanPlayer {
     return false;
   }
 
-  // 一键复位跑车（和平精英/刺激战场防卡死脱困，基于完整车身包络寻找完全无碰撞路面）
+  // 一键复位跑车（防卡死脱困，基于完整车身包络寻找周边无碰撞路面）
   resetCarPosition() {
     if (!this.inCar) return;
     this.carSpeed = 0;
     this.velY = 0;
-    // 在周边 14m 内寻找无碰撞平整路面
-    for (let r = 2; r <= 14; r += 2) {
-      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
-        const nx = this.pos.x + Math.cos(a) * r;
-        const nz = this.pos.z + Math.sin(a) * r;
-        const t = sampleTerrain(nx, nz);
-        if (!t.isWater && !this._carCollidesAt(nx, t.height + 0.08, nz, this.yaw)) {
-          this.pos.set(nx, t.height, nz);
-          return;
-        }
-      }
+    const spot = this._findFreeCarSpot(2, 14, 2, this.inMoto, false);
+    if (spot) {
+      this.pos.set(spot.x, spot.y, spot.z);
+      return;
     }
     this.pos.y += 2;
   }
 
-  // 切换敞篷小跑车（R 键）
+  // 切换陆地座驾（R 键：召唤/下车，自动沿用上次选择的敞篷跑车或体素摩托）
   toggleCar() {
     if (this.inCar) {
       this.inCar = false;
       this.car.group.visible = false;
+      this.moto.group.visible = false;
       this.car.group.rotation.set(0, 0, 0);
-      if (this.car.headLight) this.car.headLight.intensity = 0;
-      if (this.car.headlightCones) this.car.headlightCones.visible = false;
+      this.moto.group.rotation.set(0, 0, 0);
       this.carSpeed = 0;
       this.drifting = false;
       this.driftTime = 0;
       this.miniBoostTimer = 0;
+      this.motoLean = 0;
+      this.motoWheelie = 0;
       return false;
     }
     if (this.sittingSeat) {
@@ -1090,38 +1169,19 @@ export class TuanPlayer {
     ) {
       return false;
     }
-    // 校验当前位置是否足够容纳完整跑车车身（贴墙/贴树时自动微调至 4m 内最近空旷路面，室内/狭小空间拒绝召车防穿墙）
-    let spawnX = this.pos.x;
-    let spawnY = this.pos.y;
-    let spawnZ = this.pos.z;
-    if (this._carCollidesAt(spawnX, spawnY, spawnZ, this.yaw)) {
-      let found = false;
-      for (let r = 1.2; r <= 4.2 && !found; r += 1.0) {
-        for (let i = 0; i < 8; i++) {
-          const ang = (i * Math.PI) / 4;
-          const cx = this.pos.x + Math.cos(ang) * r;
-          const cz = this.pos.z + Math.sin(ang) * r;
-          const t = sampleTerrain(cx, cz);
-          const bh = getBridgeHeight(cx, cz);
-          const cy = bh !== null ? bh : t.height;
-          if (t.isWater && bh === null) continue;
-          if (Math.abs(cy - this.pos.y) > 1.2) continue;
-          if (!this._carCollidesAt(cx, cy, cz, this.yaw)) {
-            spawnX = cx;
-            spawnY = cy;
-            spawnZ = cz;
-            found = true;
-            break;
-          }
-        }
-      }
-      if (!found) return false;
+    const useMoto = this.landVehicleStyle === 'moto';
+    // 校验当前位置是否足够容纳车身（贴墙/贴树时自动微调至 4m 内最近空旷路面，室内/狭小空间拒绝召车防穿墙）
+    let spawn = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+    if (this._carCollidesAt(spawn.x, spawn.y, spawn.z, this.yaw, 0, useMoto)) {
+      const spot = this._findFreeCarSpot(1.0, 4.2, 0.9, useMoto, true);
+      if (!spot) return false;
+      spawn = spot;
     }
     this._clearVehicles();
-    this.pos.set(spawnX, spawnY, spawnZ);
+    this.pos.set(spawn.x, spawn.y, spawn.z);
     this.inCar = true;
-    this.car.group.visible = true;
-    this.carSpeed = 0; // 刺激战场手感：上车静止，按住前进才出发，稳稳可控！
+    this._syncLandVehicleVisibility();
+    this.carSpeed = 0; // 单踏板手感：上车静止，按住油门即走，松手即停！
     if (this.firstPerson) {
       this.camYaw = this.yaw + Math.PI;
       this.camPitch = THREE.MathUtils.clamp(this.camPitch ?? 0.06, -0.3, 0.2);
@@ -1158,7 +1218,15 @@ export class TuanPlayer {
     if (this.ridingBus) return { type: 'bus', canAct: true, label: '按 F 键下观光车 · B 键切车速' };
     if (this.inHeli) return { type: 'heli', canAct: false, label: 'WASD 巡航 · Space 爬升 · C 下降 · Shift 悬停刹车 · V 切视角 · G 跳伞' };
     if (this.parachuting) return { type: 'para', canAct: false, label: '🪂 降落伞滑翔中！用 WASD 调整降落方位，稳稳降落' };
-    if (this.inCar) return { type: 'car', canAct: false, label: 'W/S 油门倒车 · A/D 转向 · Shift 氮气 · Space 漂移 · Q 后视 · V 切视角 · R 下车' };
+    if (this.inCar) {
+      return {
+        type: 'car',
+        canAct: false,
+        label: this.inMoto
+          ? '按住 W 前进（松手自动停稳）· A/D 压弯转向 · Shift 氮气 · Space 压弯 · B 换跑车 · R 下车'
+          : '按住 W 前进（松手自动停稳）· A/D 转向 · Shift 氮气 · Space 漂移 · B 换摩托 · R 下车',
+      };
+    }
 
     // 靠近巡航中的双层大画舫（主湖明湖画舫 / 小东湖鹊华画舫）-> 可登船游湖！
     const nearCruise = this._findNearbyCruise();
@@ -1413,6 +1481,274 @@ export class TuanPlayer {
    * @param {number} [nightFactor]
    * @param {{ joyX: number, joyY: number } | null} [joy]
    */
+  _tryCarMove(tx, tz) {
+    if (!this._carCollidesAt(tx, this.pos.y, tz, this.yaw)) {
+      this.pos.x = tx;
+      this.pos.z = tz;
+      return true;
+    }
+    // 允许平滑驶上 1 格体素矮台阶/驳岸过渡（<= 1.05m），墙体/树干/行人/车辆仍被严格拦截
+    if (!this._carCollidesAt(tx, this.pos.y + 1.05, tz, this.yaw)) {
+      this.pos.x = tx;
+      this.pos.z = tz;
+      this.pos.y += 1.05;
+      return true;
+    }
+    return false;
+  }
+
+  _stepCar(dt, keys, joy) {
+    const isMoto = this.inMoto;
+    const joyX = joy && Math.abs(joy.joyX) > 0.08 ? joy.joyX : 0;
+    const joyY = joy && Math.abs(joy.joyY) > 0.14 ? joy.joyY : 0;
+    const gas = keys['KeyW'] || keys['ArrowUp'] || keys['CarGas'] || joyY > 0;
+    const rev = keys['KeyS'] || keys['ArrowDown'] || keys['CarBrake'] || joyY < 0;
+    const steerL = keys['KeyA'] || keys['ArrowLeft'] || keys['CarLeft'];
+    const steerR = keys['KeyD'] || keys['ArrowRight'] || keys['CarRight'];
+    const boost = keys['ShiftLeft'] || keys['ShiftRight'] || keys['CarBoost'];
+    const handbrake = keys['Space'] || keys['CarDrift'];
+    const keySteer = (steerR ? 1 : 0) - (steerL ? 1 : 0);
+    const steer = keySteer !== 0 ? keySteer : THREE.MathUtils.clamp(joyX, -1, 1);
+    this.carSteerSmooth = THREE.MathUtils.lerp(this.carSteerSmooth, steer, Math.min(1, dt * (isMoto ? 13 : 11)));
+    this.carRearLook = !!(this.firstPerson && keys['KeyQ']);
+
+    const wasDrifting = this.drifting;
+    this.drifting = !!(handbrake && Math.abs(steer) > 0.15 && this.carSpeed > 6.5);
+    if (this.drifting) {
+      this.driftTime += dt;
+    } else {
+      if (wasDrifting && this.driftTime >= 0.26 && this.carSpeed > 6) {
+        this.miniBoostTimer = 0.78;
+        this.carSpeed = Math.min(isMoto ? 37 : 35, this.carSpeed + (isMoto ? 7.2 : 6.5));
+      }
+      this.driftTime = 0;
+    }
+    if (this.miniBoostTimer > 0) {
+      this.miniBoostTimer = Math.max(0, this.miniBoostTimer - dt);
+    }
+
+    const boosting = !!(boost && !rev) || this.miniBoostTimer > 0;
+    const maxFwd = isMoto
+      ? (boost ? 37 : this.miniBoostTimer > 0 ? 33.5 : 24.5)
+      : (boost ? 34 : this.miniBoostTimer > 0 ? 31 : 22);
+    const maxRev = isMoto ? -9 : -11;
+    const regenStopping = !gas && !boosting && !rev && Math.abs(this.carSpeed) > 0.55;
+    const braking = (rev && this.carSpeed > 0.5) || (handbrake && !this.drifting) || regenStopping;
+    const tailHex = braking ? 0xff1a1a : 0x660000;
+    this.car.tailMat.color.setHex(tailHex);
+    if (this.moto?.tailMat) this.moto.tailMat.color.setHex(tailHex);
+    this.nitroTimer = boosting ? 0.2 : 0;
+    const targetPitchKick = braking ? 0.03 : boosting ? -0.028 : (gas && this.carSpeed < maxFwd - 2 ? -0.014 : 0);
+    this.carPitchKick = THREE.MathUtils.lerp(this.carPitchKick, targetPitchKick, Math.min(1, dt * 8));
+
+    if (this.drifting) {
+      this.carSpeed = Math.max(isMoto ? 11.5 : 10.5, this.carSpeed - 6.8 * dt);
+    } else if (handbrake && this.carSpeed > 1.5) {
+      this.carSpeed = Math.max(0, this.carSpeed - 36 * dt);
+    } else if (gas || boosting) {
+      const accel = isMoto
+        ? (boost ? 29 : this.miniBoostTimer > 0 ? 25 : 19.5)
+        : (boost ? 24 : this.miniBoostTimer > 0 ? 22 : 16);
+      if (this.carSpeed < maxFwd) this.carSpeed = Math.min(maxFwd, this.carSpeed + accel * dt);
+      else this.carSpeed = THREE.MathUtils.lerp(this.carSpeed, maxFwd, dt * 3.5);
+    } else if (rev) {
+      const decel = this.carSpeed > 0 ? 38 : 13;
+      this.carSpeed = Math.max(maxRev, this.carSpeed - decel * dt);
+    } else {
+      // 强动能回收单踏板：松开油门约 0.5s 稳稳停住
+      if (this.carSpeed > 0) {
+        const regen = (isMoto ? 38 : 34) + this.carSpeed * 1.15;
+        this.carSpeed = Math.max(0, this.carSpeed - regen * dt);
+      } else if (this.carSpeed < 0) {
+        this.carSpeed = Math.min(0, this.carSpeed + 30 * dt);
+      }
+      if (Math.abs(this.carSpeed) < 0.2) this.carSpeed = 0;
+    }
+
+    const baseCruise = isMoto ? 24.5 : 22;
+    const topSpd = isMoto ? 37 : 34;
+    const targetBar = boosting ? Math.min(100, 35 + (Math.abs(this.carSpeed) / topSpd) * 65) : Math.min(72, (Math.abs(this.carSpeed) / baseCruise) * 72);
+    this.nitro = THREE.MathUtils.lerp(this.nitro, targetBar, Math.min(1, dt * 6));
+
+    const prevCarYaw = this.yaw;
+    const turnRate = isMoto
+      ? (this.drifting ? 3.15 : (2.55 - Math.min(0.68, Math.abs(this.carSpeed) * 0.018)))
+      : (this.drifting ? 2.75 : (2.15 - Math.min(0.75, Math.abs(this.carSpeed) * 0.02)));
+    const minSteerFloor = (gas || boosting || rev) ? 0.34 : 0.06;
+    const steerFactor = Math.min(1, Math.max(minSteerFloor, Math.abs(this.carSpeed) / 1.8));
+    if (steer !== 0 && steerFactor > 0.05 && (Math.abs(this.carSpeed) > 0.15 || gas || boosting || rev)) {
+      const dirSign = this.carSpeed < -0.15 || (rev && this.carSpeed <= 0.15) ? -1 : 1;
+      const candYaw = this.yaw - steer * turnRate * steerFactor * dt * dirSign;
+      const alreadyStuck = this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, this.yaw);
+      if (alreadyStuck || !this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, candYaw)) {
+        this.yaw = candYaw;
+      }
+    }
+    if (this.firstPerson) {
+      this.camYaw += this.yaw - prevCarYaw;
+    }
+    this.driftSlip = THREE.MathUtils.lerp(this.driftSlip, !isMoto && this.drifting ? -steer * 0.28 : 0, Math.min(1, dt * 10));
+    this.car.group.rotation.y = this.driftSlip;
+
+    // 摩托压弯侧倾（±22°）与加速轻翘头
+    const targetLean = isMoto
+      ? THREE.MathUtils.clamp(
+          steer * Math.min(1, Math.abs(this.carSpeed) / 9) * (this.drifting ? 0.42 : 0.34) * (this.carSpeed >= 0 ? 1 : -0.35),
+          -0.42,
+          0.42,
+        )
+      : 0;
+    this.motoLean = THREE.MathUtils.lerp(this.motoLean, targetLean, Math.min(1, dt * 10));
+    const targetWheelie = isMoto
+      ? (boosting && this.carSpeed > 4 ? -0.13 : gas && this.carSpeed < 10 && this.carSpeed > 0.5 ? -0.055 : 0)
+      : 0;
+    this.motoWheelie = THREE.MathUtils.lerp(this.motoWheelie, targetWheelie, Math.min(1, dt * 8));
+    this.moto.group.rotation.z = this.motoLean;
+
+    // 连续子步推进 + 9 点有向车身碰撞
+    const totalStepX = Math.sin(this.yaw) * this.carSpeed * dt;
+    const totalStepZ = Math.cos(this.yaw) * this.carSpeed * dt;
+    const totalDist = Math.hypot(totalStepX, totalStepZ);
+    const subSteps = totalDist > 0.42 ? Math.min(8, Math.ceil(totalDist / 0.4)) : 1;
+    const subDx = totalStepX / subSteps;
+    const subDz = totalStepZ / subSteps;
+    const subDt = dt / subSteps;
+
+    let hitWall = false;
+    let hitPointX = this.pos.x;
+    let hitPointZ = this.pos.z;
+    let scraped = false;
+
+    for (let si = 0; si < subSteps; si++) {
+      const nx = THREE.MathUtils.clamp(this.pos.x + subDx, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
+      const nz = THREE.MathUtils.clamp(this.pos.z + subDz, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
+
+      // 1) 拱桥平滑弧面追踪
+      const nextBH = getBridgeHeight(nx, nz);
+      if (nextBH !== null && Math.abs(nextBH - this.pos.y) <= 2.4 && !this._carCollidesAt(nx, nextBH + 0.16, nz, this.yaw)) {
+        this.pos.x = nx;
+        this.pos.z = nz;
+        this.pos.y = THREE.MathUtils.lerp(this.pos.y, nextBH, Math.min(1, subDt * 18));
+        this.velY = 0;
+        continue;
+      }
+
+      // 2) 完整车身推进 / X-Z 擦墙滑动 / 被移动车辆挤压时的缩窄脱困
+      if (this._tryCarMove(nx, nz)) continue;
+      const okX = Math.abs(subDx) > 1e-5 && this._tryCarMove(nx, this.pos.z);
+      const okZ = Math.abs(subDz) > 1e-5 && this._tryCarMove(this.pos.x, nz);
+      if (okX || okZ) {
+        scraped = true;
+        continue;
+      }
+      const curOverlapped = this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, this.yaw);
+      if (curOverlapped && !this._carCollidesAt(nx, this.pos.y, nz, this.yaw, 0.35)) {
+        this.pos.x = nx;
+        this.pos.z = nz;
+        continue;
+      }
+      hitWall = true;
+      hitPointX = this.pos.x + Math.sin(this.yaw) * (this.carSpeed >= 0 ? 2.1 : -2.1);
+      hitPointZ = this.pos.z + Math.cos(this.yaw) * (this.carSpeed >= 0 ? 2.1 : -2.1);
+      break;
+    }
+
+    if (scraped && Math.abs(this.carSpeed) > 3) {
+      this.carSpeed *= Math.max(0.7, 1 - 2.6 * dt);
+      if (Math.abs(this.carSpeed) > 9) {
+        this.pendingImpactShake = Math.max(this.pendingImpactShake, 0.018);
+      }
+    }
+
+    if (hitWall) {
+      const impactSpd = Math.abs(this.carSpeed);
+      if (impactSpd > 3.5) {
+        for (let k = 0; k < 5; k++) {
+          this._spawnFx(hitPointX, this.pos.y + 0.95, hitPointZ, k % 2 ? 0xffe066 : 0xe2e8f0, 2.3, 0.24);
+        }
+        const norm = THREE.MathUtils.clamp((impactSpd - 3) / 26, 0.22, 1);
+        this.pendingImpactShake = Math.max(this.pendingImpactShake, 0.04 + norm * 0.11);
+        this.pendingImpactIntensity = Math.max(this.pendingImpactIntensity, norm);
+        this.carSpeed = -Math.sign(this.carSpeed) * Math.min(4.2, impactSpd * 0.22);
+      } else {
+        this.carSpeed = 0;
+      }
+    }
+
+    const curBH = getBridgeHeight(this.pos.x, this.pos.z);
+    if (curBH !== null && Math.abs(curBH - this.pos.y) <= 1.2) {
+      this.pos.y = curBH;
+      this.velY = 0;
+    } else if (this.collider.hasGroundSupport(this.pos.x, this.pos.y, this.pos.z, 0.72) && this.velY <= 0) {
+      this.velY = 0;
+    } else {
+      this.velY -= 24 * dt;
+      const ny = this.pos.y + this.velY * dt;
+      if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.72, 1.3)) {
+        this.pos.y = Math.floor(ny) + 1;
+        for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3); iter++) {
+          this.pos.y += 1;
+        }
+        this.velY = 0;
+      } else {
+        this.pos.y = ny;
+      }
+    }
+
+    const probeLen = isMoto ? 1.15 : 1.8;
+    const frontX = this.pos.x + Math.sin(this.yaw) * probeLen, frontZ = this.pos.z + Math.cos(this.yaw) * probeLen;
+    const backX = this.pos.x - Math.sin(this.yaw) * probeLen, backZ = this.pos.z - Math.cos(this.yaw) * probeLen;
+    const hF = getBridgeHeight(frontX, frontZ) ?? sampleTerrain(frontX, frontZ).height;
+    const hB = getBridgeHeight(backX, backZ) ?? sampleTerrain(backX, backZ).height;
+    const targetCarPitch = (hF > 0 && hB > 0) ? THREE.MathUtils.clamp(-Math.atan2(hF - hB, probeLen * 2), -0.35, 0.35) : 0;
+    this.car.group.rotation.x = THREE.MathUtils.lerp(this.car.group.rotation.x, targetCarPitch, Math.min(1, dt * 10));
+    this.moto.group.rotation.x = THREE.MathUtils.lerp(this.moto.group.rotation.x, targetCarPitch + this.motoWheelie, Math.min(1, dt * 10));
+
+    const terr = sampleTerrain(this.pos.x, this.pos.z);
+    const onBridge = getBridgeHeight(this.pos.x, this.pos.z) !== null && this.pos.y > 1.2;
+    if (terr.isWater && !onBridge && this.pos.y < 0.2) {
+      this.inCar = false;
+      this.car.group.visible = false;
+      this.moto.group.visible = false;
+      this.car.group.rotation.set(0, 0, 0);
+      this.moto.group.rotation.set(0, 0, 0);
+      this.motoLean = 0;
+      this.motoWheelie = 0;
+      this.carSpeed = 0;
+      this.swimming = true;
+      this.pos.y = -0.35;
+    }
+
+    this.speed = Math.abs(this.carSpeed);
+    const bx = this.pos.x - Math.sin(this.yaw) * (isMoto ? 1.35 : 2.2), bz = this.pos.z - Math.cos(this.yaw) * (isMoto ? 1.35 : 2.2);
+    if (boosting) {
+      this._spawnFx(bx, this.pos.y + 0.45, bz, Math.random() < 0.5 ? 0x38bdf8 : 0xffe066, 0.5, 0.38);
+    } else if (this.drifting) {
+      this._spawnFx(bx, this.pos.y + 0.2, bz, 0xf1f5f9, 1.0, 0.34);
+    } else if (this.speed > 10 && Math.random() < 0.35) {
+      this._spawnFx(bx, this.pos.y + 0.25, bz, 0xd9d2c5, 0.8, 0.24);
+    }
+
+    if (this.manualLookCooldown > 0) {
+      this.manualLookCooldown = Math.max(0, this.manualLookCooldown - dt);
+    } else if (this.firstPerson) {
+      if (this.speed > 0.6) {
+        const followYaw = this.yaw + Math.PI;
+        let camDiff = followYaw - this.camYaw;
+        while (camDiff > Math.PI) camDiff -= Math.PI * 2;
+        while (camDiff < -Math.PI) camDiff += Math.PI * 2;
+        this.camYaw += camDiff * Math.min(1, dt * 5.2);
+      }
+    } else if (this.speed > 2) {
+      const followYaw = this.carSpeed >= 0 ? (this.yaw + Math.PI) : this.yaw;
+      let camDiff = followYaw - this.camYaw;
+      while (camDiff > Math.PI) camDiff -= Math.PI * 2;
+      while (camDiff < -Math.PI) camDiff += Math.PI * 2;
+      this.camYaw += camDiff * Math.min(1, dt * 2.4);
+    }
+  }
+
+  /** @param {{ joyX: number, joyY: number } | null} [joy] */
   update(dt, keys, t, camera, nightFactor = 0, joy = null) {
     // 0. 正在乘坐双层大画舫（明湖画舫 / 鹊华画舫）游湖！
     if (this.ridingCruise) {
@@ -1557,29 +1893,15 @@ export class TuanPlayer {
         this.inHeli = false;
         this.heliHoverBraking = false;
         this.heli.group.visible = false;
-        if (this.landingRing) this.landingRing.visible = false;
         this.velX = this.velY = this.velZ = 0;
       }
 
-      // 计算实时离地/离屋顶高度 AGL + 更新低空着陆辅助光环 + 低空掠水下洗水花
+      // 计算实时离地/离屋顶高度 AGL + 低空掠水下洗水花（已移除多余地面着陆圆圈）
       if (this.inHeli) {
         const terrBelow = sampleTerrain(this.pos.x, this.pos.z);
         const structGround = this.collider ? this.collider.findGroundBelow(this.pos.x, this.pos.z, this.pos.y + 0.4) : -1;
         const surfY = terrBelow.isWater ? Math.max(0.12, structGround) : Math.max(terrBelow.height, structGround);
         this.heliAgl = Math.max(0, this.pos.y - surfY);
-        if (this.landingRing) {
-          const showRing = this.heliAgl < 28 && this.heliAgl > 0.2;
-          this.landingRing.visible = showRing;
-          if (showRing) {
-            this.landingRing.position.set(this.pos.x, surfY + 0.14, this.pos.z);
-            const readyToLand = this.heliAgl < 7.5 && this.speed < 8;
-            const pulse = 1 + Math.sin(t * (readyToLand ? 7 : 3.5)) * 0.08;
-            const distScale = THREE.MathUtils.clamp(0.75 + this.heliAgl * 0.035, 0.75, 1.65);
-            this.landingRing.scale.setScalar(distScale * pulse);
-            this.landingOuterMat.color.setHex(readyToLand ? 0x34d399 : 0x38bdf8);
-            this.landingOuterMat.opacity = readyToLand ? 0.72 : THREE.MathUtils.clamp(0.55 - this.heliAgl * 0.014, 0.18, 0.55);
-          }
-        }
         // 低空掠过湖面时产生环状下洗气流白浪花
         if (terrBelow.isWater && structGround < 0.2 && this.pos.y < 6.8 && Math.random() < 0.55) {
           const ang = Math.random() * Math.PI * 2;
@@ -1659,253 +1981,9 @@ export class TuanPlayer {
       }
     }
 
-    // 4. 《刺激战场 / 和平精英》经典载具驾驶物理：
-    // 手动油门（前进 72km/h、按住加速 118km/h、松开滑行、后退顺畅倒车、X/Z 分轴滑动绝不卡死！）
+    // 4. 单踏板动能回收陆地驾驶（跑车 & 摩托）
     else if (this.inCar) {
-      const joyX = joy && Math.abs(joy.joyX) > 0.08 ? joy.joyX : 0;
-      const joyY = joy && Math.abs(joy.joyY) > 0.14 ? joy.joyY : 0;
-      const gas = keys['KeyW'] || keys['ArrowUp'] || keys['CarGas'] || joyY > 0;
-      const rev = keys['KeyS'] || keys['ArrowDown'] || keys['CarBrake'] || joyY < 0;
-      const steerL = keys['KeyA'] || keys['ArrowLeft'] || keys['CarLeft'];
-      const steerR = keys['KeyD'] || keys['ArrowRight'] || keys['CarRight'];
-      const boost = keys['ShiftLeft'] || keys['ShiftRight'] || keys['CarBoost'];
-      const handbrake = keys['Space'] || keys['CarDrift'];
-      const keySteer = (steerR ? 1 : 0) - (steerL ? 1 : 0);
-      const steer = keySteer !== 0 ? keySteer : THREE.MathUtils.clamp(joyX, -1, 1);
-      this.carSteerSmooth = THREE.MathUtils.lerp(this.carSteerSmooth, steer, Math.min(1, dt * 11));
-      this.carRearLook = !!(this.firstPerson && keys['KeyQ']);
-
-      const wasDrifting = this.drifting;
-      this.drifting = !!(handbrake && Math.abs(steer) > 0.15 && this.carSpeed > 7);
-      if (this.drifting) {
-        this.driftTime += dt;
-      } else {
-        if (wasDrifting && this.driftTime >= 0.28 && this.carSpeed > 6) {
-          this.miniBoostTimer = 0.75;
-          this.carSpeed = Math.min(35, this.carSpeed + 6.5);
-        }
-        this.driftTime = 0;
-      }
-      if (this.miniBoostTimer > 0) {
-        this.miniBoostTimer = Math.max(0, this.miniBoostTimer - dt);
-      }
-
-      const boosting = !!(boost && !rev) || this.miniBoostTimer > 0;
-      const maxFwd = boost ? 34 : this.miniBoostTimer > 0 ? 31 : 22; // 正常 ~80km/h 舒适逛园，小喷 ~112km/h，氮气 ~122km/h！
-      const maxRev = -11;
-      const braking = (rev && this.carSpeed > 0.5) || (handbrake && !this.drifting);
-      this.car.tailMat.color.setHex(braking ? 0xff1111 : 0x660000);
-      this.nitroTimer = boosting ? 0.2 : 0;
-      const targetPitchKick = braking ? 0.032 : boosting ? -0.028 : (gas && this.carSpeed < maxFwd - 2 ? -0.014 : 0);
-      this.carPitchKick = THREE.MathUtils.lerp(this.carPitchKick, targetPitchKick, Math.min(1, dt * 8));
-
-      if (this.drifting) {
-        // QQ飞车式丝滑甩尾：轻微减速保速度，不死刹
-        this.carSpeed = Math.max(10.5, this.carSpeed - 7.5 * dt);
-      } else if (handbrake && this.carSpeed > 2) {
-        this.carSpeed = Math.max(0, this.carSpeed - 28 * dt);
-      } else if (gas || boosting) {
-        const accel = boost ? 24 : this.miniBoostTimer > 0 ? 22 : 15;
-        if (this.carSpeed < maxFwd) this.carSpeed = Math.min(maxFwd, this.carSpeed + accel * dt);
-        else this.carSpeed = THREE.MathUtils.lerp(this.carSpeed, maxFwd, dt * 3);
-      } else if (rev) {
-        // 先刹车至 0，再丝滑挂倒档倒退！
-        const decel = this.carSpeed > 0 ? 30 : 12;
-        this.carSpeed = Math.max(maxRev, this.carSpeed - decel * dt);
-      } else {
-        // 松开油门自然滑行减速至平稳停下
-        this.carSpeed *= Math.max(0, 1 - 1.6 * dt);
-        if (Math.abs(this.carSpeed) < 0.25) this.carSpeed = 0;
-      }
-
-      // 仪表盘底部涡轮推进条：随加速与实时车速动态响应，不限制持续加速
-      const targetBar = boosting ? Math.min(100, 35 + (Math.abs(this.carSpeed) / 34) * 65) : Math.min(72, (Math.abs(this.carSpeed) / 22) * 72);
-      this.nitro = THREE.MathUtils.lerp(this.nitro, targetBar, Math.min(1, dt * 6));
-
-      // 转向（支持低速灵活倒车入库与高速稳定转向；转向时校验车身不把车头/车尾甩进墙体或树干）
-      const prevCarYaw = this.yaw;
-      const turnRate = this.drifting ? 2.75 : (2.15 - Math.min(0.75, Math.abs(this.carSpeed) * 0.02));
-      const steerFactor = Math.min(1, Math.abs(this.carSpeed) / 2.2);
-      if (steer !== 0 && steerFactor > 0.05) {
-        const candYaw = this.yaw - steer * turnRate * steerFactor * dt * (this.carSpeed >= 0 ? 1 : -1);
-        const alreadyStuck = this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, this.yaw);
-        if (alreadyStuck || !this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, candYaw)) {
-          this.yaw = candYaw;
-        }
-      }
-      if (this.firstPerson) {
-        this.camYaw += this.yaw - prevCarYaw;
-      }
-      this.driftSlip = THREE.MathUtils.lerp(this.driftSlip, this.drifting ? -steer * 0.28 : 0, Math.min(1, dt * 10));
-      this.car.group.rotation.y = this.driftSlip;
-
-      // 连续子步推进 + 真实 9 点有向车身碰撞（彻底杜绝 122km/h 穿树、穿人、穿车、穿房子！）
-      const totalStepX = Math.sin(this.yaw) * this.carSpeed * dt;
-      const totalStepZ = Math.cos(this.yaw) * this.carSpeed * dt;
-      const totalDist = Math.hypot(totalStepX, totalStepZ);
-      const subSteps = totalDist > 0.42 ? Math.min(8, Math.ceil(totalDist / 0.4)) : 1;
-      const subDx = totalStepX / subSteps;
-      const subDz = totalStepZ / subSteps;
-      const subDt = dt / subSteps;
-
-      let hitWall = false;
-      let hitPointX = this.pos.x;
-      let hitPointZ = this.pos.z;
-      let scraped = false;
-
-      for (let si = 0; si < subSteps; si++) {
-        const nx = THREE.MathUtils.clamp(this.pos.x + subDx, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
-        const nz = THREE.MathUtils.clamp(this.pos.z + subDz, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
-
-        // 1) 优先拱桥平滑弧面追踪
-        const nextBH = getBridgeHeight(nx, nz);
-        let moved = false;
-        if (nextBH !== null && Math.abs(nextBH - this.pos.y) <= 2.4) {
-          if (!this._carCollidesAt(nx, nextBH + 0.16, nz, this.yaw)) {
-            this.pos.x = nx;
-            this.pos.z = nz;
-            this.pos.y = THREE.MathUtils.lerp(this.pos.y, nextBH, Math.min(1, subDt * 18));
-            this.velY = 0;
-            moved = true;
-          }
-        }
-
-        // 2) 完整有向车身推进 -> 小矮台阶（<=0.52m）-> X/Z 切向擦墙滑动
-        if (!moved) {
-          const tryMove = (tx, tz) => {
-            if (!this._carCollidesAt(tx, this.pos.y, tz, this.yaw)) {
-              this.pos.x = tx;
-              this.pos.z = tz;
-              return true;
-            }
-            // 允许平滑驶上 1 格体素矮台阶/驳岸过渡（<= 1.05m），但墙体/树干/行人与车辆均 >= 1.8m 仍会被严格拦截！
-            if (!this._carCollidesAt(tx, this.pos.y + 1.05, tz, this.yaw)) {
-              this.pos.x = tx;
-              this.pos.z = tz;
-              this.pos.y += 1.05;
-              return true;
-            }
-            return false;
-          };
-
-          if (tryMove(nx, nz)) {
-            moved = true;
-          } else {
-            const okX = Math.abs(subDx) > 1e-5 ? tryMove(nx, this.pos.z) : false;
-            const okZ = Math.abs(subDz) > 1e-5 ? tryMove(this.pos.x, nz) : false;
-            if (okX || okZ) {
-              scraped = true;
-              moved = true;
-            } else {
-              // 极端情况：被移动叮铛车挤入轻微重叠时，允许用缩窄包络脱出（绝不穿透实心墙）
-              const curOverlapped = this._carCollidesAt(this.pos.x, this.pos.y, this.pos.z, this.yaw);
-              if (curOverlapped && !this._carCollidesAt(nx, this.pos.y, nz, this.yaw, 0.35)) {
-                this.pos.x = nx;
-                this.pos.z = nz;
-                moved = true;
-              } else {
-                hitWall = true;
-                hitPointX = this.pos.x + Math.sin(this.yaw) * (this.carSpeed >= 0 ? 2.1 : -2.1);
-                hitPointZ = this.pos.z + Math.cos(this.yaw) * (this.carSpeed >= 0 ? 2.1 : -2.1);
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      if (scraped && Math.abs(this.carSpeed) > 3) {
-        // 擦墙/擦车顺滑摩擦减速 + 轻微抖动
-        this.carSpeed *= Math.max(0.7, 1 - 2.6 * dt);
-        if (Math.abs(this.carSpeed) > 9) {
-          this.pendingImpactShake = Math.max(this.pendingImpactShake, 0.018);
-        }
-      }
-
-      if (hitWall) {
-        const impactSpd = Math.abs(this.carSpeed);
-        if (impactSpd > 3.5) {
-          for (let k = 0; k < 5; k++) {
-            this._spawnFx(hitPointX, this.pos.y + 0.95, hitPointZ, k % 2 ? 0xffe066 : 0xe2e8f0, 2.3, 0.24);
-          }
-          const norm = THREE.MathUtils.clamp((impactSpd - 3) / 26, 0.22, 1);
-          this.pendingImpactShake = Math.max(this.pendingImpactShake, 0.04 + norm * 0.11);
-          this.pendingImpactIntensity = Math.max(this.pendingImpactIntensity, norm);
-          // 轻微真实弹性回弹，避免车头死贴墙体/树干卡住
-          this.carSpeed = -Math.sign(this.carSpeed) * Math.min(4.2, impactSpd * 0.22);
-        } else {
-          this.carSpeed = 0;
-        }
-      }
-
-      const curBH = getBridgeHeight(this.pos.x, this.pos.z);
-      if (curBH !== null && Math.abs(curBH - this.pos.y) <= 1.2) {
-        this.pos.y = curBH;
-        this.velY = 0;
-      } else if (this.collider.hasGroundSupport(this.pos.x, this.pos.y, this.pos.z, 0.72) && this.velY <= 0) {
-        this.velY = 0;
-      } else {
-        this.velY -= 24 * dt;
-        const ny = this.pos.y + this.velY * dt;
-        if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.72, 1.3)) {
-          this.pos.y = Math.floor(ny) + 1;
-          for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3); iter++) {
-            this.pos.y += 1;
-          }
-          this.velY = 0;
-        } else {
-          this.pos.y = ny;
-        }
-      }
-
-      // 上下桥坡度真实车身俯仰角
-      const frontX = this.pos.x + Math.sin(this.yaw) * 1.8, frontZ = this.pos.z + Math.cos(this.yaw) * 1.8;
-      const backX = this.pos.x - Math.sin(this.yaw) * 1.8, backZ = this.pos.z - Math.cos(this.yaw) * 1.8;
-      const hF = getBridgeHeight(frontX, frontZ) ?? sampleTerrain(frontX, frontZ).height;
-      const hB = getBridgeHeight(backX, backZ) ?? sampleTerrain(backX, backZ).height;
-      const targetCarPitch = (hF > 0 && hB > 0) ? THREE.MathUtils.clamp(-Math.atan2(hF - hB, 3.6), -0.35, 0.35) : 0;
-      this.car.group.rotation.x = THREE.MathUtils.lerp(this.car.group.rotation.x, targetCarPitch, Math.min(1, dt * 10));
-
-      const terr = sampleTerrain(this.pos.x, this.pos.z);
-      const onBridge = getBridgeHeight(this.pos.x, this.pos.z) !== null && this.pos.y > 1.2;
-      if (terr.isWater && !onBridge && this.pos.y < 0.2) {
-        this.inCar = false;
-        this.car.group.visible = false;
-        this.car.group.rotation.set(0, 0, 0);
-        this.carSpeed = 0;
-        this.swimming = true;
-        this.pos.y = -0.35;
-      }
-
-      this.speed = Math.abs(this.carSpeed);
-      const bx = this.pos.x - Math.sin(this.yaw) * 2.2, bz = this.pos.z - Math.cos(this.yaw) * 2.2;
-      if (boosting) {
-        this._spawnFx(bx, this.pos.y + 0.45, bz, Math.random() < 0.5 ? 0x38bdf8 : 0xffe066, 0.5, 0.38);
-      } else if (this.drifting) {
-        this._spawnFx(bx, this.pos.y + 0.2, bz, 0xf1f5f9, 1.0, 0.34);
-      } else if (this.speed > 10 && Math.random() < 0.35) {
-        this._spawnFx(bx, this.pos.y + 0.25, bz, 0xd9d2c5, 0.8, 0.24);
-      }
-
-      // 刺激战场沉浸车尾跟随（手动拖动看风景时暂停 1.6s，绝不抢镜头）
-      if (this.manualLookCooldown > 0) {
-        this.manualLookCooldown = Math.max(0, this.manualLookCooldown - dt);
-      } else if (this.firstPerson) {
-        // 第一视角驾驶：始终保持面向车头方向（倒车不 180° 甩头），行进时柔和回正视线
-        if (this.speed > 0.6) {
-          const followYaw = this.yaw + Math.PI;
-          let camDiff = followYaw - this.camYaw;
-          while (camDiff > Math.PI) camDiff -= Math.PI * 2;
-          while (camDiff < -Math.PI) camDiff += Math.PI * 2;
-          this.camYaw += camDiff * Math.min(1, dt * 5.2);
-        }
-      } else if (this.speed > 2) {
-        const followYaw = this.carSpeed >= 0 ? (this.yaw + Math.PI) : this.yaw;
-        let camDiff = followYaw - this.camYaw;
-        while (camDiff > Math.PI) camDiff -= Math.PI * 2;
-        while (camDiff < -Math.PI) camDiff += Math.PI * 2;
-        this.camYaw += camDiff * Math.min(1, dt * 2.4);
-      }
+      this._stepCar(dt, keys, joy);
     }
 
     // 5. 划船模式（升级 5 点船体包络防搁浅防穿模 + 木桨入水激起晶莹白浪花！）
@@ -2228,9 +2306,6 @@ export class TuanPlayer {
     this.tuanMesh.rotation.set(0, 0, 0);
     this.tuanMesh.scale.setScalar(0.115);
 
-    if (this.car?.headLight) {
-      this.car.headLight.intensity = (this.inCar && nightFactor > 0.2) ? 32 : 0;
-    }
     if (this.activeRideId) {
       if (this.activeRidePose.sitting) {
         this.tuanMesh.position.y = 0.05;
@@ -2269,22 +2344,35 @@ export class TuanPlayer {
       this.tuanMesh.rotation.z = Math.sin(t * 3.2) * 0.12;
       this.parachute.rotation.z = Math.sin(t * 3.2) * 0.1;
     } else if (this.inCar) {
-      this.tuanMesh.position.y = 0.95;
-      this.car.headLight.intensity = nightFactor > 0.2 ? 32 : 0;
-      if (this.car.headlightCones) {
-        this.car.headlightCones.visible = nightFactor > 0.22;
+      if (this.inMoto) {
+        this.tuanMesh.position.y = 1.04;
+        this.tuanMesh.rotation.z = this.motoLean * 0.92;
+        this.tuanMesh.rotation.x = 0.08 + this.motoWheelie * 0.45;
+        if (this.moto.handlebar) {
+          this.moto.handlebar.rotation.y = -this.carSteerSmooth * 0.44;
+        }
+        if (this.moto.screenMat) {
+          this.moto.screenMat.opacity = this.firstPerson ? 0.14 : 0.36;
+        }
+        if (this.moto.dashLedMat) {
+          const isBoost = this.nitroTimer > 0 || this.miniBoostTimer > 0;
+          this.moto.dashLedMat.color.setHex(isBoost ? 0xffe066 : this.drifting ? 0xff7b54 : 0x38bdf8);
+        }
+        for (const w of this.moto.wheels) w.rotation.x += this.carSpeed * dt * 2.1;
+      } else {
+        this.tuanMesh.position.y = 0.95;
+        if (this.car.carGlassMat) {
+          this.car.carGlassMat.opacity = this.firstPerson ? 0.14 : 0.34;
+        }
+        if (this.car.steeringWheel) {
+          this.car.steeringWheel.rotation.z = -this.carSteerSmooth * 0.85;
+        }
+        if (this.car.dashLedMat) {
+          const isBoost = this.nitroTimer > 0 || this.miniBoostTimer > 0;
+          this.car.dashLedMat.color.setHex(isBoost ? 0xffe066 : this.drifting ? 0xff7b54 : 0x38bdf8);
+        }
+        for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.8;
       }
-      if (this.car.carGlassMat) {
-        this.car.carGlassMat.opacity = this.firstPerson ? 0.14 : 0.34;
-      }
-      if (this.car.steeringWheel) {
-        this.car.steeringWheel.rotation.z = -this.carSteerSmooth * 0.85;
-      }
-      if (this.car.dashLedMat) {
-        const isBoost = this.nitroTimer > 0 || this.miniBoostTimer > 0;
-        this.car.dashLedMat.color.setHex(isBoost ? 0xffe066 : this.drifting ? 0xff7b54 : 0x38bdf8);
-      }
-      for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.8;
     } else if (this.inBoat) {
       this.tuanMesh.position.y = 0.48;
       this.tuanMesh.rotation.z = Math.sin(t * 2.1) * 0.04;
@@ -2485,26 +2573,29 @@ export class TuanPlayer {
       let eyeZ = this.pos.z;
 
       if (this.inCar) {
+        const isMoto = this.inMoto;
         // 悬架平滑：吸收过台阶 +1.15m 与上下拱桥突变，彻底消除第一视角跳帧感
         const suspRate = 1 - Math.exp(-14 * safeDt);
         this.fpSmoothEyeY = THREE.MathUtils.lerp(this.fpSmoothEyeY, this.pos.y, suspRate);
 
-        // 跑车座舱驾驶位：方向盘上沿、发光仪表台与车头自然入画（占下沿 ~20%），前方道路视野极度开阔
-        const localZ = 0.08;
-        const speedVib = Math.min(1, this.speed / 28) * Math.sin(this._fpElapsed * 32) * 0.006;
+        // 跑车座舱 / 摩托骑行第一视角：车把或方向盘自然入画，前方道路视野极度开阔
+        const localZ = isMoto ? -0.14 : 0.08;
+        const speedVib = Math.min(1, this.speed / 28) * Math.sin(this._fpElapsed * (isMoto ? 38 : 32)) * 0.006;
         eyeX = this.pos.x + sinY * localZ;
-        eyeY = this.fpSmoothEyeY + 2.06 + speedVib;
+        eyeY = this.fpSmoothEyeY + (isMoto ? 1.98 : 2.06) + speedVib;
         eyeZ = this.pos.z + cosY * localZ;
 
-        // 柔和继承 40% 坡度俯仰 + 油门/刹车微仰俯 + 漂移轻微侧倾（<= 3.2°，临场感与防晕平衡）
-        const slopePitch = (this.car?.group?.rotation?.x ?? 0) * 0.4;
-        const targetFpPitch = slopePitch + this.carPitchKick;
+        // 柔和继承坡度俯仰 + 摩托压弯微滚转（临场感与防晕平衡）
+        const activePitch = isMoto ? (this.moto?.group?.rotation?.x ?? 0) : (this.car?.group?.rotation?.x ?? 0);
+        const targetFpPitch = activePitch * 0.4 + this.carPitchKick;
         this._fpCarPitch = THREE.MathUtils.lerp(this._fpCarPitch, targetFpPitch, 1 - Math.exp(-10 * safeDt));
-        const targetFpRoll = THREE.MathUtils.clamp(
-          this.driftSlip * 0.19 + this.carSteerSmooth * Math.min(1, this.speed / 22) * 0.022,
-          -0.06,
-          0.06,
-        );
+        const targetFpRoll = isMoto
+          ? THREE.MathUtils.clamp(-this.motoLean * 0.34, -0.14, 0.14)
+          : THREE.MathUtils.clamp(
+              this.driftSlip * 0.19 + this.carSteerSmooth * Math.min(1, this.speed / 22) * 0.022,
+              -0.06,
+              0.06,
+            );
         this._fpCarRoll = THREE.MathUtils.lerp(this._fpCarRoll, targetFpRoll, 1 - Math.exp(-9 * safeDt));
 
         // 过弯轻微看弯心（仅未手动转头且非倒车后视时生效）
@@ -2614,9 +2705,10 @@ export class TuanPlayer {
     );
     const fb = this.fireworkCamBlend;
 
-    const extraDist = this.inHeli ? 6 : (this.inCar ? 2.5 : 0);
-    const roamDist = this.camDist + extraDist + 3.2 * fb;
-    const combatDist = THREE.MathUtils.clamp(this.camDist * 0.62, 6.2, 11.5);
+    const extraDist = this.inHeli ? 6 : (this.inMoto ? 1.4 : (this.inCar ? 2.5 : 0));
+    const camScale = this.mobileLandscapeCamScale ?? 1.0;
+    const roamDist = Math.max(5.2, (this.camDist + extraDist) * camScale) + 3.2 * fb;
+    const combatDist = THREE.MathUtils.clamp(this.camDist * camScale * 0.66, 5.2, 11.5);
     const desiredDist = THREE.MathUtils.lerp(roamDist, combatDist, ab);
 
     // 越肩右偏 + 抬高枢轴：持枪或手持烟花时让主角偏左下前景，完全让出正中央准星与高空视野！

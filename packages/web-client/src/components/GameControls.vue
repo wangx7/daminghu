@@ -29,6 +29,9 @@ const props = defineProps<{
 const store = useGameStore();
 
 const isCar = computed(() => store.hud.vehicle === 'car');
+const isMoto = computed(() => store.hud.vehicle === 'moto');
+const isLandVehicle = computed(() => isCar.value || isMoto.value);
+const preferredLandStyle = computed(() => store.hud.landVehicleStyle ?? 'car');
 const isHeli = computed(() => store.hud.vehicle === 'heli');
 const isParachute = computed(() => store.hud.vehicle === 'parachute');
 const isBoat = computed(() => store.hud.vehicle === 'boat');
@@ -153,8 +156,11 @@ function resolveInteractIcon(raw: string): HudIconName {
 const actions = computed<ActionSpec[]>(() => {
   const list: ActionSpec[] = [];
 
-  // 模板 B：敞篷跑车（4 键：氮气主 + 漂移左 + 复位斜上 + 下车正上）
-  if (isCar.value) {
+  // 模板 B：陆地载具（敞篷跑车 / 窄体压弯摩托，4 键：氮气主 + 漂移/压弯 + 换车 + 下车）
+  if (isLandVehicle.value) {
+    const swapLabel = isMoto.value ? '换跑车' : '换摩托';
+    const swapIcon: HudIconName = isMoto.value ? 'car' : 'moto';
+    const driftLabel = isMoto.value ? '压弯' : '漂移';
     list.push(
       {
         id: 'car-nitro',
@@ -170,30 +176,30 @@ const actions = computed<ActionSpec[]>(() => {
       {
         id: 'car-drift',
         slot: 's3',
-        label: '漂移',
+        label: driftLabel,
         icon: 'qq-drift',
-        ariaLabel: '手刹漂移',
+        ariaLabel: isMoto.value ? '高速压弯过弯' : '手刹漂移',
         hotkey: 'Space',
         kind: 'hold',
         holdCode: 'CarDrift',
         keyCodes: ['Space'],
       },
       {
-        id: 'car-reset',
+        id: 'car-swap',
         slot: 's2',
-        label: '复位',
-        icon: 'qq-reset',
-        ariaLabel: '车身复位',
-        hotkey: 'X',
+        label: swapLabel,
+        icon: swapIcon,
+        ariaLabel: isMoto.value ? '切换敞篷跑车' : '切换体素摩托',
+        hotkey: 'B',
         kind: 'tap',
-        onTap: () => props.game?.resetCar(),
+        onTap: () => props.game?.toggleLandVehicleStyle(),
       },
       {
         id: 'car-exit',
         slot: 's1',
         label: '下车',
         icon: 'exit-ride',
-        ariaLabel: '下跑车',
+        ariaLabel: '下车',
         hotkey: 'R',
         kind: 'tap',
         onTap: () => props.game?.toggleCar(),
@@ -616,12 +622,13 @@ const actions = computed<ActionSpec[]>(() => {
       onTap: () => props.game?.enterHuxinSpectator(),
     });
   } else {
+    const isMotoPref = preferredLandStyle.value === 'moto';
     list.push({
       id: 'foot-car',
       slot: 's2',
-      label: '跑车',
-      icon: 'car',
-      ariaLabel: '召唤敞篷跑车',
+      label: isMotoPref ? '摩托' : '跑车',
+      icon: isMotoPref ? 'moto' : 'car',
+      ariaLabel: isMotoPref ? '召唤体素摩托' : '召唤敞篷跑车',
       hotkey: 'R',
       kind: 'tap',
       onTap: () => props.game?.toggleCar(),
@@ -642,7 +649,7 @@ const actions = computed<ActionSpec[]>(() => {
   return list;
 });
 
-// ===== 左侧三端统一摇杆（支持触控就近浮现、鼠标直接拖拽、桌面键盘 WASD 同步反馈） =====
+// ===== 左侧三端统一摇杆（全场景通用；驾车时带柔和直行死区防手抖跑偏） =====
 const joyZoneRef = ref<HTMLElement | null>(null);
 const joyPadRef = ref<HTMLElement | null>(null);
 const joyOrigin = ref({ x: 0, y: 0 });
@@ -652,7 +659,7 @@ const knobY = ref(0);
 const joyActive = ref(false);
 const joyAngleDeg = ref(0);
 let joyPointerId: number | null = null;
-const MAX_JOY_R = 40;
+const MAX_JOY_R = 42;
 
 const pressedKeys = reactive<Record<string, boolean>>({});
 
@@ -663,11 +670,11 @@ const kbMoveVector = computed(() => {
   const len = Math.hypot(right, up);
   const nx = right / len;
   const ny = -up / len;
-  const r = MAX_JOY_R * 0.76;
+  const r = MAX_JOY_R * 0.78;
   return {
     kx: Math.round(nx * r),
     ky: Math.round(ny * r),
-    deg: Math.round((Math.atan2(ny, nx) * 180) / Math.PI + 90),
+    deg: Math.round(((Math.atan2(ny, nx) * 180) / Math.PI + 90 + 360) % 360),
   };
 });
 
@@ -686,11 +693,13 @@ function updateJoyKnob(clientX: number, clientY: number) {
   const ky = Math.sin(ang) * clamped;
   knobX.value = kx;
   knobY.value = ky;
-  if (clamped > 5) {
-    joyAngleDeg.value = Math.round((ang * 180) / Math.PI + 90);
+  if (clamped > 6) {
+    joyAngleDeg.value = Math.round(((ang * 180) / Math.PI + 90 + 360) % 360);
   }
-  const moveX = clamped > 5 ? kx / MAX_JOY_R : 0;
-  const moveZ = clamped > 5 ? -ky / MAX_JOY_R : 0;
+  const rawX = clamped > 6 ? kx / MAX_JOY_R : 0;
+  const moveZ = clamped > 6 ? -ky / MAX_JOY_R : 0;
+  // 驾车时轻推直行抑制微小左右抖动，省去复杂的双模式切换
+  const moveX = isLandVehicle.value && Math.abs(moveZ) > 0.35 && Math.abs(rawX) < 0.24 ? 0 : rawX;
   props.game?.setVirtualJoystick(moveX, moveZ);
 }
 
@@ -709,12 +718,13 @@ function onJoyDown(e: PointerEvent) {
   joyPointerId = e.pointerId;
   joyActive.value = true;
 
-  if (e.pointerType === 'touch') {
+  // 驾驶陆地载具时固定左下圆心防换手漂移；步行/飞行触控允许就近浮现
+  if (e.pointerType === 'touch' && !isLandVehicle.value) {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 600;
-    const pad = 62;
+    const pad = 68;
     joyOrigin.value = {
-      x: Math.max(pad, Math.min(vw * 0.42, e.clientX)),
+      x: Math.max(pad, Math.min(vw * 0.4, e.clientX)),
       y: Math.max(96, Math.min(vh - pad, e.clientY)),
     };
     joyFloating.value = true;
@@ -970,9 +980,7 @@ watch(
 watch(
   () => isPassiveRide.value,
   (passive) => {
-    if (passive) {
-      resetJoy();
-    }
+    if (passive) resetJoy();
   },
 );
 
@@ -1055,11 +1063,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 右侧：三端统一同色体素风「1 主键 + 最多 3 辅键」拇指扇区 -->
+    <!-- 右侧：参考《王者荣耀》拇指扇弧人体工学布局 -->
     <div class="gc-action-cluster" aria-label="快捷操作区">
       <button
         v-for="act in actions"
-        :key="`${act.slot}:${act.kind}`"
+        :key="`${act.slot}:${act.id}`"
         type="button"
         class="gc-btn interactive fade-when-idle"
         :class="[`gc-slot-${act.slot}`, { active: isActionPressed(act) }]"

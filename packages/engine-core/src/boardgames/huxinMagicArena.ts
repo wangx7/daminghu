@@ -100,7 +100,14 @@ export class HuxinMagicArena {
   private roundTableVisible = true;
   private tableAura: THREE.Mesh;
   private tableAuraMat: THREE.MeshBasicMaterial;
-  private tableLight: THREE.PointLight;
+  private tableLightAnchor: THREE.Object3D;
+  private tableLightSource: {
+    anchor: THREE.Object3D;
+    color: THREE.Color;
+    intensity: number;
+    distance: number;
+    decay: number;
+  };
   private lanterns: THREE.Group[] = [];
   private stoolNodes: THREE.Group[] = [];
   private teaSteamPuffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
@@ -246,10 +253,17 @@ export class HuxinMagicArena {
       this.lanterns.push(lan);
     }
 
-    // 桌面专属暖光主照明灯（略偏西侧玩家前上方，给 3D 魔方雕金角甲与立体棋子打上清晰高光！）
-    this.tableLight = new THREE.PointLight(0xffd28e, 0, 20, 1.3);
-    this.tableLight.position.set(-1.45, 4.15, 0.85);
-    this.group.add(this.tableLight);
+    // 桌面专属暖光主照明虚拟锚点（接入 SkyAndLighting 全局 2 光源池，避免为全湖所有 PBR 材质增加常驻第 3 盏 PointLight！）
+    this.tableLightAnchor = new THREE.Object3D();
+    this.tableLightAnchor.position.set(-1.45, 4.15, 0.85);
+    this.group.add(this.tableLightAnchor);
+    this.tableLightSource = {
+      anchor: this.tableLightAnchor,
+      color: new THREE.Color(0xffd28e),
+      intensity: 0,
+      distance: 20,
+      decay: 1.3,
+    };
 
     // 2. 外圈 6 席宽敞环绕红木雅座（Seat 0 固定在正西侧，坐西朝东面向大明湖全景与超然楼！）
     const stoolTopMat = new THREE.MeshStandardMaterial({ color: 0x7c202d, roughness: 0.42 });
@@ -350,6 +364,10 @@ export class HuxinMagicArena {
     this.themeOrbiters.set(kind, built.orbiter);
     this.group.add(built.group);
     return built.group;
+  }
+
+  public getVirtualLight() {
+    return this.tableLightSource;
   }
 
   public isPlayerNear(px: number, py: number, pz: number): boolean {
@@ -1287,10 +1305,14 @@ export class HuxinMagicArena {
     }
     this.tableAura.visible = wantRound && this.activeGame3D?.kind !== 'mahjong' && this.activeGame3D?.kind !== 'doudizhu';
 
-    // 靠近湖心亭 38m 内开启暖金桌面主灯，离开归零省 GPU
+    // 靠近湖心亭 38m 内开启暖金桌面主灯，离开归零释放给全局动态光池
     const dist = Math.hypot(focusX - HUXIN_ARENA_CENTER.x, focusZ - HUXIN_ARENA_CENTER.z);
     const targetIntensity = dist < 38 ? (this.stage !== 'idle' ? 4.4 : 3.2) : 0;
-    this.tableLight.intensity = THREE.MathUtils.lerp(this.tableLight.intensity, targetIntensity, Math.min(1, safeDt * 6));
+    this.tableLightSource.intensity = THREE.MathUtils.lerp(
+      this.tableLightSource.intensity,
+      targetIntensity,
+      Math.min(1, safeDt * 6),
+    );
 
     // 亭内四角丝绸宫灯随湖风轻摆 + 青瓷茶壶袅袅升起 3D 热茶烟
     for (let i = 0; i < this.lanterns.length; i++) {

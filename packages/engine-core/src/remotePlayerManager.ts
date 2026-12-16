@@ -49,6 +49,9 @@ export function computeVehicleSeatOffset(vehicle: VehicleMode, seatIndex: number
   if (vehicle === 'car') {
     return { lx: 0.72, ly: 0.75, lz: -0.05 };
   }
+  if (vehicle === 'moto') {
+    return { lx: 0, ly: 0.92, lz: -0.78 };
+  }
   if (vehicle === 'heli') {
     if (seatIndex === 0) return { lx: -1.05, ly: 1.05, lz: 0.25 };
     if (seatIndex === 1) return { lx: 1.05, ly: 1.05, lz: 0.25 };
@@ -198,6 +201,7 @@ interface RemoteAvatar {
   weaponHolder: THREE.Group;
   fireworkHolder: THREE.Group;
   carShell: THREE.Group;
+  motoShell: THREE.Group;
   heliShell: THREE.Group;
   heliRotor: THREE.Group;
   boatShell: THREE.Group;
@@ -280,6 +284,31 @@ function buildMiniCarShell(primaryHex: number): THREE.Group {
     w.position.set(wx, 0.36, wz);
     g.add(w);
   }
+  g.visible = false;
+  return g;
+}
+
+function buildMiniMotoShell(primaryHex: number): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, 0.56, 1.9),
+    new THREE.MeshStandardMaterial({ color: primaryHex, roughness: 0.45 }),
+  );
+  body.position.set(0, 0.78, 0.04);
+  const bar = new THREE.Mesh(
+    new THREE.BoxGeometry(1.02, 0.1, 0.1),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 }),
+  );
+  bar.position.set(0, 1.32, 0.66);
+  const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.26, 10);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+  for (const wz of [0.95, -0.92]) {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.position.set(0, 0.4, wz);
+    g.add(w);
+  }
+  g.add(body, bar);
   g.visible = false;
   return g;
 }
@@ -413,11 +442,12 @@ export class RemotePlayerManager {
     root.add(fireworkHolder);
 
     const carShell = buildMiniCarShell(skin.palette.carPrimary);
+    const motoShell = buildMiniMotoShell(skin.palette.carPrimary);
     const heli = buildMiniHeliShell();
     const boatShell = buildMiniBoatShell();
     const swanBoatShell = buildMiniSwanBoatShell();
     const parachuteShell = buildMiniParachuteShell();
-    root.add(carShell, heli.group, boatShell, swanBoatShell, parachuteShell);
+    root.add(carShell, motoShell, heli.group, boatShell, swanBoatShell, parachuteShell);
 
     const labelCanvas = this.platform.createCanvas(420, 128);
     const labelCtx = labelCanvas.getContext('2d');
@@ -443,6 +473,7 @@ export class RemotePlayerManager {
       weaponHolder,
       fireworkHolder,
       carShell,
+      motoShell,
       heliShell: heli.group,
       heliRotor: heli.rotor,
       boatShell,
@@ -753,7 +784,7 @@ export class RemotePlayerManager {
       }
       a.sitting = !!snap.sitting;
       a.emote = snap.emote ?? null;
-      a.fireworkHolder.visible = !!a.fireworkId && snap.vehicle !== 'heli' && snap.vehicle !== 'car';
+      a.fireworkHolder.visible = !!a.fireworkId && snap.vehicle !== 'heli' && snap.vehicle !== 'car' && snap.vehicle !== 'moto';
       a.fireworkHolder.position.y = a.sitting ? 0.72 : snap.vehicle === 'boat' ? 1.15 : 0.94;
 
       if (a.hp !== snap.hp || a.name !== snap.name || a.team !== snap.team) {
@@ -765,12 +796,21 @@ export class RemotePlayerManager {
       }
 
       a.carShell.visible = snap.vehicle === 'car';
+      a.motoShell.visible = snap.vehicle === 'moto';
       a.heliShell.visible = snap.vehicle === 'heli';
       a.boatShell.visible = snap.vehicle === 'boat' && a.boatStyle !== 'swan';
       a.swanBoatShell.visible = snap.vehicle === 'boat' && a.boatStyle === 'swan';
       a.parachuteShell.visible = snap.vehicle === 'parachute';
       a.avatarHolder.position.y =
-        snap.vehicle === 'heli' ? 1.0 : snap.vehicle === 'car' ? 0.72 : snap.vehicle === 'boat' ? 0.35 : 0;
+        snap.vehicle === 'heli'
+          ? 1.0
+          : snap.vehicle === 'moto'
+            ? 0.88
+            : snap.vehicle === 'car'
+              ? 0.72
+              : snap.vehicle === 'boat'
+                ? 0.35
+                : 0;
     }
 
     // 清理离开房间的玩家模型
@@ -876,7 +916,7 @@ export class RemotePlayerManager {
       if (roomMode === 'team' && localTeam !== 'none' && a.team === localTeam) continue;
       if (roomMode === 'coop_roam' && (!allowArmedSpar || a.weaponId === null)) continue;
       const isHeli = a.vehicle === 'heli';
-      const isVehicle = a.vehicle === 'car' || a.vehicle === 'boat';
+      const isVehicle = a.vehicle === 'car' || a.vehicle === 'moto' || a.vehicle === 'boat';
       const bx = a.root.position.x;
       const by = a.root.position.y;
       const bz = a.root.position.z;
@@ -959,7 +999,7 @@ export class RemotePlayerManager {
     let bestD = 9.5;
     for (const a of this.avatars.values()) {
       if (!a.alive) continue;
-      if (a.vehicle !== 'car' && a.vehicle !== 'heli' && a.vehicle !== 'boat') continue;
+      if (a.vehicle !== 'car' && a.vehicle !== 'moto' && a.vehicle !== 'heli' && a.vehicle !== 'boat') continue;
       if (isPlaying) {
         if (roomMode === 'ffa') continue;
         if (roomMode === 'team' && a.team !== localTeam) continue;
@@ -968,15 +1008,24 @@ export class RemotePlayerManager {
       const d = Math.hypot(px - a.root.position.x, pz - a.root.position.z);
       if (d < bestD) {
         bestD = d;
-        const actionLabel = a.vehicle === 'car' ? '上副驾' : a.vehicle === 'heli' ? '登飞机' : '同乘船';
+        const actionLabel =
+          a.vehicle === 'car'
+            ? '上副驾'
+            : a.vehicle === 'moto'
+              ? '搭后座'
+              : a.vehicle === 'heli'
+                ? '登飞机'
+                : '同乘船';
         const vName =
           a.vehicle === 'car'
             ? '敞篷跑车'
-            : a.vehicle === 'heli'
-              ? '直升机'
-              : a.boatStyle === 'swan'
-                ? '四人天鹅脚踏船'
-                : '四人游湖船';
+            : a.vehicle === 'moto'
+              ? '体素摩托'
+              : a.vehicle === 'heli'
+                ? '直升机'
+                : a.boatStyle === 'swan'
+                  ? '四人天鹅脚踏船'
+                  : '四人游湖船';
         best = {
           driverId: a.id,
           driverName: a.name,
@@ -1047,6 +1096,13 @@ export class RemotePlayerManager {
         const lx = dx * cos - dz * sin;
         const lz = dx * sin + dz * cos;
         if (Math.abs(lx) <= 1.38 && Math.abs(lz) <= 2.38) return true;
+      } else if (a.vehicle === 'moto') {
+        const yaw = a.root.rotation.y;
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        if (Math.abs(lx) <= 0.72 && Math.abs(lz) <= 1.38) return true;
       } else {
         if (dx * dx + dz * dz <= 0.62 * 0.62) return true;
       }

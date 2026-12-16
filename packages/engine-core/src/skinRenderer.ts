@@ -160,15 +160,17 @@ export function applySkinToPlayer(player: any, skin: SkinConfig) {
   player.tuanMesh = nextMesh;
   player.root.add(nextMesh);
 
-  // 同步跑车车身微调色调（复用已克隆材质或回收旧材质，杜绝换肤内存泄漏！）
-  const carBody = player.car?.group?.children?.[0] as THREE.Mesh | undefined;
-  if (carBody && carBody.material && !Array.isArray(carBody.material)) {
-    const oldMat = carBody.material as THREE.MeshStandardMaterial;
+  // 同步跑车与体素摩托车身色调（复用已克隆材质或回收旧材质，杜绝换肤内存泄漏！）
+  const tintMesh = (mesh: THREE.Mesh | undefined) => {
+    if (!mesh || !mesh.material || Array.isArray(mesh.material)) return;
+    const oldMat = mesh.material as THREE.MeshStandardMaterial;
     const mat = oldMat.userData?.skinCloned ? oldMat : oldMat.clone();
     // 克隆共享 voxelMat 时不能继承 keepAlive，确保销毁游戏实例时能释放材质
     delete mat.userData.keepAlive;
     mat.userData.skinCloned = true;
     mat.color.setHex(skin.palette.carPrimary).lerp(new THREE.Color(0xffffff), 0.35);
-    carBody.material = mat;
-  }
+    mesh.material = mat;
+  };
+  tintMesh(player.car?.group?.children?.[0] as THREE.Mesh | undefined);
+  tintMesh(player.moto?.bodyMesh as THREE.Mesh | undefined);
 }

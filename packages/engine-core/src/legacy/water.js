@@ -152,10 +152,12 @@ export function createLakeWater(scene) {
         vec3 midAzure = mix(uDeepColor, uShallowColor, 0.48) + vec3(0.0, 0.05, 0.09);
         vec3 baseCol = mix(uDeepColor, mix(midAzure, mintShallow, shallowMask), 0.38 + 0.62 * midMask);
 
-        // 3. 吉卜力 / 参考海报同款「横向舒展波光拉丝亮带」（清晰灵动的亮青白水纹条！）
+        // 3. 吉卜力 / 参考海报同款「横向舒展波光拉丝亮带」（中低画质下 120m 外远水跳过次级噪波，近景 100% 保留！）
         vec2 stretchUv = vec2(xz.x * 0.13 + uTime * 0.24, xz.y * 0.52 - uTime * 0.36);
         float w1 = vnoise(stretchUv);
-        float w2 = vnoise(vec2(xz.x * 0.24 - uTime * 0.19, xz.y * 0.82 + uTime * 0.30));
+        float w2 = (uWaterQuality >= 2 || camDist < 120.0)
+          ? vnoise(vec2(xz.x * 0.24 - uTime * 0.19, xz.y * 0.82 + uTime * 0.30))
+          : w1;
         float waveBand = w1 * 0.62 + w2 * 0.38;
         float ribbon = smoothstep(0.58, 0.74, waveBand);
         float thinStreak = smoothstep(0.77, 0.86, waveBand);
@@ -163,7 +165,7 @@ export function createLakeWater(scene) {
         baseCol = mix(baseCol, vec3(0.94, 1.0, 1.0), thinStreak * 0.32);
 
         // 4. 近岸浅水阳光焦散光网（Caustics：近景清澈浅滩水底游走的晶莹光斑！低画质跳过省算力）
-        float causticRange = (uWaterQuality >= 2) ? 130.0 : 95.0;
+        float causticRange = (uWaterQuality >= 2) ? 130.0 : 75.0;
         if (uWaterQuality >= 1 && camDist < causticRange && waterDist > 0.0 && waterDist < 16.0) {
           vec2 cUv1 = floor(xz * 2.0) * 0.35 + vec2(uTime * 0.45, -uTime * 0.32);
           vec2 cUv2 = floor(xz * 2.0) * 0.38 + vec2(-uTime * 0.36, uTime * 0.41);
@@ -199,9 +201,13 @@ export function createLakeWater(scene) {
 
         vec3 halfVec = normalize(uSunDir + viewDir);
         float spec = pow(max(dot(normal, halfVec), 0.0), 52.0);
-        vec2 glintCell = floor(xz * 1.15);
-        float glintSeed = hash21(glintCell + floor(uTime * 3.0) * 0.13);
-        float sparkle = step(0.962, glintSeed) * smoothstep(0.48, 0.80, waveBand);
+        float glintSeed = 0.0;
+        float sparkle = 0.0;
+        if (uWaterQuality >= 2 || camDist < 130.0) {
+          vec2 glintCell = floor(xz * 1.15);
+          glintSeed = hash21(glintCell + floor(uTime * 3.0) * 0.13);
+          sparkle = step(0.962, glintSeed) * smoothstep(0.48, 0.80, waveBand);
+        }
         col += uSunColor * (spec * 0.65 + sparkle * 0.45);
 
         // 5.5 夜间明月银辉水路（随真实月相圆缺与仰角动态强弱）
@@ -267,7 +273,8 @@ export function createLakeWater(scene) {
         }
 
         // 9. 双画舫（主湖明湖画舫 + 小东湖鹊华画舫）巡航船身水线与宽阔船尾白浪！
-        if (camDist < 220.0) {
+        float cruiseWakeRange = (uWaterQuality >= 2) ? 220.0 : 145.0;
+        if (camDist < cruiseWakeRange) {
           for (int ci = 0; ci < 2; ci++) {
             vec4 cr = uCruises[ci];
             vec2 crel = xz - cr.xy;

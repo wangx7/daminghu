@@ -82,6 +82,7 @@ export const useGameStore = defineStore('game', () => {
     headingDeg: 180,
     vehicle: 'foot',
     boatStyle: 'rowboat',
+    landVehicleStyle: 'car',
     isPassenger: false,
     passengerVehicle: null,
     activeRideId: null,

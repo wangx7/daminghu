@@ -677,11 +677,16 @@ export class LivingWorld {
     return { x, z, clamped: true };
   }
 
+  setMobileMode(isMobile) {
+    this.isMobile = !!isMobile;
+  }
+
   update(dt, t, player, showLotus = true, nightFactor = 0, remoteBusSynced = false, activity = null) {
     this._frameTick++;
     const px = player ? player.pos.x : 0;
     const pz = player ? player.pos.z : 0;
-    const pedRatio = activity?.pedestrianRatio ?? 1.0;
+    const mobileScale = this.isMobile ? 0.7 : 1.0; // 移动端适度精简 30% 非核心远景行人密度，保留全部游览活力与叮铛车交互
+    const pedRatio = (activity?.pedestrianRatio ?? 1.0) * mobileScale;
     const busActive = activity?.busActive ?? true;
     const busSpeedScale = activity?.busSpeedScale ?? 1.0;
     const lampFactor = activity?.lampIntensity ?? nightFactor;
@@ -881,7 +886,8 @@ export class LivingWorld {
 
       const fdx = fam.cx - px;
       const fdz = fam.cz - pz;
-      if (fdx * fdx + fdz * fdz > 240 * 240) continue;
+      const duckCull = this.isMobile ? 165 : 240;
+      if (fdx * fdx + fdz * fdz > duckCull * duckCull) continue;
 
       const curR = nearFood ? Math.min(fam.r, 5.5) : fam.r;
       const a = t * fam.spd + fam.ph;
@@ -930,7 +936,8 @@ export class LivingWorld {
 
       const kdx = k.cx - px;
       const kdz = k.cz - pz;
-      if (!nearFood && kdx * kdx + kdz * kdz > 180 * 180) continue;
+      const koiCull = this.isMobile ? 120 : 180;
+      if (!nearFood && kdx * kdx + kdz * kdz > koiCull * koiCull) continue;
 
       const curR = nearFood ? Math.min(k.r, 2.4) : k.r;
       const a = t * (nearFood ? k.spd * 1.45 : k.spd) + k.ph;
@@ -980,7 +987,8 @@ export class LivingWorld {
     if (showLotus) {
       for (const fg of this.frogs) {
         const dx = fg.x - px, dz = fg.z - pz;
-        if (dx * dx + dz * dz > 160 * 160) continue;
+        const frogCull = this.isMobile ? 110 : 160;
+        if (dx * dx + dz * dz > frogCull * frogCull) continue;
         const cycle = (t * 0.45 + fg.ph) % 4.0;
         const hop = cycle < 0.45 ? Math.sin((cycle / 0.45) * Math.PI) * 0.55 : 0;
         const wave = Math.sin(t * 2.1 + fg.ph) * 0.045;
@@ -1003,7 +1011,8 @@ export class LivingWorld {
         const zn = this.dwZones[zi];
         const zdx = zn.cx - px;
         const zdz = zn.cz - pz;
-        if (zdx * zdx + zdz * zdz > 140 * 140) continue;
+        const dwCull = this.isMobile ? 105 : 140;
+        if (zdx * zdx + zdz * zdz > dwCull * dwCull) continue;
         const items = zn.items;
         for (let i = 0; i < items.length; i++) {
           const d = items[i];

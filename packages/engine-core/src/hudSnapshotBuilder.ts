@@ -13,6 +13,7 @@ import {
   type FestivalKey,
   type GraphicsQuality,
   type HudSnapshot,
+  type LandVehicleStyle,
   type MoonPhaseKey,
   type SeasonKey,
   type SkinId,
@@ -250,6 +251,7 @@ export function buildHudSnapshotIfChanged(
     !!activeRide?.supportsLaunch &&
     (activeRide.canLaunchNow ? activeRide.canLaunchNow() : activeRide.id === 'coaster_nw');
   const boatStyle: BoatStyle = ctx.player.boatStyle === 'swan' ? 'swan' : 'rowboat';
+  const landVehicleStyle: LandVehicleStyle = ctx.player.landVehicleStyle === 'moto' ? 'moto' : 'car';
   const statusText = ctx.room.currentPassengerOf
     ? '🤝 同乘好友载具中'
     : ctx.player.getStatusText?.() || '🐾 漫步中';
@@ -271,7 +273,7 @@ export function buildHudSnapshotIfChanged(
 
   const coasterFp = !!ctx.player.isCoasterFirstPerson?.();
   // 静止且无移动目标/对局计时时跳过小地图数组合并、快照构造与 Vue 推送（15Hz -> 0Hz）
-  const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${carGear},${carDrifting ? 1 : 0},${carBoosting ? 1 : 0},${heliPitchDeg},${heliRollDeg},${heliAgl},${heliHoverBrake ? 1 : 0},${headingDeg},${vehicle},${boatStyle},${ctx.localRideId ?? ''},${ctx.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${coasterFp ? 1 : 0},${ctx.player.firstPerson ? 1 : 0},${ctx.dingdangAudio.isVoiceEnabled() ? 1 : 0},${ctx.bgm.bgmEnabled ? 1 : 0},${ctx.bgm.sfxEnabled ? 1 : 0},${ctx.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${actionInfo.actionCanSpectate ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${ctx.sky.mode},${ctx.weatherKey},${ctx.festivalKey},${ctx.activeScenePresetId ?? ''},${ctx.liveEnvironment ? 1 : 0},${ctx.manualMoonPhase ?? 'auto'},${ctx.sky.chaoranLit ? 1 : 0},${ctx.minghuShow.active ? 1 : 0},${ctx.chaoranFireworks.active ? 1 : 0},${ctx.director.active ? 1 : 0},${ctx.combat.weaponId ?? ''},${ctx.fireworkId ?? ''},${ctx.player.sittingSeat ? 1 : 0},${ctx.player.activeEmote ?? ''},${ctx.skinId},${ctx.quality},${ctx.visitedIdsCache.length},${ctx.combat.scoreboard.birdsCaught},${ctx.combat.scoreboard.fishCaught},${ctx.combat.scoreboard.playerKills}`;
+  const hudKey = `${rx},${ry},${rz},${yawQ},${speedKmh},${nitroQ},${carGear},${carDrifting ? 1 : 0},${carBoosting ? 1 : 0},${heliPitchDeg},${heliRollDeg},${heliAgl},${heliHoverBrake ? 1 : 0},${headingDeg},${vehicle},${boatStyle},${landVehicleStyle},${ctx.localRideId ?? ''},${ctx.localRideSeatIndex},${activeRideOccupants},${canLaunchCoaster ? 1 : 0},${coasterFp ? 1 : 0},${ctx.player.firstPerson ? 1 : 0},${ctx.dingdangAudio.isVoiceEnabled() ? 1 : 0},${ctx.bgm.bgmEnabled ? 1 : 0},${ctx.bgm.sfxEnabled ? 1 : 0},${ctx.bgm.scene},${hp},${cdQ},${statusText},${actionInfo.nearPrompt},${actionInfo.actionCanAct ? 1 : 0},${actionInfo.actionCanSpectate ? 1 : 0},${aimTarget ? `${aimTarget.name}:${aimTarget.distance}:${Math.round((aimTarget.hpRatio ?? 0) * 20)}` : ''},${seasonKey},${ctx.sky.mode},${ctx.weatherKey},${ctx.festivalKey},${ctx.activeScenePresetId ?? ''},${ctx.liveEnvironment ? 1 : 0},${ctx.manualMoonPhase ?? 'auto'},${ctx.sky.chaoranLit ? 1 : 0},${ctx.minghuShow.active ? 1 : 0},${ctx.chaoranFireworks.active ? 1 : 0},${ctx.director.active ? 1 : 0},${ctx.combat.weaponId ?? ''},${ctx.fireworkId ?? ''},${ctx.player.sittingSeat ? 1 : 0},${ctx.player.activeEmote ?? ''},${ctx.skinId},${ctx.quality},${ctx.visitedIdsCache.length},${ctx.combat.scoreboard.birdsCaught},${ctx.combat.scoreboard.fishCaught},${ctx.combat.scoreboard.playerKills}`;
   if (!force && !hasMovingTargets && hudKey === lastHudKey) {
     return null;
   }
@@ -303,6 +305,7 @@ export function buildHudSnapshotIfChanged(
       headingDeg,
       vehicle,
       boatStyle,
+      landVehicleStyle,
       isPassenger: !!ctx.room.currentPassengerOf,
       passengerVehicle: ctx.room.currentPassengerVehicle,
       activeRideId: ctx.localRideId,

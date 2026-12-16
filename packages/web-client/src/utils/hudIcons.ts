@@ -8,6 +8,7 @@ import type {
 export type HudIconName =
   | 'heli'
   | 'car'
+  | 'moto'
   | 'tram'
   | 'boat'
   | 'swan'
@@ -125,6 +126,8 @@ export function getVehicleIcon(vehicle: VehicleMode, boatStyle?: 'rowboat' | 'sw
       return 'heli';
     case 'car':
       return 'car';
+    case 'moto':
+      return 'moto';
     case 'bus':
       return 'tram';
     case 'boat':

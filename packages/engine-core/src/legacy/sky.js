@@ -68,8 +68,8 @@ export const TIME_PRESETS = {
     name: TIME_PERIOD_LABELS.evening,
     skyTop: 0x061028, skyMid: 0x102248, skyHor: 0x223b6c,
     fog: 0x182d54,
-    sunColor: 0xb2cdfc, sunIntensity: 0.92, sunPos: [-110, 175, 110],
-    hemiSky: 0x5c80c8, hemiGround: 0x2c4060, hemiIntensity: 0.96,
+    sunColor: 0xb2cdfc, sunIntensity: 0.96, sunPos: [-110, 175, 110],
+    hemiSky: 0x6288d2, hemiGround: 0x395074, hemiIntensity: 1.02,
     waterShallow: 0x1b3b62, waterDeep: 0x0d213d,
     cloudColor: 0x344e82, cloudOpacity: 0.36,
     nightFactor: 0.94, lampFactor: 1.0, starBoost: 1.08, bloomStrength: 0.42,
@@ -78,8 +78,8 @@ export const TIME_PRESETS = {
     name: TIME_PERIOD_LABELS.midnight,
     skyTop: 0x030816, skyMid: 0x09142d, skyHor: 0x16274a,
     fog: 0x10203e,
-    sunColor: 0x98bdf7, sunIntensity: 0.72, sunPos: [-85, 185, 130],
-    hemiSky: 0x4a6aa8, hemiGround: 0x22334f, hemiIntensity: 0.84,
+    sunColor: 0x98bdf7, sunIntensity: 0.78, sunPos: [-85, 185, 130],
+    hemiSky: 0x5275b8, hemiGround: 0x2f4668, hemiIntensity: 0.9,
     waterShallow: 0x132b4a, waterDeep: 0x09172e,
     cloudColor: 0x243860, cloudOpacity: 0.26,
     nightFactor: 1.0, lampFactor: 0.22, starBoost: 1.45, bloomStrength: 0.3,
@@ -106,14 +106,17 @@ export class SkyAndLighting {
    * @param {string} [initialQuality]
    * @param {string | null} [initialMode]
    */
-  constructor(scene, renderer, camera, waterUniforms, chaoran, initialQuality = 'high', initialMode = null) {
+  constructor(scene, renderer, camera, waterUniforms, chaoran, initialQuality = 'high', initialMode = null, isMobile = false) {
     this.scene = scene;
     this.renderer = renderer;
     this.camera = camera;
     this.waterUniforms = waterUniforms;
     this.chaoran = chaoran;
     this.quality = initialQuality;
+    this.isMobile = !!isMobile;
     this.fxBloomActive = false;
+    this.governorBloomSuppressed = false;
+    this.governorShadowSlowdown = false;
     this._dynamicLights = [];
     this._shadowFrame = 0;
     this._lastSunX = 1e9;
@@ -299,8 +302,8 @@ export class SkyAndLighting {
     this.hemi = new THREE.HemisphereLight(0xa6dcff, 0x5d7d52, 0.84);
     scene.add(this.hemi);
 
-    const initShadowSize = initialQuality === 'low' ? 512 : initialQuality === 'medium' ? 1024 : 2048;
-    const initShadowD = initialQuality === 'low' ? 72 : initialQuality === 'medium' ? 100 : initialQuality === 'ultra' ? 138 : 120;
+    const initShadowSize = initialQuality === 'low' ? 512 : initialQuality === 'medium' ? 1024 : (this.isMobile ? 1024 : 2048);
+    const initShadowD = initialQuality === 'low' ? 68 : initialQuality === 'medium' ? (this.isMobile ? 84 : 100) : initialQuality === 'ultra' ? 138 : (this.isMobile ? 104 : 120);
     this.sun = new THREE.DirectionalLight(0xfff8e6, 1.6);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(initShadowSize, initShadowSize);
@@ -339,7 +342,12 @@ export class SkyAndLighting {
 
     const isWebGL2 = !!renderer.capabilities?.isWebGL2;
     const maxHwSamples = renderer.capabilities?.maxSamples ?? 2;
-    const wantSamples = !isWebGL2 || initialQuality === 'low' ? 0 : (initialQuality === 'high' || initialQuality === 'ultra' ? 4 : 2);
+    // 移动端 TBDR GPU 对 4× MSAA HalfFloat 带宽敏感，low/medium 降为 0，high/ultra 最高 2
+    const wantSamples = !isWebGL2 || initialQuality === 'low'
+      ? 0
+      : this.isMobile
+        ? (initialQuality === 'high' || initialQuality === 'ultra' ? 2 : 0)
+        : (initialQuality === 'high' || initialQuality === 'ultra' ? 4 : 2);
     this._rtSamples = Math.min(maxHwSamples, wantSamples);
     this._buildComposer(this._rtSamples);
 
@@ -350,7 +358,9 @@ export class SkyAndLighting {
     const pr = this._getComposerPixelRatio();
     const bufW = Math.max(1, Math.round(w * pr));
     const bufH = Math.max(1, Math.round(h * pr));
-    const maxBloomH = this.quality === 'ultra' ? 680 : this.quality === 'high' ? 560 : 440;
+    const maxBloomH = this.isMobile
+      ? (this.quality === 'ultra' ? 380 : this.quality === 'high' ? 320 : 260)
+      : (this.quality === 'ultra' ? 680 : this.quality === 'high' ? 560 : 440);
     const scale = bufH > maxBloomH ? maxBloomH / bufH : 1;
     return {
       bw: Math.max(1, Math.round(bufW * scale)),
@@ -585,13 +595,22 @@ export class SkyAndLighting {
     this.fxBloomActive = !!active;
   }
 
+  setGovernorPerfThrottle(suppressBloom, slowShadows) {
+    this.governorBloomSuppressed = !!suppressBloom;
+    this.governorShadowSlowdown = !!slowShadows;
+  }
+
   invalidateShadow() {
     this._forceShadowUpdate = true;
   }
 
   isBloomActive() {
     if (!this.bloomEnabled) return false;
-    if (this.fxBloomActive || this.chaoranLit || this.chaoranGlowVal > 0.02) return true;
+    if (this.fxBloomActive) return true;
+    if (this.governorBloomSuppressed) return false;
+    // 移动端 medium 档常规夜晚/晨昏走单 Pass 直出渲染（保留自发光、星穹与月光），仅放烟花/明湖秀/魔方变身时按需启用低分辨率 Bloom，彻底消除夜晚卡顿！
+    if (this.isMobile && this.quality === 'medium') return false;
+    if (this.chaoranLit || this.chaoranGlowVal > 0.02) return true;
     return this.mode === 'dawn' || this.mode === 'sunset' || this.mode === 'evening' || this.mode === 'midnight';
   }
 
@@ -978,9 +997,10 @@ export class SkyAndLighting {
       this.starUniforms.uTime.value = this.skyUniforms.uTime.value;
     }
 
-    const sx = Math.round(playerPos.x * 0.5) * 2;
-    const sy = Math.round(playerPos.y * 0.5) * 2;
-    const sz = Math.round(playerPos.z * 0.5) * 2;
+    const snapStep = this.isMobile ? 4 : 2;
+    const sx = Math.round(playerPos.x / snapStep) * snapStep;
+    const sy = Math.round(playerPos.y / snapStep) * snapStep;
+    const sz = Math.round(playerPos.z / snapStep) * snapStep;
     const sunMoved = sx !== this._lastSunX || sy !== this._lastSunY || sz !== this._lastSunZ;
     if (sunMoved) {
       this._lastSunX = sx;
@@ -998,9 +1018,12 @@ export class SkyAndLighting {
     this._lastPlayerZ = playerPos.z;
 
     this._shadowFrame++;
-    const interval = this.quality === 'low'
-      ? (playerMoved ? 4 : 8)
-      : (this.quality === 'medium' ? (playerMoved ? 3 : 8) : (playerMoved ? 2 : 8));
+    const baseMoveInterval = this.isMobile
+      ? (this.quality === 'low' ? 7 : this.quality === 'medium' ? 5 : 4)
+      : (this.quality === 'low' ? 4 : this.quality === 'medium' ? 3 : 2);
+    const interval = playerMoved
+      ? (this.governorShadowSlowdown ? baseMoveInterval + 3 : baseMoveInterval)
+      : (this.isMobile ? 16 : 8);
     if (this._forceShadowUpdate || this._shadowFrame >= interval) {
       this._forceShadowUpdate = false;
       this._shadowFrame = 0;
@@ -1031,12 +1054,16 @@ export class SkyAndLighting {
 
   setQuality(level) {
     this.quality = level;
-    const shadowSize = level === 'low' ? 512 : level === 'medium' ? 1024 : 2048;
-    const shadowD = level === 'low' ? 72 : level === 'medium' ? 100 : level === 'ultra' ? 138 : 120;
+    const shadowSize = level === 'low' ? 512 : level === 'medium' ? 1024 : (this.isMobile ? 1024 : 2048);
+    const shadowD = level === 'low' ? 68 : level === 'medium' ? (this.isMobile ? 84 : 100) : level === 'ultra' ? 138 : (this.isMobile ? 104 : 120);
     const enableBloom = level !== 'low';
     const isWebGL2 = !!this.renderer.capabilities?.isWebGL2;
     const maxHwSamples = this.renderer.capabilities?.maxSamples ?? 2;
-    const wantSamples = !isWebGL2 || level === 'low' ? 0 : (level === 'high' || level === 'ultra' ? 4 : 2);
+    const wantSamples = !isWebGL2 || level === 'low'
+      ? 0
+      : this.isMobile
+        ? (level === 'high' || level === 'ultra' ? 2 : 0)
+        : (level === 'high' || level === 'ultra' ? 4 : 2);
     const targetSamples = Math.min(maxHwSamples, wantSamples);
 
     this.bloomEnabled = enableBloom;
@@ -1047,7 +1074,7 @@ export class SkyAndLighting {
       this.composer.setPixelRatio(this._getComposerPixelRatio());
     }
 
-    const targetShadowType = level === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    const targetShadowType = level === 'low' || (this.isMobile && level === 'medium') ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     if (this.renderer.shadowMap.type !== targetShadowType) {
       this.renderer.shadowMap.type = targetShadowType;
     }

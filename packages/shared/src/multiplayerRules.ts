@@ -12,6 +12,7 @@ export const VALID_TEAMS = new Set<TeamId>(['red', 'blue', 'none']);
 export const VALID_VEHICLES = new Set<VehicleMode>([
   'foot',
   'car',
+  'moto',
   'heli',
   'parachute',
   'boat',
@@ -37,6 +38,7 @@ export function generateRoomCode(): string {
 
 export function getVehicleMaxHp(v: VehicleMode): number {
   if (v === 'car') return 180;
+  if (v === 'moto') return 120;
   if (v === 'heli') return 140;
   if (v === 'boat') return 120;
   return 0;
@@ -44,12 +46,13 @@ export function getVehicleMaxHp(v: VehicleMode): number {
 
 export function getVehicleMaxPassengers(v: VehicleMode): number {
   if (v === 'heli' || v === 'boat') return 3;
-  if (v === 'car') return 1;
+  if (v === 'car' || v === 'moto') return 1;
   return 0;
 }
 
 export function getVehicleCnName(v: VehicleMode): string {
   if (v === 'car') return '敞篷跑车';
+  if (v === 'moto') return '体素摩托';
   if (v === 'heli') return '体素直升机';
   if (v === 'boat') return '四人游湖船';
   return '载具';

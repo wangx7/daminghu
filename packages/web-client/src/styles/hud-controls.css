@@ -1,14 +1,14 @@
 /* ===== 三端统一控制层（桌面 / 手机横屏 / 手机竖屏完全一致：左摇杆 + 右同色体素风 1+≤3 扇形操作区） ===== */
 .game-controls-root {
-  --gc-edge-x: max(22px, env(safe-area-inset-left) + 10px);
-  --gc-edge-r: max(22px, env(safe-area-inset-right) + 10px);
-  --gc-edge-b: max(24px, env(safe-area-inset-bottom) + 10px);
-  --gc-joy: 116px;
-  --gc-knob: 46px;
-  --gc-p: 72px;
-  --gc-s: 50px;
-  --gc-r: 82px;
-  --gc-d: 58px;
+  --gc-edge-x: max(26px, env(safe-area-inset-left) + 14px);
+  --gc-edge-r: max(26px, env(safe-area-inset-right) + 14px);
+  --gc-edge-b: max(24px, env(safe-area-inset-bottom) + 12px);
+  --gc-joy: 120px;
+  --gc-knob: 48px;
+  --gc-p: 76px;
+  --gc-s: 54px;
+  --gc-r: 86px;
+  --gc-d: 61px;
   position: fixed;
   inset: 0;
   pointer-events: none;
@@ -100,7 +100,7 @@
   width: 6px;
   height: 6px;
   border-radius: 2px;
-  background: rgba(30, 41, 59, 0.48);
+  background: rgba(30, 41, 59, 0.44);
 }
 
 .gc-joy-ticks .jt-n { top: 0; left: calc(50% - 3px); }
@@ -152,7 +152,7 @@
   transform: scale(1.12);
 }
 
-/* 右侧操作区：同色体素风游戏实体按键（1 主键 + 最多 3 辅键精准扇形弧面） */
+/* 右侧操作区：1 主键 + ≤3 辅键拇指扇弧 */
 .gc-action-cluster {
   position: fixed;
   right: var(--gc-edge-r);
@@ -172,7 +172,7 @@
   gap: 2px;
   padding: 0;
   border: 2.5px solid #1e293b;
-  background: rgba(255, 253, 247, 0.92);
+  background: rgba(255, 253, 247, 0.93);
   color: #1e293b;
   font-family: var(--font-ui);
   cursor: pointer;
@@ -192,7 +192,8 @@
   bottom: 0;
   width: var(--gc-p);
   height: var(--gc-p);
-  border-radius: 16px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #fffdf8 0%, #f5efe2 100%);
   box-shadow:
     inset 0 3px 0 #ffffff,
     inset 0 -4px 0 #e2d8c5,
@@ -200,13 +201,13 @@
     0 10px 20px rgba(15, 23, 42, 0.22);
 }
 
-/* 主键体素内框纹：保持同色同时一眼区分主次与掌机手感 */
+/* 主键体素内环：一眼锁定右手拇指主落点 */
 .gc-slot-primary::before {
   content: '';
   position: absolute;
-  inset: 4px;
-  border-radius: 10px;
-  border: 1.5px solid rgba(30, 41, 59, 0.12);
+  inset: 5px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(30, 41, 59, 0.14);
   pointer-events: none;
 }
 
@@ -215,7 +216,7 @@
 .gc-slot-s3 {
   width: var(--gc-s);
   height: var(--gc-s);
-  border-radius: 12px;
+  border-radius: 50%;
   box-shadow:
     inset 0 2.5px 0 #ffffff,
     inset 0 -3px 0 #e2d8c5,
@@ -338,42 +339,47 @@
   box-shadow: inset 0 2px 0 #ffffff, 0 4px 0 #1e293b;
 }
 
-/* 手机横屏等比紧凑尺寸 */
-@media (max-height: 500px) and (orientation: landscape) {
+/* 手机横屏：参考《王者荣耀》拇指自然落点内缩 + 放大主键(76px)与辅键(54px)，不再偏小偏远 */
+@media (max-height: 520px) and (orientation: landscape) {
   .game-controls-root {
-    --gc-edge-x: max(18px, env(safe-area-inset-left) + 8px);
-    --gc-edge-r: max(18px, env(safe-area-inset-right) + 8px);
-    --gc-edge-b: max(14px, env(safe-area-inset-bottom) + 6px);
-    --gc-joy: 98px;
-    --gc-knob: 38px;
-    --gc-p: 58px;
-    --gc-s: 42px;
-    --gc-r: 69px;
-    --gc-d: 49px;
-  }
-
-  .gc-slot-primary {
-    border-radius: 14px;
-  }
-
-  .gc-slot-s1,
-  .gc-slot-s2,
-  .gc-slot-s3 {
-    border-radius: 10px;
+    --gc-edge-x: max(28px, env(safe-area-inset-left) + 18px);
+    --gc-edge-r: max(28px, env(safe-area-inset-right) + 18px);
+    --gc-edge-b: max(18px, env(safe-area-inset-bottom) + 12px);
+    --gc-joy: 118px;
+    --gc-knob: 46px;
+    --gc-p: 76px;
+    --gc-s: 54px;
+    --gc-r: 86px;
+    --gc-d: 61px;
   }
 
   .gc-btn-label {
-    font-size: 9.5px;
+    font-size: 10.5px;
   }
 
   .gc-slot-primary .gc-btn-label {
-    font-size: 10.5px;
+    font-size: 12px;
   }
 
   .hud-bc,
   .ride-control-bar {
     bottom: max(14px, env(safe-area-inset-bottom) + 6px);
-    max-width: min(400px, calc(100vw - 290px));
+    max-width: min(360px, calc(100vw - 380px));
+  }
+}
+
+/* 极矮横屏兜底（如小屏 SE / 分屏高度 <= 320px），保持大热区同时避免触碰右上小地图 */
+@media (max-height: 320px) and (orientation: landscape) {
+  .game-controls-root {
+    --gc-edge-x: max(18px, env(safe-area-inset-left) + 10px);
+    --gc-edge-r: max(18px, env(safe-area-inset-right) + 10px);
+    --gc-edge-b: max(10px, env(safe-area-inset-bottom) + 6px);
+    --gc-joy: 98px;
+    --gc-knob: 40px;
+    --gc-p: 64px;
+    --gc-s: 46px;
+    --gc-r: 72px;
+    --gc-d: 51px;
   }
 }
 
@@ -383,12 +389,12 @@
     --gc-edge-x: max(18px, env(safe-area-inset-left) + 6px);
     --gc-edge-r: max(18px, env(safe-area-inset-right) + 6px);
     --gc-edge-b: max(22px, env(safe-area-inset-bottom) + 8px);
-    --gc-joy: 106px;
-    --gc-knob: 42px;
-    --gc-p: 64px;
-    --gc-s: 46px;
-    --gc-r: 76px;
-    --gc-d: 54px;
+    --gc-joy: 108px;
+    --gc-knob: 44px;
+    --gc-p: 68px;
+    --gc-s: 48px;
+    --gc-r: 78px;
+    --gc-d: 55px;
   }
 
   .gc-btn-label {
@@ -396,13 +402,13 @@
   }
 
   .gc-slot-primary .gc-btn-label {
-    font-size: 11px;
+    font-size: 11.5px;
   }
 
   .hud-bc,
   .ride-control-bar {
     top: auto;
-    bottom: calc(168px + env(safe-area-inset-bottom));
+    bottom: calc(176px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 32px);
   }
 }
@@ -413,64 +419,37 @@
     --gc-edge-x: max(12px, env(safe-area-inset-left) + 4px);
     --gc-edge-r: max(12px, env(safe-area-inset-right) + 4px);
     --gc-edge-b: max(16px, env(safe-area-inset-bottom) + 6px);
-    --gc-joy: 94px;
+    --gc-joy: 96px;
     --gc-knob: 38px;
-    --gc-p: 58px;
-    --gc-s: 42px;
-    --gc-r: 68px;
-    --gc-d: 48px;
+    --gc-p: 60px;
+    --gc-s: 44px;
+    --gc-r: 70px;
+    --gc-d: 49px;
   }
 
   .hud-bc,
   .ride-control-bar {
-    bottom: calc(152px + env(safe-area-inset-bottom));
+    bottom: calc(158px + env(safe-area-inset-bottom));
   }
 }
 
-/* 触控端消除点击灰闪，提升响应手感 */
+/* 触控端消除点击灰闪，并为辅键提供隐形外扩命中热区防点偏 */
 @media (pointer: coarse) {
   .gc-btn,
   .gc-joy-pad {
     -webkit-tap-highlight-color: transparent;
   }
 
+  .gc-btn::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
+  }
+
   .fp-reverse-hotkey {
     display: none;
   }
-}
-
-/* 第一视角跑车速度线 */
-.fp-speed-lines {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 12;
-  background:
-    repeating-conic-gradient(
-      from 0deg at 50% 50%,
-      rgba(255, 255, 255, 0) 0deg 8deg,
-      rgba(224, 242, 254, 0.18) 8deg 8.9deg,
-      rgba(255, 255, 255, 0) 8.9deg 18deg
-    );
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent 46%, rgba(0, 0, 0, 0.85) 95%);
-  mask-image: radial-gradient(circle at 50% 50%, transparent 46%, rgba(0, 0, 0, 0.85) 95%);
-  animation: fp-speed-pulse 0.26s linear infinite;
-}
-
-.fp-speed-lines.boost {
-  background:
-    repeating-conic-gradient(
-      from 0deg at 50% 50%,
-      rgba(255, 255, 255, 0) 0deg 6deg,
-      rgba(125, 211, 252, 0.28) 6deg 7deg,
-      rgba(255, 255, 255, 0) 7deg 14deg
-    );
-}
-
-@keyframes fp-speed-pulse {
-  0% { opacity: 0.55; transform: scale(1); }
-  50% { opacity: 0.92; transform: scale(1.025); }
-  100% { opacity: 0.55; transform: scale(1); }
 }
 
 /* 第一视角直升机航电 HUD */

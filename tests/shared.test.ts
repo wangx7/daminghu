@@ -18,6 +18,7 @@ import {
   SKIN_MAP,
   TIME_PERIOD_LABELS,
   TIME_PERIOD_ORDER,
+  VALID_VEHICLES,
   WEATHER_LABELS,
   WEATHER_ORDER,
   WEAPON_CATALOG,
@@ -33,6 +34,9 @@ import {
   compute3DRayHit,
   computeJinanAstronomy,
   getFortuneNpcGreeting,
+  getVehicleCnName,
+  getVehicleMaxHp,
+  getVehicleMaxPassengers,
   detectCurrentFestival,
   detectCurrentSeason,
   detectCurrentTimePeriod,
@@ -375,4 +379,11 @@ test('shared hardening: fortune greeting slots, BaZi NaN resilience, and ray hit
   assert.equal(nonUnit.hit, true);
   assert.ok(Math.abs(nonUnit.proj - 20) < 1e-6);
   assert.equal(compute3DRayHit(0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 2).hit, false);
+});
+
+test('motorcycle vehicle rules', () => {
+  assert.equal(VALID_VEHICLES.has('moto'), true);
+  assert.equal(getVehicleMaxHp('moto'), 120);
+  assert.equal(getVehicleMaxPassengers('moto'), 1);
+  assert.equal(getVehicleCnName('moto'), '体素摩托');
 });

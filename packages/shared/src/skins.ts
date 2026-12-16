@@ -179,11 +179,13 @@ export const BGM_SCENE_LABELS: Record<BgmScene, string> = {
 export type GameMode = 'roam' | 'hunt' | 'practice_solo' | 'practice_team';
 export type TeamId = 'none' | 'red' | 'blue';
 export type BoatStyle = 'rowboat' | 'swan';
+export type LandVehicleStyle = 'car' | 'moto';
 export type VehicleMode =
   | 'foot'
   | 'swim'
   | 'boat'
   | 'car'
+  | 'moto'
   | 'heli'
   | 'parachute'
   | 'bus'

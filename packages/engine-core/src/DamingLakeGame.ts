@@ -13,6 +13,8 @@ import {
   detectCurrentSeason,
   detectCurrentTimePeriod,
   getSkinForSeason,
+  normalizeTimePeriod,
+  resolveLivingActivity,
   type AimTargetInfo,
   type BgmScene,
   type BoardGameKind,
@@ -28,6 +30,7 @@ import {
   type HudSnapshot,
   type JinanAstronomySnapshot,
   type KillFeedItem,
+  type LandVehicleStyle,
   type LandmarkSummary,
   type LivingActivityState,
   type MatchResultSummary,
@@ -56,7 +59,6 @@ import {
   cycleEnvFestival,
   cycleEnvTime,
   cycleEnvWeather,
-  getEnvLivingActivity,
   resetEnvToLive,
   setEnvFestival,
   setEnvMoonPhase,
@@ -293,6 +295,8 @@ export class DamingLakeGame {
   private readonly renderCadence = new RenderCadence();
   private visitedIdsCache: string[] = [];
   private lastHudKey = '';
+  private envHost: GameEnvironmentHost | null = null;
+  private hudCtx: HudSnapshotContext | null = null;
   private autoSlideCooldown = 0;
   private startupFrames = 0;
   private homeOrbit = false;
@@ -300,6 +304,9 @@ export class DamingLakeGame {
   private lastBatchCullX = 1e9;
   private lastBatchCullZ = 1e9;
   private lastBatchCullQuality: GraphicsQuality | '' = '';
+  private lastWorldNightKey = '';
+  private lastSurveyLightKey = '';
+  private isMobileDevice = false;
   private surveyAssetBaseUrl: string;
   private surveyManifestFile: string;
   private surveyOverlayOnStart: boolean;
@@ -419,6 +426,7 @@ export class DamingLakeGame {
     this.container = container;
     this.callbacks = callbacks;
     this.platform = options.platform ?? createBrowserPlatformAdapter();
+    this.isMobileDevice = this.platform.isMobileViewport();
     this.surveyAssetBaseUrl = options.surveyAssetBaseUrl ?? './assets/survey/';
     this.surveyManifestFile = options.surveyManifestFile ?? 'landmarks.json';
     this.surveyOverlayOnStart = Boolean(options.surveyOverlayOnStart);
@@ -465,7 +473,10 @@ export class DamingLakeGame {
       Math.min(this.platform.getDevicePixelRatio(), this.getPixelRatioCap(this.quality, false)),
     );
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = this.quality === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type =
+      this.quality === 'low' || (this.isMobileDevice && this.quality === 'medium')
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.info.autoReset = false;
@@ -501,7 +512,10 @@ export class DamingLakeGame {
       Math.min(this.platform.getDevicePixelRatio(), this.getPixelRatioCap(this.quality, false)),
     );
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = this.quality === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type =
+      this.quality === 'low' || (this.isMobileDevice && this.quality === 'medium')
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.info.autoReset = false;
@@ -619,6 +633,7 @@ export class DamingLakeGame {
       this.coreRefs.chaoran,
       this.quality,
       period,
+      this.isMobileDevice,
     );
     this.sky.syncAstronomy({ season: SEASONS[this.seasonIdx] });
   }
@@ -739,6 +754,7 @@ export class DamingLakeGame {
   private initStageWorldEntities() {
     const voxelMat = this.voxelMat;
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
+    this.living.setMobileMode?.(this.isMobileDevice);
     this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider, this.platform);
     this.daoistVoice = new DaoistVoiceEngine(this.platform);
     this.dingdangAudio = new DingdangAudioEngine(this.platform);
@@ -760,6 +776,7 @@ export class DamingLakeGame {
     this.bgm = new GuofengBgmEngine(this.platform);
     this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider, this.snowMeshes);
     this.vegetation = new VegetationSystem(this.scene, this.collider, SEASONS[this.seasonIdx]);
+    this.vegetation.setMobileMode?.(this.isMobileDevice);
   }
 
   private async initStageWorldEntitiesAsync(
@@ -767,6 +784,7 @@ export class DamingLakeGame {
   ) {
     const voxelMat = this.voxelMat;
     this.living = new LivingWorld(this.scene, voxelMat, this.collider);
+    this.living.setMobileMode?.(this.isMobileDevice);
     this.fortuneNpc = new FortuneTellerNpc(this.scene, voxelMat, this.collider, this.platform);
     this.daoistVoice = new DaoistVoiceEngine(this.platform);
     this.dingdangAudio = new DingdangAudioEngine(this.platform);
@@ -788,6 +806,7 @@ export class DamingLakeGame {
     this.minghuShow = new MinghuShow(this.scene, this.sound, voxelMat, this.collider, this.snowMeshes);
     await startStage(79, '栽种满岸垂柳与湖畔荷塘…');
     this.vegetation = new VegetationSystem(this.scene, this.collider, SEASONS[this.seasonIdx]);
+    this.vegetation.setMobileMode?.(this.isMobileDevice);
   }
 
   private initStagePlayerAndSystems(options: DamingLakeGameOptions) {
@@ -849,7 +868,7 @@ export class DamingLakeGame {
         this.openMagicCubeSelector();
       }
     };
-    this.sky.registerDynamicLight(this.player.car?.headLight);
+    this.sky.registerDynamicLight(this.huxinArena.getVirtualLight());
     this.sky.registerDynamicLight(this.fortuneNpc.lanternLight);
     for (const fl of this.chaoranFireworks.getVirtualLights()) {
       this.sky.registerDynamicLight(fl);
@@ -1009,7 +1028,14 @@ export class DamingLakeGame {
           this.clearLocalRideSilent();
           this.player._clearVehicles();
           this.player.swimming = false;
-          const vLabel = info.driverVehicle === 'car' ? '敞篷跑车副驾' : info.driverVehicle === 'heli' ? '直升机舱位' : '四人游湖船乘客座';
+          const vLabel =
+            info.driverVehicle === 'car'
+              ? '敞篷跑车副驾'
+              : info.driverVehicle === 'moto'
+                ? '体素摩托后座'
+                : info.driverVehicle === 'heli'
+                  ? '直升机舱位'
+                  : '四人游湖船乘客座';
           this.callbacks.onNotice?.('同乘成功', `已坐上${vLabel}，可 360° 自由赏景/开火！`);
         } else {
           this.player._clearVehicles();
@@ -1250,6 +1276,14 @@ export class DamingLakeGame {
     }
     this.stageWidth = w;
     this.stageHeight = h;
+    if (this.player) {
+      const isMobileLandscape =
+        w > h &&
+        h <= 520 &&
+        (Boolean(this.platform.isCoarsePointer?.()) || this.platform.isMobileViewport());
+      // 手机横屏适当拉近第三人称视角，让角色、车体与近景道路在窄高屏下更饱满易判断
+      this.player.mobileLandscapeCamScale = isMobileLandscape ? 0.68 : 1.0;
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     // CSS 负责即时铺满容器，Three.js 只同步绘图缓冲区。
@@ -1421,8 +1455,12 @@ export class DamingLakeGame {
     this.lastBatchCullX = focusPos.x;
     this.lastBatchCullZ = focusPos.z;
     this.lastBatchCullQuality = level;
-    const maxDist = level === 'low' ? 420 : level === 'medium' ? 500 : level === 'ultra' ? 585 : 545;
-    const shadowDist = level === 'low' ? 78 : level === 'medium' ? 104 : level === 'ultra' ? 142 : 128;
+    const maxDist = this.isMobileDevice
+      ? (level === 'low' ? 350 : level === 'medium' ? 435 : level === 'ultra' ? 540 : 495)
+      : (level === 'low' ? 420 : level === 'medium' ? 500 : level === 'ultra' ? 585 : 545);
+    const shadowDist = this.isMobileDevice
+      ? (level === 'low' ? 68 : level === 'medium' ? 84 : level === 'ultra' ? 120 : 104)
+      : (level === 'low' ? 78 : level === 'medium' ? 104 : level === 'ultra' ? 142 : 128);
     const children = grp.children;
     for (let i = 0; i < children.length; i++) {
       const mesh = children[i] as THREE.Mesh;
@@ -1473,7 +1511,11 @@ export class DamingLakeGame {
   /** 暂停主循环时（如打开景观设置面板）立即刷新单帧背景预览 */
   renderSingleFrame() {
     const lampFactor = this.sky.lampFactor ?? this.sky.nightFactor;
-    this.world.setNightFactor(this.sky.nightFactor, lampFactor);
+    const worldNightKey = `${Math.round((this.sky.nightFactor ?? 0) * 50)}_${Math.round(lampFactor * 50)}`;
+    if (worldNightKey !== this.lastWorldNightKey) {
+      this.lastWorldNightKey = worldNightKey;
+      this.world.setNightFactor(this.sky.nightFactor, lampFactor);
+    }
     this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal);
     this.updateStaticBatchCulling(this.player.pos, true);
     this.vegetation.update(this.elapsed, this.camera, this.player.pos);
@@ -1545,22 +1587,39 @@ export class DamingLakeGame {
   }
 
   private getPixelRatioCap(level: GraphicsQuality, isFlying: boolean) {
-    const base = !isFlying
-      ? level === 'low'
-        ? 1.15
-        : level === 'medium'
-          ? 1.55
-          : level === 'ultra'
-            ? 2.5
-            : 2.0
-      : level === 'low'
-        ? 1.0
-        : level === 'medium'
-          ? 1.3
-          : level === 'ultra'
-            ? 2.0
-            : 1.65;
-    const scaled = level === 'low' ? base : Math.max(1.25, base * this.dynamicDprScale);
+    const base = this.isMobileDevice
+      ? !isFlying
+        ? level === 'low'
+          ? 1.0
+          : level === 'medium'
+            ? 1.25
+            : level === 'ultra'
+              ? 1.85
+              : 1.5
+        : level === 'low'
+          ? 0.95
+          : level === 'medium'
+            ? 1.1
+            : level === 'ultra'
+              ? 1.6
+              : 1.35
+      : !isFlying
+        ? level === 'low'
+          ? 1.15
+          : level === 'medium'
+            ? 1.55
+            : level === 'ultra'
+              ? 2.5
+              : 2.0
+        : level === 'low'
+          ? 1.0
+          : level === 'medium'
+            ? 1.3
+            : level === 'ultra'
+              ? 2.0
+              : 1.65;
+    const minDpr = this.isMobileDevice ? 0.95 : 1.25;
+    const scaled = level === 'low' ? base : Math.max(minDpr, base * this.dynamicDprScale);
     return Number(scaled.toFixed(2));
   }
 
@@ -1582,12 +1641,16 @@ export class DamingLakeGame {
     this.dprGovernorAcc = 0;
     const avgMs = this.loopTimings.averageMs;
     let nextScale = this.dynamicDprScale;
+    const minScale = this.isMobileDevice ? 0.72 : 0.84;
     // 若仅在静默待机降帧（30fps）期间则不触发画质缩放
     if (this.getRenderIntervalMs(now) > 20) return;
-    if (avgMs > 23.5 && this.dynamicDprScale > 0.84) {
-      nextScale = Math.max(0.84, Number((this.dynamicDprScale - 0.08).toFixed(2)));
-    } else if (avgMs < 15.6 && this.dynamicDprScale < 1.0) {
+    if (avgMs > 24.5 && this.dynamicDprScale > minScale) {
+      nextScale = Math.max(minScale, Number((this.dynamicDprScale - 0.08).toFixed(2)));
+    } else if (avgMs < 16.5 && this.dynamicDprScale < 1.0) {
       nextScale = Math.min(1.0, Number((this.dynamicDprScale + 0.08).toFixed(2)));
+    }
+    if (this.isMobileDevice) {
+      this.sky.setGovernorPerfThrottle?.(avgMs > 28, avgMs > 24.5);
     }
     if (nextScale !== this.dynamicDprScale) {
       this.dynamicDprScale = nextScale;
@@ -1600,7 +1663,9 @@ export class DamingLakeGame {
     this.flightRenderingActive = this.isFlightRenderingActive();
     const maxDpr = this.getPixelRatioCap(level, this.flightRenderingActive);
     this.renderer.setPixelRatio(Math.min(this.platform.getDevicePixelRatio(), maxDpr));
-    this.world.viewRadius = level === 'low' ? 3 : level === 'medium' ? 4 : level === 'ultra' ? 6 : 5;
+    this.world.viewRadius = this.isMobileDevice
+      ? (level === 'low' ? 2 : level === 'medium' ? 3 : level === 'ultra' ? 5 : 4)
+      : (level === 'low' ? 3 : level === 'medium' ? 4 : level === 'ultra' ? 6 : 5);
     this.vegetation.setQuality(level);
     this.water.setQuality?.(level);
     this.sky.setQuality?.(level);
@@ -2338,8 +2403,9 @@ export class DamingLakeGame {
   }
 
   private getEnvHost(): GameEnvironmentHost {
+    if (this.envHost) return this.envHost;
     const self = this;
-    return {
+    this.envHost = {
       get seasonIdx() { return self.seasonIdx; },
       set seasonIdx(v) { self.seasonIdx = v; },
       get weatherKey() { return self.weatherKey; },
@@ -2377,10 +2443,11 @@ export class DamingLakeGame {
       emitHud: (force?: boolean) => this.emitHud(force),
       onNotice: this.callbacks.onNotice,
     };
+    return this.envHost;
   }
 
   private getLivingActivity(): LivingActivityState {
-    return getEnvLivingActivity(this.getEnvHost());
+    return resolveLivingActivity(normalizeTimePeriod(this.sky?.mode) ?? 'morning', this.weatherKey);
   }
 
   private applyFestivalMoonAndOverlay(festival: FestivalKey) {
@@ -2737,6 +2804,33 @@ export class DamingLakeGame {
     return next;
   }
 
+  setLandVehicleStyle(style: LandVehicleStyle, options?: { silent?: boolean }) {
+    const ok = this.player.setLandVehicleStyle?.(style) ?? false;
+    if (!ok) {
+      if (!options?.silent) {
+        this.callbacks.onNotice?.('空间偏窄', '当前道路较窄，请驶向稍宽路面再切换为敞篷跑车');
+      }
+      return false;
+    }
+    if (!options?.silent) {
+      this.bgm.playUiClick();
+      this.callbacks.onNotice?.(
+        '切换座驾',
+        style === 'moto'
+          ? '已切换为「体素摩托」（窄身穿小径、过弯自动压弯！）'
+          : '已切换为「敞篷跑车」（双人兜风、环湖漂移甩尾！）',
+      );
+    }
+    this.emitHud(true);
+    return true;
+  }
+
+  toggleLandVehicleStyle(): LandVehicleStyle {
+    const next: LandVehicleStyle = this.player.landVehicleStyle === 'moto' ? 'car' : 'moto';
+    this.setLandVehicleStyle(next);
+    return this.player.landVehicleStyle === 'moto' ? 'moto' : 'car';
+  }
+
   toggleCar() {
     if (this.localRideId) {
       this.leavePublicRide();
@@ -2749,9 +2843,12 @@ export class DamingLakeGame {
     const wasInCar = !!this.player.inCar;
     const entered = this.player.toggleCar();
     if (!wasInCar && !entered) {
-      this.callbacks.onNotice?.('暂不可召唤跑车', '请先回到陆地步行状态再召唤敞篷跑车');
+      this.callbacks.onNotice?.(
+        '暂不可召唤座驾',
+        '请先回到开阔陆地步行状态再召唤跑车或摩托',
+      );
     }
-    this.emitHud();
+    this.emitHud(true);
   }
 
   toggleHeli() {
@@ -3088,6 +3185,8 @@ export class DamingLakeGame {
       if (this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus') {
         const modeText = this.living.toggleBusSpeed();
         this.callbacks.onNotice?.('泉水叮铛车车速', `已切换为「${modeText}」`);
+      } else if (this.player.inCar) {
+        this.toggleLandVehicleStyle();
       } else if (this.player.inBoat) {
         this.toggleBoatStyle();
       } else if (this.fireworkId !== null) {
@@ -3133,7 +3232,7 @@ export class DamingLakeGame {
       const ride = this.rideRegistry.get(this.localRideId);
       if (ride) return rideKindToVehicleMode(ride.kind);
     }
-    if (this.player.inCar) return 'car';
+    if (this.player.inCar) return this.player.landVehicleStyle === 'moto' ? 'moto' : 'car';
     if (this.player.inHeli) return 'heli';
     if (this.player.parachuting) return 'parachute';
     if (this.player.inBoat) return 'boat';
@@ -3229,7 +3328,7 @@ export class DamingLakeGame {
 
   private emitHud(force = true) {
     if (!this.callbacks.onHudUpdate) return;
-    const ctx: HudSnapshotContext = {
+    const ctx = this.hudCtx ?? (this.hudCtx = {
       seasonKey: SEASONS[this.seasonIdx],
       weatherKey: this.weatherKey,
       festivalKey: this.festivalKey,
@@ -3259,7 +3358,20 @@ export class DamingLakeGame {
       canInteractWithHuxinArena: () => this.canInteractWithHuxinArena(),
       canInteractWithFortuneNpc: () => this.canInteractWithFortuneNpc(),
       resolveAimTarget: () => this.resolveAimRaycast()?.target ?? null,
-    };
+    });
+    ctx.seasonKey = SEASONS[this.seasonIdx];
+    ctx.weatherKey = this.weatherKey;
+    ctx.festivalKey = this.festivalKey;
+    ctx.activeScenePresetId = this.activeScenePresetId;
+    ctx.liveEnvironment = this.liveEnvironment;
+    ctx.manualMoonPhase = this.manualMoonPhase;
+    ctx.skinId = this.skinId;
+    ctx.quality = this.quality;
+    ctx.lastCombatWeaponId = this.lastCombatWeaponId;
+    ctx.fireworkId = this.fireworkId;
+    ctx.localRideId = this.localRideId;
+    ctx.localRideSeatIndex = this.localRideSeatIndex;
+    ctx.visitedIdsCache = this.visitedIdsCache;
     const next = buildHudSnapshotIfChanged(ctx, this.lastHudKey, force);
     if (!next) return;
     this.lastHudKey = next.hudKey;
@@ -3385,7 +3497,11 @@ export class DamingLakeGame {
       !this.director.active &&
       Math.abs(chaoranViewer.x - 513) < 22 &&
       Math.abs(chaoranViewer.z + 69.5) < 22;
-    this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal, isInsideChaoran);
+    const surveyLightKey = `${Math.round(lampFactor * 50)}_${Math.round((this.sky.chaoranGlowVal ?? 0) * 50)}_${isInsideChaoran ? 1 : 0}`;
+    if (surveyLightKey !== this.lastSurveyLightKey) {
+      this.lastSurveyLightKey = surveyLightKey;
+      this.surveyLandmarks?.updateLighting(lampFactor, this.sky.chaoranGlowVal, isInsideChaoran);
+    }
     this.fortuneNpc.update(
       this.elapsed,
       dt,
@@ -3515,8 +3631,8 @@ export class DamingLakeGame {
         this.player.ridingFerrisCabin < 0 &&
         !this.player.inHeli
       ) {
-        const minSep = this.player.inCar || this.player.inBoat ? 2.85 : 1.95;
-        const colR = this.player.inCar ? 0.72 : 0.38;
+        const minSep = this.player.inMoto ? 2.15 : (this.player.inCar || this.player.inBoat ? 2.85 : 1.95);
+        const colR = this.player.inMoto ? 0.48 : (this.player.inCar ? 0.72 : 0.38);
         let movedAny = false;
         for (let iter = 0; iter < 2; iter++) {
           const p1 = this.combat.resolvePlayerPushOut(this.player.pos.x, this.player.pos.y, this.player.pos.z, minSep);
@@ -3609,7 +3725,11 @@ export class DamingLakeGame {
       this.updateFiring(dt);
     }
     this.world.updateHeroLotuses(this.elapsed, dt, this.player);
-    this.world.setNightFactor(this.sky.nightFactor, lampFactor);
+    const worldNightKey = `${Math.round((this.sky.nightFactor ?? 0) * 50)}_${Math.round(lampFactor * 50)}`;
+    if (worldNightKey !== this.lastWorldNightKey) {
+      this.lastWorldNightKey = worldNightKey;
+      this.world.setNightFactor(this.sky.nightFactor, lampFactor);
+    }
     const focusPos = inDirector ? this.camera.position : this.player.pos;
     this.updateStaticBatchCulling(focusPos);
     this.vegetation.update(this.elapsed, this.camera, focusPos);

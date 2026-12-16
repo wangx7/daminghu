@@ -156,17 +156,10 @@ function closeChatComposer() {
 
 const firstPersonMode = computed(() => !!store.hud.firstPerson);
 const isDrivingCar = computed(
-  () => store.hud.vehicle === 'car' && !store.hud.isPassenger && !store.hud.activeRideId,
+  () => (store.hud.vehicle === 'car' || store.hud.vehicle === 'moto') && !store.hud.isPassenger && !store.hud.activeRideId,
 );
 const isFlyingHeli = computed(
   () => store.hud.vehicle === 'heli' && !store.hud.isPassenger && !store.hud.activeRideId,
-);
-const showCarSpeedLines = computed(
-  () =>
-    firstPersonMode.value &&
-    isDrivingCar.value &&
-    !store.hud.directorActive &&
-    (!!store.hud.carBoosting || store.hud.speedKmh >= 92),
 );
 const showHeliAvionics = computed(
   () =>
@@ -199,6 +192,10 @@ watch(
     if (saved === '1' && !game.isFirstPerson()) {
       game.toggleFirstPerson(true, { silent: true });
     }
+    const savedLandStyle = readStorage(STORAGE_KEYS.landVehicleStyle);
+    if (savedLandStyle === 'moto' || savedLandStyle === 'car') {
+      game.setLandVehicleStyle(savedLandStyle, { silent: true });
+    }
     firstPersonHydrated = true;
   },
   { immediate: true },
@@ -207,6 +204,13 @@ watch(firstPersonMode, (next) => {
   if (!firstPersonHydrated || !props.game) return;
   writeStorage(STORAGE_KEYS.firstPerson, next ? '1' : '0');
 });
+watch(
+  () => store.hud.landVehicleStyle,
+  (next) => {
+    if (!firstPersonHydrated || !next) return;
+    writeStorage(STORAGE_KEYS.landVehicleStyle, next);
+  },
+);
 
 function toggleFirstPersonMode() {
   props.game?.toggleFirstPerson();
@@ -720,14 +724,6 @@ function downloadPostcard() {
       <!-- 受击红边闪屏提示 -->
       <div v-if="store.playerHurtFlash" class="hurt-vignette" />
 
-      <!-- 第一视角跑车高速 / 氮气屏幕边缘速度线 -->
-      <div
-        v-if="showCarSpeedLines"
-        class="fp-speed-lines"
-        :class="{ boost: !!store.hud.carBoosting }"
-        aria-hidden="true"
-      />
-
       <!-- 第一视角直升机轻量化航电 HUD（顶部罗盘 + 中央人工地平线） -->
       <div v-if="showHeliAvionics" class="fp-heli-avionics" aria-hidden="true">
         <div class="fp-compass-pill">
@@ -895,13 +891,15 @@ function downloadPostcard() {
           @keydown.space.prevent
           @click="openGarage('map')"
         >
-          <canvas
-            ref="hudMiniCanvas"
-            class="hud-minimap-canvas"
-            width="240"
-            height="104"
-            aria-hidden="true"
-          />
+          <span class="hud-minimap-frame">
+            <canvas
+              ref="hudMiniCanvas"
+              class="hud-minimap-canvas"
+              width="240"
+              height="101"
+              aria-hidden="true"
+            />
+          </span>
         </button>
 
         <div class="hud-quick-bar fade-when-idle" role="toolbar" aria-label="快捷入口">
@@ -1398,11 +1396,11 @@ function downloadPostcard() {
                     <button
                       type="button"
                       class="menu-row quick-candy-card"
-                      :class="{ active: store.hud.vehicle === 'car' }"
+                      :class="{ active: store.hud.vehicle === 'car' || store.hud.vehicle === 'moto' }"
                       @click="game?.toggleCar(); store.garageOpen = false"
                     >
-                      <span class="quick-candy-ico q-car"><HudIcon name="car" size="md" /></span>
-                      <strong>跑车</strong>
+                      <span class="quick-candy-ico q-car"><HudIcon :name="store.hud.landVehicleStyle === 'moto' ? 'moto' : 'car'" size="md" /></span>
+                      <strong>跑车 / 摩托</strong>
                     </button>
                     <button
                       type="button"
@@ -1649,7 +1647,7 @@ function downloadPostcard() {
                       <strong>载具与乘骑操作</strong>
                     </div>
                     <ul class="guide-list">
-                      <li><b>敞篷跑车</b>：大厅快捷积木或按 <kbd>R</kbd> 召唤/下车；摇杆或 <kbd>W A S D</kbd> 控制前后与转向（松手滑行），<kbd>Shift</kbd> 氮气加速，<kbd>Space</kbd> 手刹漂移，<kbd>X</kbd> 车身复位。</li>
+                      <li><b>跑车 &amp; 摩托</b>：大厅快捷积木或按 <kbd>R</kbd> 召唤/下车，<kbd>B</kbd> 一键切换敞篷跑车与窄体压弯摩托；摇杆或 <kbd>W A S D</kbd> 前进转向（松手自动动能回收停稳），<kbd>Shift</kbd> 氮气、<kbd>Space</kbd> 漂移压弯、<kbd>X</kbd> 复位。</li>
                       <li><b>直升机 &amp; 跳伞</b>：大厅或按 <kbd>G</kbd> 召唤/跳伞（也可双击 <kbd>Space</kbd>），<kbd>Space</kbd> 爬升，<kbd>C</kbd> 下降落地；跳伞中随时点「呼机」或按 <kbd>G</kbd> 再拉升。</li>
                       <li><b>游船 &amp; 乘骑</b>：水中点「召船」或按 <kbd>E</kbd> 泛舟，<kbd>B</kbd> 切换木船/天鹅船；按 <kbd>F</kbd> 乘叮铛车（<kbd>H</kbd> 摇铃、<kbd>B</kbd> 切车速），乘骑设施支持 <kbd>Tab</kbd> 换座、<kbd>V</kbd> 切视角。</li>
                     </ul>

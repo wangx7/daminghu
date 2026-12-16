@@ -270,19 +270,20 @@ export class SoundEngine {
     if (!this.started || !this.ctx || !this.enabled) return;
     const now = this.ctx.currentTime;
     const isFp = !!player.firstPerson;
-    // 跑车引擎随速度与氮气变调（第一视角略微收低频滤镜呈现座舱包围感）
+    // 跑车/摩托引擎随速度与氮气变调（摩托音色更清脆高转，跑车更浑厚低沉）
     if (player.inCar) {
-      const boostPitch = (player.nitroTimer > 0 || player.miniBoostTimer > 0) ? 26 : 0;
-      const freq = 52 + player.speed * 3.6 + boostPitch;
-      this.engineOsc.frequency.setTargetAtTime(freq, now, 0.06);
+      const isMoto = !!player.inMoto;
+      const boostPitch = (player.nitroTimer > 0 || player.miniBoostTimer > 0) ? (isMoto ? 38 : 26) : 0;
+      const freq = (isMoto ? 82 : 52) + player.speed * (isMoto ? 4.8 : 3.6) + boostPitch;
+      this.engineOsc.frequency.setTargetAtTime(freq, now, 0.05);
       if (this.engineFilter) {
         this.engineFilter.frequency.setTargetAtTime(
-          (isFp ? 210 : 280) + player.speed * 5.2 + boostPitch * 3.5,
+          (isMoto ? (isFp ? 320 : 420) : (isFp ? 210 : 280)) + player.speed * (isMoto ? 6.8 : 5.2) + boostPitch * 3.5,
           now,
           0.08,
         );
       }
-      this.engineGain.gain.setTargetAtTime(0.1 + Math.min(0.13, player.speed * 0.004), now, 0.08);
+      this.engineGain.gain.setTargetAtTime((isMoto ? 0.085 : 0.1) + Math.min(0.12, player.speed * 0.0038), now, 0.08);
     } else {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
     }

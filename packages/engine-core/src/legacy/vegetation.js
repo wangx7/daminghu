@@ -1815,10 +1815,23 @@ export class VegetationSystem {
     }
   }
 
+  setMobileMode(isMobile) {
+    const next = !!isMobile;
+    if (this._isMobile === next) return;
+    this._isMobile = next;
+    const baseCfg = QUALITY_VEG_CONFIG[this.quality] || QUALITY_VEG_CONFIG.high;
+    const cast = baseCfg.castShadow && !(this._isMobile && this.quality === 'medium');
+    for (const b of this._nearBuckets) {
+      b.woodMesh.castShadow = cast;
+      b.leafMesh.castShadow = cast;
+    }
+    this._cullDirty = true;
+  }
+
   setQuality(level) {
     if (!QUALITY_VEG_CONFIG[level] || this.quality === level) return;
     this.quality = level;
-    const cast = QUALITY_VEG_CONFIG[level].castShadow;
+    const cast = QUALITY_VEG_CONFIG[level].castShadow && !(this._isMobile && level === 'medium');
     for (const b of this._nearBuckets) {
       b.woodMesh.castShadow = cast;
       b.leafMesh.castShadow = cast;
@@ -1855,7 +1868,16 @@ export class VegetationSystem {
 
   _repackVisibleInstances(camera, focusPos) {
     const cfg = SEASON_SPECIES_STYLE[this.season] || SEASON_SPECIES_STYLE.summer;
-    const qCfg = QUALITY_VEG_CONFIG[this.quality] || QUALITY_VEG_CONFIG.high;
+    const rawQCfg = QUALITY_VEG_CONFIG[this.quality] || QUALITY_VEG_CONFIG.high;
+    // 移动端适度收紧近景与远景树裁剪，并在 medium 档关闭树木投射阴影（保留建筑与古树层次），显著降低驾车/漫游阴影三角形
+    const qCfg = this._isMobile
+      ? {
+          nearDist: this.quality === 'low' ? 68 : this.quality === 'medium' ? 110 : rawQCfg.nearDist,
+          shadowDist: this.quality === 'medium' ? 0 : Math.min(rawQCfg.shadowDist, 92),
+          farDist: this.quality === 'low' ? 300 : this.quality === 'medium' ? 430 : Math.min(rawQCfg.farDist, 500),
+          castShadow: rawQCfg.castShadow && this.quality !== 'medium',
+        }
+      : rawQCfg;
     const fx = focusPos ? focusPos.x : camera.position.x;
     const fz = focusPos ? focusPos.z : camera.position.z;
     const nearDistSq = qCfg.nearDist * qCfg.nearDist;

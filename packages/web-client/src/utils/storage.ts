@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   bgmVolume: 'daminghu.bgmVol',
   aimSensitivity: 'daminghu.aimSensitivity',
   firstPerson: 'daminghu.firstPerson',
+  landVehicleStyle: 'daminghu.landVehicleStyle',
   quality: 'daminghu.quality',
   lastLandmark: 'daminghu.lastLandmark',
 } as const;

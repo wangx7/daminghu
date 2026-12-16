@@ -16,6 +16,10 @@ export function useMinimap(
   const fullMapCanvas = ref<HTMLCanvasElement | null>(null);
   const hudMiniCanvas = ref<HTMLCanvasElement | null>(null);
   const hoveredMapLandmark = ref<{ id: string; name: string } | null>(null);
+  let lastMiniDrawAt = 0;
+  let lastMiniKey = '';
+  let resizeRafId: number | null = null;
+  let miniThrottleTimer: number | null = null;
 
   function redrawFullMap() {
     if (fullMapCanvas.value) {
@@ -27,27 +31,63 @@ export function useMinimap(
     }
   }
 
-  function redrawHudMiniMap() {
+  function redrawHudMiniMap(force = false) {
+    const canvas = hudMiniCanvas.value;
     if (
-      hudMiniCanvas.value &&
-      !store.homeOpen &&
-      !store.garageOpen &&
-      !store.divinationOpen &&
-      !store.magicArenaOpen
+      !canvas ||
+      store.homeOpen ||
+      store.garageOpen ||
+      store.divinationOpen ||
+      store.magicArenaOpen
     ) {
-      getGame()?.renderMinimap(hudMiniCanvas.value, false);
+      return;
     }
+    const hud = store.hud;
+    const yawQ = Math.round((hud.yaw ?? 0) * 10);
+    const key = `${hud.x},${hud.z},${yawQ},${hud.visitedIds.length},${hud.targets.length}`;
+    if (!force && key === lastMiniKey) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const minIntervalMs = 155; // ~6.5Hz 节流，移动/驾车时大幅减轻主线程 2D Canvas 重绘压力
+    if (!force && now - lastMiniDrawAt < minIntervalMs) {
+      if (miniThrottleTimer === null && typeof window !== 'undefined') {
+        miniThrottleTimer = window.setTimeout(() => {
+          miniThrottleTimer = null;
+          redrawHudMiniMap(false);
+        }, Math.max(16, minIntervalMs - (now - lastMiniDrawAt)));
+      }
+      return;
+    }
+    if (miniThrottleTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(miniThrottleTimer);
+      miniThrottleTimer = null;
+    }
+    lastMiniDrawAt = now;
+    lastMiniKey = key;
+    getGame()?.renderMinimap(canvas, false);
   }
 
-  function redrawAllMaps() {
+  function redrawAllMaps(force = false) {
     redrawFullMap();
-    redrawHudMiniMap();
+    redrawHudMiniMap(force);
+  }
+
+  function flushViewportMapResize() {
+    invalidateMinimapCanvasSize(fullMapCanvas.value);
+    invalidateMinimapCanvasSize(hudMiniCanvas.value);
+    redrawAllMaps(true);
   }
 
   function handleViewportMapResize() {
-    invalidateMinimapCanvasSize(fullMapCanvas.value);
-    invalidateMinimapCanvasSize(hudMiniCanvas.value);
-    redrawAllMaps();
+    if (typeof window === 'undefined') {
+      flushViewportMapResize();
+      return;
+    }
+    if (resizeRafId !== null) window.cancelAnimationFrame(resizeRafId);
+    resizeRafId = window.requestAnimationFrame(() => {
+      resizeRafId = null;
+      flushViewportMapResize();
+    });
   }
 
   function resolveLandmarkAtMapEvent(
@@ -103,7 +143,15 @@ export function useMinimap(
       store.divinationOpen,
       store.magicArenaOpen,
     ] as const,
-    redrawAllMaps,
+    (_next, prev) => {
+      const visibilityChanged =
+        !prev ||
+        prev[2] !== store.homeOpen ||
+        prev[3] !== store.garageOpen ||
+        prev[4] !== store.divinationOpen ||
+        prev[5] !== store.magicArenaOpen;
+      redrawAllMaps(visibilityChanged);
+    },
     { flush: 'post' },
   );
 
@@ -131,8 +179,8 @@ export function useMinimap(
     (canvas, previous) => {
       if (previous) bindMinimapResizeCallback(previous, null);
       if (canvas) {
-        bindMinimapResizeCallback(canvas, redrawHudMiniMap);
-        redrawHudMiniMap();
+        bindMinimapResizeCallback(canvas, () => redrawHudMiniMap(true));
+        redrawHudMiniMap(true);
       }
     },
     { flush: 'post' },
@@ -143,14 +191,16 @@ export function useMinimap(
     window.addEventListener('orientationchange', handleViewportMapResize, {
       passive: true,
     });
-    redrawAllMaps();
-    void nextTick(redrawAllMaps);
-    void document.fonts?.ready?.then(redrawAllMaps);
+    redrawAllMaps(true);
+    void nextTick(() => redrawAllMaps(true));
+    void document.fonts?.ready?.then(() => redrawAllMaps(true));
   });
 
   onBeforeUnmount(() => {
     window.removeEventListener('resize', handleViewportMapResize);
     window.removeEventListener('orientationchange', handleViewportMapResize);
+    if (resizeRafId !== null) window.cancelAnimationFrame(resizeRafId);
+    if (miniThrottleTimer !== null) window.clearTimeout(miniThrottleTimer);
     if (fullMapCanvas.value) bindMinimapResizeCallback(fullMapCanvas.value, null);
     if (hudMiniCanvas.value) bindMinimapResizeCallback(hudMiniCanvas.value, null);
   });

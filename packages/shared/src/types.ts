@@ -7,6 +7,7 @@ import type {
   EquippedFireworkId,
   EquippedWeaponId,
   GameMode,
+  LandVehicleStyle,
   SeasonKey,
   SkinId,
   TeamId,
@@ -85,6 +86,7 @@ export interface HudSnapshot {
   headingDeg?: number;
   vehicle: VehicleMode;
   boatStyle?: BoatStyle;
+  landVehicleStyle?: LandVehicleStyle;
   isPassenger: boolean;
   passengerVehicle: VehicleMode | null;
   activeRideId?: string | null;
