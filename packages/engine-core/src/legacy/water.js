@@ -161,8 +161,16 @@ export function createLakeWater(scene) {
         float waveBand = w1 * 0.62 + w2 * 0.38;
         float ribbon = smoothstep(0.58, 0.74, waveBand);
         float thinStreak = smoothstep(0.77, 0.86, waveBand);
-        baseCol = mix(baseCol, mix(mintShallow, vec3(0.86, 0.99, 1.0), 0.55), ribbon * 0.34);
-        baseCol = mix(baseCol, vec3(0.94, 1.0, 1.0), thinStreak * 0.32);
+        float skyLum = dot(uSkyColor, vec3(0.299, 0.587, 0.114));
+        float dayWater = smoothstep(0.08, 0.45, skyLum);
+        vec3 ribbonCol = mix(
+          mix(mintShallow, uSkyColor * 1.45 + vec3(0.10, 0.16, 0.26), 0.60),
+          mix(mintShallow, vec3(0.86, 0.99, 1.0), 0.55),
+          dayWater
+        );
+        vec3 streakCol = mix(uSkyColor * 1.60 + vec3(0.16, 0.24, 0.36), vec3(0.94, 1.0, 1.0), dayWater);
+        baseCol = mix(baseCol, ribbonCol, ribbon * mix(0.26, 0.34, dayWater));
+        baseCol = mix(baseCol, streakCol, thinStreak * mix(0.20, 0.32, dayWater));
 
         // 4. 近岸浅水阳光焦散光网（Caustics：近景清澈浅滩水底游走的晶莹光斑！低画质跳过省算力）
         float causticRange = (uWaterQuality >= 2) ? 130.0 : 75.0;
@@ -208,7 +216,7 @@ export function createLakeWater(scene) {
           glintSeed = hash21(glintCell + floor(uTime * 3.0) * 0.13);
           sparkle = step(0.962, glintSeed) * smoothstep(0.48, 0.80, waveBand);
         }
-        col += uSunColor * (spec * 0.65 + sparkle * 0.45);
+        col += uSunColor * (spec * mix(0.36, 0.65, dayWater) + sparkle * mix(0.16, 0.45, dayWater));
 
         // 5.5 夜间明月银辉水路（随真实月相圆缺与仰角动态强弱）
         if (uMoonStrength > 0.01 && uMoonDir.y > 0.02) {
@@ -367,6 +375,8 @@ export function createLakeWater(scene) {
         float baseAlpha = mix(0.64, 0.89, smoothstep(0.4, 9.5, max(0.0, waterDist)));
         float finalAlpha = clamp(max(baseAlpha, foamMask * 0.94), 0.0, 0.96);
         gl_FragColor = vec4(col, finalAlpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

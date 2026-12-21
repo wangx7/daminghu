@@ -187,6 +187,8 @@ function buildDistantMountains(solidMat) {
         vec3 col = mix(dayTint, nightTint, clamp(uNight, 0.0, 1.0));
         float alpha = 0.40 * smoothstep(26.0, 98.0, vWorldY);
         gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
