@@ -275,6 +275,8 @@ watch(
 const equippedWeapon = computed(() => (store.hud.weaponId ? WEAPON_MAP[store.hud.weaponId] : null));
 
 const isOnlineRoom = computed(() => store.room.status === 'connected');
+const isConnectingRoom = computed(() => store.room.status === 'creating' || store.room.status === 'joining');
+const onlineHumanCount = computed(() => store.room.members.filter((m) => !m.isBot).length);
 const isOnlinePlaying = computed(() => isOnlineRoom.value && store.room.phase === 'playing');
 
 const showCrosshair = computed(
@@ -537,8 +539,8 @@ const MENU_SECTIONS: ReadonlyArray<{
     label: '玩法',
     icon: 'swords',
     tabs: [
-      { id: 'modes', label: '玩法', icon: 'lotus' },
-      { id: 'multiplayer', label: '同游', icon: 'globe' },
+      { id: 'modes', label: '玩法总览', icon: 'lotus' },
+      { id: 'multiplayer', label: '好友联机', icon: 'globe' },
     ],
   },
   {
@@ -919,17 +921,32 @@ function downloadPostcard() {
 
           <button
             type="button"
+            @keydown.space.prevent
+            class="hud-quick-pill mp-quick-entry interactive"
+            :class="{ online: isOnlineRoom, connecting: isConnectingRoom }"
+            aria-label="打开好友联机大厅"
+            :title="isOnlineRoom ? `已连入房间 ${store.room.roomCode}（${onlineHumanCount}人）· 点击管理房间` : '与好友联机同游（建房 / 扫码进房）'"
+            @click="openGarage('multiplayer')"
+          >
+            <span class="hud-quick-ico ico-mp"><HudIcon name="globe" size="xs" /></span>
+            <span class="hud-quick-label">
+              {{ isOnlineRoom ? `同游 ${onlineHumanCount}人` : isConnectingRoom ? '连接中…' : '联机' }}
+            </span>
+            <span v-if="isOnlineRoom" class="online-dot" />
+          </button>
+
+          <button
+            type="button"
             ref="menuEntry"
             @keydown.space.prevent
             class="hud-quick-pill menu-seal hud-lobby-entry garage-entry-btn interactive"
             :class="{ online: isOnlineRoom }"
             aria-label="打开玩法菜单"
             :title="`${store.playerNickname} · 打开玩法大厅（Esc）`"
-            @click="openGarage(isOnlineRoom ? 'multiplayer' : 'modes')"
+            @click="openGarage('modes')"
           >
-            <span class="hud-quick-ico ico-lobby"><HudIcon :name="isOnlineRoom ? 'globe' : 'lotus'" size="xs" /></span>
-            <span class="hud-quick-label">{{ isOnlineRoom ? '同游' : '玩法' }}</span>
-            <span v-if="isOnlineRoom" class="online-dot" />
+            <span class="hud-quick-ico ico-lobby"><HudIcon name="lotus" size="xs" /></span>
+            <span class="hud-quick-label">玩法</span>
           </button>
         </div>
       </div>
@@ -1309,18 +1326,20 @@ function downloadPostcard() {
 
                     <button
                       type="button"
-                      class="menu-row lobby-poster mode-practice"
-                      :class="{ active: store.hud.scoreboard.mode === 'practice_solo' }"
-                      @click="selectMode('practice_solo')"
+                      class="menu-row lobby-poster mode-coop"
+                      :class="{ active: isOnlineRoom }"
+                      @click="store.garageTab = 'multiplayer'"
                     >
-                      <span class="poster-wm" aria-hidden="true"><HudIcon name="swords" size="xl" /></span>
+                      <span class="poster-wm" aria-hidden="true"><HudIcon name="globe" size="xl" /></span>
                       <div class="poster-top">
-                        <span class="poster-ico"><HudIcon name="swords" size="lg" /></span>
-                        <span v-if="store.hud.scoreboard.mode === 'practice_solo'" class="poster-badge">进行中</span>
+                        <span class="poster-ico"><HudIcon name="globe" size="xl" /></span>
+                        <span class="poster-badge">
+                          {{ isOnlineRoom ? `联机中 · ${onlineHumanCount}人` : isConnectingRoom ? '连接中…' : '好友开房' }}
+                        </span>
                       </div>
                       <div class="poster-copy">
-                        <strong>水战练习</strong>
-                        <span>单人与 AI 过招</span>
+                        <strong>好友联机同游</strong>
+                        <span>扫码建房 · 同乘 · 烟花 · 棋牌 · 对抗</span>
                       </div>
                     </button>
 
@@ -1343,6 +1362,23 @@ function downloadPostcard() {
 
                     <button
                       type="button"
+                      class="menu-row lobby-poster mode-practice"
+                      :class="{ active: store.hud.scoreboard.mode === 'practice_solo' }"
+                      @click="selectMode('practice_solo')"
+                    >
+                      <span class="poster-wm" aria-hidden="true"><HudIcon name="swords" size="xl" /></span>
+                      <div class="poster-top">
+                        <span class="poster-ico"><HudIcon name="swords" size="lg" /></span>
+                        <span v-if="store.hud.scoreboard.mode === 'practice_solo'" class="poster-badge">进行中</span>
+                      </div>
+                      <div class="poster-copy">
+                        <strong>水战练习</strong>
+                        <span>单人 AI 过招</span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
                       class="menu-row lobby-poster mode-hunt"
                       :class="{ active: store.hud.scoreboard.mode === 'hunt' }"
                       @click="selectMode('hunt')"
@@ -1354,24 +1390,7 @@ function downloadPostcard() {
                       </div>
                       <div class="poster-copy">
                         <strong>惊鸟抓鱼</strong>
-                        <span>趣捕明湖飞禽锦鲤</span>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      class="menu-row lobby-poster mode-coop"
-                      :class="{ active: isOnlineRoom }"
-                      @click="store.garageTab = 'multiplayer'"
-                    >
-                      <span class="poster-wm" aria-hidden="true"><HudIcon name="globe" size="xl" /></span>
-                      <div class="poster-top">
-                        <span class="poster-ico"><HudIcon name="globe" size="lg" /></span>
-                        <span v-if="isOnlineRoom" class="poster-badge">联机中</span>
-                      </div>
-                      <div class="poster-copy">
-                        <strong>好友同游</strong>
-                        <span>扫码建房共游</span>
+                        <span>趣捕飞禽锦鲤</span>
                       </div>
                     </button>
                   </div>

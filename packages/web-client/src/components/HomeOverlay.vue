@@ -86,29 +86,33 @@ onBeforeUnmount(() => {
 
           <div v-else key="actions" class="home-actions">
             <template v-if="store.pendingInviteCode">
+              <p class="home-meta home-invite-meta">
+                <HudIcon name="globe" size="xs" />
+                <span>收到好友同游邀请 · 房间 {{ store.pendingInviteCode }}</span>
+              </p>
               <button type="button" class="home-enter" @click="emit('join-invite')">
                 <HudIcon name="globe" size="sm" />
-                <span>加入同游</span>
+                <span>加入房间 {{ store.pendingInviteCode }}</span>
               </button>
-              <button type="button" class="home-friends" @click="emit('dismiss-invite')">
+              <button type="button" class="home-friends secondary" @click="emit('dismiss-invite')">
                 <HudIcon name="lotus" size="xs" />
-                <span>独自入园</span>
+                <span>暂不加入 · 独自入园</span>
               </button>
             </template>
 
             <template v-else>
               <button type="button" class="home-enter" @click="emit('enter', savedLandmarkId || undefined)">
                 <HudIcon name="lotus" size="sm" />
-                <span>入 园</span>
+                <span>入 园 畅 游</span>
+              </button>
+              <button type="button" class="home-friends" @click="emit('friends')">
+                <HudIcon name="globe" size="sm" />
+                <span>好友联机同游</span>
               </button>
               <p v-if="lastLandmarkName" class="home-meta">
                 <HudIcon name="compass" size="xs" />
                 <span>上次在 · {{ lastLandmarkName }}</span>
               </p>
-              <button type="button" class="home-friends" @click="emit('friends')">
-                <HudIcon name="globe" size="xs" />
-                <span>与好友同游</span>
-              </button>
             </template>
           </div>
         </Transition>

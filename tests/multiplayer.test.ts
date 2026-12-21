@@ -873,3 +873,305 @@ test('room security & lifecycle: sanitizes malicious payloads, rate-limits firew
   assert.ok(r.hostEntities.has('guest-sec'), 'stale connection close must not evict reconnected guest');
   assert.equal(r.guestConns.get('guest-sec'), conn2);
 });
+
+function createControllablePlatform(startMs = 10000) {
+  let nowMs = startMs;
+  let nextId = 1;
+  const timeouts = new Map<number, { at: number; fn: () => void }>();
+  const visListeners = new Set<(hidden: boolean) => void>();
+  const base = createFakePlatform(startMs);
+  const platform = {
+    ...base.platform,
+    now: () => nowMs,
+    setTimeout: (fn: () => void, ms: number) => {
+      const id = nextId++;
+      timeouts.set(id, { at: nowMs + ms, fn });
+      return id;
+    },
+    clearTimeout: (id: number) => {
+      timeouts.delete(id);
+    },
+    onVisibilityChange: (cb: (hidden: boolean) => void) => {
+      visListeners.add(cb);
+      return () => visListeners.delete(cb);
+    },
+  };
+  const advanceAndRun = (ms: number) => {
+    const target = nowMs + ms;
+    while (true) {
+      let earliestId: number | null = null;
+      let earliestAt = Infinity;
+      for (const [id, entry] of timeouts.entries()) {
+        if (entry.at <= target && entry.at < earliestAt) {
+          earliestAt = entry.at;
+          earliestId = id;
+        }
+      }
+      if (earliestId === null) break;
+      const entry = timeouts.get(earliestId)!;
+      timeouts.delete(earliestId);
+      nowMs = entry.at;
+      entry.fn();
+    }
+    nowMs = target;
+  };
+  const emitVisibility = (hidden: boolean) => {
+    for (const cb of visListeners) cb(hidden);
+  };
+  return { platform, advanceAndRun, emitVisibility };
+}
+
+function createMockPeerHarness() {
+  const createdPeers: any[] = [];
+  class MockConn {
+    peer: string;
+    open = false;
+    closed = false;
+    sent: any[] = [];
+    handlers = new Map<string, Array<(...args: any[]) => void>>();
+    constructor(peerId: string) {
+      this.peer = peerId;
+    }
+    on(ev: string, fn: (...args: any[]) => void) {
+      const arr = this.handlers.get(ev) ?? [];
+      arr.push(fn);
+      this.handlers.set(ev, arr);
+    }
+    emit(ev: string, ...args: any[]) {
+      if (ev === 'open') this.open = true;
+      for (const fn of [...(this.handlers.get(ev) ?? [])]) fn(...args);
+    }
+    send(msg: any) {
+      this.sent.push(msg);
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      this.open = false;
+    }
+  }
+  class MockPeer {
+    id: string;
+    options: any;
+    destroyed = false;
+    disconnected = false;
+    reconnectCalls = 0;
+    connections: MockConn[] = [];
+    handlers = new Map<string, Array<(...args: any[]) => void>>();
+    constructor(idOrOpts?: any, maybeOpts?: any) {
+      if (typeof idOrOpts === 'string') {
+        this.id = idOrOpts;
+        this.options = maybeOpts ?? {};
+      } else {
+        this.id = `guest-${createdPeers.length + 1}`;
+        this.options = idOrOpts ?? {};
+      }
+      createdPeers.push(this);
+    }
+    on(ev: string, fn: (...args: any[]) => void) {
+      const arr = this.handlers.get(ev) ?? [];
+      arr.push(fn);
+      this.handlers.set(ev, arr);
+    }
+    emit(ev: string, ...args: any[]) {
+      for (const fn of [...(this.handlers.get(ev) ?? [])]) fn(...args);
+    }
+    connect(targetId: string) {
+      const conn = new MockConn(targetId);
+      this.connections.push(conn);
+      return conn;
+    }
+    reconnect() {
+      this.reconnectCalls++;
+      this.disconnected = false;
+    }
+    destroy() {
+      this.destroyed = true;
+      this.disconnected = true;
+    }
+  }
+  return { MockPeer: MockPeer as any, MockConn, createdPeers };
+}
+
+test('room createRoom: auto-retries transient signaling errors, resolves unavailable-id collision, and protects live room', async () => {
+  const ctl = createControllablePlatform(10000);
+  const harness = createMockPeerHarness();
+  const room = new P2PRoomClient({}, null, ctl.platform, {}, async () => harness.MockPeer);
+  const localState = {
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot' as const,
+    skinId: 'summer_lotus' as const,
+    weaponId: null,
+  };
+
+  room.createRoom('泉城房主', localState);
+  await Promise.resolve();
+  assert.equal(harness.createdPeers.length, 1);
+  const firstPeer = harness.createdPeers[0];
+  const firstCode = room.getSnapshot().roomCode;
+
+  // 1) 首次建房遇到瞬时网络错误，应自动退避重试而非直接失败
+  firstPeer.emit('error', { type: 'network' });
+  assert.equal(room.getSnapshot().status, 'creating');
+  ctl.advanceAndRun(900);
+  await Promise.resolve();
+  assert.equal(harness.createdPeers.length, 2);
+
+  // 2) 重试时遇到房间码重号 unavailable-id，应自动换码并立刻重建
+  const secondPeer = harness.createdPeers[1];
+  secondPeer.emit('error', { type: 'unavailable-id' });
+  await Promise.resolve();
+  assert.equal(harness.createdPeers.length, 3);
+  assert.notEqual(room.getSnapshot().roomCode, firstCode, 'roomCode should auto-rotate on unavailable-id');
+
+  // 3) 第 3 次信令打开后建房成功
+  const thirdPeer = harness.createdPeers[2];
+  thirdPeer.emit('open', thirdPeer.id);
+  assert.equal(room.getSnapshot().status, 'connected');
+  assert.equal(room.getSnapshot().signalOnline, true);
+
+  // 4) 建房成功后发生切后台信令断线 + unavailable-id / webrtc 错误，绝不可解散现有房间！
+  thirdPeer.disconnected = true;
+  thirdPeer.emit('disconnected');
+  thirdPeer.emit('error', { type: 'unavailable-id' });
+  thirdPeer.emit('error', { type: 'webrtc' });
+  assert.equal(room.getSnapshot().status, 'connected', 'connected host room must survive non-fatal PeerJS errors');
+  ctl.advanceAndRun(3000);
+  assert.ok(thirdPeer.reconnectCalls >= 1, 'host should automatically call peer.reconnect()');
+});
+
+test('room host two-phase guest timeout: allows slow ICE >8s before open, then enforces 8s join timeout after open', async () => {
+  const ctl = createControllablePlatform(20000);
+  const harness = createMockPeerHarness();
+  const room = new P2PRoomClient({}, null, ctl.platform, {}, async () => harness.MockPeer);
+  room.createRoom('房主', {
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot',
+    skinId: 'summer_lotus',
+    weaponId: null,
+  });
+  await Promise.resolve();
+  const hostPeer = harness.createdPeers[0];
+  hostPeer.emit('open', hostPeer.id);
+
+  // 慢网 4G 好友：ICE 穿透花了 15 秒（>旧版 8 秒上限）才触发 open，房主不得提前关闭连接
+  const slowConn = new harness.MockConn('guest-4g');
+  hostPeer.emit('connection', slowConn);
+  ctl.advanceAndRun(15000);
+  assert.equal(slowConn.closed, false, 'host must not close pending guest connection during 15s ICE traversal');
+
+  slowConn.emit('open');
+  ctl.advanceAndRun(2000);
+  slowConn.emit('data', { type: 'join', name: '慢网好友', skinId: 'summer_lotus', weaponId: null });
+  assert.equal(slowConn.closed, false);
+  assert.ok(slowConn.sent.some((m) => m.type === 'welcome'), 'slow ICE guest should receive welcome');
+
+  // 另一个打开 DataChannel 但永不发 join 的异常连接，应在 open 后 8 秒被清理
+  const zombieConn = new harness.MockConn('guest-zombie');
+  hostPeer.emit('connection', zombieConn);
+  zombieConn.emit('open');
+  ctl.advanceAndRun(8500);
+  assert.equal(zombieConn.closed, true, 'opened connection that never sends join should be closed after 8s');
+});
+
+test('room joinRoom: auto-retries peer-unavailable, falls back to TURN relay on ICE failure, measures RTT & auto-rejoins on drop', async () => {
+  const ctl = createControllablePlatform(30000);
+  const harness = createMockPeerHarness();
+  const room = new P2PRoomClient({}, null, ctl.platform, {}, async () => harness.MockPeer);
+  const localState = {
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot' as const,
+    skinId: 'summer_lotus' as const,
+    weaponId: null,
+  };
+
+  room.joinRoom('DMH777', '历下好友', localState);
+  await Promise.resolve();
+  const peer1 = harness.createdPeers[0];
+  peer1.emit('open', peer1.id);
+  assert.equal(peer1.connections.length, 1);
+
+  // 1) 房主正在切微信回前台 -> 收到 peer-unavailable -> 自动等待 1.8s 后重连
+  peer1.emit('error', { type: 'peer-unavailable' });
+  assert.equal(room.getSnapshot().status, 'joining');
+  ctl.advanceAndRun(1900);
+  assert.equal(peer1.connections.length, 2, 'guest should auto-retry connect after peer-unavailable');
+
+  // 2) 穿透失败 (iceStateChanged: failed) -> 自动切换 iceTransportPolicy: 'relay' 重建 Peer 重试
+  const conn2 = peer1.connections[1];
+  conn2.emit('iceStateChanged', 'failed');
+  assert.equal(room.getSnapshot().status, 'joining');
+  ctl.advanceAndRun(1000);
+  await Promise.resolve();
+  assert.equal(harness.createdPeers.length, 2);
+  const relayPeer = harness.createdPeers[1];
+  assert.equal(relayPeer.options?.config?.iceTransportPolicy, 'relay', 'ICE retry should switch to TURN relay fallback');
+
+  // 3) 中继建连成功并完成 welcome + pong RTT 测量
+  relayPeer.emit('open', relayPeer.id);
+  const relayConn = relayPeer.connections[0];
+  relayConn.emit('open');
+  assert.ok(relayConn.sent.some((m: { type?: string }) => m.type === 'join'));
+  relayConn.emit('data', {
+    type: 'welcome',
+    playerId: relayPeer.id,
+    roomCode: 'DMH777',
+    phase: 'lobby',
+    config: { mode: 'coop_roam', teamSize: 4, fillBots: false, matchDurationSec: 180 },
+    members: [],
+  });
+  assert.equal(room.getSnapshot().status, 'connected');
+  const pingMsg = relayConn.sent.find((m: { type?: string }) => m.type === 'ping');
+  assert.ok(pingMsg, 'guest should send initial ping upon welcome');
+  ctl.advanceAndRun(45);
+  relayConn.emit('data', { type: 'pong', t: pingMsg.t });
+  assert.equal(room.getSnapshot().rttMs, 45);
+
+  // 4) 局内网络瞬断（非 room_closed）触发自动重连而非直接踢出
+  relayConn.emit('close');
+  assert.equal(room.getSnapshot().status, 'joining');
+  assert.equal(room.getSnapshot().connectStage, 'reconnecting');
+  ctl.advanceAndRun(1300);
+  await Promise.resolve();
+  assert.equal(harness.createdPeers.length, 3, 'guest should automatically attempt rejoin after unexpected disconnect');
+});
+
+test('room host visibility recovery: grants grace period to connected guests when host returns from background', async () => {
+  const ctl = createControllablePlatform(50000);
+  const harness = createMockPeerHarness();
+  const room = new P2PRoomClient({}, null, ctl.platform, {}, async () => harness.MockPeer);
+  const state = {
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vehicle: 'foot' as const,
+    skinId: 'summer_lotus' as const,
+    weaponId: null,
+  };
+  room.createRoom('房主', state);
+  await Promise.resolve();
+  const hostPeer = harness.createdPeers[0];
+  hostPeer.emit('open', hostPeer.id);
+
+  const guestConn = new harness.MockConn('guest-bg');
+  hostPeer.emit('connection', guestConn);
+  guestConn.emit('open');
+  guestConn.emit('data', { type: 'join', name: '同游好友', skinId: 'summer_lotus', weaponId: null });
+  assert.equal(room.getSnapshot().members.length, 2);
+
+  // 房主切去微信发链接 50 秒（超过 45s 离线阈值），切回前台后应自动续期而不误踢已在线好友
+  ctl.advanceAndRun(50000);
+  ctl.emitVisibility(false);
+  room.update(0.06, state);
+  assert.equal(room.getSnapshot().members.length, 2, 'host returning from background must not falsely evict connected guests');
+});

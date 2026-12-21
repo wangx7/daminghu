@@ -2310,6 +2310,22 @@ export class DamingLakeGame {
     this.room.joinRoom(roomCode, playerName, this.getLocalNetState());
   }
 
+  cancelMultiplayerConnect() {
+    this.room.cancelConnection();
+  }
+
+  reconnectMultiplayerSignaling() {
+    this.room.reconnectSignaling();
+  }
+
+  setP2PNetworkOptions(options: import('@daminghu/shared').P2PNetworkOptions) {
+    this.room.setNetworkOptions(options);
+  }
+
+  getP2PNetworkOptions(): import('@daminghu/shared').P2PNetworkOptions {
+    return this.room.getNetworkOptions();
+  }
+
   leaveMultiplayerRoom() {
     this.remoteTargetSimTime = null;
     this.room.leaveRoom(true);

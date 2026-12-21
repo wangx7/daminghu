@@ -63,38 +63,95 @@
 }
 
 .home-friends {
-  min-width: 152px;
-  padding: 9px 20px;
+  position: relative;
+  overflow: hidden;
+  min-width: 172px;
+  padding: 11px 26px;
   border-radius: 10px;
   border: 2.5px solid #1e293b;
-  background: #fffdf7;
-  color: #1e293b;
+  background-color: #2c8ff0;
+  color: #ffffff;
   font-family: var(--font-ui);
+  font-size: 14.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-shadow: 0 2px 0 rgba(15, 23, 42, 0.3);
+  box-shadow:
+    inset 0 4px 0 #7ec4ff,
+    inset 3px 0 0 rgba(255, 255, 255, 0.18),
+    inset 0 -4px 0 #1862b5,
+    0 5px 0 #1e293b,
+    0 10px 20px rgba(15, 23, 42, 0.22);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease, filter 0.12s ease;
+}
+
+.home-friends::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 14px 14px;
+  pointer-events: none;
+}
+
+.home-friends > * {
+  position: relative;
+  z-index: 1;
+}
+
+.home-friends:hover {
+  background-color: #369cf5;
+  color: #ffffff;
+  transform: translateY(-2px);
+  filter: brightness(1.03);
+  box-shadow:
+    inset 0 4px 0 #8fceff,
+    inset 3px 0 0 rgba(255, 255, 255, 0.2),
+    inset 0 -4px 0 #1862b5,
+    0 7px 0 #1e293b,
+    0 12px 22px rgba(15, 23, 42, 0.26);
+}
+
+.home-friends:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -2px 0 #1862b5,
+    0 2px 0 #1e293b;
+}
+
+.home-friends.secondary {
+  min-width: 152px;
+  padding: 9px 20px;
+  background-color: #fffdf7;
+  color: #1e293b;
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.04em;
+  text-shadow: none;
   box-shadow:
     inset 0 3px 0 #ffffff,
     inset 0 -3px 0 #e6dfd0,
     0 4px 0 #1e293b,
     0 8px 16px rgba(15, 23, 42, 0.14);
-  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
 
-.home-friends:hover {
-  background: #ffffff;
+.home-friends.secondary::before {
+  display: none;
+}
+
+.home-friends.secondary:hover {
+  background-color: #ffffff;
   color: #0f172a;
-  transform: translateY(-2px);
-  box-shadow:
-    inset 0 3px 0 #ffffff,
-    inset 0 -3px 0 #e6dfd0,
-    0 6px 0 #1e293b,
-    0 10px 18px rgba(15, 23, 42, 0.18);
 }
 
-.home-friends:active {
-  transform: translateY(2px);
-  box-shadow: 0 2px 0 #1e293b;
+.home-invite-meta {
+  background: #ffe047;
+  color: #1e293b;
+  font-weight: 900;
+  box-shadow: inset 0 2px 0 #fff5a8, 0 3px 0 #1e293b;
 }
 
 .home-meta {

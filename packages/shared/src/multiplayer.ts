@@ -90,6 +90,9 @@ export interface NetEntitySnapshot {
   deaths: number;
 }
 
+export type RoomConnectStage = 'idle' | 'signal' | 'ice' | 'handshake' | 'reconnecting' | 'connected';
+export type RoomIcePath = 'unknown' | 'direct' | 'relay';
+
 export interface RoomSnapshot {
   status: RoomConnectionStatus;
   roomCode: string;
@@ -104,6 +107,11 @@ export interface RoomSnapshot {
   timeRemainingSec: number;
   errorMessage: string;
   statusHint?: string;
+  connectStage?: RoomConnectStage;
+  signalOnline?: boolean;
+  rttMs?: number | null;
+  icePath?: RoomIcePath;
+  canRetry?: boolean;
 }
 
 export interface ChatBubbleEvent {
@@ -145,11 +153,45 @@ export const QUICK_CHAT_PHRASES: readonly string[] = [
 ];
 
 export const DEFAULT_ROOM_CONFIG: RoomConfig = {
-  mode: 'team',
+  mode: 'coop_roam',
   teamSize: 4,
   fillBots: true,
   matchDurationSec: 180,
 };
+
+export interface P2PIceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+/**
+ * 精简为 4 组高可用 ICE 服务器（国内低延迟 STUN + Cloudflare 全球 STUN + 双厂商 TURN 中继兜底），
+ * 避免过多无效服务器拖慢 ICE 收集，同时在对称 NAT / 4G/5G / 严格防火墙下保障 443/TCP/TLS 中继穿透。
+ * 可通过 networkOptions.iceServers（环境变量或面板自定义）完全覆盖为私有 TURN。
+ */
+export const DEFAULT_ICE_SERVERS: readonly P2PIceServerConfig[] = [
+  {
+    urls: ['stun:stun.miwifi.com:3478', 'stun:stun.qq.com:3478', 'stun:stun.chat.bilibili.com:3478'],
+  },
+  {
+    urls: 'stun:stun.cloudflare.com:3478',
+  },
+  {
+    urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+    username: 'peerjs',
+    credential: 'peerjsp',
+  },
+  {
+    urls: [
+      'turn:openrelay.metered.ca:443?transport=tcp',
+      'turns:openrelay.metered.ca:443?transport=tcp',
+      'turn:openrelay.metered.ca:80',
+    ],
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
 
 export interface P2PNetworkOptions {
   peerServer?: {
@@ -158,11 +200,7 @@ export interface P2PNetworkOptions {
     path?: string;
     secure?: boolean;
   };
-  iceServers?: Array<{
-    urls: string | string[];
-    username?: string;
-    credential?: string;
-  }>;
+  iceServers?: P2PIceServerConfig[];
 }
 
 export interface HuxinTableSeatOccupant {
@@ -257,6 +295,10 @@ export type ClientToHostMsg =
   | {
       type: 'island_theme_request';
       theme: BoardGameKind | null;
+    }
+  | {
+      type: 'ping';
+      t: number;
     }
   | {
       type: 'table_action';
@@ -378,6 +420,10 @@ export type HostToClientMsg =
       type: 'island_theme_sync';
       theme: BoardGameKind | null;
       actorName?: string;
+    }
+  | {
+      type: 'pong';
+      t: number;
     }
   | {
       type: 'table_state_sync';

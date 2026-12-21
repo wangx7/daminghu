@@ -1,20 +1,21 @@
-import type {
-  BoatStyle,
-  BoardGameKind,
-  ChatBubbleEvent,
-  EmoteId,
-  EquippedFireworkId,
-  EquippedWeaponId,
-  FireworkToolId,
-  KillFeedItem,
-  MatchResultSummary,
-  NetEntitySnapshot,
-  RoomSnapshot,
-  SkinId,
-  TeamId,
-  VehicleMode,
-  WeaponId,
-  WorldRidesSyncState,
+import {
+  DEFAULT_ICE_SERVERS as SHARED_DEFAULT_ICE_SERVERS,
+  type BoatStyle,
+  type BoardGameKind,
+  type ChatBubbleEvent,
+  type EmoteId,
+  type EquippedFireworkId,
+  type EquippedWeaponId,
+  type FireworkToolId,
+  type KillFeedItem,
+  type MatchResultSummary,
+  type NetEntitySnapshot,
+  type RoomSnapshot,
+  type SkinId,
+  type TeamId,
+  type VehicleMode,
+  type WeaponId,
+  type WorldRidesSyncState,
 } from '@daminghu/shared';
 
 export interface LocalPlayerNetState {
@@ -118,9 +119,16 @@ export interface HostProjectile {
 
 export const SYNC_INTERVAL = 0.05; // 20Hz
 export const SNAPSHOT_BACKPRESSURE_BYTES = 16384;
-export const SIGNAL_TIMEOUT_MS = 15000;
-export const P2P_CONNECT_TIMEOUT_MS = 22000;
-export const MAX_SIGNAL_RECONNECT_ATTEMPTS = 6;
+export const SIGNAL_TIMEOUT_MS = 10000;
+export const P2P_CONNECT_TIMEOUT_MS = 18000;
+export const HOST_ICE_HANDSHAKE_TIMEOUT_MS = 28000;
+export const MAX_CREATE_ATTEMPTS = 3;
+export const MAX_JOIN_SIGNAL_ATTEMPTS = 3;
+export const MAX_PEER_UNAVAILABLE_RETRIES = 3;
+export const MAX_ICE_CONNECT_ATTEMPTS = 2;
+export const MAX_GUEST_AUTO_REJOIN_ATTEMPTS = 2;
+export const MAX_SIGNAL_RECONNECT_ATTEMPTS = 12;
+export const KEEPALIVE_INTERVAL_MS = 4000;
 export const RECOVERABLE_PEER_ERRORS = new Set([
   'network',
   'server-error',
@@ -128,33 +136,24 @@ export const RECOVERABLE_PEER_ERRORS = new Set([
   'socket-closed',
   'disconnected',
 ]);
-export const GUEST_INACTIVITY_TIMEOUT_MS = 25000;
+export const NON_FATAL_CONNECTED_HOST_ERRORS = new Set([
+  'network',
+  'server-error',
+  'socket-error',
+  'socket-closed',
+  'disconnected',
+  'unavailable-id',
+  'peer-unavailable',
+  'webrtc',
+]);
+export const GUEST_INACTIVITY_TIMEOUT_MS = 45000;
 export const CHAT_MIN_INTERVAL_MS = 800;
 export const VEHICLE_REPAIR_COOLDOWN_MS = 15000;
 
-export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.miwifi.com:3478' },
-  { urls: 'stun:stun.qq.com:3478' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:stun.chat.bilibili.com:3478' },
-  { urls: 'stun:openrelay.metered.ca:80' },
-  // 公共免费 TURN 兜底（OpenRelay），显著提升手机 4G/5G 对称 NAT 穿透率；可通过 networkOptions.iceServers 覆盖为私有 TURN
-  {
-    urls: 'turn:openrelay.metered.ca:80',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turn:openrelay.metered.ca:443',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-];
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = SHARED_DEFAULT_ICE_SERVERS.map((s) => ({
+  ...s,
+  urls: Array.isArray(s.urls) ? [...s.urls] : s.urls,
+}));
 
 export type HostBallisticCollector = (
   shooterId: string,

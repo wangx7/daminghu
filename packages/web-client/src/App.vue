@@ -58,8 +58,14 @@ function dismissBootSplash(immediate = false) {
 function clearRoomQueryParam() {
   try {
     const url = new URL(window.location.href);
-    if (url.searchParams.has('room')) {
-      url.searchParams.delete('room');
+    let changed = false;
+    for (const key of ['room', 'ph', 'pp', 'pa', 'ps']) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
       window.history.replaceState(null, '', url.toString());
     }
   } catch {
@@ -87,8 +93,6 @@ function onHomeJoinInvite() {
   const code = store.pendingInviteCode;
   store.homeOpen = false;
   if (!code) return;
-  store.pendingInviteCode = '';
-  clearRoomQueryParam();
   game.value?.joinMultiplayerRoom(code, store.playerNickname);
   store.sceneBarOpen = false;
   store.garageTab = 'multiplayer';
@@ -154,7 +158,13 @@ async function mountGame() {
             },
           });
         },
-        onRoomUpdate: (roomSnap) => store.updateRoom(roomSnap),
+        onRoomUpdate: (roomSnap) => {
+          store.updateRoom(roomSnap);
+          if (roomSnap.status === 'connected' && store.pendingInviteCode) {
+            store.pendingInviteCode = '';
+            clearRoomQueryParam();
+          }
+        },
         onChatBubble: (evt) => store.pushChatBubble(evt),
         onMatchEnd: (res) => store.setMatchResult(res),
         onOpenDivination: () => store.openDivination(),

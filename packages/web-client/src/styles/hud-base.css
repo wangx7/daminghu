@@ -3451,6 +3451,10 @@ input[type=range]::-moz-range-thumb {
   background: #1fb89b;
 }
 
+.hud-quick-ico.ico-mp {
+  background: #369cf5;
+}
+
 .hud-quick-ico.ico-chat {
   background: #10b981;
 }
@@ -3463,6 +3467,19 @@ input[type=range]::-moz-range-thumb {
   white-space: nowrap;
 }
 
+.hud-quick-pill.mp-quick-entry {
+  background: rgba(238, 247, 255, 0.96);
+}
+
+.hud-quick-pill.mp-quick-entry.online {
+  background: #dcfce7;
+}
+
+.hud-quick-pill.mp-quick-entry.connecting {
+  background: #fef9c3;
+}
+
+.hud-quick-pill.mp-quick-entry .online-dot,
 .hud-quick-pill.menu-seal.hud-lobby-entry .online-dot {
   position: absolute;
   right: -4px;

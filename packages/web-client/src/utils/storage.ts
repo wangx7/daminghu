@@ -9,6 +9,7 @@ export const STORAGE_KEYS = {
   nickname: 'daminghu_nickname_v1',
   profile: 'daminghu_profile_v1',
   boardScore: 'daminghu_board_score_v1',
+  netConfig: 'daminghu_net_config_v1',
   bgmVolume: 'daminghu.bgmVol',
   aimSensitivity: 'daminghu.aimSensitivity',
   firstPerson: 'daminghu.firstPerson',

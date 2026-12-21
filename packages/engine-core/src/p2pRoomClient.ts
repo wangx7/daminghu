@@ -31,7 +31,9 @@ import {
   type NetEntitySnapshot,
   type P2PNetworkOptions,
   type RoomConfig,
+  type RoomConnectStage,
   type RoomConnectionStatus,
+  type RoomIcePath,
   type RoomMember,
   type RoomPhase,
   type RoomSnapshot,
@@ -50,7 +52,15 @@ import {
   CHAT_MIN_INTERVAL_MS,
   DEFAULT_ICE_SERVERS,
   GUEST_INACTIVITY_TIMEOUT_MS,
+  HOST_ICE_HANDSHAKE_TIMEOUT_MS,
+  KEEPALIVE_INTERVAL_MS,
+  MAX_CREATE_ATTEMPTS,
+  MAX_GUEST_AUTO_REJOIN_ATTEMPTS,
+  MAX_ICE_CONNECT_ATTEMPTS,
+  MAX_JOIN_SIGNAL_ATTEMPTS,
+  MAX_PEER_UNAVAILABLE_RETRIES,
   MAX_SIGNAL_RECONNECT_ATTEMPTS,
+  NON_FATAL_CONNECTED_HOST_ERRORS,
   P2P_CONNECT_TIMEOUT_MS,
   RECOVERABLE_PEER_ERRORS,
   SIGNAL_TIMEOUT_MS,
@@ -117,6 +127,7 @@ export class P2PRoomClient {
   private collider: WorldCollider | null;
   private platform: PlatformAdapter;
   private networkOptions: P2PNetworkOptions;
+  private peerCtorLoader: () => Promise<typeof Peer>;
   private peer: Peer | null = null;
   private connectEpoch = 0;
   private hostConn: DataConnection | null = null;
@@ -135,6 +146,14 @@ export class P2PRoomClient {
   private timeRemainingSec = 180;
   private errorMessage = '';
   private statusHint = '';
+  private connectStage: RoomConnectStage = 'idle';
+  private signalOnline = false;
+  private rttMs: number | null = null;
+  private icePath: RoomIcePath = 'unknown';
+  private canRetry = false;
+  private closedByHost = false;
+  private guestAutoRejoinCount = 0;
+  private lastJoinLocalState: LocalPlayerNetState | null = null;
 
   // Host 权威实体表 / Guest 镜像成员表
   private hostEntities = new Map<string, HostEntity>();
@@ -164,29 +183,57 @@ export class P2PRoomClient {
   private lastLocalPos: { x: number; y: number; z: number; at: number } | null = null;
   private joinTimer: number | null = null;
   private joinRetryTimer: number | null = null;
+  private joinRetryTimer2: number | null = null;
+  private retryDelayTimer: number | null = null;
   private reconnectTimer: number | null = null;
+  private keepaliveTimer: number | null = null;
   private reconnectAttempts = 0;
   private unbindVisibility: (() => void) | null = null;
+  private unbindOnline: (() => void) | null = null;
 
   constructor(
     callbacks: P2PRoomCallbacks = {},
     collider?: WorldCollider | null,
     platform: PlatformAdapter = createBrowserPlatformAdapter(),
     networkOptions: P2PNetworkOptions = {},
+    peerCtorLoader: () => Promise<typeof Peer> = loadPeerCtor,
   ) {
     this.callbacks = callbacks;
     this.collider = collider ?? null;
     this.platform = platform;
     this.networkOptions = networkOptions;
+    this.peerCtorLoader = peerCtorLoader;
   }
 
-  private buildPeerOptions(): PeerOptions {
+  setNetworkOptions(options: P2PNetworkOptions) {
+    this.networkOptions = options ? { ...options } : {};
+  }
+
+  getNetworkOptions(): P2PNetworkOptions {
+    return { ...this.networkOptions };
+  }
+
+  private getEffectiveIceServers(): RTCIceServer[] {
+    return this.networkOptions.iceServers?.length
+      ? (this.networkOptions.iceServers as RTCIceServer[])
+      : DEFAULT_ICE_SERVERS;
+  }
+
+  private hasTurnServer(): boolean {
+    return this.getEffectiveIceServers().some((server) => {
+      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return urls.some((u) => typeof u === 'string' && (u.startsWith('turn:') || u.startsWith('turns:')));
+    });
+  }
+
+  private buildPeerOptions(forceRelay = false): PeerOptions {
+    const rtcConfig: RTCConfiguration = {
+      iceServers: this.getEffectiveIceServers(),
+      iceCandidatePoolSize: 2,
+      ...(forceRelay ? { iceTransportPolicy: 'relay' } : {}),
+    };
     const opts: PeerOptions = {
-      config: {
-        iceServers: this.networkOptions.iceServers?.length
-          ? (this.networkOptions.iceServers as RTCIceServer[])
-          : DEFAULT_ICE_SERVERS,
-      },
+      config: rtcConfig,
       debug: 0,
     };
     if (this.networkOptions.peerServer) {
@@ -324,6 +371,11 @@ export class P2PRoomClient {
       timeRemainingSec: Math.max(0, this.timeRemainingSec),
       errorMessage: this.errorMessage,
       statusHint: this.statusHint,
+      connectStage: this.connectStage,
+      signalOnline: this.signalOnline,
+      rttMs: this.rttMs,
+      icePath: this.icePath,
+      canRetry: this.canRetry,
     };
   }
 
@@ -349,6 +401,17 @@ export class P2PRoomClient {
       this.platform.clearTimeout(this.joinRetryTimer);
       this.joinRetryTimer = null;
     }
+    if (this.joinRetryTimer2 !== null) {
+      this.platform.clearTimeout(this.joinRetryTimer2);
+      this.joinRetryTimer2 = null;
+    }
+  }
+
+  private clearRetryDelayTimer() {
+    if (this.retryDelayTimer !== null) {
+      this.platform.clearTimeout(this.retryDelayTimer);
+      this.retryDelayTimer = null;
+    }
   }
 
   private clearReconnectTimer() {
@@ -358,40 +421,94 @@ export class P2PRoomClient {
     }
   }
 
+  private startKeepalive() {
+    this.stopKeepalive();
+    if (typeof this.platform.setInterval !== 'function') return;
+    this.keepaliveTimer = this.platform.setInterval(() => {
+      if (this.status !== 'connected') {
+        this.stopKeepalive();
+        return;
+      }
+      if (!this.isHost && this.hostConn?.open) {
+        this.sendToHost({ type: 'ping', t: this.platform.now() });
+      }
+    }, KEEPALIVE_INTERVAL_MS);
+  }
+
+  private stopKeepalive() {
+    if (this.keepaliveTimer !== null) {
+      this.platform.clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+  }
+
+  private refreshConnectedGuestsGrace() {
+    if (!this.isHost || this.status !== 'connected') return;
+    const now = this.platform.now();
+    for (const [gid, conn] of this.guestConns.entries()) {
+      if (!conn.open) continue;
+      const ent = this.hostEntities.get(gid);
+      if (ent) {
+        ent.lastSeenAt = Math.max(ent.lastSeenAt, now - 5000);
+      }
+    }
+  }
+
   private bindVisibilityRecovery() {
     this.unbindVisibility?.();
     this.unbindVisibility = null;
-    if (typeof this.platform.onVisibilityChange !== 'function') return;
-    this.unbindVisibility = this.platform.onVisibilityChange((hidden) => {
-      if (hidden) return;
-      // 手机浏览器切去微信发链接再切回前台时，自动恢复 PeerJS 信令 WebSocket
-      if (this.peer && !this.peer.destroyed && this.peer.disconnected && this.status === 'connected') {
+    this.unbindOnline?.();
+    this.unbindOnline = null;
+
+    const triggerForegroundRecovery = (reasonText: string) => {
+      if (this.status !== 'connected') return;
+      // 房主切去微信发链接再切回时，给已在线好友续期，避免后台暂停导致误踢
+      this.refreshConnectedGuestsGrace();
+      if (!this.isHost && this.hostConn?.open) {
+        this.sendToHost({ type: 'ping', t: this.platform.now() });
+      }
+      if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
         this.reconnectAttempts = 0;
-        this.setStatusHint('切回前台，正在恢复联机信令...');
+        this.signalOnline = false;
+        this.setStatusHint(reasonText);
         try {
           this.peer.reconnect();
         } catch {
           this.scheduleSignalReconnect();
         }
       }
-    });
+    };
+
+    if (typeof this.platform.onVisibilityChange === 'function') {
+      this.unbindVisibility = this.platform.onVisibilityChange((hidden) => {
+        if (hidden) return;
+        triggerForegroundRecovery('切回前台，正在恢复联机信令...');
+      });
+    }
+    if (typeof this.platform.addWindowEventListener === 'function') {
+      this.unbindOnline = this.platform.addWindowEventListener('online', () => {
+        triggerForegroundRecovery('网络已恢复，正在重连联机信令...');
+      });
+    }
   }
 
-  private scheduleSignalReconnect() {
+  private scheduleSignalReconnect(minDelayMs = 0) {
     if (!this.peer || this.peer.destroyed || this.status !== 'connected') return;
     if (this.reconnectTimer !== null) return;
+    this.signalOnline = false;
     if (this.reconnectAttempts >= MAX_SIGNAL_RECONNECT_ATTEMPTS) {
-      this.setStatusHint('信令暂时断开，切换网络或刷新页面可恢复邀请');
+      this.setStatusHint('信令暂时断开（已进房好友不受影响），可点「刷新信令」恢复邀请');
       return;
     }
     this.reconnectAttempts++;
-    const delayMs = Math.min(8000, 1200 * this.reconnectAttempts);
+    const delayMs = Math.max(minDelayMs, Math.min(10000, 1200 * this.reconnectAttempts));
     this.setStatusHint(`信令波动，正在自动重连（${this.reconnectAttempts}/${MAX_SIGNAL_RECONNECT_ATTEMPTS}）...`);
     this.reconnectTimer = this.platform.setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.peer || this.peer.destroyed || this.status !== 'connected') return;
       if (!this.peer.disconnected) {
         this.reconnectAttempts = 0;
+        this.signalOnline = true;
         this.setStatusHint('');
         return;
       }
@@ -403,6 +520,66 @@ export class P2PRoomClient {
     }, delayMs);
   }
 
+  /** 手动立即触发房主/客端信令重连（当自动重试上限达到或切网后使用） */
+  reconnectSignaling() {
+    if (!this.peer || this.peer.destroyed || this.status !== 'connected') return;
+    this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
+    if (!this.peer.disconnected) {
+      this.signalOnline = true;
+      this.setStatusHint('');
+      return;
+    }
+    this.setStatusHint('正在手动刷新信令通道...');
+    try {
+      this.peer.reconnect();
+    } catch {
+      this.scheduleSignalReconnect();
+    }
+  }
+
+  /** 取消正在进行的建房/进房连接过程，不触发错误态 */
+  cancelConnection() {
+    if (this.status === 'creating' || this.status === 'joining') {
+      this.leaveRoom(false);
+    }
+  }
+
+  private probeIcePath(conn: DataConnection) {
+    const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
+    if (!pc || typeof pc.getStats !== 'function') return;
+    void pc
+      .getStats()
+      .then((stats) => {
+        if (this.hostConn !== conn || this.status !== 'connected') return;
+        let selectedPair: { localCandidateId?: string; remoteCandidateId?: string; nominated?: boolean; state?: string } | null =
+          null;
+        const candidates = new Map<string, { candidateType?: string }>();
+        stats.forEach((report) => {
+          if (report.type === 'candidate-pair' && (report.state === 'succeeded' || report.nominated)) {
+            if (!selectedPair || report.nominated) {
+              selectedPair = report as typeof selectedPair;
+            }
+          } else if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+            candidates.set(report.id, report as { candidateType?: string });
+          }
+        });
+        if (!selectedPair) return;
+        const pair = selectedPair as { localCandidateId?: string; remoteCandidateId?: string };
+        const localCand = pair.localCandidateId ? candidates.get(pair.localCandidateId) : undefined;
+        const remoteCand = pair.remoteCandidateId ? candidates.get(pair.remoteCandidateId) : undefined;
+        const isRelay = localCand?.candidateType === 'relay' || remoteCand?.candidateType === 'relay';
+        const nextPath: RoomIcePath = isRelay ? 'relay' : 'direct';
+        if (this.icePath !== nextPath) {
+          this.icePath = nextPath;
+          this.emitRoom();
+        }
+      })
+      .catch(() => {
+        // 忽略部分浏览器不支持 getStats 细节
+      });
+  }
+
   // ===== 1. 房主建房 =====
   createRoom(hostName: string, localState: LocalPlayerNetState) {
     this.leaveRoom(false);
@@ -410,6 +587,11 @@ export class P2PRoomClient {
     this.roomCode = generateRoomCode();
     this.isHost = true;
     this.status = 'creating';
+    this.connectStage = 'signal';
+    this.signalOnline = false;
+    this.rttMs = null;
+    this.icePath = 'unknown';
+    this.canRetry = false;
     this.phase = 'lobby';
     this.errorMessage = '';
     this.statusHint = '正在连接信令服务器...';
@@ -422,43 +604,82 @@ export class P2PRoomClient {
     this.reconnectAttempts = 0;
     this.emitRoom();
 
-    const peerId = `${PEER_PREFIX}${this.roomCode}`;
     const epoch = ++this.connectEpoch;
+    this.attemptCreateRoom(epoch, 1, 0, localState);
+  }
+
+  private attemptCreateRoom(epoch: number, attempt: number, idCollisionRetries: number, localState: LocalPlayerNetState) {
+    if (this.connectEpoch !== epoch || this.status !== 'creating') return;
+    this.clearJoinTimer();
+    this.clearRetryDelayTimer();
+    this.cleanupPeerOnly();
+
+    const peerId = `${PEER_PREFIX}${this.roomCode}`;
+    this.connectStage = 'signal';
+    this.setStatusHint(
+      attempt === 1
+        ? '正在连接信令服务器...'
+        : `信令连接波动，正在自动重试（第 ${attempt}/${MAX_CREATE_ATTEMPTS} 次）...`,
+    );
+
+    const scheduleCreateRetry = (reasonHint: string, delayMs: number) => {
+      if (this.connectEpoch !== epoch || this.status !== 'creating') return;
+      this.clearJoinTimer();
+      this.cleanupPeerOnly();
+      if (attempt < MAX_CREATE_ATTEMPTS) {
+        this.setStatusHint(`${reasonHint}，即将自动重试（第 ${attempt + 1}/${MAX_CREATE_ATTEMPTS} 次）...`);
+        this.retryDelayTimer = this.platform.setTimeout(() => {
+          this.retryDelayTimer = null;
+          this.attemptCreateRoom(epoch, attempt + 1, idCollisionRetries, localState);
+        }, delayMs);
+      } else {
+        this.failConnection(
+          '多次连接 P2P 信令服务器均未响应（公共信令节点可能在海外波动），请点击「一键重试」，或在下方「网络诊断与自定义节点」检查网络。',
+          true,
+        );
+      }
+    };
+
     this.joinTimer = this.platform.setTimeout(() => {
-      if (this.status === 'creating') {
-        this.failConnection('连接信令服务器超时，请检查网络后重试');
+      if (this.connectEpoch === epoch && this.status === 'creating') {
+        scheduleCreateRetry('信令响应超时', 650);
       }
     }, SIGNAL_TIMEOUT_MS);
 
-    void loadPeerCtor()
+    void this.peerCtorLoader()
       .then((PeerCtor) => {
-        if (this.connectEpoch !== epoch) return;
-        const peer = new PeerCtor(peerId, this.buildPeerOptions());
+        if (this.connectEpoch !== epoch || this.status !== 'creating') return;
+        const peer = new PeerCtor(peerId, this.buildPeerOptions(false));
         this.peer = peer;
         this.bindVisibilityRecovery();
 
         peer.on('open', (id) => {
-          if (this.peer !== peer) return;
+          if (this.peer !== peer || this.connectEpoch !== epoch) return;
           this.clearJoinTimer();
+          this.clearRetryDelayTimer();
           this.clearReconnectTimer();
           this.reconnectAttempts = 0;
+          this.signalOnline = true;
           this.statusHint = '';
 
           // 断线自动重连成功后再次触发 open，仅恢复信令，切勿清空现有房间成员
           if (this.status === 'connected') {
+            this.connectStage = 'connected';
             this.emitRoom();
             return;
           }
 
           this.localPlayerId = id;
           this.status = 'connected';
+          this.connectStage = 'connected';
+          this.canRetry = false;
           this.hostEntities.clear();
           this.hostEntities.set(id, {
             id,
             name: this.localPlayerName,
             isHost: true,
             isBot: false,
-            team: 'red',
+            team: this.config.mode === 'team' ? 'red' : 'none',
             x: localState.x,
             y: localState.y,
             z: localState.z,
@@ -490,39 +711,71 @@ export class P2PRoomClient {
             botPhase: 0,
             botFireCd: 0,
           });
+          this.startKeepalive();
           this.emitRoom();
           this.callbacks.onNotice?.('联机房间已创建', `房间码 ${this.roomCode}，好友扫码或点链接即可直连！`);
         });
 
         peer.on('connection', (conn) => {
+          if (this.peer !== peer) return;
           this.setupHostGuestConnection(conn);
         });
 
         peer.on('disconnected', () => {
           if (this.peer !== peer || peer.destroyed) return;
+          this.signalOnline = false;
           if (this.status === 'connected') {
             this.scheduleSignalReconnect();
+          } else if (this.status === 'creating') {
+            scheduleCreateRetry('信令连接中断', 750);
           }
         });
 
         peer.on('error', (err) => {
           if (this.peer !== peer) return;
-          // 房间已建好后遇到可恢复的网络/信令瞬断，保持现有对局并尝试自动重连信令
-          if (this.status === 'connected' && RECOVERABLE_PEER_ERRORS.has(err.type)) {
-            this.scheduleSignalReconnect();
-            return;
+          // 房间已建好后遇到任何非致命信令/单路 WebRTC 异常，绝不解散现有房间！
+          if (this.status === 'connected') {
+            if (err.type === 'unavailable-id') {
+              this.signalOnline = false;
+              this.setStatusHint('原房间信令释放中，正在自动恢复邀请（已进房好友不受影响）...');
+              this.scheduleSignalReconnect(2500);
+              return;
+            }
+            if (RECOVERABLE_PEER_ERRORS.has(err.type)) {
+              this.signalOnline = false;
+              this.scheduleSignalReconnect();
+              return;
+            }
+            if (NON_FATAL_CONNECTED_HOST_ERRORS.has(err.type)) {
+              return;
+            }
           }
+
+          if (this.status === 'creating') {
+            if (err.type === 'unavailable-id' && idCollisionRetries < 3) {
+              this.clearJoinTimer();
+              this.roomCode = generateRoomCode();
+              this.setStatusHint('房间码恰好重号，正在自动更换新口令...');
+              this.attemptCreateRoom(epoch, attempt, idCollisionRetries + 1, localState);
+              return;
+            }
+            if (RECOVERABLE_PEER_ERRORS.has(err.type)) {
+              scheduleCreateRetry(`信令服务波动（${err.type}）`, 750 * attempt);
+              return;
+            }
+          }
+
           this.clearJoinTimer();
           const msg =
             err.type === 'unavailable-id'
-              ? '房间码冲突，请重新点击创建房间'
-              : `无法连接 P2P 信令服务（${err.type || 'unknown'}），请稍后重试`;
-          this.failConnection(msg);
+              ? '房间码冲突，请点击「一键重试」重新生成'
+              : `无法连接 P2P 信令服务（${err.type || 'unknown'}），请检查网络或重试`;
+          this.failConnection(msg, true);
         });
       })
       .catch(() => {
         if (this.connectEpoch !== epoch) return;
-        this.failConnection('联机模块加载失败，请检查网络连接后重试');
+        this.failConnection('联机模块加载失败，请检查网络连接后重试', true);
       });
   }
 
@@ -534,8 +787,9 @@ export class P2PRoomClient {
     }
   }
 
-  private setupHostGuestConnection(conn: DataConnection) {
-    const joinDeadline = this.platform.setTimeout(() => {
+  private resetPendingConnTimer(conn: DataConnection, timeoutMs: number) {
+    this.clearPendingConn(conn);
+    const deadline = this.platform.setTimeout(() => {
       this.pendingConns.delete(conn);
       if (this.guestConns.get(conn.peer) !== conn) {
         try {
@@ -544,8 +798,21 @@ export class P2PRoomClient {
           // 忽略已关闭连接错误
         }
       }
-    }, PENDING_JOIN_TIMEOUT_MS);
-    this.pendingConns.set(conn, joinDeadline);
+    }, timeoutMs);
+    this.pendingConns.set(conn, deadline);
+  }
+
+  private setupHostGuestConnection(conn: DataConnection) {
+    // 两阶段超时：
+    // 1) PeerJS 在收到 Offer 时即触发 connection 事件（ICE 穿透尚未完成），先给足 28s 穿透窗口，避免误杀慢网/4G 好友！
+    // 2) DataChannel 真正 open 后，缩短为 8s 等待客端发送 join 握手包。
+    this.resetPendingConnTimer(conn, HOST_ICE_HANDSHAKE_TIMEOUT_MS);
+
+    conn.on('open', () => {
+      if (this.guestConns.get(conn.peer) !== conn && this.pendingConns.has(conn)) {
+        this.resetPendingConnTimer(conn, PENDING_JOIN_TIMEOUT_MS);
+      }
+    });
 
     conn.on('data', (raw) => {
       const msg = raw as ClientToHostMsg;
@@ -581,6 +848,7 @@ export class P2PRoomClient {
     if (code.length < 4) {
       this.errorMessage = '请输入有效的 6 位房间码';
       this.status = 'error';
+      this.canRetry = false;
       this.emitRoom();
       return;
     }
@@ -590,6 +858,14 @@ export class P2PRoomClient {
     this.roomCode = code;
     this.isHost = false;
     this.status = 'joining';
+    this.connectStage = 'signal';
+    this.signalOnline = false;
+    this.rttMs = null;
+    this.icePath = 'unknown';
+    this.canRetry = false;
+    this.closedByHost = false;
+    this.guestAutoRejoinCount = 0;
+    this.lastJoinLocalState = { ...localState };
     this.phase = 'lobby';
     this.errorMessage = '';
     this.statusHint = '正在连接信令服务器...';
@@ -599,39 +875,140 @@ export class P2PRoomClient {
     this.emitRoom();
 
     const epoch = ++this.connectEpoch;
+    this.attemptJoinRoom(
+      epoch,
+      { signalAttempt: 1, peerUnavailableRetries: 0, iceAttempt: 1, forceRelay: false },
+      code,
+      localState,
+    );
+  }
+
+  private attemptJoinRoom(
+    epoch: number,
+    attemptState: {
+      signalAttempt: number;
+      peerUnavailableRetries: number;
+      iceAttempt: number;
+      forceRelay: boolean;
+    },
+    code: string,
+    localState: LocalPlayerNetState,
+  ) {
+    if (this.connectEpoch !== epoch || this.status !== 'joining') return;
+    this.clearJoinTimer();
+    this.clearJoinRetryTimer();
+    this.clearRetryDelayTimer();
+    this.cleanupPeerOnly();
+
+    this.connectStage = this.guestAutoRejoinCount > 0 ? 'reconnecting' : 'signal';
+    if (attemptState.forceRelay) {
+      this.setStatusHint(`正在切换中继穿透通道连接房间 ${code}...`);
+    } else if (attemptState.signalAttempt > 1) {
+      this.setStatusHint(
+        `信令响应较慢，正在自动重试（第 ${attemptState.signalAttempt}/${MAX_JOIN_SIGNAL_ATTEMPTS} 次）...`,
+      );
+    } else if (this.guestAutoRejoinCount > 0) {
+      this.setStatusHint(
+        `连接波动，正在自动重连房间 ${code}（第 ${this.guestAutoRejoinCount}/${MAX_GUEST_AUTO_REJOIN_ATTEMPTS} 次）...`,
+      );
+    } else {
+      this.setStatusHint('正在连接信令服务器...');
+    }
+
+    const scheduleSignalRetry = (reasonHint: string) => {
+      if (this.connectEpoch !== epoch || this.status !== 'joining') return;
+      this.clearJoinTimer();
+      this.cleanupPeerOnly();
+      if (attemptState.signalAttempt < MAX_JOIN_SIGNAL_ATTEMPTS) {
+        const nextAttempt = attemptState.signalAttempt + 1;
+        this.setStatusHint(`${reasonHint}，即将自动重试（第 ${nextAttempt}/${MAX_JOIN_SIGNAL_ATTEMPTS} 次）...`);
+        this.retryDelayTimer = this.platform.setTimeout(() => {
+          this.retryDelayTimer = null;
+          this.attemptJoinRoom(
+            epoch,
+            { ...attemptState, signalAttempt: nextAttempt },
+            code,
+            localState,
+          );
+        }, 700 * attemptState.signalAttempt);
+      } else {
+        this.failConnection(
+          '连接信令服务器超时，请点击「一键重试」或检查网络（微信内置浏览器建议改用 Safari / Chrome 打开）',
+          true,
+          code,
+        );
+      }
+    };
+
+    const handleIceFailure = (reasonMessage: string) => {
+      if (this.connectEpoch !== epoch || this.status !== 'joining') return;
+      this.clearJoinTimer();
+      this.clearJoinRetryTimer();
+      if (attemptState.iceAttempt < MAX_ICE_CONNECT_ATTEMPTS) {
+        const nextForceRelay = !attemptState.forceRelay && this.hasTurnServer();
+        this.setStatusHint(
+          nextForceRelay
+            ? '直连穿透受阻，正在切换 TURN 中继通道自动重试...'
+            : `通道建立受阻，正在自动重试（第 ${attemptState.iceAttempt + 1}/${MAX_ICE_CONNECT_ATTEMPTS} 次）...`,
+        );
+        this.cleanupPeerOnly();
+        this.retryDelayTimer = this.platform.setTimeout(() => {
+          this.retryDelayTimer = null;
+          this.attemptJoinRoom(
+            epoch,
+            {
+              ...attemptState,
+              iceAttempt: attemptState.iceAttempt + 1,
+              forceRelay: nextForceRelay,
+            },
+            code,
+            localState,
+          );
+        }, 900);
+        return;
+      }
+      this.failConnection(reasonMessage, true, code);
+    };
+
     // 阶段 1：连接信令服务器超时
     this.joinTimer = this.platform.setTimeout(() => {
-      if (this.status === 'joining') {
-        this.failConnection('连接信令服务器超时，请检查网络或切换浏览器后重试');
+      if (this.connectEpoch === epoch && this.status === 'joining' && this.connectStage === 'signal') {
+        scheduleSignalRetry('信令连接超时');
       }
     }, SIGNAL_TIMEOUT_MS);
 
-    void loadPeerCtor()
+    void this.peerCtorLoader()
       .then((PeerCtor) => {
-        if (this.connectEpoch !== epoch) return;
-        const peer = new PeerCtor(this.buildPeerOptions());
+        if (this.connectEpoch !== epoch || this.status !== 'joining') return;
+        const peer = new PeerCtor(this.buildPeerOptions(attemptState.forceRelay));
         this.peer = peer;
         this.bindVisibilityRecovery();
 
-        peer.on('open', (id) => {
-          if (this.peer !== peer) return;
-          // 仅在首次 joining 时发起对房主的 P2P 建连，避免重连信令时重复 connect
-          if (this.status !== 'joining') {
-            this.clearReconnectTimer();
-            this.reconnectAttempts = 0;
-            this.setStatusHint('');
-            return;
+        const initiateHostConnect = () => {
+          if (this.peer !== peer || this.connectEpoch !== epoch || this.status !== 'joining') return;
+          this.clearJoinTimer();
+          this.clearJoinRetryTimer();
+          if (this.hostConn) {
+            try {
+              this.hostConn.close();
+            } catch {
+              // ignore
+            }
+            this.hostConn = null;
           }
 
-          this.localPlayerId = id;
-          this.clearJoinTimer();
-          this.setStatusHint('正在建立 P2P 通道（ICE 穿透中）...');
+          this.connectStage = 'ice';
+          this.setStatusHint(
+            attemptState.forceRelay
+              ? '正在通过中继通道连接房主（兼容复杂 4G/5G NAT）...'
+              : '正在建立 P2P 通道（ICE 穿透中）...',
+          );
 
-          // 阶段 2：P2P ICE 打洞 + 房主握手超时（拆分后给予更充裕的手机跨网穿透时间）
+          // 阶段 2：P2P ICE 打洞 + 房主握手超时
           this.joinTimer = this.platform.setTimeout(() => {
-            if (this.status === 'joining') {
-              this.failConnection(
-                '连接房主超时（房主可能已切后台掉线，或当前移动网络 NAT 限制较严；建议房主保持页面在前台或使用系统浏览器重试）',
+            if (this.connectEpoch === epoch && this.status === 'joining') {
+              handleIceFailure(
+                '连接房主超时（房主可能已切后台掉线，或当前移动网络 NAT 限制较严；请确认房主页面在前台，或点击「一键重试」/ 切换至系统浏览器）',
               );
             }
           }, P2P_CONNECT_TIMEOUT_MS);
@@ -643,17 +1020,30 @@ export class P2PRoomClient {
           });
           this.hostConn = conn;
 
-          // 监听底层 ICE 状态，便于移动端精准提示穿透进度与失败原因
+          const onIceState = (state: string) => {
+            if (this.hostConn !== conn || this.connectEpoch !== epoch) return;
+            if (this.status === 'joining') {
+              if (state === 'checking') {
+                this.setStatusHint(
+                  attemptState.forceRelay
+                    ? '正在通过中继节点穿透连接房主...'
+                    : '正在尝试穿透网络连接房主...',
+                );
+              } else if (state === 'failed') {
+                handleIceFailure(
+                  'P2P 网络穿透失败（当前 4G/5G 或防火墙限制较严，请切换同一 Wi-Fi / 热点或使用 Safari / Chrome 重试）',
+                );
+              }
+            } else if (this.status === 'connected' && (state === 'connected' || state === 'completed')) {
+              this.probeIcePath(conn);
+            }
+          };
+
+          // 同时监听 PeerJS 自身派发的 iceStateChanged（即使 peerConnection 延迟挂载也能收到）与原生事件
+          conn.on('iceStateChanged', (state: RTCIceConnectionState) => onIceState(state));
           const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
           if (pc) {
-            pc.addEventListener('iceconnectionstatechange', () => {
-              if (this.hostConn !== conn || this.status !== 'joining') return;
-              if (pc.iceConnectionState === 'checking') {
-                this.setStatusHint('正在尝试穿透网络连接房主...');
-              } else if (pc.iceConnectionState === 'failed') {
-                this.failConnection('P2P 网络穿透失败（当前 4G/5G 或防火墙限制较严，请切换同一 Wi-Fi / 热点或更换浏览器重试）');
-              }
-            });
+            pc.addEventListener('iceconnectionstatechange', () => onIceState(pc.iceConnectionState));
           }
 
           const sendJoinPayload = () => {
@@ -666,17 +1056,24 @@ export class P2PRoomClient {
           };
 
           conn.on('open', () => {
-            if (this.hostConn !== conn) return;
+            if (this.hostConn !== conn || this.connectEpoch !== epoch) return;
+            this.connectStage = 'handshake';
             this.setStatusHint('通道已打通，等待房主确认...');
             sendJoinPayload();
-            // 若 2.5 秒后仍未收到 welcome（极端情况下首包竞态），补发一次 join
+            // 若 2 秒 / 4.5 秒后仍未收到 welcome（极端首包竞态），连续补发 join
             this.clearJoinRetryTimer();
             this.joinRetryTimer = this.platform.setTimeout(() => {
               this.joinRetryTimer = null;
               if (this.status === 'joining' && this.hostConn === conn && conn.open) {
                 sendJoinPayload();
               }
-            }, 2500);
+            }, 2000);
+            this.joinRetryTimer2 = this.platform.setTimeout(() => {
+              this.joinRetryTimer2 = null;
+              if (this.status === 'joining' && this.hostConn === conn && conn.open) {
+                sendJoinPayload();
+              }
+            }, 4500);
           });
 
           conn.on('data', (raw) => {
@@ -686,58 +1083,150 @@ export class P2PRoomClient {
           });
 
           conn.on('close', () => {
-            if (this.hostConn !== conn) return;
+            if (this.hostConn !== conn || this.connectEpoch !== epoch) return;
             if (this.status === 'joining') {
-              this.failConnection('房主已退出或握手中断，请确认房间码后重试');
+              handleIceFailure('房主握手中断，请确认房主仍在房间内后重试');
             } else if (this.status === 'connected') {
+              if (!this.closedByHost && this.guestAutoRejoinCount < MAX_GUEST_AUTO_REJOIN_ATTEMPTS) {
+                this.guestAutoRejoinCount++;
+                this.stopKeepalive();
+                this.status = 'joining';
+                this.connectStage = 'reconnecting';
+                this.rttMs = null;
+                this.setStatusHint(
+                  `网络波动断线，正在自动重连房间 ${code}（第 ${this.guestAutoRejoinCount}/${MAX_GUEST_AUTO_REJOIN_ATTEMPTS} 次）...`,
+                );
+                const latestState = this.lastJoinLocalState ?? localState;
+                this.cleanupPeerOnly();
+                this.retryDelayTimer = this.platform.setTimeout(() => {
+                  this.retryDelayTimer = null;
+                  this.attemptJoinRoom(
+                    epoch,
+                    { signalAttempt: 1, peerUnavailableRetries: 0, iceAttempt: 1, forceRelay: false },
+                    code,
+                    latestState,
+                  );
+                }, 1200);
+                return;
+              }
               this.callbacks.onNotice?.('房间已断开', '房主已关闭房间或网络连接中断');
-              this.leaveRoom(false);
+              this.failConnection('与房主的连接已断开，如房主仍在房间可点击「一键重试」重新加入', true, code);
             }
           });
 
           conn.on('error', (err) => {
-            if (this.hostConn !== conn) return;
+            if (this.hostConn !== conn || this.connectEpoch !== epoch) return;
             const errType = (err as { type?: string } | undefined)?.type;
-            this.failConnection(
-              `与房主建立 P2P 连接失败${errType ? `（${errType}）` : ''}，请确认房间码正确或更换网络重试`,
-            );
+            if (this.status === 'joining') {
+              handleIceFailure(
+                `与房主建立 P2P 连接失败${errType ? `（${errType}）` : ''}，请确认房间码正确或更换网络重试`,
+              );
+            }
           });
+        };
+
+        peer.on('open', (id) => {
+          if (this.peer !== peer || this.connectEpoch !== epoch) return;
+          this.signalOnline = true;
+          // 仅在首次 joining 时发起对房主的 P2P 建连，避免重连信令时重复 connect
+          if (this.status !== 'joining') {
+            this.clearReconnectTimer();
+            this.reconnectAttempts = 0;
+            this.setStatusHint('');
+            return;
+          }
+
+          this.localPlayerId = id;
+          initiateHostConnect();
         });
 
         peer.on('disconnected', () => {
           if (this.peer !== peer || peer.destroyed) return;
+          this.signalOnline = false;
           // 客端连上房主后，DataChannel 已独立于信令服务器，信令断开不影响对局
           if (this.status === 'connected') {
             this.scheduleSignalReconnect();
+          } else if (this.status === 'joining' && this.connectStage === 'signal') {
+            scheduleSignalRetry('信令连接中断');
           }
         });
 
         peer.on('error', (err) => {
-          if (this.peer !== peer) return;
-          if (this.status === 'connected' && RECOVERABLE_PEER_ERRORS.has(err.type)) {
-            this.scheduleSignalReconnect();
+          if (this.peer !== peer || this.connectEpoch !== epoch) return;
+          if (this.status === 'connected') {
+            if (RECOVERABLE_PEER_ERRORS.has(err.type)) {
+              this.signalOnline = false;
+              this.scheduleSignalReconnect();
+            }
             return;
           }
+
+          if (this.status === 'joining') {
+            // 房主发完微信链接正在切回前台时，客端常短暂遇到 peer-unavailable；自动退避重试 3 次！
+            if (err.type === 'peer-unavailable' && attemptState.peerUnavailableRetries < MAX_PEER_UNAVAILABLE_RETRIES) {
+              attemptState.peerUnavailableRetries++;
+              this.clearJoinTimer();
+              this.clearJoinRetryTimer();
+              const staleConn = this.hostConn;
+              this.hostConn = null;
+              try {
+                staleConn?.close();
+              } catch {
+                // ignore
+              }
+              this.setStatusHint(
+                `暂未检测到房主 ${code}（房主可能正在切回前台），自动重试（第 ${attemptState.peerUnavailableRetries}/${MAX_PEER_UNAVAILABLE_RETRIES} 次）...`,
+              );
+              this.retryDelayTimer = this.platform.setTimeout(() => {
+                this.retryDelayTimer = null;
+                if (this.peer === peer && !peer.destroyed && !peer.disconnected) {
+                  initiateHostConnect();
+                } else {
+                  this.attemptJoinRoom(epoch, attemptState, code, localState);
+                }
+              }, 1800);
+              return;
+            }
+            if (RECOVERABLE_PEER_ERRORS.has(err.type)) {
+              scheduleSignalRetry(`信令波动（${err.type}）`);
+              return;
+            }
+            if (err.type === 'webrtc') {
+              handleIceFailure('WebRTC 穿透受阻，请点击「一键重试」或切换网络/浏览器');
+              return;
+            }
+          }
+
           this.clearJoinTimer();
           const msg =
             err.type === 'peer-unavailable'
-              ? `未找到房间 ${code}，请确认房主页面仍在打开状态且未切后台`
+              ? `未找到房间 ${code}，请确认房主页面仍在打开状态且房间码无误`
               : `连接 P2P 房间失败（${err.type || 'unknown'}），请检查网络或重试`;
-          this.failConnection(msg);
+          this.failConnection(msg, true, code);
         });
       })
       .catch(() => {
         if (this.connectEpoch !== epoch) return;
-        this.failConnection('联机模块加载失败，请检查网络连接后重试');
+        this.failConnection('联机模块加载失败，请检查网络连接后重试', true, code);
       });
   }
 
-  private failConnection(message: string) {
+  private failConnection(message: string, canRetry = true, preserveRoomCode?: string) {
     this.clearJoinTimer();
     this.clearJoinRetryTimer();
+    this.clearRetryDelayTimer();
     this.clearReconnectTimer();
+    this.stopKeepalive();
     this.cleanupPeerOnly();
     this.status = 'error';
+    this.connectStage = 'idle';
+    this.signalOnline = false;
+    this.rttMs = null;
+    this.icePath = 'unknown';
+    this.canRetry = canRetry;
+    if (preserveRoomCode !== undefined) {
+      this.roomCode = preserveRoomCode;
+    }
     this.phase = 'idle';
     this.errorMessage = message;
     this.statusHint = '';
@@ -746,9 +1235,12 @@ export class P2PRoomClient {
 
   private cleanupPeerOnly() {
     this.clearJoinRetryTimer();
+    this.clearRetryDelayTimer();
     this.clearReconnectTimer();
     this.unbindVisibility?.();
     this.unbindVisibility = null;
+    this.unbindOnline?.();
+    this.unbindOnline = null;
     this.hostConn?.close();
     this.hostConn = null;
     for (const [c, timer] of this.pendingConns.entries()) {
@@ -769,6 +1261,7 @@ export class P2PRoomClient {
   leaveRoom(notifyGuests = true) {
     this.connectEpoch++;
     this.clearJoinTimer();
+    this.stopKeepalive();
     if (this.isHost && notifyGuests) {
       this.broadcastToGuests({ type: 'room_closed', reason: '房主已解散房间' });
     }
@@ -787,6 +1280,14 @@ export class P2PRoomClient {
     this.matchEndAt = 0;
     this.guestMembers = [];
     this.status = 'disconnected';
+    this.connectStage = 'idle';
+    this.signalOnline = false;
+    this.rttMs = null;
+    this.icePath = 'unknown';
+    this.canRetry = false;
+    this.closedByHost = false;
+    this.guestAutoRejoinCount = 0;
+    this.lastJoinLocalState = null;
     this.phase = 'idle';
     this.roomCode = '';
     this.isHost = false;
@@ -1677,6 +2178,13 @@ export class P2PRoomClient {
     const nowMs = this.platform.now();
     entity.lastSeenAt = nowMs;
 
+    if (msg.type === 'ping') {
+      if (conn.open && typeof msg.t === 'number' && Number.isFinite(msg.t)) {
+        conn.send({ type: 'pong', t: msg.t } satisfies HostToClientMsg);
+      }
+      return;
+    }
+
     if (msg.type === 'state') {
       if (entity.alive) {
         if (Number.isFinite(msg.x)) entity.x = Math.max(WORLD.MIN_X, Math.min(WORLD.MAX_X, msg.x));
@@ -1832,17 +2340,33 @@ export class P2PRoomClient {
       const wasConnected = this.status === 'connected';
       this.clearJoinTimer();
       this.clearJoinRetryTimer();
+      this.clearRetryDelayTimer();
       this.localPlayerId = msg.playerId;
       this.roomCode = msg.roomCode;
       this.phase = msg.phase;
       this.config = { ...msg.config };
       this.guestMembers = msg.members;
       this.status = 'connected';
+      this.connectStage = 'connected';
+      this.guestAutoRejoinCount = 0;
+      this.canRetry = false;
       this.errorMessage = '';
       this.statusHint = '';
+      this.startKeepalive();
+      if (this.hostConn) {
+        this.probeIcePath(this.hostConn);
+        this.sendToHost({ type: 'ping', t: this.platform.now() });
+      }
       this.emitRoom();
       if (!wasConnected) {
         this.callbacks.onNotice?.('已加入联机房间', `成功连入房间 ${this.roomCode}！`);
+      }
+    } else if (msg.type === 'pong') {
+      if (typeof msg.t === 'number' && Number.isFinite(msg.t)) {
+        const nextRtt = Math.max(1, Math.min(9999, Math.round(this.platform.now() - msg.t)));
+        const changed = this.rttMs === null || Math.abs(this.rttMs - nextRtt) >= 8;
+        this.rttMs = nextRtt;
+        if (changed) this.emitRoom();
       }
     } else if (msg.type === 'room_sync') {
       if (!msg.config || typeof msg.config !== 'object' || !Array.isArray(msg.members)) return;
@@ -1973,6 +2497,7 @@ export class P2PRoomClient {
       this.emitRoom();
       this.callbacks.onMatchEnd?.(msg.result);
     } else if (msg.type === 'room_closed') {
+      this.closedByHost = true;
       this.callbacks.onNotice?.('房间已关闭', msg.reason);
       this.leaveRoom(false);
     }
@@ -2466,6 +2991,7 @@ export class P2PRoomClient {
         this.broadcastWorldSnapshot();
       }
     } else {
+      this.lastJoinLocalState = { ...localState };
       this.syncAcc += dt;
       if (this.syncAcc >= SYNC_INTERVAL) {
         this.syncAcc = 0;
