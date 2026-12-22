@@ -13,6 +13,7 @@ import {
 } from '../engines/checkersEngine';
 import { disposeObject3D } from '../../threeDispose';
 import {
+  MovePathTrail3D,
   createSeatedGuofengCompanion,
   formatMatchDuration,
   getStoolLocalXZ,
@@ -40,7 +41,6 @@ const MARBLE_GEO = keepAliveGeo(new THREE.SphereGeometry(0.068, 24, 16));
 const MARBLE_SHADOW_GEO = keepAliveGeo(new THREE.CircleGeometry(0.078, 16).rotateX(-Math.PI / 2));
 const HALO_GEO = keepAliveGeo(new THREE.RingGeometry(0.068, 0.098, 20).rotateX(-Math.PI / 2));
 const HOP_HALO_GEO = keepAliveGeo(new THREE.RingGeometry(0.072, 0.108, 6).rotateX(-Math.PI / 2));
-const ARC_DOT_GEO = keepAliveGeo(new THREE.SphereGeometry(0.022, 10, 8));
 const RIPPLE_GEO = keepAliveGeo(new THREE.RingGeometry(0.055, 0.09, 20).rotateX(-Math.PI / 2));
 
 const INVIS_HIT_MAT = keepAliveMat(new THREE.MeshBasicMaterial({ visible: false }));
@@ -79,15 +79,6 @@ const PENDING_HALO_MAT = keepAliveMat(
 );
 const SELECT_HALO_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
-);
-const ARC_MAT = keepAliveMat(
-  new THREE.MeshBasicMaterial({
-    color: 0xfde047,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }),
 );
 
 // 晶莹猫眼玻璃弹珠材质（高透明清漆高光 + 内核柔光）
@@ -139,6 +130,7 @@ export class CheckersTable3D implements ITabletop3DGame {
   private startedAt = Date.now();
   private endedAt: number | null = null;
   private maxHopChain = 1;
+  private lastAnimTotalSec = 0;
 
   private discMesh: THREE.Mesh;
   private hitMeshes: THREE.Object3D[] = [];
@@ -146,6 +138,7 @@ export class CheckersTable3D implements ITabletop3DGame {
   private shadowGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
   private arcGroup = new THREE.Group();
+  private pathTrail = new MovePathTrail3D();
   private selectHalo: THREE.Mesh;
   private rippleMesh: THREE.Mesh;
   private rippleMat: THREE.MeshBasicMaterial;
@@ -212,7 +205,15 @@ export class CheckersTable3D implements ITabletop3DGame {
     this.rippleMesh = new THREE.Mesh(RIPPLE_GEO, this.rippleMat);
     this.rippleMesh.visible = false;
 
-    this.root.add(this.selectHalo, this.rippleMesh, this.shadowGroup, this.markerGroup, this.arcGroup, this.marbleGroup);
+    this.root.add(
+      this.selectHalo,
+      this.rippleMesh,
+      this.shadowGroup,
+      this.markerGroup,
+      this.arcGroup,
+      this.pathTrail.group,
+      this.marbleGroup,
+    );
 
     // 在 1..5 号红木圆凳上全部预置四季国风茶友（2人亮3号、3人亮2&4号、6人五席全满！）
     for (let stool = 1; stool <= 5; stool++) {
@@ -249,8 +250,25 @@ export class CheckersTable3D implements ITabletop3DGame {
     this.rippleTimer = 0.28;
   }
 
-  private rebuildMarbles(animateMove?: CheckersMove) {
+  private buildHopTrailCurve(path: number[]): THREE.CurvePath<THREE.Vector3> {
+    const curvePath = new THREE.CurvePath<THREE.Vector3>();
+    for (let i = 0; i < path.length - 1; i++) {
+      const [ax, az] = holeToLocal(path[i]);
+      const [bx, bz] = holeToLocal(path[i + 1]);
+      curvePath.add(
+        new THREE.QuadraticBezierCurve3(
+          new THREE.Vector3(ax, 0.105, az),
+          new THREE.Vector3((ax + bx) * 0.5, 0.255, (az + bz) * 0.5),
+          new THREE.Vector3(bx, 0.105, bz),
+        ),
+      );
+    }
+    return curvePath;
+  }
+
+  private rebuildMarbles(animateMove?: CheckersMove, preLift = false) {
     this.tweens.length = 0;
+    this.lastAnimTotalSec = 0;
     while (this.marbleGroup.children.length > 0) {
       this.marbleGroup.remove(this.marbleGroup.children[0]);
     }
@@ -258,6 +276,7 @@ export class CheckersTable3D implements ITabletop3DGame {
       this.shadowGroup.remove(this.shadowGroup.children[0]);
     }
 
+    let animatedTrailActive = false;
     for (let id = 0; id < CHECKERS_HOLES.length; id++) {
       const owner = this.state.occupants[id];
       if (owner === null) continue;
@@ -269,6 +288,7 @@ export class CheckersTable3D implements ITabletop3DGame {
 
       const sh = new THREE.Mesh(MARBLE_SHADOW_GEO, MARBLE_SHADOW_MAT);
       sh.position.set(x, 0.081, z);
+      mesh.userData.shadowMesh = sh;
       this.shadowGroup.add(sh);
 
       if (animateMove && animateMove.toId === id && animateMove.path.length >= 2) {
@@ -278,47 +298,79 @@ export class CheckersTable3D implements ITabletop3DGame {
           return new THREE.Vector3(px, MARBLE_SEATED_Y, pz);
         });
         mesh.position.copy(waypoints[0]);
+        sh.position.set(waypoints[0].x, 0.081, waypoints[0].z);
         const hops = Math.max(1, waypoints.length - 1);
+        const dur = Math.min(1.35, 0.34 * hops);
+        const preLiftDur = preLift ? 0.14 : 0;
+        this.lastAnimTotalSec = preLiftDur + dur;
+
+        const cornerColor = new THREE.Color(CHECKERS_CORNER_META[owner].color).getHex();
+        this.pathTrail.setCurve(this.buildHopTrailCurve(pathIds), 0xfde047, cornerColor, {
+          radius: 0.014,
+          initialProgress: 0,
+          segments: Math.min(72, 24 * hops),
+          arrowScale: 0.85,
+        });
+        animatedTrailActive = true;
+
         this.tweens.push({
           object: mesh,
           waypoints,
-          duration: Math.min(1.05, 0.24 * hops),
-          arcHeight: 0.24,
+          shadow: sh,
+          shadowY: 0.081,
+          baseY: MARBLE_SEATED_Y,
+          duration: dur,
+          arcHeight: 0.25,
+          preLiftDuration: preLiftDur,
+          preLiftHeight: preLift ? 0.075 : 0,
+          easeMode: 'inOutQuad',
           elapsed: 0,
+          onProgress: (flightP) => {
+            this.pathTrail.setProgress(flightP);
+          },
           onStep: (segIdx) => {
             const targetHole = pathIds[Math.min(pathIds.length - 1, segIdx + 1)];
             this.triggerRippleAtHole(targetHole);
             this.callbacks.onPlaySfx?.('marble_hop', segIdx);
           },
+          onComplete: () => {
+            this.pathTrail.setProgress(1);
+          },
         });
       }
     }
 
-    this.refreshSelectionVisuals();
+    this.refreshSelectionVisuals(animatedTrailActive);
   }
 
-  private rebuildArc(path: number[] | null) {
+  private rebuildArc(path: number[] | null, preserveAnimatedTrail = false) {
     while (this.arcGroup.children.length > 0) {
       this.arcGroup.remove(this.arcGroup.children[0]);
     }
-    if (!path || path.length < 2) return;
-    for (let i = 0; i < path.length - 1; i++) {
-      const [ax, az] = holeToLocal(path[i]);
-      const [bx, bz] = holeToLocal(path[i + 1]);
-      for (let s = 1; s <= 5; s++) {
-        const t = s / 6;
-        const dot = new THREE.Mesh(ARC_DOT_GEO, ARC_MAT);
-        dot.position.set(
-          ax + (bx - ax) * t,
-          0.13 + Math.sin(t * Math.PI) * 0.24,
-          az + (bz - az) * t,
-        );
-        this.arcGroup.add(dot);
-      }
+    if (preserveAnimatedTrail) return;
+    if (!path || path.length < 2) {
+      this.pathTrail.clear();
+      return;
+    }
+    if (this.pendingTargetId !== null) {
+      // 预览连跳时以明快金色流光弧带呈现完整路径
+      this.pathTrail.setCurve(this.buildHopTrailCurve(path), 0x38bdf8, 0xfde047, {
+        radius: 0.014,
+        initialProgress: 1,
+        segments: Math.min(72, 24 * (path.length - 1)),
+        arrowScale: 0.85,
+      });
+    } else {
+      this.pathTrail.setCurve(this.buildHopTrailCurve(path), 0xfde047, 0xf59e0b, {
+        radius: 0.013,
+        initialProgress: 1,
+        segments: Math.min(72, 24 * (path.length - 1)),
+        arrowScale: 0.82,
+      });
     }
   }
 
-  private refreshSelectionVisuals() {
+  private refreshSelectionVisuals(preserveAnimatedTrail = false) {
     while (this.markerGroup.children.length > 0) {
       this.markerGroup.remove(this.markerGroup.children[0]);
     }
@@ -349,15 +401,7 @@ export class CheckersTable3D implements ITabletop3DGame {
       this.pendingTargetId !== null
         ? this.legalMap.get(this.pendingTargetId)
         : this.state.lastMove;
-    this.rebuildArc(activeArcMove ? activeArcMove.path : null);
-
-    for (const ch of this.marbleGroup.children) {
-      const id = ch.userData.holeId as number;
-      const isSel = this.selectedId === id;
-      if (!this.tweens.some((tw) => tw.object === ch)) {
-        ch.position.y = isSel ? 0.2 : MARBLE_SEATED_Y;
-      }
-    }
+    this.rebuildArc(activeArcMove ? activeArcMove.path : null, preserveAnimatedTrail);
   }
 
   private clearAiTimer() {
@@ -407,7 +451,7 @@ export class CheckersTable3D implements ITabletop3DGame {
         const next = applyCheckersMove(this.state, mv.fromId, mv.toId);
         if (next) {
           this.state = next;
-          this.rebuildMarbles(mv);
+          this.rebuildMarbles(mv, !this.aiFast);
           const comp = this.companionsByStool.get(activeCorner);
           if (mv.path.length >= 4) {
             comp?.cheer();
@@ -427,7 +471,7 @@ export class CheckersTable3D implements ITabletop3DGame {
         return;
       }
       this.stepAiTurn();
-    }, this.aiFast ? 150 : 420);
+    }, Math.max(this.aiFast ? 180 : 440, Math.round(this.lastAnimTotalSec * 1000) + (this.aiFast ? 90 : 220)));
   }
 
   private commitMove(toId: number) {
@@ -537,9 +581,24 @@ export class CheckersTable3D implements ITabletop3DGame {
 
   public update(dt: number, elapsed: number): void {
     stepPieceTweens(this.tweens, dt);
+    this.pathTrail.update(dt, elapsed);
     if (this.selectHalo.visible) {
       const s = 1 + Math.sin(elapsed * 5.0) * 0.1;
       this.selectHalo.scale.set(s, s, 1);
+    }
+    const liftK = 1 - Math.exp(-16 * Math.min(0.05, Math.max(0, dt)));
+    for (const ch of this.marbleGroup.children) {
+      if (this.tweens.some((tw) => tw.object === ch)) continue;
+      const id = ch.userData.holeId as number;
+      const isSel = this.selectedId === id;
+      const targetY = isSel ? 0.2 + Math.sin(elapsed * 5.0) * 0.008 : MARBLE_SEATED_Y;
+      ch.position.y = THREE.MathUtils.lerp(ch.position.y, targetY, liftK);
+      const sh = ch.userData.shadowMesh as THREE.Mesh | undefined;
+      if (sh) {
+        const lift = Math.max(0, ch.position.y - MARBLE_SEATED_Y);
+        const s = THREE.MathUtils.clamp(1 - lift * 0.52, 0.56, 1);
+        sh.scale.set(s, s, 1);
+      }
     }
     if (this.rippleTimer > 0) {
       this.rippleTimer = Math.max(0, this.rippleTimer - dt);
@@ -788,6 +847,7 @@ export class CheckersTable3D implements ITabletop3DGame {
 
   public dispose(): void {
     this.clearAiTimer();
+    this.pathTrail.dispose();
     for (const c of this.companionsByStool.values()) {
       c.dispose();
     }

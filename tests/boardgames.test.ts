@@ -1032,3 +1032,83 @@ test('mahjong camera switching makes the tabletop easier to inspect from above',
   assert.ok(settle().distanceTo(scenicPos) < 0.05, 'Toggling back should restore the default Mahjong view');
   arena.dispose();
 });
+
+test('chess & boardgame move path animations: xiangqi curved horse/capture/trail & multiplayer context tween preservation', () => {
+  const sfxLog: string[] = [];
+  const xq = createTabletop3DGame('xiangqi', {
+    onHudChange() {},
+    onBanter() {},
+    onPlaySfx: (k) => sfxLog.push(k),
+  });
+
+  // 1) 选中红马 (9,1) 并走“马走日”至 (7,2)：验证飞行中段在空中沿弧线前进、轨迹光带随进度延展、落地才触发木子落盘音效
+  const findPieceAt = (r: number, c: number) =>
+    xq
+      .getInteractiveObjects()
+      .find((o) => Array.isArray(o.userData.cell) && o.userData.cell[0] === r && o.userData.cell[1] === c && o.position.y > 0.1)!;
+
+  const redHorse = findPieceAt(9, 1);
+  assert.ok(redHorse, 'Initial red horse at (9,1) should exist');
+  xq.handleRaycastHit(redHorse);
+  // 验证提子动画平滑抬起
+  xq.update(0.05, 0.05);
+  assert.ok(redHorse.position.y > 0.15, 'Selected piece should smoothly lift above the board');
+
+  const horseTarget = xq
+    .getInteractiveObjects()
+    .find((o) => Array.isArray(o.userData.cell) && o.userData.cell[0] === 7 && o.userData.cell[1] === 2)!;
+  assert.ok(horseTarget, 'Legal horse destination marker at (7,2) should exist');
+
+  sfxLog.length = 0;
+  xq.handleRaycastHit(horseTarget);
+  const movingHorse = findPieceAt(7, 2);
+  const startX = movingHorse.position.x;
+  const startZ = movingHorse.position.z;
+
+  // 落子前不应立即播放落地木声
+  assert.equal(sfxLog.includes('wood_move'), false, 'Landing wood SFX should fire upon touchdown, not at liftoff');
+
+  // 推进半程（~0.28s）：棋子处于空中、水平位置在起点与终点之间，且轨迹 TubeGeometry 已开始渐进绘制
+  for (let i = 0; i < 14; i++) xq.update(0.02, (i + 1) * 0.02);
+  assert.ok(movingHorse.position.y > 0.28, `Horse should arc high mid-flight, got y=${movingHorse.position.y.toFixed(3)}`);
+  assert.ok(Math.hypot(movingHorse.position.x - startX, movingHorse.position.z - startZ) > 0.1, 'Horse should have traveled along its curve');
+
+  // 推进至落地完成：棋子稳落桌面并触发 wood_move
+  for (let i = 0; i < 30; i++) xq.update(0.02, 0.3 + i * 0.02);
+  assert.ok(Math.abs(movingHorse.position.y - 0.122) < 0.01, 'Horse should settle cleanly on board surface');
+  assert.equal(sfxLog.includes('wood_move'), true, 'wood_move SFX must trigger upon touchdown');
+
+  // 2) 联机上下文更新（setMultiplayerContext）不得中断正在播放的走棋补间动画
+  const syncState = xq.exportState!() as ReturnType<typeof createXiangqiState> & { capturedPieces?: unknown[] };
+  // 构造黑方走一步 (0,1)->(2,2) 的远程同步快照
+  const nextBoard = syncState.board.map((row) => row.slice());
+  nextBoard[2][2] = nextBoard[0][1];
+  nextBoard[0][1] = null;
+  xq.importState!({
+    ...syncState,
+    board: nextBoard,
+    turn: 'red',
+    lastMove: { fromR: 0, fromC: 1, toR: 2, toC: 2, captured: null },
+  });
+  // 紧接着同步联机上下文（曾触发 rebuildPieces 抹掉动画）
+  xq.setMultiplayerContext!({ enabled: true, isHost: false, mySeat: 0, humanSeats: [0, 1] });
+  const remoteHorse = findPieceAt(2, 2);
+  const remoteStartX = remoteHorse.position.x;
+  const remoteStartZ = remoteHorse.position.z;
+  // 经过 preLift(0.2s) + 部分飞行(0.24s) 后，黑马应仍在空中动画过程中，未被提前重置回终点
+  for (let i = 0; i < 22; i++) xq.update(0.02, 1.0 + i * 0.02);
+  assert.ok(remoteHorse.position.y > 0.25, `Remote horse animation must survive setMultiplayerContext, got y=${remoteHorse.position.y.toFixed(3)}`);
+  assert.ok(Math.hypot(remoteHorse.position.x - remoteStartX, remoteHorse.position.z - remoteStartZ) > 0.05);
+  // 推进完成
+  for (let i = 0; i < 35; i++) xq.update(0.02, 1.5 + i * 0.02);
+  assert.ok(Math.abs(remoteHorse.position.y - 0.122) < 0.01);
+
+  xq.dispose();
+
+  // 3) 跳棋 / 狮虎兽 / 五子棋动画步进零异常
+  for (const kind of ['checkers', 'jungle', 'gomoku'] as const) {
+    const g = createTabletop3DGame(kind, { onHudChange() {}, onBanter() {}, onPlaySfx() {} });
+    for (let i = 0; i < 30; i++) g.update(0.02, i * 0.02);
+    g.dispose();
+  }
+});

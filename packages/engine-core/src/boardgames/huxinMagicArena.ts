@@ -683,14 +683,14 @@ export class HuxinMagicArena {
         this.activeGame3D = inst;
         this.magicCube.root.visible = false;
       }
-      if (serializedState !== undefined && serializedState !== null) {
-        this.activeGame3D.importState?.(serializedState);
-      }
       if (this.mpContext) {
         this.activeGame3D.setMultiplayerContext?.(this.mpContext);
         if (this.mpContext.mySeat >= 0) {
           this.setSeatCameraForGameSeat(kind, this.mpContext.mySeat, this.getCheckersPlayerCount());
         }
+      }
+      if (serializedState !== undefined && serializedState !== null) {
+        this.activeGame3D.importState?.(serializedState);
       }
       if (this.mpContext && this.mpContext.mySeat >= 0 && (this.stage === 'cube' || this.stage === 'transforming')) {
         this.stage = 'playing';

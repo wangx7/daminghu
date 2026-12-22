@@ -18,6 +18,7 @@ import {
 } from '../engines/jungleEngine';
 import { disposeObject3D } from '../../threeDispose';
 import {
+  MovePathTrail3D,
   createSeatedGuofengCompanion,
   formatMatchDuration,
   getStoolLocalXZ,
@@ -175,6 +176,7 @@ export class JungleTable3D implements ITabletop3DGame {
   private endedAt: number | null = null;
   private ratKillsElephant = false;
   private mutualCount = 0;
+  private lastAnimTotalSec = 0;
 
   private tileMeshes: THREE.Object3D[] = [];
   private pieceGroup = new THREE.Group();
@@ -182,7 +184,9 @@ export class JungleTable3D implements ITabletop3DGame {
   private deadGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
   private badgeGroup = new THREE.Group();
+  private pathTrail = new MovePathTrail3D();
   private selectFrame: THREE.Mesh;
+  private lastFromFrame: THREE.Mesh;
   private lastActionFrame: THREE.Mesh;
   private burstRing: THREE.Mesh;
   private burstMat: THREE.MeshBasicMaterial;
@@ -241,6 +245,8 @@ export class JungleTable3D implements ITabletop3DGame {
       opacity: 0.72,
       side: THREE.DoubleSide,
     });
+    this.lastFromFrame = new THREE.Mesh(SELECT_FRAME_GEO, lastMat);
+    this.lastFromFrame.visible = false;
     this.lastActionFrame = new THREE.Mesh(SELECT_FRAME_GEO, lastMat);
     this.lastActionFrame.visible = false;
 
@@ -257,9 +263,11 @@ export class JungleTable3D implements ITabletop3DGame {
 
     this.root.add(
       this.selectFrame,
+      this.lastFromFrame,
       this.lastActionFrame,
       this.burstRing,
       this.shadowGroup,
+      this.pathTrail.group,
       this.markerGroup,
       this.badgeGroup,
       this.deadGroup,
@@ -308,8 +316,10 @@ export class JungleTable3D implements ITabletop3DGame {
     this.burstTimer = 0.42;
   }
 
-  private rebuildPieces(animateAction?: JungleAction | null) {
+  private rebuildPieces(animateAction?: JungleAction | null, preLift = false) {
     this.tweens.length = 0;
+    this.lastAnimTotalSec = 0;
+    this.pathTrail.clear();
     while (this.pieceGroup.children.length > 0) {
       const ch = this.pieceGroup.children[0];
       this.pieceGroup.remove(ch);
@@ -324,6 +334,7 @@ export class JungleTable3D implements ITabletop3DGame {
       disposeObject3D(ch);
     }
 
+    let animatedMoveTrail = false;
     for (let r = 0; r < JUNGLE_ROWS; r++) {
       for (let c = 0; c < JUNGLE_COLS; c++) {
         const p = this.state.board[r][c];
@@ -338,33 +349,73 @@ export class JungleTable3D implements ITabletop3DGame {
 
         const sh = new THREE.Mesh(SHADOW_GEO, SHADOW_MAT);
         sh.position.set(x, 0.102, z);
+        mesh.userData.shadowMesh = sh;
         this.shadowGroup.add(sh);
 
         if (animateAction?.kind === 'flip' && animateAction.r === r && animateAction.c === c) {
           mesh.rotation.z = Math.PI;
+          const dur = 0.42;
+          this.lastAnimTotalSec = dur;
           this.tweens.push({
             object: mesh,
             waypoints: [new THREE.Vector3(x, 0.146, z), new THREE.Vector3(x, 0.146, z)],
-            duration: 0.36,
+            shadow: sh,
+            shadowY: 0.102,
+            baseY: 0.146,
+            duration: dur,
             arcHeight: 0.42,
             elapsed: 0,
             flipFromZ: Math.PI,
             flipToZ: 0,
+            onComplete: () => {
+              this.triggerBurst(x, z, p.side === 'red' ? 0xf87171 : 0x60a5fa);
+            },
           });
-          this.triggerBurst(x, z, p.side === 'red' ? 0xf87171 : 0x60a5fa);
         } else if (animateAction?.kind === 'move' && animateAction.toR === r && animateAction.toC === c) {
           const [fx, fz] = gridToLocal(animateAction.fromR, animateAction.fromC);
           mesh.position.set(fx, 0.146, fz);
+          sh.position.set(fx, 0.102, fz);
+          const preLiftDur = preLift ? 0.16 : 0;
+          const dur = animateAction.outcome === 'capture' ? 0.46 : 0.4;
+          this.lastAnimTotalSec = preLiftDur + dur;
+          const trailCurve = new THREE.QuadraticBezierCurve3(
+            new THREE.Vector3(fx, 0.114, fz),
+            new THREE.Vector3((fx + x) * 0.5, 0.21, (fz + z) * 0.5),
+            new THREE.Vector3(x, 0.114, z),
+          );
+          const coreCol = p.side === 'red' ? 0xfde047 : 0x7dd3fc;
+          const haloCol = p.side === 'red' ? 0xf97316 : 0x3b82f6;
+          this.pathTrail.setCurve(trailCurve, coreCol, haloCol, {
+            radius: 0.017,
+            initialProgress: 0,
+            segments: 36,
+            arrowScale: 1.0,
+          });
+          animatedMoveTrail = true;
+
           this.tweens.push({
             object: mesh,
             waypoints: [new THREE.Vector3(fx, 0.146, fz), new THREE.Vector3(x, 0.146, z)],
-            duration: 0.28,
-            arcHeight: animateAction.outcome === 'capture' ? 0.34 : 0.22,
+            shadow: sh,
+            shadowY: 0.102,
+            baseY: 0.146,
+            duration: dur,
+            arcHeight: animateAction.outcome === 'capture' ? 0.36 : 0.24,
+            preLiftDuration: preLiftDur,
+            preLiftHeight: preLift ? 0.09 : 0,
+            tiltAmount: 0.13,
+            easeMode: 'inOutCubic',
             elapsed: 0,
+            onProgress: (flightP) => {
+              this.pathTrail.setProgress(flightP);
+            },
+            onComplete: () => {
+              this.pathTrail.setProgress(1);
+              if (animateAction.outcome === 'capture') {
+                this.triggerBurst(x, z, 0xfacc15);
+              }
+            },
           });
-          if (animateAction.outcome === 'capture') {
-            this.triggerBurst(x, z, 0xfacc15);
-          }
         }
       }
     }
@@ -372,6 +423,7 @@ export class JungleTable3D implements ITabletop3DGame {
     if (animateAction?.kind === 'move' && animateAction.outcome === 'mutual') {
       const [mx, mz] = gridToLocal(animateAction.toR, animateAction.toC);
       this.triggerBurst(mx, mz, 0xfde047);
+      this.lastAnimTotalSec = 0.42;
     }
 
     // 渲染两侧木匣中的阵亡 3D 兽牌（按阶位从大到小排序，方便记牌推算！）
@@ -389,10 +441,35 @@ export class JungleTable3D implements ITabletop3DGame {
 
     const last = this.state.lastAction;
     if (last) {
-      const [lx, lz] = last.kind === 'flip' ? gridToLocal(last.r, last.c) : gridToLocal(last.toR, last.toC);
-      this.lastActionFrame.position.set(lx, 0.104, lz);
-      this.lastActionFrame.visible = true;
+      if (last.kind === 'move') {
+        const [fx, fz] = gridToLocal(last.fromR, last.fromC);
+        const [lx, lz] = gridToLocal(last.toR, last.toC);
+        this.lastFromFrame.position.set(fx, 0.104, fz);
+        this.lastFromFrame.visible = true;
+        this.lastActionFrame.position.set(lx, 0.104, lz);
+        this.lastActionFrame.visible = true;
+        if (!animatedMoveTrail) {
+          const trailCurve = new THREE.QuadraticBezierCurve3(
+            new THREE.Vector3(fx, 0.114, fz),
+            new THREE.Vector3((fx + lx) * 0.5, 0.21, (fz + lz) * 0.5),
+            new THREE.Vector3(lx, 0.114, lz),
+          );
+          const isRed = last.mover.side === 'red';
+          this.pathTrail.setCurve(trailCurve, isRed ? 0xfde047 : 0x7dd3fc, isRed ? 0xf97316 : 0x3b82f6, {
+            radius: 0.017,
+            initialProgress: 1,
+            segments: 36,
+            arrowScale: 1.0,
+          });
+        }
+      } else {
+        const [lx, lz] = gridToLocal(last.r, last.c);
+        this.lastFromFrame.visible = false;
+        this.lastActionFrame.position.set(lx, 0.104, lz);
+        this.lastActionFrame.visible = true;
+      }
     } else {
+      this.lastFromFrame.visible = false;
       this.lastActionFrame.visible = false;
     }
 
@@ -445,15 +522,6 @@ export class JungleTable3D implements ITabletop3DGame {
     } else {
       this.selectFrame.visible = false;
       this.legalMoves = [];
-    }
-
-    for (const ch of this.pieceGroup.children) {
-      const cell = ch.userData.cell as [number, number] | undefined;
-      if (!cell) continue;
-      const isSel = !!(this.selected && this.selected[0] === cell[0] && this.selected[1] === cell[1]);
-      if (!this.tweens.some((tw) => tw.object === ch)) {
-        ch.position.y = isSel ? 0.24 : 0.146;
-      }
     }
   }
 
@@ -545,7 +613,7 @@ export class JungleTable3D implements ITabletop3DGame {
         const next = applyJungleAction(this.state, act);
         if (next) {
           this.state = next;
-          this.rebuildPieces(next.lastAction);
+          this.rebuildPieces(next.lastAction, true);
           this.announceAction(prevSides, next, true);
           this.pushMultiplayerIfHost();
         }
@@ -553,7 +621,7 @@ export class JungleTable3D implements ITabletop3DGame {
       this.aiThinking = false;
       this.callbacks.onHudChange();
       this.scheduleAiIfNeeded();
-    }, 480);
+    }, Math.max(480, Math.round(this.lastAnimTotalSec * 1000) + 300));
   }
 
   private executePlayerAction(act: JungleAction) {
@@ -636,9 +704,25 @@ export class JungleTable3D implements ITabletop3DGame {
 
   public update(dt: number, elapsed: number): void {
     stepPieceTweens(this.tweens, dt);
+    this.pathTrail.update(dt, elapsed);
     if (this.selectFrame.visible) {
       const s = 1 + Math.sin(elapsed * 5.2) * 0.07;
       this.selectFrame.scale.set(s, s, 1);
+    }
+    const liftK = 1 - Math.exp(-16 * Math.min(0.05, Math.max(0, dt)));
+    for (const ch of this.pieceGroup.children) {
+      if (this.tweens.some((tw) => tw.object === ch)) continue;
+      const cell = ch.userData.cell as [number, number] | undefined;
+      if (!cell) continue;
+      const isSel = !!(this.selected && this.selected[0] === cell[0] && this.selected[1] === cell[1]);
+      const targetY = isSel ? 0.24 + Math.sin(elapsed * 4.8) * 0.008 : 0.146;
+      ch.position.y = THREE.MathUtils.lerp(ch.position.y, targetY, liftK);
+      const sh = ch.userData.shadowMesh as THREE.Mesh | undefined;
+      if (sh) {
+        const lift = Math.max(0, ch.position.y - 0.146);
+        const s = THREE.MathUtils.clamp(1 - lift * 0.52, 0.56, 1);
+        sh.scale.set(s, s, 1);
+      }
     }
     for (const sp of this.badgeGroup.children) {
       sp.position.y = 0.34 + Math.sin(elapsed * 5.6) * 0.024;
@@ -896,6 +980,7 @@ export class JungleTable3D implements ITabletop3DGame {
 
   public dispose(): void {
     this.clearAiTimer();
+    this.pathTrail.dispose();
     this.companion.dispose();
     disposeObject3D(this.root);
   }

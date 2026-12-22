@@ -14,6 +14,8 @@ import {
 } from '../engines/xiangqiEngine';
 import { disposeObject3D } from '../../threeDispose';
 import {
+  ImpactRipple3D,
+  MovePathTrail3D,
   createSeatedGuofengCompanion,
   formatMatchDuration,
   getStoolLocalXZ,
@@ -43,12 +45,15 @@ const PAD_Z = BOARD_H / 11;
 const CELL_X = (BOARD_W - PAD_X * 2) / 8;
 const CELL_Z = (BOARD_H - PAD_Z * 2) / 9;
 
+const PIECE_BASE_Y = 0.122;
+const PIECE_SELECT_Y = 0.21;
+const PIECE_SHADOW_Y = 0.088;
+
 const PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.118, 0.128, 0.074, 28));
 const MINI_PIECE_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.075, 0.082, 0.042, 20));
 const PIECE_SHADOW_GEO = keepAliveGeo(new THREE.CircleGeometry(0.136, 20).rotateX(-Math.PI / 2));
 const RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.102, 0.148, 28).rotateX(-Math.PI / 2));
 const PAD_GEO = keepAliveGeo(new THREE.CylinderGeometry(0.058, 0.064, 0.02, 20));
-const TRAIL_DOT_GEO = keepAliveGeo(new THREE.SphereGeometry(0.017, 10, 8));
 
 const WOOD_EDGE_MAT = keepAliveMat(new THREE.MeshStandardMaterial({ color: 0xa6743b, roughness: 0.34, metalness: 0.14 }));
 const PIECE_SHADOW_MAT = keepAliveMat(
@@ -65,15 +70,6 @@ const CAPTURE_PAD_MAT = keepAliveMat(
 );
 const HINT_PAD_MAT = keepAliveMat(
   new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.94, side: THREE.DoubleSide, depthWrite: false }),
-);
-const TRAIL_MAT = keepAliveMat(
-  new THREE.MeshBasicMaterial({
-    color: 0xfbbf24,
-    transparent: true,
-    opacity: 0.78,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }),
 );
 const xiangqiFaceMatCache = new Map<string, THREE.MeshStandardMaterial>();
 function getSharedXiangqiFaceMat(piece: XiangqiPiece): THREE.MeshStandardMaterial {
@@ -106,6 +102,105 @@ function localToGrid(lx: number, lz: number): [number, number] | null {
   return [r, c];
 }
 
+interface XiangqiMoveAnimProfile {
+  pieceCurve: THREE.Curve<THREE.Vector3>;
+  trailCurve: THREE.Curve<THREE.Vector3>;
+  duration: number;
+  arcHeight: number;
+  tiltAmount: number;
+  coreColor: number;
+  haloColor: number;
+  ringColor: number;
+}
+
+/** 按棋子类型（马走日弧线、炮隔山高抛、车行直道贴地冲刺、象飞田斜跃）生成专属 3D 走棋曲线与节奏 */
+function buildXiangqiMoveProfile(piece: XiangqiPiece | null, mv: XiangqiMove): XiangqiMoveAnimProfile {
+  const [fx, fz] = gridToLocal(mv.fromR, mv.fromC);
+  const [tx, tz] = gridToLocal(mv.toR, mv.toC);
+  const dr = mv.toR - mv.fromR;
+  const dc = mv.toC - mv.fromC;
+  const cellDist = Math.hypot(dr, dc);
+  const isRed = piece?.side !== 'black';
+  const coreColor = isRed ? 0xfde047 : 0x7dd3fc;
+  const haloColor = isRed ? 0xf97316 : 0x0ea5e9;
+  const ringColor = isRed ? 0xfb923c : 0x38bdf8;
+
+  const p0 = new THREE.Vector3(fx, PIECE_BASE_Y, fz);
+  const p1 = new THREE.Vector3(tx, PIECE_BASE_Y, tz);
+  const t0 = new THREE.Vector3(fx, 0.104, fz);
+  const t1 = new THREE.Vector3(tx, 0.104, tz);
+
+  if (piece?.type === 'H') {
+    // 马走日：先沿长轴跨过马腿，再优雅拐弯落入日字对角，一眼看清“日”字跃迁！
+    const legR = Math.abs(dr) === 2 ? mv.fromR + Math.sign(dr) : mv.fromR;
+    const legC = Math.abs(dc) === 2 ? mv.fromC + Math.sign(dc) : mv.fromC;
+    const [lx, lz] = gridToLocal(legR, legC);
+    const pieceCtrl = new THREE.Vector3(lx, PIECE_BASE_Y, lz);
+    const trailCtrl = new THREE.Vector3(lx, 0.188, lz);
+    return {
+      pieceCurve: new THREE.QuadraticBezierCurve3(p0, pieceCtrl, p1),
+      trailCurve: new THREE.QuadraticBezierCurve3(t0, trailCtrl, t1),
+      duration: 0.56,
+      arcHeight: 0.34,
+      tiltAmount: 0.16,
+      coreColor,
+      haloColor,
+      ringColor,
+    };
+  }
+
+  const mx = (fx + tx) * 0.5;
+  const mz = (fz + tz) * 0.5;
+  let duration = THREE.MathUtils.clamp(0.42 + cellDist * 0.044, 0.44, 0.72);
+  let arcHeight = 0.21;
+  let trailPeakY = 0.165;
+  let tiltAmount = 0.11;
+
+  if (piece?.type === 'C') {
+    if (mv.captured) {
+      // 炮隔山打子：高抛腾空越过炮架，视觉冲击力十足！
+      duration = THREE.MathUtils.clamp(0.5 + cellDist * 0.044, 0.54, 0.78);
+      arcHeight = 0.46;
+      trailPeakY = 0.295;
+      tiltAmount = 0.16;
+    } else {
+      duration = THREE.MathUtils.clamp(0.42 + cellDist * 0.042, 0.44, 0.68);
+      arcHeight = 0.16;
+      trailPeakY = 0.148;
+      tiltAmount = 0.11;
+    }
+  } else if (piece?.type === 'R') {
+    // 车行直道：贴盘疾驰，低空稳健冲锋
+    duration = THREE.MathUtils.clamp(0.42 + cellDist * 0.042, 0.44, 0.7);
+    arcHeight = 0.115;
+    trailPeakY = 0.138;
+    tiltAmount = 0.13;
+  } else if (piece?.type === 'E') {
+    // 象飞田：舒展对角大弧线
+    duration = 0.54;
+    arcHeight = 0.3;
+    trailPeakY = 0.21;
+    tiltAmount = 0.14;
+  }
+
+  return {
+    pieceCurve: new THREE.LineCurve3(p0, p1),
+    trailCurve: new THREE.QuadraticBezierCurve3(t0, new THREE.Vector3(mx, trailPeakY, mz), t1),
+    duration,
+    arcHeight,
+    tiltAmount,
+    coreColor,
+    haloColor,
+    ringColor,
+  };
+}
+
+interface XiangqiRebuildAnimOptions {
+  preLift?: boolean;
+  fromSelected?: boolean;
+  onLandSfx?: () => void;
+}
+
 export class XiangqiTable3D implements ITabletop3DGame {
   public readonly kind = 'xiangqi' as const;
   public readonly root = new THREE.Group();
@@ -124,16 +219,21 @@ export class XiangqiTable3D implements ITabletop3DGame {
   private syncedMoveCount = 0;
   private startedAt = Date.now();
   private endedAt: number | null = null;
+  private lastAnimTotalSec = 0;
+  private opponentMoveAnimating = false;
+  private preLiftPulseTimer = 0;
 
   private boardSlab: THREE.Mesh;
   private pieceGroup = new THREE.Group();
   private shadowGroup = new THREE.Group();
-  private trailGroup = new THREE.Group();
   private capturedGroup = new THREE.Group();
   private markerGroup = new THREE.Group();
   private selectRing: THREE.Mesh;
   private lastFromRing: THREE.Mesh;
   private lastToRing: THREE.Mesh;
+  private lastRingMat: THREE.MeshBasicMaterial;
+  private pathTrail = new MovePathTrail3D();
+  private impactRipple = new ImpactRipple3D();
   private checkSealSprite: THREE.Sprite;
   private tweens: PieceHopTween[] = [];
   private companion: SeatedCompanionHandle;
@@ -173,14 +273,15 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
     this.selectRing = new THREE.Mesh(RING_GEO, GOLD_RING_MAT);
     this.selectRing.visible = false;
-    const lastMat = new THREE.MeshBasicMaterial({
+    this.lastRingMat = new THREE.MeshBasicMaterial({
       color: 0xf59e0b,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.82,
       side: THREE.DoubleSide,
+      depthWrite: false,
     });
-    this.lastFromRing = new THREE.Mesh(RING_GEO, lastMat);
-    this.lastToRing = new THREE.Mesh(RING_GEO, lastMat);
+    this.lastFromRing = new THREE.Mesh(RING_GEO, this.lastRingMat);
+    this.lastToRing = new THREE.Mesh(RING_GEO, this.lastRingMat);
     this.lastFromRing.visible = false;
     this.lastToRing.visible = false;
 
@@ -199,9 +300,10 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.selectRing,
       this.lastFromRing,
       this.lastToRing,
+      this.impactRipple.group,
       this.checkSealSprite,
       this.shadowGroup,
-      this.trailGroup,
+      this.pathTrail.group,
       this.markerGroup,
       this.capturedGroup,
       this.pieceGroup,
@@ -233,15 +335,41 @@ export class XiangqiTable3D implements ITabletop3DGame {
     const mesh = new THREE.Mesh(mini ? MINI_PIECE_GEO : PIECE_GEO, [WOOD_EDGE_MAT, topMat, WOOD_EDGE_MAT]);
     if (!mini) {
       const [x, z] = gridToLocal(r, c);
-      mesh.position.set(x, 0.122, z);
+      mesh.position.set(x, PIECE_BASE_Y, z);
       mesh.userData.cell = [r, c];
     }
-    mesh.rotation.y = Math.PI / 2;
+    mesh.rotation.y = this.mySide === 'black' ? -Math.PI / 2 : Math.PI / 2;
     return mesh;
   }
 
-  private rebuildPieces(animateMove?: XiangqiMove) {
+  private syncPieceOrientations() {
+    const targetRotY = this.mySide === 'black' ? -Math.PI / 2 : Math.PI / 2;
+    for (const ch of this.pieceGroup.children) {
+      ch.rotation.y = targetRotY;
+    }
+    for (const ch of this.capturedGroup.children) {
+      ch.rotation.y = targetRotY;
+    }
+  }
+
+  private computeCapturedSlotPos(side: 'red' | 'black', idx: number): [number, number, number] {
+    const isRed = side === 'red';
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const bx = (isRed ? -1.78 : 1.78) + (col === 0 ? -0.085 : 0.085);
+    const bz = -0.88 + Math.min(row, 7) * 0.24;
+    const by = 0.098 + Math.floor(row / 8) * 0.044;
+    return [bx, by, bz];
+  }
+
+  private rebuildPieces(animateMove?: XiangqiMove, animOpts?: XiangqiRebuildAnimOptions) {
     this.tweens.length = 0;
+    this.opponentMoveAnimating = false;
+    this.preLiftPulseTimer = 0;
+    this.lastAnimTotalSec = 0;
+    this.pathTrail.clear();
+    this.impactRipple.hide();
+
     while (this.pieceGroup.children.length > 0) {
       const ch = this.pieceGroup.children[0];
       this.pieceGroup.remove(ch);
@@ -250,9 +378,6 @@ export class XiangqiTable3D implements ITabletop3DGame {
     while (this.shadowGroup.children.length > 0) {
       this.shadowGroup.remove(this.shadowGroup.children[0]);
     }
-    while (this.trailGroup.children.length > 0) {
-      this.trailGroup.remove(this.trailGroup.children[0]);
-    }
     while (this.capturedGroup.children.length > 0) {
       const ch = this.capturedGroup.children[0];
       this.capturedGroup.remove(ch);
@@ -260,20 +385,21 @@ export class XiangqiTable3D implements ITabletop3DGame {
     }
 
     let checkedKingPos: [number, number] | null = null;
+    let movedPiece: XiangqiPiece | null = null;
+    let animatedMoverProfile: XiangqiMoveAnimProfile | null = null;
+    let animatedPreLiftDur = 0;
+
     for (let r = 0; r < XIANGQI_ROWS; r++) {
       for (let c = 0; c < XIANGQI_COLS; c++) {
         const p = this.state.board[r][c];
         if (!p) continue;
         const mesh = this.createPieceMesh(p, r, c);
-        // 若联机对家坐在北席（执黑），棋子字面旋转朝向北席便于阅读
-        if (this.mySide === 'black') {
-          mesh.rotation.y = -Math.PI / 2;
-        }
         this.pieceGroup.add(mesh);
 
         const [sx, sz] = gridToLocal(r, c);
         const sh = new THREE.Mesh(PIECE_SHADOW_GEO, PIECE_SHADOW_MAT);
-        sh.position.set(sx, 0.088, sz);
+        sh.position.set(sx, PIECE_SHADOW_Y, sz);
+        mesh.userData.shadowMesh = sh;
         this.shadowGroup.add(sh);
 
         if (this.state.inCheck && p.type === 'K' && p.side === this.state.turn) {
@@ -281,34 +407,117 @@ export class XiangqiTable3D implements ITabletop3DGame {
         }
 
         if (animateMove && animateMove.toR === r && animateMove.toC === c) {
+          movedPiece = p;
+          const profile = buildXiangqiMoveProfile(p, animateMove);
+          animatedMoverProfile = profile;
           const [fx, fz] = gridToLocal(animateMove.fromR, animateMove.fromC);
           const [tx, tz] = gridToLocal(r, c);
-          mesh.position.set(fx, 0.122, fz);
+          const preLiftDur = animOpts?.preLift ? 0.2 : 0;
+          const preLiftHeight = animOpts?.preLift ? 0.1 : animOpts?.fromSelected ? PIECE_SELECT_Y - PIECE_BASE_Y : 0;
+          animatedPreLiftDur = preLiftDur;
+
+          mesh.position.set(fx, PIECE_BASE_Y + (animOpts?.fromSelected ? preLiftHeight : 0), fz);
+          sh.position.set(fx, PIECE_SHADOW_Y, fz);
+
+          this.pathTrail.setCurve(profile.trailCurve, profile.coreColor, profile.haloColor, {
+            radius: 0.018,
+            initialProgress: 0,
+            segments: 48,
+            arrowScale: 1.05,
+          });
+          this.lastRingMat.color.setHex(profile.ringColor);
+          this.lastFromRing.position.set(fx, 0.089, fz);
+          this.lastToRing.position.set(tx, 0.089, tz);
+          this.lastFromRing.visible = true;
+          this.lastToRing.visible = false;
+
+          if (preLiftDur > 0) {
+            this.preLiftPulseTimer = preLiftDur;
+            this.opponentMoveAnimating = true;
+          }
+          this.lastAnimTotalSec = preLiftDur + profile.duration;
+
+          const rippleColor = this.state.inCheck || animateMove.captured ? 0xf43f5e : profile.coreColor;
+          const rippleScale = this.state.inCheck ? 2.85 : animateMove.captured ? 2.45 : 1.95;
+
           this.tweens.push({
             object: mesh,
-            waypoints: [new THREE.Vector3(fx, 0.122, fz), new THREE.Vector3(tx, 0.122, tz)],
-            duration: 0.28,
-            arcHeight: 0.24,
+            waypoints: [new THREE.Vector3(fx, PIECE_BASE_Y, fz), new THREE.Vector3(tx, PIECE_BASE_Y, tz)],
+            curve: profile.pieceCurve,
+            shadow: sh,
+            shadowY: PIECE_SHADOW_Y,
+            baseY: PIECE_BASE_Y,
+            duration: profile.duration,
+            arcHeight: profile.arcHeight,
+            preLiftDuration: preLiftDur,
+            preLiftHeight,
+            tiltAmount: profile.tiltAmount,
+            easeMode: 'inOutCubic',
             elapsed: 0,
+            onProgress: (flightP) => {
+              this.pathTrail.setProgress(flightP);
+            },
+            onComplete: () => {
+              this.pathTrail.setProgress(1);
+              this.lastToRing.visible = true;
+              this.opponentMoveAnimating = false;
+              this.impactRipple.trigger(tx, 0.093, tz, rippleColor, {
+                duration: animateMove.captured || this.state.inCheck ? 0.52 : 0.4,
+                maxScale: rippleScale,
+              });
+              animOpts?.onLandSfx?.();
+            },
           });
         }
       }
     }
 
-    // 渲染两侧木槽中的被吃棋子（双列整齐码放，左红右黑一目了然）
+    // 渲染两侧木槽中的被吃棋子（若本步刚吃子，则先留在落点待击中瞬间抛飞入槽！）
+    const animateCapturedIdx =
+      animateMove?.captured && animatedMoverProfile && this.capturedPieces.length > 0
+        ? this.capturedPieces.length - 1
+        : -1;
     let redCapIdx = 0;
     let blkCapIdx = 0;
-    for (const cp of this.capturedPieces) {
-      const m = this.createPieceMesh(cp, 0, 0, true);
+    for (let i = 0; i < this.capturedPieces.length; i++) {
+      const cp = this.capturedPieces[i];
       const isRed = cp.side === 'red';
-      const idx = isRed ? redCapIdx++ : blkCapIdx++;
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
-      const bx = (isRed ? -1.78 : 1.78) + (col === 0 ? -0.085 : 0.085);
-      const bz = -0.88 + Math.min(row, 7) * 0.24;
-      const by = 0.098 + Math.floor(row / 8) * 0.044;
-      m.position.set(bx, by, bz);
-      this.capturedGroup.add(m);
+      const slotIdx = isRed ? redCapIdx++ : blkCapIdx++;
+      const [bx, by, bz] = this.computeCapturedSlotPos(cp.side, slotIdx);
+
+      if (i === animateCapturedIdx && animateMove && animatedMoverProfile) {
+        // 吃子瞬间前原位留驻，命中后优雅缩飞入侧槽
+        const [tx, tz] = gridToLocal(animateMove.toR, animateMove.toC);
+        const capMesh = this.createPieceMesh(cp, animateMove.toR, animateMove.toC, false);
+        capMesh.userData.cell = undefined;
+        capMesh.position.set(tx, PIECE_BASE_Y, tz);
+        this.capturedGroup.add(capMesh);
+
+        const capShadow = new THREE.Mesh(PIECE_SHADOW_GEO, PIECE_SHADOW_MAT);
+        capShadow.position.set(tx, PIECE_SHADOW_Y, tz);
+        this.shadowGroup.add(capShadow);
+
+        const hitDelay = animatedPreLiftDur + animatedMoverProfile.duration * 0.78;
+        this.tweens.push({
+          object: capMesh,
+          waypoints: [new THREE.Vector3(tx, PIECE_BASE_Y, tz), new THREE.Vector3(bx, by, bz)],
+          duration: 0.42,
+          arcHeight: 0.44,
+          delay: hitDelay,
+          scaleFrom: 1.0,
+          scaleTo: 0.64,
+          spinY: (isRed ? -1 : 1) * Math.PI * 1.15,
+          easeMode: 'outCubic',
+          elapsed: 0,
+          onStart: () => {
+            capShadow.visible = false;
+          },
+        });
+      } else {
+        const m = this.createPieceMesh(cp, 0, 0, true);
+        m.position.set(bx, by, bz);
+        this.capturedGroup.add(m);
+      }
     }
 
     if (checkedKingPos && !this.state.winner) {
@@ -318,24 +527,29 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.checkSealSprite.visible = false;
     }
 
-    if (this.state.lastMove) {
-      const [fx, fz] = gridToLocal(this.state.lastMove.fromR, this.state.lastMove.fromC);
-      const [tx, tz] = gridToLocal(this.state.lastMove.toR, this.state.lastMove.toC);
-      this.lastFromRing.position.set(fx, 0.089, fz);
-      this.lastToRing.position.set(tx, 0.089, tz);
-      this.lastFromRing.visible = true;
-      this.lastToRing.visible = true;
-      // 淡金轨迹弧点：一眼看清马跳、炮飞、车冲的长距离落子来源
-      const steps = 6;
-      for (let i = 1; i < steps; i++) {
-        const t = i / steps;
-        const dot = new THREE.Mesh(TRAIL_DOT_GEO, TRAIL_MAT);
-        dot.position.set(fx + (tx - fx) * t, 0.11 + Math.sin(t * Math.PI) * 0.14, fz + (tz - fz) * t);
-        this.trailGroup.add(dot);
+    // 非动画重建（如悔棋 / 同步首帧）保留完整静态路径光带与流光指示
+    if (!animatedMoverProfile) {
+      if (this.state.lastMove) {
+        const lm = this.state.lastMove;
+        const lastPiece = this.state.board[lm.toR]?.[lm.toC] ?? movedPiece;
+        const profile = buildXiangqiMoveProfile(lastPiece, lm);
+        const [fx, fz] = gridToLocal(lm.fromR, lm.fromC);
+        const [tx, tz] = gridToLocal(lm.toR, lm.toC);
+        this.lastRingMat.color.setHex(profile.ringColor);
+        this.lastFromRing.position.set(fx, 0.089, fz);
+        this.lastToRing.position.set(tx, 0.089, tz);
+        this.lastFromRing.visible = true;
+        this.lastToRing.visible = true;
+        this.pathTrail.setCurve(profile.trailCurve, profile.coreColor, profile.haloColor, {
+          radius: 0.018,
+          initialProgress: 1,
+          segments: 48,
+          arrowScale: 1.05,
+        });
+      } else {
+        this.lastFromRing.visible = false;
+        this.lastToRing.visible = false;
       }
-    } else {
-      this.lastFromRing.visible = false;
-      this.lastToRing.visible = false;
     }
 
     this.refreshSelectionVisuals();
@@ -362,15 +576,6 @@ export class XiangqiTable3D implements ITabletop3DGame {
     } else {
       this.selectRing.visible = false;
       this.legalMoves = [];
-    }
-
-    for (const ch of this.pieceGroup.children) {
-      const cell = ch.userData.cell as [number, number] | undefined;
-      if (!cell) continue;
-      const isSel = !!(this.selected && this.selected[0] === cell[0] && this.selected[1] === cell[1]);
-      if (!this.tweens.some((tw) => tw.object === ch)) {
-        ch.position.y = isSel ? 0.21 : 0.122;
-      }
     }
   }
 
@@ -403,6 +608,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
     this.aiThinking = true;
     this.callbacks.onHudChange();
+    // 等己方走子路径动画自然落定并留出短暂思考停顿，彻底告别“秒瞬移”看不清节奏！
+    const aiDelayMs = Math.max(480, Math.round(this.lastAnimTotalSec * 1000) + 320);
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
       if (this.mp?.enabled && !this.mp.isHost) {
@@ -420,8 +627,11 @@ export class XiangqiTable3D implements ITabletop3DGame {
         if (next) {
           if (mv.captured) this.capturedPieces.push(mv.captured);
           this.state = next;
-          this.rebuildPieces(mv);
-          this.playMoveSfx(mv, next);
+          this.callbacks.onPlaySfx?.('card_select');
+          this.rebuildPieces(mv, {
+            preLift: true,
+            onLandSfx: () => this.playMoveSfx(mv, next),
+          });
           if (next.winner) {
             this.endedAt = Date.now();
             if (next.winner === 'black') this.companion.cheer();
@@ -436,7 +646,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
       this.aiThinking = false;
       this.callbacks.onHudChange();
       if (!this.state.winner) this.scheduleAiIfNeeded();
-    }, 450);
+    }, aiDelayMs);
   }
 
   private playMoveSfx(mv: XiangqiMove, next: XiangqiState) {
@@ -460,7 +670,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
   }
 
   public handleRaycastHit(hitObject: THREE.Object3D, hitPointLocal?: THREE.Vector3): void {
-    if (this.state.winner || this.aiThinking) return;
+    if (this.state.winner || this.aiThinking || this.opponentMoveAnimating) return;
     if (this.mp?.enabled) {
       if (!this.mySide || this.state.turn !== this.mySide) return;
     } else if (this.vsAi && this.state.turn !== 'red') {
@@ -489,8 +699,10 @@ export class XiangqiTable3D implements ITabletop3DGame {
         if (next) {
           if (mv.captured) this.capturedPieces.push(mv.captured);
           this.state = next;
-          this.rebuildPieces(mv);
-          this.playMoveSfx(mv, next);
+          this.rebuildPieces(mv, {
+            fromSelected: true,
+            onLandSfx: () => this.playMoveSfx(mv, next),
+          });
           if (next.winner) {
             this.endedAt = Date.now();
             this.callbacks.onBanter(`♟️ ${next.winReason}`);
@@ -526,10 +738,38 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   public update(dt: number, elapsed: number): void {
     stepPieceTweens(this.tweens, dt);
+    this.pathTrail.update(dt, elapsed);
+    this.impactRipple.update(dt);
+
     if (this.selectRing.visible) {
       const s = 1 + Math.sin(elapsed * 5.2) * 0.08;
       this.selectRing.scale.set(s, s, 1);
     }
+    if (this.preLiftPulseTimer > 0) {
+      this.preLiftPulseTimer = Math.max(0, this.preLiftPulseTimer - dt);
+      const pulse = 1 + Math.sin(elapsed * 18) * 0.14;
+      this.lastFromRing.scale.set(pulse, pulse, 1);
+    } else if (this.lastFromRing.visible) {
+      this.lastFromRing.scale.setScalar(1);
+    }
+
+    // 选中提子 / 取消落子采用丝滑阻尼插值与微浮呼吸，彻底告别生硬瞬移跳变
+    const liftK = 1 - Math.exp(-16 * Math.min(0.05, Math.max(0, dt)));
+    for (const ch of this.pieceGroup.children) {
+      const cell = ch.userData.cell as [number, number] | undefined;
+      if (!cell) continue;
+      if (this.tweens.some((tw) => tw.object === ch)) continue;
+      const isSel = !!(this.selected && this.selected[0] === cell[0] && this.selected[1] === cell[1]);
+      const targetY = isSel ? PIECE_SELECT_Y + Math.sin(elapsed * 4.8) * 0.008 : PIECE_BASE_Y;
+      ch.position.y = THREE.MathUtils.lerp(ch.position.y, targetY, liftK);
+      const sh = ch.userData.shadowMesh as THREE.Mesh | undefined;
+      if (sh) {
+        const lift = Math.max(0, ch.position.y - PIECE_BASE_Y);
+        const s = THREE.MathUtils.clamp(1 - lift * 0.52, 0.56, 1);
+        sh.scale.set(s, s, 1);
+      }
+    }
+
     if (this.checkSealSprite.visible) {
       const pulse = 0.44 + Math.sin(elapsed * 6.5) * 0.06;
       this.checkSealSprite.scale.set(pulse, pulse, 1);
@@ -682,7 +922,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
   public setMultiplayerContext(ctx: TabletopMultiplayerContext | null): void {
     this.clearAiTimer();
     this.mp = ctx;
-    this.rebuildPieces();
+    // 仅原地同步棋子朝向，绝不清空正在播放的联机走棋路径动画！
+    this.syncPieceOrientations();
     if (!ctx?.enabled || ctx.isHost) {
       this.scheduleAiIfNeeded();
     }
@@ -747,9 +988,17 @@ export class XiangqiTable3D implements ITabletop3DGame {
         prevLast.toR !== this.state.lastMove.toR ||
         prevLast.toC !== this.state.lastMove.toC);
     if (moved && this.state.lastMove) {
-      this.playMoveSfx(this.state.lastMove, this.state);
+      const lm = this.state.lastMove;
+      const movedPiece = this.state.board[lm.toR]?.[lm.toC];
+      const isOpponentMove = !!movedPiece && movedPiece.side !== this.mySide;
+      if (isOpponentMove) this.callbacks.onPlaySfx?.('card_select');
+      this.rebuildPieces(lm, {
+        preLift: isOpponentMove,
+        onLandSfx: () => this.playMoveSfx(lm, this.state),
+      });
+    } else {
+      this.rebuildPieces();
     }
-    this.rebuildPieces(this.state.lastMove ?? undefined);
   }
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
@@ -768,8 +1017,12 @@ export class XiangqiTable3D implements ITabletop3DGame {
       if (next) {
         if (legal.captured) this.capturedPieces.push(legal.captured);
         this.state = next;
-        this.rebuildPieces(legal);
-        this.playMoveSfx(legal, next);
+        const isOpponentMove = expectedSide !== this.mySide;
+        if (isOpponentMove) this.callbacks.onPlaySfx?.('card_select');
+        this.rebuildPieces(legal, {
+          preLift: isOpponentMove,
+          onLandSfx: () => this.playMoveSfx(legal, next),
+        });
         if (next.winner) this.endedAt = Date.now();
         this.pushMultiplayerIfHost();
         if (!next.winner) this.scheduleAiIfNeeded();
@@ -780,6 +1033,9 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   public dispose(): void {
     this.clearAiTimer();
+    this.pathTrail.dispose();
+    this.impactRipple.dispose();
+    this.lastRingMat.dispose();
     this.companion.dispose();
     this.checkSealSprite.material.dispose();
     disposeObject3D(this.root);
