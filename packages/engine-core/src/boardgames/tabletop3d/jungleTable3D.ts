@@ -24,8 +24,10 @@ import {
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
+  stepPieceSettles,
   stepPieceTweens,
   type PieceHopTween,
+  type PieceSettleBounce,
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import { getJungleMysteryBackTexture, getJunglePieceTexture } from './boardTextures';
@@ -192,6 +194,7 @@ export class JungleTable3D implements ITabletop3DGame {
   private burstMat: THREE.MeshBasicMaterial;
   private burstTimer = 0;
   private tweens: PieceHopTween[] = [];
+  private settles: PieceSettleBounce[] = [];
   private companion: SeatedCompanionHandle;
 
   constructor(callbacks: TabletopCallbacks) {
@@ -318,6 +321,7 @@ export class JungleTable3D implements ITabletop3DGame {
 
   private rebuildPieces(animateAction?: JungleAction | null, preLift = false) {
     this.tweens.length = 0;
+    this.settles.length = 0;
     this.lastAnimTotalSec = 0;
     this.pathTrail.clear();
     while (this.pieceGroup.children.length > 0) {
@@ -354,7 +358,7 @@ export class JungleTable3D implements ITabletop3DGame {
 
         if (animateAction?.kind === 'flip' && animateAction.r === r && animateAction.c === c) {
           mesh.rotation.z = Math.PI;
-          const dur = 0.42;
+          const dur = 0.3;
           this.lastAnimTotalSec = dur;
           this.tweens.push({
             object: mesh,
@@ -363,11 +367,13 @@ export class JungleTable3D implements ITabletop3DGame {
             shadowY: 0.102,
             baseY: 0.146,
             duration: dur,
-            arcHeight: 0.42,
+            arcHeight: 0.46,
+            arcMode: 'slam',
             elapsed: 0,
             flipFromZ: Math.PI,
             flipToZ: 0,
             onComplete: () => {
+              this.settles.push({ object: mesh, baseScale: 1, strength: 0.16, duration: 0.15, elapsed: 0 });
               this.triggerBurst(x, z, p.side === 'red' ? 0xf87171 : 0x60a5fa);
             },
           });
@@ -375,21 +381,22 @@ export class JungleTable3D implements ITabletop3DGame {
           const [fx, fz] = gridToLocal(animateAction.fromR, animateAction.fromC);
           mesh.position.set(fx, 0.146, fz);
           sh.position.set(fx, 0.102, fz);
-          const preLiftDur = preLift ? 0.16 : 0;
-          const dur = animateAction.outcome === 'capture' ? 0.46 : 0.4;
+          const preLiftDur = preLift ? 0.1 : 0;
+          const isCapture = animateAction.outcome === 'capture';
+          const dur = isCapture ? 0.34 : 0.28;
           this.lastAnimTotalSec = preLiftDur + dur;
           const trailCurve = new THREE.QuadraticBezierCurve3(
             new THREE.Vector3(fx, 0.114, fz),
-            new THREE.Vector3((fx + x) * 0.5, 0.21, (fz + z) * 0.5),
+            new THREE.Vector3((fx + x) * 0.5, 0.22, (fz + z) * 0.5),
             new THREE.Vector3(x, 0.114, z),
           );
           const coreCol = p.side === 'red' ? 0xfde047 : 0x7dd3fc;
           const haloCol = p.side === 'red' ? 0xf97316 : 0x3b82f6;
           this.pathTrail.setCurve(trailCurve, coreCol, haloCol, {
-            radius: 0.017,
+            radius: 0.018,
             initialProgress: 0,
             segments: 36,
-            arrowScale: 1.0,
+            arrowScale: 1.05,
           });
           animatedMoveTrail = true;
 
@@ -400,18 +407,26 @@ export class JungleTable3D implements ITabletop3DGame {
             shadowY: 0.102,
             baseY: 0.146,
             duration: dur,
-            arcHeight: animateAction.outcome === 'capture' ? 0.36 : 0.24,
+            arcHeight: isCapture ? 0.4 : 0.26,
+            arcMode: isCapture ? 'heavySlam' : 'slam',
             preLiftDuration: preLiftDur,
-            preLiftHeight: preLift ? 0.09 : 0,
-            tiltAmount: 0.13,
-            easeMode: 'inOutCubic',
+            preLiftHeight: preLift ? 0.1 : 0,
+            tiltAmount: 0.18,
+            easeMode: 'snappy',
             elapsed: 0,
             onProgress: (flightP) => {
               this.pathTrail.setProgress(flightP);
             },
             onComplete: () => {
               this.pathTrail.setProgress(1);
-              if (animateAction.outcome === 'capture') {
+              this.settles.push({
+                object: mesh,
+                baseScale: 1,
+                strength: isCapture ? 0.22 : 0.14,
+                duration: isCapture ? 0.18 : 0.14,
+                elapsed: 0,
+              });
+              if (isCapture) {
                 this.triggerBurst(x, z, 0xfacc15);
               }
             },
@@ -621,7 +636,7 @@ export class JungleTable3D implements ITabletop3DGame {
       this.aiThinking = false;
       this.callbacks.onHudChange();
       this.scheduleAiIfNeeded();
-    }, Math.max(480, Math.round(this.lastAnimTotalSec * 1000) + 300));
+    }, Math.max(300, Math.round(this.lastAnimTotalSec * 1000) + 170));
   }
 
   private executePlayerAction(act: JungleAction) {
@@ -703,20 +718,26 @@ export class JungleTable3D implements ITabletop3DGame {
   }
 
   public update(dt: number, elapsed: number): void {
-    stepPieceTweens(this.tweens, dt);
-    this.pathTrail.update(dt, elapsed);
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    stepPieceTweens(this.tweens, safeDt);
+    stepPieceSettles(this.settles, safeDt);
+    this.pathTrail.update(safeDt, elapsed);
     if (this.selectFrame.visible) {
-      const s = 1 + Math.sin(elapsed * 5.2) * 0.07;
+      const s = 1 + Math.sin(elapsed * 6.2) * 0.08;
       this.selectFrame.scale.set(s, s, 1);
     }
-    const liftK = 1 - Math.exp(-16 * Math.min(0.05, Math.max(0, dt)));
+    const liftK = 1 - Math.exp(-26 * safeDt);
     for (const ch of this.pieceGroup.children) {
       if (this.tweens.some((tw) => tw.object === ch)) continue;
       const cell = ch.userData.cell as [number, number] | undefined;
       if (!cell) continue;
       const isSel = !!(this.selected && this.selected[0] === cell[0] && this.selected[1] === cell[1]);
-      const targetY = isSel ? 0.24 + Math.sin(elapsed * 4.8) * 0.008 : 0.146;
+      const targetY = isSel ? 0.24 + Math.sin(elapsed * 5.6) * 0.01 : 0.146;
       ch.position.y = THREE.MathUtils.lerp(ch.position.y, targetY, liftK);
+      if (!this.settles.some((s) => s.object === ch)) {
+        const targetSc = isSel ? 1.045 : 1.0;
+        ch.scale.setScalar(THREE.MathUtils.lerp(ch.scale.x, targetSc, liftK));
+      }
       const sh = ch.userData.shadowMesh as THREE.Mesh | undefined;
       if (sh) {
         const lift = Math.max(0, ch.position.y - 0.146);

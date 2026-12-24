@@ -21,8 +21,10 @@ import {
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
+  stepPieceSettles,
   stepPieceTweens,
   type PieceHopTween,
+  type PieceSettleBounce,
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import {
@@ -107,13 +109,14 @@ interface XiangqiMoveAnimProfile {
   trailCurve: THREE.Curve<THREE.Vector3>;
   duration: number;
   arcHeight: number;
+  arcMode: 'symmetric' | 'slam' | 'heavySlam';
   tiltAmount: number;
   coreColor: number;
   haloColor: number;
   ringColor: number;
 }
 
-/** 按棋子类型（马走日弧线、炮隔山高抛、车行直道贴地冲刺、象飞田斜跃）生成专属 3D 走棋曲线与节奏 */
+/** 按棋子类型（马走日弧线、炮隔山高抛、车行直道贴地冲刺、象飞田斜跃）生成干脆有力的 3D 走棋曲线与节奏 */
 function buildXiangqiMoveProfile(piece: XiangqiPiece | null, mv: XiangqiMove): XiangqiMoveAnimProfile {
   const [fx, fz] = gridToLocal(mv.fromR, mv.fromC);
   const [tx, tz] = gridToLocal(mv.toR, mv.toC);
@@ -124,6 +127,7 @@ function buildXiangqiMoveProfile(piece: XiangqiPiece | null, mv: XiangqiMove): X
   const coreColor = isRed ? 0xfde047 : 0x7dd3fc;
   const haloColor = isRed ? 0xf97316 : 0x0ea5e9;
   const ringColor = isRed ? 0xfb923c : 0x38bdf8;
+  const arcMode: 'slam' | 'heavySlam' = mv.captured ? 'heavySlam' : 'slam';
 
   const p0 = new THREE.Vector3(fx, PIECE_BASE_Y, fz);
   const p1 = new THREE.Vector3(tx, PIECE_BASE_Y, tz);
@@ -131,18 +135,19 @@ function buildXiangqiMoveProfile(piece: XiangqiPiece | null, mv: XiangqiMove): X
   const t1 = new THREE.Vector3(tx, 0.104, tz);
 
   if (piece?.type === 'H') {
-    // 马走日：先沿长轴跨过马腿，再优雅拐弯落入日字对角，一眼看清“日”字跃迁！
+    // 马走日：先沿长轴疾跨马腿，再干脆拐弯砸落日字对角！
     const legR = Math.abs(dr) === 2 ? mv.fromR + Math.sign(dr) : mv.fromR;
     const legC = Math.abs(dc) === 2 ? mv.fromC + Math.sign(dc) : mv.fromC;
     const [lx, lz] = gridToLocal(legR, legC);
     const pieceCtrl = new THREE.Vector3(lx, PIECE_BASE_Y, lz);
-    const trailCtrl = new THREE.Vector3(lx, 0.188, lz);
+    const trailCtrl = new THREE.Vector3(lx, 0.195, lz);
     return {
       pieceCurve: new THREE.QuadraticBezierCurve3(p0, pieceCtrl, p1),
       trailCurve: new THREE.QuadraticBezierCurve3(t0, trailCtrl, t1),
-      duration: 0.56,
-      arcHeight: 0.34,
-      tiltAmount: 0.16,
+      duration: 0.38,
+      arcHeight: mv.captured ? 0.42 : 0.36,
+      arcMode,
+      tiltAmount: 0.22,
       coreColor,
       haloColor,
       ringColor,
@@ -151,36 +156,36 @@ function buildXiangqiMoveProfile(piece: XiangqiPiece | null, mv: XiangqiMove): X
 
   const mx = (fx + tx) * 0.5;
   const mz = (fz + tz) * 0.5;
-  let duration = THREE.MathUtils.clamp(0.42 + cellDist * 0.044, 0.44, 0.72);
-  let arcHeight = 0.21;
-  let trailPeakY = 0.165;
-  let tiltAmount = 0.11;
+  let duration = THREE.MathUtils.clamp(0.26 + cellDist * 0.024, 0.28, 0.44);
+  let arcHeight = mv.captured ? 0.3 : 0.23;
+  let trailPeakY = 0.172;
+  let tiltAmount = 0.16;
 
   if (piece?.type === 'C') {
     if (mv.captured) {
-      // 炮隔山打子：高抛腾空越过炮架，视觉冲击力十足！
-      duration = THREE.MathUtils.clamp(0.5 + cellDist * 0.044, 0.54, 0.78);
-      arcHeight = 0.46;
-      trailPeakY = 0.295;
-      tiltAmount = 0.16;
+      // 炮隔山打子：高抛腾空越过炮架后凌空重砸吃子！
+      duration = THREE.MathUtils.clamp(0.35 + cellDist * 0.024, 0.38, 0.5);
+      arcHeight = 0.5;
+      trailPeakY = 0.31;
+      tiltAmount = 0.22;
     } else {
-      duration = THREE.MathUtils.clamp(0.42 + cellDist * 0.042, 0.44, 0.68);
-      arcHeight = 0.16;
-      trailPeakY = 0.148;
-      tiltAmount = 0.11;
+      duration = THREE.MathUtils.clamp(0.27 + cellDist * 0.024, 0.29, 0.44);
+      arcHeight = 0.19;
+      trailPeakY = 0.152;
+      tiltAmount = 0.16;
     }
   } else if (piece?.type === 'R') {
-    // 车行直道：贴盘疾驰，低空稳健冲锋
-    duration = THREE.MathUtils.clamp(0.42 + cellDist * 0.042, 0.44, 0.7);
-    arcHeight = 0.115;
-    trailPeakY = 0.138;
-    tiltAmount = 0.13;
+    // 车行直道：贴盘疾冲，迅猛干脆
+    duration = THREE.MathUtils.clamp(0.26 + cellDist * 0.023, 0.28, 0.44);
+    arcHeight = mv.captured ? 0.22 : 0.14;
+    trailPeakY = 0.142;
+    tiltAmount = 0.19;
   } else if (piece?.type === 'E') {
-    // 象飞田：舒展对角大弧线
-    duration = 0.54;
-    arcHeight = 0.3;
-    trailPeakY = 0.21;
-    tiltAmount = 0.14;
+    // 象飞田：干脆舒展的对角大跃迁
+    duration = 0.36;
+    arcHeight = mv.captured ? 0.38 : 0.32;
+    trailPeakY = 0.22;
+    tiltAmount = 0.19;
   }
 
   return {
@@ -188,6 +193,7 @@ function buildXiangqiMoveProfile(piece: XiangqiPiece | null, mv: XiangqiMove): X
     trailCurve: new THREE.QuadraticBezierCurve3(t0, new THREE.Vector3(mx, trailPeakY, mz), t1),
     duration,
     arcHeight,
+    arcMode,
     tiltAmount,
     coreColor,
     haloColor,
@@ -222,6 +228,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
   private lastAnimTotalSec = 0;
   private opponentMoveAnimating = false;
   private preLiftPulseTimer = 0;
+  private boardRecoilY = 0;
+  private boardRecoilVel = 0;
 
   private boardSlab: THREE.Mesh;
   private pieceGroup = new THREE.Group();
@@ -236,6 +244,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
   private impactRipple = new ImpactRipple3D();
   private checkSealSprite: THREE.Sprite;
   private tweens: PieceHopTween[] = [];
+  private settles: PieceSettleBounce[] = [];
   private companion: SeatedCompanionHandle;
 
   constructor(callbacks: TabletopCallbacks) {
@@ -364,6 +373,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   private rebuildPieces(animateMove?: XiangqiMove, animOpts?: XiangqiRebuildAnimOptions) {
     this.tweens.length = 0;
+    this.settles.length = 0;
     this.opponentMoveAnimating = false;
     this.preLiftPulseTimer = 0;
     this.lastAnimTotalSec = 0;
@@ -412,18 +422,18 @@ export class XiangqiTable3D implements ITabletop3DGame {
           animatedMoverProfile = profile;
           const [fx, fz] = gridToLocal(animateMove.fromR, animateMove.fromC);
           const [tx, tz] = gridToLocal(r, c);
-          const preLiftDur = animOpts?.preLift ? 0.2 : 0;
-          const preLiftHeight = animOpts?.preLift ? 0.1 : animOpts?.fromSelected ? PIECE_SELECT_Y - PIECE_BASE_Y : 0;
+          const preLiftDur = animOpts?.preLift ? 0.11 : 0;
+          const preLiftHeight = animOpts?.preLift ? 0.115 : animOpts?.fromSelected ? PIECE_SELECT_Y - PIECE_BASE_Y : 0;
           animatedPreLiftDur = preLiftDur;
 
           mesh.position.set(fx, PIECE_BASE_Y + (animOpts?.fromSelected ? preLiftHeight : 0), fz);
           sh.position.set(fx, PIECE_SHADOW_Y, fz);
 
           this.pathTrail.setCurve(profile.trailCurve, profile.coreColor, profile.haloColor, {
-            radius: 0.018,
+            radius: 0.019,
             initialProgress: 0,
             segments: 48,
-            arrowScale: 1.05,
+            arrowScale: 1.08,
           });
           this.lastRingMat.color.setHex(profile.ringColor);
           this.lastFromRing.position.set(fx, 0.089, fz);
@@ -437,8 +447,9 @@ export class XiangqiTable3D implements ITabletop3DGame {
           }
           this.lastAnimTotalSec = preLiftDur + profile.duration;
 
-          const rippleColor = this.state.inCheck || animateMove.captured ? 0xf43f5e : profile.coreColor;
-          const rippleScale = this.state.inCheck ? 2.85 : animateMove.captured ? 2.45 : 1.95;
+          const isHeavyImpact = Boolean(animateMove.captured || this.state.inCheck);
+          const rippleColor = isHeavyImpact ? 0xf43f5e : profile.coreColor;
+          const rippleScale = this.state.inCheck ? 3.0 : animateMove.captured ? 2.6 : 2.05;
 
           this.tweens.push({
             object: mesh,
@@ -449,10 +460,11 @@ export class XiangqiTable3D implements ITabletop3DGame {
             baseY: PIECE_BASE_Y,
             duration: profile.duration,
             arcHeight: profile.arcHeight,
+            arcMode: profile.arcMode,
             preLiftDuration: preLiftDur,
             preLiftHeight,
             tiltAmount: profile.tiltAmount,
-            easeMode: 'inOutCubic',
+            easeMode: 'snappy',
             elapsed: 0,
             onProgress: (flightP) => {
               this.pathTrail.setProgress(flightP);
@@ -461,9 +473,20 @@ export class XiangqiTable3D implements ITabletop3DGame {
               this.pathTrail.setProgress(1);
               this.lastToRing.visible = true;
               this.opponentMoveAnimating = false;
+              this.settles.push({
+                object: mesh,
+                baseScale: 1,
+                strength: this.state.inCheck ? 0.24 : animateMove.captured ? 0.21 : 0.14,
+                duration: isHeavyImpact ? 0.19 : 0.15,
+                elapsed: 0,
+              });
+              // 棋子重落棋盘的细微实木震感回弹
+              this.boardRecoilVel = this.state.inCheck ? -0.34 : animateMove.captured ? -0.26 : -0.15;
               this.impactRipple.trigger(tx, 0.093, tz, rippleColor, {
-                duration: animateMove.captured || this.state.inCheck ? 0.52 : 0.4,
+                duration: isHeavyImpact ? 0.44 : 0.32,
                 maxScale: rippleScale,
+                sparks: this.state.inCheck ? 8 : animateMove.captured ? 7 : 4,
+                sparkSpeed: isHeavyImpact ? 1.15 : 0.72,
               });
               animOpts?.onLandSfx?.();
             },
@@ -497,20 +520,30 @@ export class XiangqiTable3D implements ITabletop3DGame {
         capShadow.position.set(tx, PIECE_SHADOW_Y, tz);
         this.shadowGroup.add(capShadow);
 
-        const hitDelay = animatedPreLiftDur + animatedMoverProfile.duration * 0.78;
+        const hitDelay = animatedPreLiftDur + animatedMoverProfile.duration * 0.84;
         this.tweens.push({
           object: capMesh,
           waypoints: [new THREE.Vector3(tx, PIECE_BASE_Y, tz), new THREE.Vector3(bx, by, bz)],
-          duration: 0.42,
-          arcHeight: 0.44,
+          duration: 0.34,
+          arcHeight: 0.48,
+          arcMode: 'slam',
           delay: hitDelay,
           scaleFrom: 1.0,
           scaleTo: 0.64,
-          spinY: (isRed ? -1 : 1) * Math.PI * 1.15,
-          easeMode: 'outCubic',
+          spinY: (isRed ? -1 : 1) * Math.PI * 1.4,
+          easeMode: 'snappy',
           elapsed: 0,
           onStart: () => {
             capShadow.visible = false;
+          },
+          onComplete: () => {
+            this.settles.push({
+              object: capMesh,
+              baseScale: 0.64,
+              strength: 0.14,
+              duration: 0.14,
+              elapsed: 0,
+            });
           },
         });
       } else {
@@ -608,8 +641,8 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
     this.aiThinking = true;
     this.callbacks.onHudChange();
-    // 等己方走子路径动画自然落定并留出短暂思考停顿，彻底告别“秒瞬移”看不清节奏！
-    const aiDelayMs = Math.max(480, Math.round(this.lastAnimTotalSec * 1000) + 320);
+    // 等己方落子干脆砸盘并留出短促呼吸节奏，流畅连贯不拖泥带水
+    const aiDelayMs = Math.max(300, Math.round(this.lastAnimTotalSec * 1000) + 170);
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
       if (this.mp?.enabled && !this.mp.isHost) {
@@ -737,31 +770,50 @@ export class XiangqiTable3D implements ITabletop3DGame {
   }
 
   public update(dt: number, elapsed: number): void {
-    stepPieceTweens(this.tweens, dt);
-    this.pathTrail.update(dt, elapsed);
-    this.impactRipple.update(dt);
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    stepPieceTweens(this.tweens, safeDt);
+    stepPieceSettles(this.settles, safeDt);
+    this.pathTrail.update(safeDt, elapsed);
+    this.impactRipple.update(safeDt);
+
+    // 落子实木微震弹簧阻尼回归
+    if (Math.abs(this.boardRecoilY) > 1e-4 || Math.abs(this.boardRecoilVel) > 1e-4) {
+      const accel = -340 * this.boardRecoilY - 26 * this.boardRecoilVel;
+      this.boardRecoilVel += accel * safeDt;
+      this.boardRecoilY = THREE.MathUtils.clamp(this.boardRecoilY + this.boardRecoilVel * safeDt, -0.026, 0.008);
+      if (Math.abs(this.boardRecoilY) < 2e-4 && Math.abs(this.boardRecoilVel) < 2e-3) {
+        this.boardRecoilY = 0;
+        this.boardRecoilVel = 0;
+      }
+      this.root.position.y = this.boardRecoilY;
+    }
 
     if (this.selectRing.visible) {
-      const s = 1 + Math.sin(elapsed * 5.2) * 0.08;
+      const s = 1 + Math.sin(elapsed * 6.4) * 0.09;
       this.selectRing.scale.set(s, s, 1);
     }
     if (this.preLiftPulseTimer > 0) {
-      this.preLiftPulseTimer = Math.max(0, this.preLiftPulseTimer - dt);
-      const pulse = 1 + Math.sin(elapsed * 18) * 0.14;
+      this.preLiftPulseTimer = Math.max(0, this.preLiftPulseTimer - safeDt);
+      const pulse = 1.06 + Math.sin(elapsed * 26) * 0.16;
       this.lastFromRing.scale.set(pulse, pulse, 1);
     } else if (this.lastFromRing.visible) {
       this.lastFromRing.scale.setScalar(1);
     }
 
-    // 选中提子 / 取消落子采用丝滑阻尼插值与微浮呼吸，彻底告别生硬瞬移跳变
-    const liftK = 1 - Math.exp(-16 * Math.min(0.05, Math.max(0, dt)));
+    // 选中提子采用高响应弹簧提拉与轻快浮息，点击瞬间反馈清脆利落
+    const liftK = 1 - Math.exp(-26 * safeDt);
     for (const ch of this.pieceGroup.children) {
       const cell = ch.userData.cell as [number, number] | undefined;
       if (!cell) continue;
       if (this.tweens.some((tw) => tw.object === ch)) continue;
       const isSel = !!(this.selected && this.selected[0] === cell[0] && this.selected[1] === cell[1]);
-      const targetY = isSel ? PIECE_SELECT_Y + Math.sin(elapsed * 4.8) * 0.008 : PIECE_BASE_Y;
+      const targetY = isSel ? PIECE_SELECT_Y + Math.sin(elapsed * 5.6) * 0.01 : PIECE_BASE_Y;
       ch.position.y = THREE.MathUtils.lerp(ch.position.y, targetY, liftK);
+      if (!this.settles.some((s) => s.object === ch)) {
+        const targetSc = isSel ? 1.045 : 1.0;
+        const curSc = THREE.MathUtils.lerp(ch.scale.x, targetSc, liftK);
+        ch.scale.setScalar(curSc);
+      }
       const sh = ch.userData.shadowMesh as THREE.Mesh | undefined;
       if (sh) {
         const lift = Math.max(0, ch.position.y - PIECE_BASE_Y);
@@ -771,12 +823,12 @@ export class XiangqiTable3D implements ITabletop3DGame {
     }
 
     if (this.checkSealSprite.visible) {
-      const pulse = 0.44 + Math.sin(elapsed * 6.5) * 0.06;
+      const pulse = 0.44 + Math.sin(elapsed * 7.2) * 0.065;
       this.checkSealSprite.scale.set(pulse, pulse, 1);
-      this.checkSealSprite.position.y = 0.46 + Math.sin(elapsed * 4.5) * 0.04;
+      this.checkSealSprite.position.y = 0.46 + Math.sin(elapsed * 5.2) * 0.045;
     }
     const showAi = !this.isBlackHuman();
-    this.companion.update(dt, elapsed, showAi && (this.aiThinking || this.state.turn === 'black'), showAi);
+    this.companion.update(safeDt, elapsed, showAi && (this.aiThinking || this.state.turn === 'black'), showAi);
   }
 
   private buildSettlement(): TabletopSettlementSummary | null {

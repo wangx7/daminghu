@@ -47,8 +47,10 @@ export interface PieceHopTween {
   scaleTo?: number;
   /** 可选飞行中绕 Y 轴附加旋转角 */
   spinY?: number;
-  /** 可选缓动曲线，默认 cubic 更丝滑 */
-  easeMode?: 'inOutCubic' | 'outCubic' | 'inOutQuad';
+  /** 可选水平缓动曲线：snappy 起手利落、outCubic 迅捷减速、inOutCubic/inOutQuad 对称缓动 */
+  easeMode?: 'snappy' | 'inOutCubic' | 'outCubic' | 'inOutQuad';
+  /** 可选垂直抛物线形态：symmetric 标准正弦、slam 快起急落砸盘、heavySlam 高抛重砸吃子 */
+  arcMode?: 'symmetric' | 'slam' | 'heavySlam';
   /** 可选 180° 空中翻面旋转（用于 4×4 狮虎兽盲牌翻转！） */
   flipFromZ?: number;
   flipToZ?: number;
@@ -61,15 +63,57 @@ export interface PieceHopTween {
   _baseRotY?: number;
 }
 
+/** 落子着陆瞬间弹性挤压回弹（squash & stretch），赋予棋子实木落盘的清脆打击感 */
+export interface PieceSettleBounce {
+  object: THREE.Object3D;
+  baseScale: number;
+  strength: number;
+  duration: number;
+  elapsed: number;
+}
+
+export function stepPieceSettles(settles: PieceSettleBounce[], dt: number) {
+  for (let i = settles.length - 1; i >= 0; i--) {
+    const s = settles[i];
+    s.elapsed += dt;
+    const p = Math.min(1, s.elapsed / Math.max(0.04, s.duration));
+    if (p >= 1) {
+      s.object.scale.setScalar(s.baseScale);
+      settles.splice(i, 1);
+      continue;
+    }
+    const wave = Math.sin(p * Math.PI * 2.5) * Math.pow(1 - p, 1.45);
+    const sy = s.baseScale * (1 - s.strength * wave);
+    const sxz = s.baseScale * (1 + s.strength * 0.56 * wave);
+    s.object.scale.set(sxz, sy, sxz);
+  }
+}
+
 const _tmpCurvePos = new THREE.Vector3();
 const _tmpCurveTan = new THREE.Vector3();
 
 function evalEase(t: number, mode: PieceHopTween['easeMode']): number {
   const x = Math.max(0, Math.min(1, t));
+  if (mode === 'snappy') {
+    // 起手瞬间发力无拖沓，中后段干脆收束落位
+    return 1 - Math.pow(1 - x, 2.45);
+  }
   if (mode === 'outCubic') return 1 - Math.pow(1 - x, 3);
   if (mode === 'inOutQuad') return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
-  // 默认 smooth inOutCubic：起止极柔和、中段迅捷利落
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+function evalArc(t: number, mode: PieceHopTween['arcMode']): number {
+  const x = Math.max(0, Math.min(1, t));
+  if (mode === 'heavySlam') {
+    // 急速腾空蓄力，高点短暂停留后重力加速重砸落盘
+    return Math.sin(Math.pow(x, 0.6) * Math.PI);
+  }
+  if (mode === 'slam') {
+    // 快起干脆落盘：前半段迅速抬高、后半段利落下压
+    return Math.sin(Math.pow(x, 0.72) * Math.PI);
+  }
+  return Math.sin(x * Math.PI);
 }
 
 function updateTweenShadow(tw: PieceHopTween, x: number, z: number, liftHeight: number) {
@@ -96,12 +140,15 @@ export function stepPieceTweens(tweens: PieceHopTween[], dt: number) {
     const startPt = tw.waypoints[0];
     const baseY = tw.baseY ?? startPt.y;
 
-    // 阶段 1：起飞前原地柔顺抬起（让视线先锁定起子位置）
+    // 阶段 1：起飞前干脆弹性弹起（outBack 微过冲，瞬间吸引视线）
     if (preLiftDur > 0 && activeElapsed < preLiftDur) {
       const u = Math.min(1, activeElapsed / preLiftDur);
-      const liftEase = 1 - Math.pow(1 - u, 2.2);
-      const curLift = preLiftH * liftEase;
+      const inv = u - 1;
+      const outBack = 1 + 1.5 * inv * inv * inv + 0.5 * inv * inv;
+      const curLift = preLiftH * Math.max(0, outBack);
       tw.object.position.set(startPt.x, startPt.y + curLift, startPt.z);
+      const popScale = 1 + Math.sin(u * Math.PI) * 0.065;
+      tw.object.scale.set(popScale, 1 + Math.sin(u * Math.PI) * 0.09, popScale);
       updateTweenShadow(tw, startPt.x, startPt.z, curLift);
       continue;
     }
@@ -109,6 +156,9 @@ export function stepPieceTweens(tweens: PieceHopTween[], dt: number) {
     if (!tw._started) {
       tw._started = true;
       tw._baseRotY = tw.object.rotation.y;
+      if (preLiftDur > 0 && tw.scaleFrom === undefined) {
+        tw.object.scale.setScalar(1);
+      }
       tw.onStart?.();
     }
 
@@ -119,12 +169,12 @@ export function stepPieceTweens(tweens: PieceHopTween[], dt: number) {
 
     if (tw.curve) {
       tw.curve.getPoint(ease, _tmpCurvePos);
-      const hopY = Math.sin(totalP * Math.PI) * tw.arcHeight + liftCarry;
+      const hopY = evalArc(totalP, tw.arcMode) * tw.arcHeight + liftCarry;
       tw.object.position.set(_tmpCurvePos.x, _tmpCurvePos.y + hopY, _tmpCurvePos.z);
 
       if (tw.tiltAmount && totalP < 1) {
         tw.curve.getTangent(Math.min(0.99, ease), _tmpCurveTan);
-        const tiltFactor = Math.sin(totalP * Math.PI) * tw.tiltAmount;
+        const tiltFactor = evalArc(totalP, tw.arcMode) * tw.tiltAmount;
         tw.object.rotation.x = _tmpCurveTan.z * tiltFactor;
         tw.object.rotation.z = -_tmpCurveTan.x * tiltFactor;
       }
@@ -144,7 +194,7 @@ export function stepPieceTweens(tweens: PieceHopTween[], dt: number) {
       const a = tw.waypoints[segIdx];
       const b = tw.waypoints[segIdx + 1];
       tw.object.position.lerpVectors(a, b, segEase);
-      const hopY = Math.sin(localP * Math.PI) * tw.arcHeight + liftCarry;
+      const hopY = evalArc(localP, tw.arcMode) * tw.arcHeight + liftCarry;
       tw.object.position.y += hopY;
 
       if (tw.tiltAmount && totalP < 1) {
@@ -152,7 +202,7 @@ export function stepPieceTweens(tweens: PieceHopTween[], dt: number) {
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 1e-4) {
-          const tiltFactor = Math.sin(localP * Math.PI) * tw.tiltAmount;
+          const tiltFactor = evalArc(localP, tw.arcMode) * tw.tiltAmount;
           tw.object.rotation.x = (dz / dist) * tiltFactor;
           tw.object.rotation.z = -(dx / dist) * tiltFactor;
         }
@@ -170,7 +220,7 @@ export function stepPieceTweens(tweens: PieceHopTween[], dt: number) {
     }
 
     if (tw.flipFromZ !== undefined && tw.flipToZ !== undefined) {
-      const smoothFlip = evalEase(totalP, 'inOutQuad');
+      const smoothFlip = evalEase(totalP, 'snappy');
       tw.object.rotation.z = THREE.MathUtils.lerp(tw.flipFromZ, tw.flipToZ, smoothFlip);
     }
 
@@ -195,10 +245,11 @@ export function stepPieceTweens(tweens: PieceHopTween[], dt: number) {
   }
 }
 
-const TRAIL_ARROW_GEO = keepAliveGeo(new THREE.ConeGeometry(0.048, 0.125, 12).rotateX(Math.PI / 2));
-const TRAIL_SPARK_GEO = keepAliveGeo(new THREE.SphereGeometry(0.024, 10, 8));
-const IMPACT_RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.08, 0.145, 32).rotateX(-Math.PI / 2));
-const IMPACT_OUTER_GEO = keepAliveGeo(new THREE.RingGeometry(0.11, 0.145, 32).rotateX(-Math.PI / 2));
+const TRAIL_ARROW_GEO = keepAliveGeo(new THREE.ConeGeometry(0.052, 0.135, 12).rotateX(Math.PI / 2));
+const TRAIL_SPARK_GEO = keepAliveGeo(new THREE.SphereGeometry(0.025, 10, 8));
+const IMPACT_RING_GEO = keepAliveGeo(new THREE.RingGeometry(0.08, 0.15, 32).rotateX(-Math.PI / 2));
+const IMPACT_OUTER_GEO = keepAliveGeo(new THREE.RingGeometry(0.115, 0.155, 32).rotateX(-Math.PI / 2));
+const IMPACT_BURST_PARTICLE_GEO = keepAliveGeo(new THREE.OctahedronGeometry(0.024, 0));
 
 const _trailPt = new THREE.Vector3();
 const _trailTan = new THREE.Vector3();
@@ -207,8 +258,8 @@ const _trailLook = new THREE.Vector3();
 /**
  * 3D 走棋动态轨迹光带：
  * - 飞行中随棋子进度逐段延展（TubeGeometry.setDrawRange），清晰呈现直线、马走日弧线或连跳路径
- * - 前端配方向箭头指明起止方向
- * - 落子后保留柔和半透明轨迹，并有流光微粒持续沿起点→终点轻柔流淌，随时一眼看清上一步走法
+ * - 前端配方向箭头指明起止方向，落地瞬间闪光定格
+ * - 落子后保留柔和半透明轨迹，并有流光微粒持续沿起点→终点轻快流淌，随时一眼看清上一步走法
  */
 export class MovePathTrail3D {
   public readonly group = new THREE.Group();
@@ -224,26 +275,27 @@ export class MovePathTrail3D {
   private tubularSegments = 48;
   private radialSegments = 6;
   private progress = 1;
+  private flashTimer = 0;
   private active = false;
 
   constructor() {
     this.coreMat = new THREE.MeshBasicMaterial({
       color: 0xfde047,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
       depthWrite: false,
     });
     this.haloMat = new THREE.MeshBasicMaterial({
       color: 0xf59e0b,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.38,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.arrowMat = new THREE.MeshBasicMaterial({
       color: 0xfef08a,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       depthWrite: false,
     });
     this.arrowMesh = new THREE.Mesh(TRAIL_ARROW_GEO, this.arrowMat);
@@ -253,7 +305,7 @@ export class MovePathTrail3D {
     this.sparkMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -274,7 +326,8 @@ export class MovePathTrail3D {
     this.clearMeshes();
     this.curve = curve;
     this.tubularSegments = options?.segments ?? 48;
-    const radius = options?.radius ?? 0.017;
+    this.flashTimer = 0;
+    const radius = options?.radius ?? 0.018;
 
     this.coreMat.color.setHex(coreColor);
     this.haloMat.color.setHex(haloColor);
@@ -282,7 +335,7 @@ export class MovePathTrail3D {
     this.sparkMat.color.setHex(coreColor);
 
     const coreGeo = new THREE.TubeGeometry(curve, this.tubularSegments, radius, this.radialSegments, false);
-    const haloGeo = new THREE.TubeGeometry(curve, this.tubularSegments, radius * 2.15, this.radialSegments, false);
+    const haloGeo = new THREE.TubeGeometry(curve, this.tubularSegments, radius * 2.25, this.radialSegments, false);
 
     this.coreMesh = new THREE.Mesh(coreGeo, this.coreMat);
     this.haloMesh = new THREE.Mesh(haloGeo, this.haloMat);
@@ -295,8 +348,13 @@ export class MovePathTrail3D {
   }
 
   public setProgress(p: number) {
+    const prevP = this.progress;
     this.progress = Math.max(0, Math.min(1, p));
     if (!this.curve || !this.coreMesh || !this.haloMesh) return;
+
+    if (prevP < 0.999 && this.progress >= 0.999) {
+      this.flashTimer = 0.24;
+    }
 
     const ringIndices = this.radialSegments * 6;
     const segsToDraw = Math.round(this.progress * this.tubularSegments);
@@ -304,10 +362,10 @@ export class MovePathTrail3D {
     this.coreMesh.geometry.setDrawRange(0, drawCount);
     this.haloMesh.geometry.setDrawRange(0, drawCount);
 
-    const showArrow = this.progress > 0.06;
+    const showArrow = this.progress > 0.05;
     this.arrowMesh.visible = showArrow;
     if (showArrow) {
-      const t = this.progress >= 0.999 ? 0.9 : Math.max(0.06, Math.min(0.95, this.progress));
+      const t = this.progress >= 0.999 ? 0.9 : Math.max(0.05, Math.min(0.95, this.progress));
       this.curve.getPoint(t, _trailPt);
       this.curve.getTangent(t, _trailTan);
       this.arrowMesh.position.copy(_trailPt);
@@ -315,29 +373,29 @@ export class MovePathTrail3D {
       this.arrowMesh.lookAt(_trailLook);
     }
 
-    // 飞行中高亮清晰，落地后转为柔和常驻提示
     const inFlight = this.progress < 0.999;
-    this.coreMat.opacity = inFlight ? 0.92 : 0.56;
-    this.haloMat.opacity = inFlight ? 0.42 : 0.22;
-    this.arrowMat.opacity = inFlight ? 0.96 : 0.82;
+    this.coreMat.opacity = inFlight ? 0.96 : 0.6;
+    this.haloMat.opacity = inFlight ? 0.48 : 0.24;
+    this.arrowMat.opacity = inFlight ? 0.98 : 0.85;
     if (inFlight) {
       for (const sp of this.sparks) sp.visible = false;
     }
   }
 
-  public update(_dt: number, elapsed: number) {
+  public update(dt: number, elapsed: number) {
     if (!this.active || !this.curve) return;
     if (this.progress >= 0.999) {
-      // 落子后持续有微光沿起点→终点缓缓流动，一眼看清来路与去向
-      this.coreMat.opacity = 0.52 + Math.sin(elapsed * 3.2) * 0.1;
-      this.haloMat.opacity = 0.2 + Math.sin(elapsed * 3.2) * 0.06;
+      const flashBoost = this.flashTimer > 0 ? this.flashTimer / 0.24 : 0;
+      if (this.flashTimer > 0) this.flashTimer = Math.max(0, this.flashTimer - dt);
+      this.coreMat.opacity = 0.52 + Math.sin(elapsed * 4.2) * 0.1 + flashBoost * 0.42;
+      this.haloMat.opacity = 0.2 + Math.sin(elapsed * 4.2) * 0.06 + flashBoost * 0.36;
       for (let i = 0; i < this.sparks.length; i++) {
         const sp = this.sparks[i];
-        const phase = (elapsed * 0.55 + i * 0.5) % 1;
+        const phase = (elapsed * 0.92 + i * 0.5) % 1;
         this.curve.getPoint(phase, _trailPt);
         sp.position.copy(_trailPt);
         const edgeFade = Math.sin(phase * Math.PI);
-        sp.scale.setScalar(0.55 + edgeFade * 0.7);
+        sp.scale.setScalar(0.58 + edgeFade * 0.78);
         sp.visible = edgeFade > 0.08;
       }
     }
@@ -360,6 +418,7 @@ export class MovePathTrail3D {
     this.clearMeshes();
     this.curve = null;
     this.active = false;
+    this.flashTimer = 0;
     this.arrowMesh.visible = false;
     for (const sp of this.sparks) sp.visible = false;
   }
@@ -374,16 +433,26 @@ export class MovePathTrail3D {
   }
 }
 
-/** 3D 落子 / 吃子 / 将军 双环扩散冲击涟漪 */
+interface ImpactBurstSpark {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+/** 3D 落子 / 吃子 / 将军 双环扩散冲击涟漪 + 四散星火粒子爆发 */
 export class ImpactRipple3D {
   public readonly group = new THREE.Group();
   private innerMesh: THREE.Mesh;
   private outerMesh: THREE.Mesh;
   private innerMat: THREE.MeshBasicMaterial;
   private outerMat: THREE.MeshBasicMaterial;
+  private sparkMat: THREE.MeshBasicMaterial;
+  private sparks: ImpactBurstSpark[] = [];
+  private activeSparkCount = 0;
   private timer = 0;
-  private duration = 0.42;
-  private maxScale = 2.1;
+  private duration = 0.36;
+  private maxScale = 2.2;
 
   constructor() {
     this.innerMat = new THREE.MeshBasicMaterial({
@@ -402,23 +471,65 @@ export class ImpactRipple3D {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    this.sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
     this.innerMesh = new THREE.Mesh(IMPACT_RING_GEO, this.innerMat);
     this.outerMesh = new THREE.Mesh(IMPACT_OUTER_GEO, this.outerMat);
     this.group.add(this.innerMesh, this.outerMesh);
+
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(IMPACT_BURST_PARTICLE_GEO, this.sparkMat);
+      m.visible = false;
+      this.group.add(m);
+      this.sparks.push({ mesh: m, vx: 0, vy: 0, vz: 0 });
+    }
+
     this.group.visible = false;
   }
 
-  public trigger(x: number, y: number, z: number, colorHex: number, options?: { duration?: number; maxScale?: number }) {
+  public trigger(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    options?: { duration?: number; maxScale?: number; sparks?: number; sparkSpeed?: number },
+  ) {
     this.group.position.set(x, y, z);
     this.innerMat.color.setHex(colorHex);
     this.outerMat.color.setHex(colorHex);
-    this.duration = options?.duration ?? 0.44;
-    this.maxScale = options?.maxScale ?? 2.1;
+    this.sparkMat.color.setHex(colorHex);
+    this.duration = options?.duration ?? 0.34;
+    this.maxScale = options?.maxScale ?? 2.2;
     this.timer = this.duration;
-    this.innerMesh.scale.setScalar(0.55);
-    this.outerMesh.scale.setScalar(0.45);
-    this.innerMat.opacity = 0.92;
-    this.outerMat.opacity = 0.72;
+    this.innerMesh.scale.setScalar(0.5);
+    this.outerMesh.scale.setScalar(0.4);
+    this.innerMat.opacity = 0.96;
+    this.outerMat.opacity = 0.78;
+
+    const count = Math.min(this.sparks.length, options?.sparks ?? 5);
+    const speed = options?.sparkSpeed ?? 0.85;
+    this.activeSparkCount = count;
+    for (let i = 0; i < this.sparks.length; i++) {
+      const sp = this.sparks[i];
+      if (i < count) {
+        const ang = (i / count) * Math.PI * 2 + 0.35;
+        const radial = speed * (0.85 + (i % 2) * 0.32);
+        sp.vx = Math.cos(ang) * radial;
+        sp.vz = Math.sin(ang) * radial;
+        sp.vy = speed * (0.95 + (i % 3) * 0.25);
+        sp.mesh.position.set(Math.cos(ang) * 0.06, 0.03, Math.sin(ang) * 0.06);
+        sp.mesh.scale.setScalar(1);
+        sp.mesh.visible = true;
+      } else {
+        sp.mesh.visible = false;
+      }
+    }
+    this.sparkMat.opacity = count > 0 ? 0.95 : 0;
     this.group.visible = true;
   }
 
@@ -426,24 +537,42 @@ export class ImpactRipple3D {
     if (this.timer <= 0) return;
     this.timer = Math.max(0, this.timer - dt);
     const p = 1 - this.timer / Math.max(0.05, this.duration);
-    const easeOut = 1 - Math.pow(1 - p, 2.4);
-    this.innerMesh.scale.setScalar(0.55 + easeOut * (this.maxScale - 0.55));
-    this.outerMesh.scale.setScalar(0.45 + easeOut * (this.maxScale * 1.28 - 0.45));
-    this.innerMat.opacity = (1 - p) * 0.9;
-    this.outerMat.opacity = Math.max(0, (1 - p * 1.15)) * 0.65;
+    const easeOut = 1 - Math.pow(1 - p, 3.0);
+    this.innerMesh.scale.setScalar(0.5 + easeOut * (this.maxScale - 0.5));
+    this.outerMesh.scale.setScalar(0.4 + easeOut * (this.maxScale * 1.32 - 0.4));
+    this.innerMat.opacity = (1 - p) * 0.95;
+    this.outerMat.opacity = Math.max(0, 1 - p * 1.15) * 0.72;
+
+    if (this.activeSparkCount > 0) {
+      this.sparkMat.opacity = Math.max(0, 1 - p * 1.2) * 0.95;
+      for (let i = 0; i < this.activeSparkCount; i++) {
+        const sp = this.sparks[i];
+        sp.vy -= 4.8 * dt;
+        sp.mesh.position.x += sp.vx * dt;
+        sp.mesh.position.y = Math.max(0.01, sp.mesh.position.y + sp.vy * dt);
+        sp.mesh.position.z += sp.vz * dt;
+        sp.mesh.rotation.x += 9 * dt;
+        sp.mesh.rotation.y += 11 * dt;
+        sp.mesh.scale.setScalar(Math.max(0.01, 1 - p * 0.85));
+      }
+    }
+
     if (this.timer === 0) {
       this.group.visible = false;
+      for (const sp of this.sparks) sp.mesh.visible = false;
     }
   }
 
   public hide() {
     this.timer = 0;
     this.group.visible = false;
+    for (const sp of this.sparks) sp.mesh.visible = false;
   }
 
   public dispose() {
     this.innerMat.dispose();
     this.outerMat.dispose();
+    this.sparkMat.dispose();
   }
 }
 

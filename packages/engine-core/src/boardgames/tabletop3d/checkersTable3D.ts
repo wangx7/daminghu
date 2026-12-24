@@ -19,8 +19,10 @@ import {
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
+  stepPieceSettles,
   stepPieceTweens,
   type PieceHopTween,
+  type PieceSettleBounce,
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import { getCheckersBoardTexture } from './boardTextures';
@@ -144,6 +146,7 @@ export class CheckersTable3D implements ITabletop3DGame {
   private rippleMat: THREE.MeshBasicMaterial;
   private rippleTimer = 0;
   private tweens: PieceHopTween[] = [];
+  private settles: PieceSettleBounce[] = [];
   /** 外圈 1..5 号圆凳对应的 5 位四季国风茶友（按 2/3/6 人局自动上座对应方位！） */
   private companionsByStool = new Map<number, SeatedCompanionHandle>();
 
@@ -268,6 +271,7 @@ export class CheckersTable3D implements ITabletop3DGame {
 
   private rebuildMarbles(animateMove?: CheckersMove, preLift = false) {
     this.tweens.length = 0;
+    this.settles.length = 0;
     this.lastAnimTotalSec = 0;
     while (this.marbleGroup.children.length > 0) {
       this.marbleGroup.remove(this.marbleGroup.children[0]);
@@ -300,8 +304,8 @@ export class CheckersTable3D implements ITabletop3DGame {
         mesh.position.copy(waypoints[0]);
         sh.position.set(waypoints[0].x, 0.081, waypoints[0].z);
         const hops = Math.max(1, waypoints.length - 1);
-        const dur = Math.min(1.35, 0.34 * hops);
-        const preLiftDur = preLift ? 0.14 : 0;
+        const dur = Math.min(0.92, 0.22 * hops);
+        const preLiftDur = preLift ? 0.09 : 0;
         this.lastAnimTotalSec = preLiftDur + dur;
 
         const cornerColor = new THREE.Color(CHECKERS_CORNER_META[owner].color).getHex();
@@ -320,10 +324,11 @@ export class CheckersTable3D implements ITabletop3DGame {
           shadowY: 0.081,
           baseY: MARBLE_SEATED_Y,
           duration: dur,
-          arcHeight: 0.25,
+          arcHeight: 0.27,
+          arcMode: 'slam',
           preLiftDuration: preLiftDur,
-          preLiftHeight: preLift ? 0.075 : 0,
-          easeMode: 'inOutQuad',
+          preLiftHeight: preLift ? 0.08 : 0,
+          easeMode: 'snappy',
           elapsed: 0,
           onProgress: (flightP) => {
             this.pathTrail.setProgress(flightP);
@@ -335,6 +340,13 @@ export class CheckersTable3D implements ITabletop3DGame {
           },
           onComplete: () => {
             this.pathTrail.setProgress(1);
+            this.settles.push({
+              object: mesh,
+              baseScale: 1,
+              strength: 0.16,
+              duration: 0.14,
+              elapsed: 0,
+            });
           },
         });
       }
@@ -471,7 +483,7 @@ export class CheckersTable3D implements ITabletop3DGame {
         return;
       }
       this.stepAiTurn();
-    }, Math.max(this.aiFast ? 180 : 440, Math.round(this.lastAnimTotalSec * 1000) + (this.aiFast ? 90 : 220)));
+    }, Math.max(this.aiFast ? 140 : 300, Math.round(this.lastAnimTotalSec * 1000) + (this.aiFast ? 60 : 140)));
   }
 
   private commitMove(toId: number) {
@@ -580,19 +592,25 @@ export class CheckersTable3D implements ITabletop3DGame {
   }
 
   public update(dt: number, elapsed: number): void {
-    stepPieceTweens(this.tweens, dt);
-    this.pathTrail.update(dt, elapsed);
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    stepPieceTweens(this.tweens, safeDt);
+    stepPieceSettles(this.settles, safeDt);
+    this.pathTrail.update(safeDt, elapsed);
     if (this.selectHalo.visible) {
-      const s = 1 + Math.sin(elapsed * 5.0) * 0.1;
+      const s = 1 + Math.sin(elapsed * 6.0) * 0.1;
       this.selectHalo.scale.set(s, s, 1);
     }
-    const liftK = 1 - Math.exp(-16 * Math.min(0.05, Math.max(0, dt)));
+    const liftK = 1 - Math.exp(-26 * safeDt);
     for (const ch of this.marbleGroup.children) {
       if (this.tweens.some((tw) => tw.object === ch)) continue;
       const id = ch.userData.holeId as number;
       const isSel = this.selectedId === id;
-      const targetY = isSel ? 0.2 + Math.sin(elapsed * 5.0) * 0.008 : MARBLE_SEATED_Y;
+      const targetY = isSel ? 0.2 + Math.sin(elapsed * 5.6) * 0.009 : MARBLE_SEATED_Y;
       ch.position.y = THREE.MathUtils.lerp(ch.position.y, targetY, liftK);
+      if (!this.settles.some((s) => s.object === ch)) {
+        const targetSc = isSel ? 1.07 : 1.0;
+        ch.scale.setScalar(THREE.MathUtils.lerp(ch.scale.x, targetSc, liftK));
+      }
       const sh = ch.userData.shadowMesh as THREE.Mesh | undefined;
       if (sh) {
         const lift = Math.max(0, ch.position.y - MARBLE_SEATED_Y);

@@ -1068,15 +1068,19 @@ test('chess & boardgame move path animations: xiangqi curved horse/capture/trail
   // 落子前不应立即播放落地木声
   assert.equal(sfxLog.includes('wood_move'), false, 'Landing wood SFX should fire upon touchdown, not at liftoff');
 
-  // 推进半程（~0.28s）：棋子处于空中、水平位置在起点与终点之间，且轨迹 TubeGeometry 已开始渐进绘制
-  for (let i = 0; i < 14; i++) xq.update(0.02, (i + 1) * 0.02);
-  assert.ok(movingHorse.position.y > 0.28, `Horse should arc high mid-flight, got y=${movingHorse.position.y.toFixed(3)}`);
-  assert.ok(Math.hypot(movingHorse.position.x - startX, movingHorse.position.z - startZ) > 0.1, 'Horse should have traveled along its curve');
+  // 推进半程（~0.16s）：棋子处于空中高速跃迁阶段，轨迹光带随进度延展
+  for (let i = 0; i < 8; i++) xq.update(0.02, (i + 1) * 0.02);
+  assert.ok(movingHorse.position.y > 0.3, `Horse should arc high mid-flight, got y=${movingHorse.position.y.toFixed(3)}`);
+  assert.ok(Math.hypot(movingHorse.position.x - startX, movingHorse.position.z - startZ) > 0.12, 'Horse should have traveled rapidly along its curve');
 
-  // 推进至落地完成：棋子稳落桌面并触发 wood_move
-  for (let i = 0; i < 30; i++) xq.update(0.02, 0.3 + i * 0.02);
+  // 推进至落地瞬间（0.40s）：触发 wood_move 与落盘挤压回弹、棋盘微震
+  for (let i = 0; i < 12; i++) xq.update(0.02, 0.18 + i * 0.02);
   assert.ok(Math.abs(movingHorse.position.y - 0.122) < 0.01, 'Horse should settle cleanly on board surface');
   assert.equal(sfxLog.includes('wood_move'), true, 'wood_move SFX must trigger upon touchdown');
+  // 落盘后继续步进，棋盘微震与挤压弹性完全归零复原
+  for (let i = 0; i < 25; i++) xq.update(0.02, 0.45 + i * 0.02);
+  assert.ok(Math.abs(xq.root.position.y) < 1e-3, 'Board micro-recoil must settle cleanly back to 0');
+  assert.ok(Math.abs(movingHorse.scale.y - 1) < 1e-3, 'Piece squash-settle must return cleanly to scale 1');
 
   // 2) 联机上下文更新（setMultiplayerContext）不得中断正在播放的走棋补间动画
   const syncState = xq.exportState!() as ReturnType<typeof createXiangqiState> & { capturedPieces?: unknown[] };
@@ -1095,12 +1099,12 @@ test('chess & boardgame move path animations: xiangqi curved horse/capture/trail
   const remoteHorse = findPieceAt(2, 2);
   const remoteStartX = remoteHorse.position.x;
   const remoteStartZ = remoteHorse.position.z;
-  // 经过 preLift(0.2s) + 部分飞行(0.24s) 后，黑马应仍在空中动画过程中，未被提前重置回终点
-  for (let i = 0; i < 22; i++) xq.update(0.02, 1.0 + i * 0.02);
-  assert.ok(remoteHorse.position.y > 0.25, `Remote horse animation must survive setMultiplayerContext, got y=${remoteHorse.position.y.toFixed(3)}`);
-  assert.ok(Math.hypot(remoteHorse.position.x - remoteStartX, remoteHorse.position.z - remoteStartZ) > 0.05);
+  // 经过 preLift(0.11s) + 部分飞行(0.15s) 后，黑马应仍在空中动画过程中，未被提前重置回终点
+  for (let i = 0; i < 13; i++) xq.update(0.02, 1.0 + i * 0.02);
+  assert.ok(remoteHorse.position.y > 0.3, `Remote horse animation must survive setMultiplayerContext, got y=${remoteHorse.position.y.toFixed(3)}`);
+  assert.ok(Math.hypot(remoteHorse.position.x - remoteStartX, remoteHorse.position.z - remoteStartZ) > 0.08);
   // 推进完成
-  for (let i = 0; i < 35; i++) xq.update(0.02, 1.5 + i * 0.02);
+  for (let i = 0; i < 30; i++) xq.update(0.02, 1.5 + i * 0.02);
   assert.ok(Math.abs(remoteHorse.position.y - 0.122) < 0.01);
 
   xq.dispose();

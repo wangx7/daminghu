@@ -14,8 +14,10 @@ import {
   getStoolLocalXZ,
   keepAliveGeo,
   keepAliveMat,
+  stepPieceSettles,
   stepPieceTweens,
   type PieceHopTween,
+  type PieceSettleBounce,
   type SeatedCompanionHandle,
 } from './boardHelpers';
 import { getGomokuBoardTexture } from './boardTextures';
@@ -163,6 +165,7 @@ export class GomokuTable3D implements ITabletop3DGame {
   private aimColLine: THREE.Mesh;
   private lastDot: THREE.Mesh;
   private tweens: PieceHopTween[] = [];
+  private settles: PieceSettleBounce[] = [];
   private companion: SeatedCompanionHandle;
 
   constructor(callbacks: TabletopCallbacks) {
@@ -247,6 +250,7 @@ export class GomokuTable3D implements ITabletop3DGame {
 
   private rebuildStones(dropPos?: [number, number]) {
     this.tweens.length = 0;
+    this.settles.length = 0;
     this.lastAnimTotalSec = 0;
     this.impactRipple.hide();
     while (this.stonesGroup.children.length > 0) {
@@ -276,7 +280,7 @@ export class GomokuTable3D implements ITabletop3DGame {
           const origin = stone === 'black' ? BLACK_BOWL_POS : WHITE_BOWL_POS;
           mesh.position.copy(origin);
           sh.position.set(origin.x, 0.102, origin.z);
-          const dur = 0.36;
+          const dur = 0.25;
           this.lastAnimTotalSec = dur;
           this.tweens.push({
             object: mesh,
@@ -285,13 +289,17 @@ export class GomokuTable3D implements ITabletop3DGame {
             shadowY: 0.102,
             baseY: 0.132,
             duration: dur,
-            arcHeight: 0.38,
-            easeMode: 'outCubic',
+            arcHeight: 0.4,
+            arcMode: 'slam',
+            easeMode: 'snappy',
             elapsed: 0,
             onComplete: () => {
+              this.settles.push({ object: mesh, baseScale: 1, strength: 0.15, duration: 0.13, elapsed: 0 });
               this.impactRipple.trigger(x, 0.106, z, stone === 'black' ? 0xfde047 : 0x38bdf8, {
-                duration: 0.38,
-                maxScale: 1.5,
+                duration: 0.3,
+                maxScale: 1.55,
+                sparks: 4,
+                sparkSpeed: 0.65,
               });
             },
           });
@@ -417,7 +425,7 @@ export class GomokuTable3D implements ITabletop3DGame {
       this.aiThinking = false;
       this.callbacks.onHudChange();
       if (!this.state.winner) this.scheduleAiIfNeeded();
-    }, Math.max(440, Math.round(this.lastAnimTotalSec * 1000) + 220));
+    }, Math.max(280, Math.round(this.lastAnimTotalSec * 1000) + 150));
   }
 
   private commitMove(r: number, c: number) {
@@ -477,8 +485,10 @@ export class GomokuTable3D implements ITabletop3DGame {
   }
 
   public update(dt: number, elapsed: number): void {
-    stepPieceTweens(this.tweens, dt);
-    this.impactRipple.update(dt);
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    stepPieceTweens(this.tweens, safeDt);
+    stepPieceSettles(this.settles, safeDt);
+    this.impactRipple.update(safeDt);
     if (this.ghostStone.visible) {
       this.ghostStone.position.y = 0.165 + Math.sin(elapsed * 5.0) * 0.025;
       const s = 1 + Math.sin(elapsed * 5.0) * 0.1;
