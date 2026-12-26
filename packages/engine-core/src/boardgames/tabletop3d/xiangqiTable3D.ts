@@ -983,6 +983,7 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   public exportState(): unknown {
     return {
+      kind: 'xiangqi',
       board: this.state.board,
       turn: this.state.turn,
       inCheck: this.state.inCheck,
@@ -1002,11 +1003,14 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   public importState(snapshot: unknown): void {
     this.clearAiTimer();
+    if (!snapshot || typeof snapshot !== 'object') return;
     const s = snapshot as (Partial<XiangqiState> & {
+      kind?: string;
       capturedPieces?: XiangqiPiece[];
       _syncMeta?: { matchSeq?: number; moveCount?: number; startedAt?: number; endedAt?: number | null };
-    }) | null;
-    if (!s || !Array.isArray(s.board)) return;
+    });
+    if (s.kind && s.kind !== 'xiangqi') return;
+    if (!Array.isArray(s.board) || s.board.length !== 10 || !Array.isArray(s.board[0]) || s.board[0].length !== 9) return;
     this.selected = null;
     this.hintTarget = null;
     this.capturedPieces = Array.isArray(s.capturedPieces) ? s.capturedPieces : [];
@@ -1055,14 +1059,24 @@ export class XiangqiTable3D implements ITabletop3DGame {
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
     if (!this.mp?.enabled || !this.mp.isHost) return;
-    const m = move as { action?: string; fromR?: number; fromC?: number; toR?: number; toC?: number };
-    if (m?.action === 'restart') {
-      this.performAction('restart');
+    if (!move || typeof move !== 'object') return;
+    const m = move as { action?: string; fromR?: unknown; fromC?: unknown; toR?: unknown; toC?: unknown };
+    if (m.action === 'restart') {
+      if (this.state.winner) this.performAction('restart');
       return;
     }
     const expectedSide = fromSeat === 0 ? 'red' : 'black';
     if (this.state.turn !== expectedSide) return;
-    if (typeof m.fromR === 'number' && typeof m.fromC === 'number' && typeof m.toR === 'number' && typeof m.toC === 'number') {
+    if (
+      typeof m.fromR === 'number' &&
+      Number.isInteger(m.fromR) &&
+      typeof m.fromC === 'number' &&
+      Number.isInteger(m.fromC) &&
+      typeof m.toR === 'number' &&
+      Number.isInteger(m.toR) &&
+      typeof m.toC === 'number' &&
+      Number.isInteger(m.toC)
+    ) {
       const legal = getXiangqiLegalMoves(this.state, m.fromR, m.fromC).find((x) => x.toR === m.toR && x.toC === m.toC);
       if (!legal) return;
       const next = applyXiangqiMove(this.state, m.fromR, m.fromC, m.toR, m.toC);

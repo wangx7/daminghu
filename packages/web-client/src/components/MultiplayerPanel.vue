@@ -10,6 +10,8 @@ import {
   getP2PNetworkOptions,
   getStoredP2PNetworkOptions,
   runP2PNetworkDiagnostics,
+  sanitizeIceServers,
+  sanitizePeerServer,
   saveStoredP2PNetworkOptions,
   type P2PDiagnosticResult,
 } from '../netConfig';
@@ -91,21 +93,24 @@ const rttQualityClass = computed(() => {
   return 'warn';
 });
 
+let qrGenSeq = 0;
 watch(
   inviteUrl,
   async (url) => {
+    const seq = ++qrGenSeq;
     if (!url) {
       qrDataUrl.value = '';
       return;
     }
     try {
-      qrDataUrl.value = await QRCode.toDataURL(url, {
+      const dataUrl = await QRCode.toDataURL(url, {
         width: 164,
         margin: 1,
         color: { dark: '#0b1829', light: '#fff9eb' },
       });
+      if (seq === qrGenSeq) qrDataUrl.value = dataUrl;
     } catch {
-      qrDataUrl.value = '';
+      if (seq === qrGenSeq) qrDataUrl.value = '';
     }
   },
   { immediate: true },
@@ -265,32 +270,34 @@ function handleSaveCustomNetwork() {
   const next: P2PNetworkOptions = {};
   const host = customPeerHost.value.trim();
   if (host) {
-    if (/\s/.test(host) || host.includes('://')) {
-      netConfigError.value = '信令域名请只填主机名或 IP（不要包含 http:// 或空格）';
-      return;
-    }
     const rawPort = customPeerPort.value.trim();
     const portNum = rawPort ? Number(rawPort) : undefined;
     if (rawPort && (!Number.isInteger(portNum) || (portNum as number) < 1 || (portNum as number) > 65535)) {
       netConfigError.value = '端口需为 1~65535 的整数（留空则自动使用默认端口）';
       return;
     }
-    next.peerServer = {
+    const cleanPeer = sanitizePeerServer({
       host,
       port: portNum,
       path: customPeerPath.value.trim() || undefined,
       secure: customPeerSecure.value,
-    };
+    });
+    if (!cleanPeer) {
+      netConfigError.value = '信令主机名或路径格式不合法（请填纯域名/IP 与合法路径，勿含协议或空格）';
+      return;
+    }
+    next.peerServer = cleanPeer;
   }
   const rawIce = customIceJson.value.trim();
   if (rawIce) {
     try {
       const parsed = JSON.parse(rawIce);
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        netConfigError.value = '自定义 ICE / TURN 配置需为非空 JSON 数组';
+      const cleanIce = sanitizeIceServers(parsed);
+      if (!cleanIce) {
+        netConfigError.value = '自定义 ICE / TURN 需为非空 JSON 数组，且每项 urls 必须以 stun:/turn:/turns: 开头';
         return;
       }
-      next.iceServers = parsed;
+      next.iceServers = cleanIce;
     } catch {
       netConfigError.value = '自定义 ICE / TURN 不是合法 JSON 格式，请检查引号与逗号';
       return;
@@ -364,7 +371,7 @@ onBeforeUnmount(() => {
             maxlength="12"
             placeholder="输入昵称（如：明湖剑仙）"
             @blur="saveNicknameInline"
-            @keydown.enter="saveNicknameInline"
+            @keydown.enter="(e) => { if (!e.isComposing) saveNicknameInline(); }"
           />
         </div>
       </div>
@@ -391,7 +398,7 @@ onBeforeUnmount(() => {
               type="text"
               maxlength="6"
               placeholder="6位房间码"
-              @keyup.enter="handleJoinRoom"
+              @keydown.enter="(e) => { if (!e.isComposing) handleJoinRoom(); }"
             />
             <button class="primary-btn" :disabled="isBusy || joinCodeInput.trim().length < 4" @click="handleJoinRoom">
               {{ store.room.status === 'joining' ? '连接中…' : '立即加入' }}

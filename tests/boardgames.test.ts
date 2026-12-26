@@ -62,6 +62,7 @@ import {
   pickMahjongAiDiscard,
 } from '../packages/engine-core/src/boardgames/engines/mahjongEngine.ts';
 import { getAllJungleActions } from '../packages/engine-core/src/boardgames/engines/jungleEngine.ts';
+import { createBilliardsState, pickBilliardsAiShot } from '../packages/engine-core/src/boardgames/engines/billiardsEngine.ts';
 import { createTabletop3DGame } from '../packages/engine-core/src/boardgames/tabletop3d/index.ts';
 import { SettlementStage3D } from '../packages/engine-core/src/boardgames/tabletop3d/settlementStage3D.ts';
 import { GuofengBgmEngine, getBgmSceneDuration } from '../packages/engine-core/src/bgmEngine.ts';
@@ -1115,4 +1116,60 @@ test('chess & boardgame move path animations: xiangqi curved horse/capture/trail
     for (let i = 0; i < 30; i++) g.update(0.02, i * 0.02);
     g.dispose();
   }
+});
+
+test('boardgames VRAM, leak & snapshot validation: Billiards zero PointLight + fast AI + syncMeta, Doudizhu keepAlive kitty & kind guard', () => {
+  // 1) 台球桌不再创建真实 PointLight（零动态点光源着色器开销），导出带 kind/_syncMeta，且重开局清除 endedAt
+  const billiards = createTabletop3DGame('billiards', { onHudChange() {}, onBanter() {}, onPlaySfx() {} });
+  let pointLightCount = 0;
+  billiards.root.traverse((obj) => {
+    if (obj instanceof THREE.PointLight) pointLightCount++;
+  });
+  assert.equal(pointLightCount, 0, 'BilliardsTable3D must not create real THREE.PointLight');
+
+  const exportedBilliards = billiards.exportState!() as Record<string, unknown>;
+  assert.equal(exportedBilliards.kind, 'billiards');
+  assert.ok(exportedBilliards._syncMeta && typeof exportedBilliards._syncMeta === 'object');
+
+  // 错误的 kind 快照必须被静默拒绝，不污染当前台球状态
+  billiards.importState!({ kind: 'gomoku', balls: [] });
+  assert.equal((billiards.exportState!() as Record<string, unknown>).kind, 'billiards');
+
+  // 重开局清除 endedAt
+  billiards.importState!({
+    ...exportedBilliards,
+    phase: 'ended',
+    winner: 0,
+    _syncMeta: { matchSeq: 1, startedAt: 1000, endedAt: 5000 },
+  });
+  billiards.performAction('restart');
+  const afterRestart = billiards.exportState!() as { _syncMeta?: { endedAt?: number | null } };
+  assert.equal(afterRestart._syncMeta?.endedAt, null, 'restart must clear endedAt');
+  billiards.dispose();
+
+  // 2) 台球 AI 剪枝后能快速返回合法出杆角度与力度
+  const bState = createBilliardsState();
+  const shot = pickBilliardsAiShot(bState, () => 0.5);
+  assert.ok(Number.isFinite(shot.angle) && shot.power >= 0.1 && shot.power <= 1.0);
+
+  // 3) 斗地主多次重建桌面复用 keepAlive 公共底牌托盘几何体，并拒绝跨棋种快照
+  const ddz = createTabletop3DGame('doudizhu', { onHudChange() {}, onBanter() {}, onPlaySfx() {} });
+  const ddzSnap = ddz.exportState!() as Record<string, unknown>;
+  assert.equal(ddzSnap.kind, 'doudizhu');
+  const collectKeepAliveGeos = () => {
+    const geos = new Set<THREE.BufferGeometry>();
+    ddz.root.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.geometry?.userData?.keepAlive) geos.add(o.geometry);
+    });
+    return geos;
+  };
+  const beforeGeos = collectKeepAliveGeos();
+  ddz.importState!({ kind: 'xiangqi', hands: [], kitty: [] });
+  assert.equal((ddz.exportState!() as Record<string, unknown>).kind, 'doudizhu');
+  ddz.importState!(ddzSnap);
+  const afterGeos = collectKeepAliveGeos();
+  for (const g of afterGeos) {
+    assert.ok(beforeGeos.has(g), 'rebuilding Doudizhu table should reuse cached keepAlive tray geometries');
+  }
+  ddz.dispose();
 });

@@ -149,7 +149,6 @@ export function createBrowserPlatformAdapter(): PlatformAdapter {
       const dpr = window.devicePixelRatio || 1;
       const scrW = window.screen?.width || window.innerWidth || 1280;
       const scrH = window.screen?.height || window.innerHeight || 720;
-      const longEdge = Math.max(scrW, scrH);
       const shortEdge = Math.min(scrW, scrH);
       const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 6 : 6;
       const isMobile =

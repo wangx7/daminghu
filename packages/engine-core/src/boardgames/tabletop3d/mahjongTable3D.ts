@@ -1049,6 +1049,7 @@ export class MahjongTable3D implements ITabletop3DGame {
 
   public exportState(): unknown {
     return {
+      kind: 'mahjong',
       ...this.state,
       _syncMeta: {
         matchSeq: this.matchSeq,
@@ -1060,8 +1061,13 @@ export class MahjongTable3D implements ITabletop3DGame {
 
   public importState(snapshot: unknown): void {
     this.clearAiTimer();
-    const s = snapshot as (MjState & { _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null } }) | null;
-    if (!s || !Array.isArray(s.hands)) return;
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const s = snapshot as (MjState & {
+      kind?: string;
+      _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null };
+    });
+    if (s.kind && s.kind !== 'mahjong') return;
+    if (!Array.isArray(s.hands) || s.hands.length !== 4 || !Array.isArray(s.discards)) return;
     const prevDisc = this.state.lastDiscard;
     const prevPhase = this.state.phase;
     const animate = !!(s.lastDiscard && (!prevDisc || prevDisc.seat !== s.lastDiscard.seat || prevDisc.tile !== s.lastDiscard.tile));
@@ -1087,12 +1093,13 @@ export class MahjongTable3D implements ITabletop3DGame {
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
     if (!this.mp?.enabled || !this.mp.isHost) return;
-    const m = move as { action?: string; tile?: number; opt?: MjClaimOption | null };
-    if (m?.action === 'restart') {
-      this.performAction('restart');
+    if (!move || typeof move !== 'object') return;
+    const m = move as { action?: string; tile?: unknown; opt?: unknown };
+    if (m.action === 'restart') {
+      if (this.state.phase === 'ended') this.performAction('restart');
       return;
     }
-    if (m?.action === 'discard' && this.state.phase === 'playing' && this.state.turn === fromSeat && typeof m.tile === 'number') {
+    if (m.action === 'discard' && this.state.phase === 'playing' && this.state.turn === fromSeat && typeof m.tile === 'number' && Number.isInteger(m.tile)) {
       const next = applyMahjongDiscard(this.state, fromSeat, m.tile, this.humanSeats);
       if (next) {
         this.state = next;
@@ -1106,14 +1113,27 @@ export class MahjongTable3D implements ITabletop3DGame {
         this.callbacks.onHudChange();
         this.stepAiTurns();
       }
-    } else if (m?.action === 'claim' && this.state.phase === 'claiming') {
-      const next = applyMahjongHumanClaim(this.state, m.opt ?? null, this.humanSeats, fromSeat);
+    } else if (m.action === 'claim' && this.state.phase === 'claiming') {
+      let safeOpt: MjClaimOption | null = null;
+      if (m.opt !== null && m.opt !== undefined) {
+        if (typeof m.opt !== 'object') return;
+        const opt = m.opt as Partial<MjClaimOption>;
+        if (
+          (opt.kind !== 'hu' && opt.kind !== 'kong' && opt.kind !== 'pong' && opt.kind !== 'chow') ||
+          !Array.isArray(opt.tiles) ||
+          !opt.tiles.every((t) => typeof t === 'number' && Number.isInteger(t))
+        ) {
+          return;
+        }
+        safeOpt = { kind: opt.kind, tiles: opt.tiles };
+      }
+      const next = applyMahjongHumanClaim(this.state, safeOpt, this.humanSeats, fromSeat);
       if (next && next !== this.state) {
         this.state = next;
         if (next.phase === 'ended') {
           this.endedAt = Date.now();
           this.playEndSfx(next);
-        } else if (m.opt) {
+        } else if (safeOpt) {
           this.callbacks.onPlaySfx?.('meld');
         }
         this.rebuildTable3D(false);
@@ -1121,7 +1141,7 @@ export class MahjongTable3D implements ITabletop3DGame {
         this.callbacks.onHudChange();
         this.stepAiTurns();
       }
-    } else if (m?.action === 'zimo' && this.state.phase === 'playing' && this.state.turn === fromSeat) {
+    } else if (m.action === 'zimo' && this.state.phase === 'playing' && this.state.turn === fromSeat) {
       const next = applyMahjongZimo(this.state, fromSeat);
       if (next) {
         this.state = next;
@@ -1131,11 +1151,16 @@ export class MahjongTable3D implements ITabletop3DGame {
         this.pushMultiplayerIfHost();
         this.callbacks.onHudChange();
       }
-    } else if (m?.action === 'selfKong' && this.state.phase === 'playing' && this.state.turn === fromSeat && typeof m.tile === 'number') {
+    } else if (m.action === 'selfKong' && this.state.phase === 'playing' && this.state.turn === fromSeat && typeof m.tile === 'number' && Number.isInteger(m.tile)) {
       const next = applyMahjongSelfKong(this.state, fromSeat, m.tile);
       if (next) {
         this.state = next;
-        this.callbacks.onPlaySfx?.('meld');
+        if (next.phase === 'ended') {
+          this.endedAt = Date.now();
+          this.playEndSfx(next);
+        } else {
+          this.callbacks.onPlaySfx?.('meld');
+        }
         this.rebuildTable3D(false);
         this.pushMultiplayerIfHost();
         this.callbacks.onHudChange();

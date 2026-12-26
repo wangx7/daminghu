@@ -452,15 +452,18 @@ export class RemotePlayerManager {
     const labelCanvas = this.platform.createCanvas(420, 128);
     const labelCtx = labelCanvas.getContext('2d');
     const labelTex = new THREE.CanvasTexture(labelCanvas);
+    labelTex.colorSpace = THREE.SRGBColorSpace;
     labelTex.needsUpdate = true;
     const spriteMat = new THREE.SpriteMaterial({
       map: labelTex,
       transparent: true,
       depthTest: false,
+      depthWrite: false,
     });
     const labelSprite = new THREE.Sprite(spriteMat);
     labelSprite.scale.set(5.4, 1.65, 1);
     labelSprite.position.set(0, 3.65, 0);
+    labelSprite.renderOrder = 20;
     root.add(labelSprite);
 
     this.scene.add(root);
@@ -642,12 +645,18 @@ export class RemotePlayerManager {
       }
 
       const prevPassengerOf = a.passengerOf;
+      const prevRideId = a.rideId;
+      const prevAlive = a.alive;
       a.targetPos.set(snap.x, snap.y, snap.z);
       a.targetYaw = snap.yaw;
 
       if (!isNew) {
-        // 乘客刚下车/跳伞离座时，重置历史插值缓冲避免被旧快照拉回
-        if (prevPassengerOf !== null && snap.passengerOf === null) {
+        // 乘客下车、离开公共设施或刚复活时，重置历史插值缓冲并瞬移到位，避免穿墙滑动或拉高 jitter
+        const justExitedSeat =
+          (prevPassengerOf !== null && snap.passengerOf === null) ||
+          (prevRideId !== null && !(snap.rideId ?? null)) ||
+          (!prevAlive && snap.alive);
+        if (justExitedSeat) {
           a.samples = [
             {
               t: now,
@@ -660,6 +669,8 @@ export class RemotePlayerManager {
               vz: snap.vz ?? 0,
             },
           ];
+          a.root.position.set(snap.x, snap.y, snap.z);
+          a.root.rotation.y = snap.yaw;
         } else {
         const prev = a.samples[a.samples.length - 1];
         const rawDtMs = prev ? now - prev.t : 55;
@@ -813,11 +824,13 @@ export class RemotePlayerManager {
                 : 0;
     }
 
-    // 清理离开房间的玩家模型
+    // 清理离开房间的玩家模型（同步置零离屏 Canvas 助 iOS 立即回收显存）
     for (const [id, avatar] of this.avatars.entries()) {
       if (!activeIds.has(id)) {
         this.scene.remove(avatar.root);
         disposeObject3D(avatar.root, { disposeTextures: true });
+        avatar.labelCanvas.width = 0;
+        avatar.labelCanvas.height = 0;
         this.avatars.delete(id);
       }
     }
@@ -832,6 +845,11 @@ export class RemotePlayerManager {
   }
 
   spawnProjectileFx(x: number, y: number, z: number, yaw: number, weaponId: WeaponId, pitch = 0, shooterId = '') {
+    // 限制同时在场视觉弹丸上限，防御异常高频广播
+    if (this.projectiles.length >= 64) {
+      const oldest = this.projectiles.shift();
+      if (oldest) this.scene.remove(oldest.mesh);
+    }
     const weapon = WEAPON_MAP[weaponId] || WEAPON_MAP.spring_blaster;
     let geo = this.projGeoCache.get(weapon.id);
     if (!geo) {

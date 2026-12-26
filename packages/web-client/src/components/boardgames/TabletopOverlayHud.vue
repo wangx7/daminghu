@@ -147,8 +147,10 @@ function onPowerInput(e: Event) {
 }
 
 // 台球右侧竖向拉杆交互：按住下拉蓄力（实时同步 3D 球杆后拉），松手即击球，拉回顶部取消！
+let cuePullPointerId: number | null = null;
 function onCuePullDown(e: PointerEvent) {
-  if (!snap.value.billiards?.isMyShot) return;
+  if (!snap.value.billiards?.isMyShot || cuePullPointerId !== null) return;
+  cuePullPointerId = e.pointerId;
   try {
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   } catch {
@@ -161,7 +163,7 @@ function onCuePullDown(e: PointerEvent) {
 }
 
 function onCuePullMove(e: PointerEvent) {
-  if (!cuePulling.value) return;
+  if (!cuePulling.value || (cuePullPointerId !== null && e.pointerId !== cuePullPointerId)) return;
   const dy = Math.max(0, e.clientY - cuePullStartY.value);
   const ratio = Math.min(1, dy / 160);
   cuePullRatio.value = ratio;
@@ -173,7 +175,9 @@ function onCuePullMove(e: PointerEvent) {
   }
 }
 
-function onCuePullUp() {
+function onCuePullUp(e?: PointerEvent) {
+  if (e && cuePullPointerId !== null && e.pointerId !== cuePullPointerId) return;
+  cuePullPointerId = null;
   if (!cuePulling.value) return;
   const shouldShoot = !cuePullCanceled.value && cuePullRatio.value >= 0.08;
   cuePulling.value = false;
@@ -278,7 +282,7 @@ function claimLabel(kind: string, tiles: number[], discard: number): string {
       <div class="magic-sweep-banner">
         <span class="sweep-badge">{{ snap.loadingLabel || '正在准备牌桌' }}</span>
         <h3>{{ cleanLabel(selectedMeta.themeTitle) }}</h3>
-        <div class="tt-load-track" role="progressbar" aria-label="游戏加载进度" :aria-valuenow="snap.loadingProgress ?? 0">
+        <div class="tt-load-track" role="progressbar" aria-label="游戏加载进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="snap.loadingProgress ?? 0">
           <i :style="{ width: `${snap.loadingProgress ?? 0}%` }" />
         </div>
         <p>{{ Math.round(snap.loadingProgress ?? 0) }}%</p>

@@ -90,10 +90,14 @@ export interface HostEntity extends NetEntitySnapshot {
   respawnTimer: number;
   respawnAt: number;
   lastFireAt: number;
+  nextFireAllowedAt?: number;
   lastSeenAt: number;
+  lastStateAt?: number;
   lastChatAt: number;
   lastFireworkAt?: number;
   lastActionAt?: number;
+  lastControlAt?: number;
+  vehicleForceExitUntil?: number;
   vehicleDamagedRatio: number;
   vehicleDamagedAt: number;
   botHomeX: number;

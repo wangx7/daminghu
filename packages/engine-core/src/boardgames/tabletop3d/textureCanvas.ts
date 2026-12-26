@@ -30,6 +30,19 @@ export function getOrCreateTexture(
   return tex;
 }
 
+export function disposeBoardTextureCache(prefix?: string): void {
+  for (const [key, tex] of Array.from(textureCache.entries())) {
+    if (prefix && !key.startsWith(prefix)) continue;
+    const img = tex.image as { width?: number; height?: number } | undefined;
+    tex.dispose();
+    if (img && typeof img.width === 'number' && typeof img.height === 'number') {
+      img.width = 0;
+      img.height = 0;
+    }
+    textureCache.delete(key);
+  }
+}
+
 export function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);

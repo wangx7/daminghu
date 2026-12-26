@@ -111,6 +111,8 @@ export interface RoomSnapshot {
   signalOnline?: boolean;
   rttMs?: number | null;
   icePath?: RoomIcePath;
+  fastChannelActive?: boolean;
+  hostMigratedCount?: number;
   canRetry?: boolean;
 }
 
@@ -208,6 +210,20 @@ export interface HuxinTableSeatOccupant {
   playerId: string;
   playerName: string;
   skinId: SkinId;
+}
+
+export interface HostMigrationPayload {
+  nextHostId: string;
+  roomCode: string;
+  phase: RoomPhase;
+  config: RoomConfig;
+  redScore: number;
+  blueScore: number;
+  timeRemainingSec: number;
+  activeIslandTheme: BoardGameKind | null;
+  tableGame: BoardGameKind | null;
+  tableSeats: HuxinTableSeatOccupant[];
+  tableRawState?: unknown;
 }
 export type ClientToHostMsg =
   | {
@@ -369,6 +385,10 @@ export type HostToClientMsg =
   | {
       type: 'room_closed';
       reason: string;
+    }
+  | {
+      type: 'host_migrate';
+      payload: HostMigrationPayload;
     }
   | {
       type: 'passenger_sync';

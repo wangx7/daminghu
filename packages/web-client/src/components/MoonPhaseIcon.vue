@@ -43,6 +43,8 @@ const litPath = computed<string | null>(() => {
     case 'waning_crescent':
       // 左半圆外弧 + 左凸内椭圆弧
       return 'M 12 4 A 8 8 0 0 0 12 20 A 4.2 8 0 0 1 12 4 Z';
+    default:
+      return null;
   }
 });
 </script>

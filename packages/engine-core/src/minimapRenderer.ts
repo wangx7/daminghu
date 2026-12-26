@@ -61,9 +61,11 @@ const PRIORITY_LANDMARK_IDS: ReadonlyArray<string> = [
 
 // 静态底图离屏缓存（避免 15~30Hz 重复绘制数百条 OSM 湖泊/岛屿/道路矢量路径！）
 const BASEMAP_CACHE = new Map<string, HTMLCanvasElement>();
+const labelWidthCache = new Map<string, number>();
 
 export function clearMinimapCache() {
   BASEMAP_CACHE.clear();
+  labelWidthCache.clear();
 }
 // Canvas CSS 尺寸缓存（通过 ResizeObserver 自动同步，消除每帧读取 clientWidth/clientHeight 导致的强制同步布局回流！）
 const CANVAS_CSS_SIZE = new WeakMap<HTMLCanvasElement, { w: number; h: number }>();
@@ -552,6 +554,17 @@ export function renderDamingMinimap(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const measureLabelWidth = (label: string): number => {
+      const key = `${fontPx}:${label}`;
+      let wVal = labelWidthCache.get(key);
+      if (wVal === undefined) {
+        wVal = ctx.measureText(label).width;
+        if (labelWidthCache.size > 256) labelWidthCache.clear();
+        labelWidthCache.set(key, wVal);
+      }
+      return wVal;
+    };
+
     const drawPillLabel = (
       label: string,
       cx: number,
@@ -560,7 +573,7 @@ export function renderDamingMinimap(
       hovered: boolean,
       force = false,
     ) => {
-      const textW = ctx.measureText(label).width;
+      const textW = measureLabelWidth(label);
       const padX = hovered ? 6.5 : 5;
       const pillW = textW + padX * 2;
       const pillH = fontPx + (hovered ? 6 : 4.5);
@@ -618,7 +631,7 @@ export function renderDamingMinimap(
       const lx = toX(lm.x);
       const ly = toY(lm.z);
       const offsetY = fontPx * 0.5 + 9.5;
-      const textHalfW = ctx.measureText(label).width * 0.5 + 8;
+      const textHalfW = measureLabelWidth(label) * 0.5 + 8;
       const preferTop =
         id === 'beijige' ||
         id === 'northgate' ||

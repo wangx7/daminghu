@@ -45,7 +45,7 @@ const BALL_Y = FELT_Y + R;
 const RAIL_W = 0.15;
 const AIM_DRAG_SENS = 0.45;
 
-const BALL_GEO = keepAliveGeo(new THREE.SphereGeometry(R, 48, 32));
+const BALL_GEO = keepAliveGeo(new THREE.SphereGeometry(R, 24, 16));
 const BALL_SHADOW_GEO = keepAliveGeo(new THREE.CircleGeometry(R * 1.15, 16).rotateX(-Math.PI / 2));
 const SHADOW_MAT = keepAliveMat(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false }));
 const GUIDE_MAT = keepAliveMat(
@@ -414,9 +414,8 @@ export class BilliardsTable3D implements ITabletop3DGame {
       this.lampGroup.add(rod);
     }
     this.lampGroup.add(shade, bulbPlane);
-    const lampLight = new THREE.PointLight(0xfff1d6, 2.2, 5.2, 1.5);
-    lampLight.position.set(0, FELT_Y + 1.15, 0);
-    this.table.add(this.lampGroup, lampLight);
+    // 复用 HuxinMagicArena 虚拟光源池，不额外挂载真实 PointLight（避免突破全场景 2 光源池触发全湖 PBR 着色器重编译）
+    this.table.add(this.lampGroup);
   }
 
   // ---------------------------------------------------------------- 逻辑辅助
@@ -530,12 +529,14 @@ export class BilliardsTable3D implements ITabletop3DGame {
   }
 
   private fireShot(angle: number, power: number) {
-    if (this.mp?.enabled && this.mp.isHost) {
-      this.shotSeq++;
-      this.mp.onPushState?.({ ...(serializeBilliardsState(this.state) as object), _shot: { angle, power, seq: this.shotSeq } });
-    }
+    // 先推带 _shot 的开杆前快照（含 _syncMeta），再本地执行 strikeCue；由于 pushHostTableState 不再同步重入房主 setMultiplayerContext，不会误触发假 AI
+    const preShotSnapshot = this.mp?.enabled && this.mp.isHost ? (this.exportState() as Record<string, unknown>) : null;
     const rec = strikeCue(this.state, angle, power);
     if (!rec) return;
+    if (preShotSnapshot && this.mp?.enabled && this.mp.isHost) {
+      this.shotSeq++;
+      this.mp.onPushState?.({ ...preShotSnapshot, _shot: { angle, power, seq: this.shotSeq } });
+    }
     this.rec = rec;
     this.acc = 0;
     this.sfx('ball_hit', 1);
@@ -578,7 +579,7 @@ export class BilliardsTable3D implements ITabletop3DGame {
       if (this.isPlayerHuman(this.state.turn)) this.autoAimNearest();
     }
     if (this.mp?.enabled && this.mp.isHost) {
-      this.mp.onPushState?.(serializeBilliardsState(this.state));
+      this.mp.onPushState?.(this.exportState());
     }
     this.callbacks.onHudChange();
     this.scheduleAiIfNeeded();
@@ -671,7 +672,7 @@ export class BilliardsTable3D implements ITabletop3DGame {
         this.autoAimNearest();
         this.callbacks.onPlaySfx?.('card_select');
         if (this.mp?.enabled && this.mp.isHost) {
-          this.mp.onPushState?.(serializeBilliardsState(this.state));
+          this.mp.onPushState?.(this.exportState());
         }
         this.callbacks.onHudChange();
       } else {
@@ -1125,7 +1126,7 @@ export class BilliardsTable3D implements ITabletop3DGame {
       this.state = createBilliardsState();
       this.syncVisualsImmediate();
       this.autoAimNearest();
-      if (this.mp?.enabled && this.mp.isHost) this.mp.onPushState?.(serializeBilliardsState(this.state));
+      if (this.mp?.enabled && this.mp.isHost) this.mp.onPushState?.(this.exportState());
       this.callbacks.onHudChange();
       this.scheduleAiIfNeeded();
     } else if (action === 'toggleAi' && !this.mp?.enabled) {
@@ -1142,30 +1143,46 @@ export class BilliardsTable3D implements ITabletop3DGame {
 
   public exportState(): unknown {
     return {
+      kind: 'billiards',
       ...(serializeBilliardsState(this.state) as object),
       _syncMeta: { matchSeq: this.matchSeq, startedAt: this.startedAt, endedAt: this.endedAt },
     };
   }
 
   public importState(snapshot: unknown): void {
-    const raw = snapshot as { _shot?: { angle: number; power: number; seq: number }; _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null } } | null;
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const raw = snapshot as {
+      kind?: string;
+      _shot?: { angle: number; power: number; seq: number };
+      _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null };
+    };
+    if (raw.kind && raw.kind !== 'billiards') return;
     const parsed = deserializeBilliardsState(snapshot);
     if (!parsed) return;
     this.clearAiTimer();
     const prevWinner = this.state.winner;
     this.state = parsed;
-    if (raw?._syncMeta) {
+    if (raw._syncMeta) {
       if (typeof raw._syncMeta.matchSeq === 'number') this.matchSeq = raw._syncMeta.matchSeq;
       if (typeof raw._syncMeta.startedAt === 'number') this.startedAt = raw._syncMeta.startedAt;
-      this.endedAt = raw._syncMeta.endedAt ?? this.endedAt;
+      this.endedAt = raw._syncMeta.endedAt === undefined ? (this.state.winner !== null ? (this.endedAt ?? Date.now()) : null) : raw._syncMeta.endedAt;
+    } else if (this.state.winner === null) {
+      this.endedAt = null;
     }
     this.rec = null;
     this.shotAnim = null;
     this.syncVisualsImmediate();
-    if (raw?._shot && raw._shot.seq !== this.lastSeenShotSeq) {
+    if (
+      raw._shot &&
+      typeof raw._shot.angle === 'number' &&
+      Number.isFinite(raw._shot.angle) &&
+      typeof raw._shot.power === 'number' &&
+      Number.isFinite(raw._shot.power) &&
+      raw._shot.seq !== this.lastSeenShotSeq
+    ) {
       // 客机本地复现房主这一杆（同一物理引擎，确定性一致）
       this.lastSeenShotSeq = raw._shot.seq;
-      const rec = strikeCue(this.state, raw._shot.angle, raw._shot.power);
+      const rec = strikeCue(this.state, raw._shot.angle, Math.min(1, Math.max(0.05, raw._shot.power)));
       if (rec) {
         this.rec = rec;
         this.acc = 0;
@@ -1182,13 +1199,17 @@ export class BilliardsTable3D implements ITabletop3DGame {
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
     if (!this.mp?.enabled || !this.mp.isHost) return;
+    if (!move || typeof move !== 'object') return;
     const m = move as { action?: string; angle?: number; power?: number; x?: number; z?: number };
-    if (m?.action === 'restart') {
-      this.performAction('restart');
+    if (m.action === 'restart') {
+      // 仅允许对局结束后由客机触发再来一局，防止对局中途恶意重置
+      if (this.state.phase === 'ended' || this.state.winner !== null) {
+        this.performAction('restart');
+      }
       return;
     }
     if (
-      m?.action === 'placeCue' &&
+      m.action === 'placeCue' &&
       this.state.phase === 'aiming' &&
       this.state.turn === fromSeat &&
       typeof m.x === 'number' &&
@@ -1198,7 +1219,7 @@ export class BilliardsTable3D implements ITabletop3DGame {
     ) {
       if (setCueBallPosition(this.state, m.x, m.z)) {
         this.syncVisualsImmediate();
-        this.mp.onPushState?.(serializeBilliardsState(this.state));
+        this.mp.onPushState?.(this.exportState());
         this.callbacks.onHudChange();
       }
       return;

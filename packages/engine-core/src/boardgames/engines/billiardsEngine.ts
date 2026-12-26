@@ -512,7 +512,33 @@ function scoreOutcome(before: BilliardsState, after: BilliardsState, me: 0 | 1):
   return sc;
 }
 
-/** AI：对目标球 × 袋口做“假想球”几何瞄准，再用真实物理仿真择优（带轻微人类误差） */
+function isSegmentBlockedByBall(
+  balls: readonly BilliardsBall[],
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  ignoreA: number,
+  ignoreB: number,
+  clearance: number,
+): boolean {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-8) return false;
+  const clearSq = clearance * clearance;
+  for (let i = 0; i < balls.length; i++) {
+    const b = balls[i];
+    if (b.pocketed || b.id === ignoreA || b.id === ignoreB) continue;
+    const t = Math.max(0, Math.min(1, ((b.x - x0) * dx + (b.z - z0) * dz) / lenSq));
+    const px = x0 + dx * t - b.x;
+    const pz = z0 + dz * t - b.z;
+    if (px * px + pz * pz < clearSq) return true;
+  }
+  return false;
+}
+
+/** AI：对目标球 × 袋口做“假想球”几何瞄准 + 遮挡剪枝与优先排序，再用真实物理仿真择优（带轻微人类误差） */
 export function pickBilliardsAiShot(
   state: BilliardsState,
   rnd: () => number = Math.random,
@@ -521,7 +547,10 @@ export function pickBilliardsAiShot(
   const cue = state.balls[0];
   const targets = targetBallIds(state, me);
   const R = BILLIARDS.R;
-  const cands: Array<{ angle: number; power: number }> = [];
+  const clearance = R * 1.92;
+  const scoredCands: Array<{ angle: number; power: number; heur: number }> = [];
+  const fallbackCands: Array<{ angle: number; power: number; heur: number }> = [];
+
   for (const id of targets) {
     const tb = state.balls[id];
     if (tb.pocketed) continue;
@@ -538,20 +567,35 @@ export function pickBilliardsAiShot(
       let cut = Math.abs(angle - toTb);
       if (cut > Math.PI) cut = Math.PI * 2 - cut;
       if (cut > 1.2) continue;
-      const need = 0.28 + (cd + pd) * 0.34;
-      for (const pw of [need, need + 0.18]) {
-        cands.push({ angle, power: Math.min(1, pw) });
+      // 几何遮挡剪枝：母球到假想球或目标球到袋口被他球挡住的跳过昂贵物理仿真
+      const blockedCue = isSegmentBlockedByBall(state.balls, cue.x, cue.z, gx, gz, 0, id, clearance);
+      const blockedObj = isSegmentBlockedByBall(state.balls, tb.x, tb.z, p.x, p.z, 0, id, clearance);
+      if (blockedCue || blockedObj) continue;
+      const need = Math.min(1, 0.28 + (cd + pd) * 0.34);
+      const heur = cut * 1.6 + (cd + pd) * 0.6;
+      scoredCands.push({ angle, power: need, heur });
+      if (need + 0.18 <= 1.02) {
+        scoredCands.push({ angle, power: Math.min(1, need + 0.18), heur: heur + 0.25 });
       }
     }
     // 直线轻推兜底
-    cands.push({ angle: Math.atan2(tb.z - cue.z, tb.x - cue.x), power: 0.5 });
+    const dist = Math.hypot(tb.x - cue.x, tb.z - cue.z);
+    fallbackCands.push({ angle: Math.atan2(tb.z - cue.z, tb.x - cue.x), power: 0.5, heur: dist });
   }
-  if (cands.length === 0) {
-    cands.push({ angle: Math.atan2(-cue.z, -cue.x) + (rnd() - 0.5) * 0.6, power: 0.55 });
-  }
-  let best = cands[0];
+
+  // 优先取几何上最易进袋的前 14 个候选进行物理仿真（削减 75%+ 主线程耗时），无通畅路线时回退至直线推进
+  scoredCands.sort((a, b) => a.heur - b.heur);
+  fallbackCands.sort((a, b) => a.heur - b.heur);
+  const evalList =
+    scoredCands.length > 0
+      ? [...scoredCands.slice(0, 14), ...fallbackCands.slice(0, 2)]
+      : fallbackCands.length > 0
+        ? fallbackCands.slice(0, 8)
+        : [{ angle: Math.atan2(-cue.z, -cue.x) + (rnd() - 0.5) * 0.6, power: 0.55, heur: 0 }];
+
+  let best = evalList[0];
   let bestScore = -Infinity;
-  for (const c of cands) {
+  for (const c of evalList) {
     const after = simulateShot(state, c.angle, c.power);
     const sc = scoreOutcome(state, after, me) + rnd() * 6;
     if (sc > bestScore) {

@@ -459,7 +459,12 @@ export function bakeStaticBatches(root: THREE.Object3D, cellSize = 256): { merge
     const disposedGeos = new Set<THREE.BufferGeometry>();
     for (const mesh of meshesToRemove) {
       mesh.parent?.remove(mesh);
-      if (mesh.geometry && !keptGeos.has(mesh.geometry) && !disposedGeos.has(mesh.geometry)) {
+      if (
+        mesh.geometry &&
+        !(mesh.geometry.userData as { keepAlive?: boolean } | undefined)?.keepAlive &&
+        !keptGeos.has(mesh.geometry) &&
+        !disposedGeos.has(mesh.geometry)
+      ) {
         disposedGeos.add(mesh.geometry);
         mesh.geometry.dispose();
       }
@@ -650,7 +655,12 @@ export async function bakeStaticBatchesAsync(
     const disposedGeos = new Set<THREE.BufferGeometry>();
     for (const mesh of meshesToRemove) {
       mesh.parent?.remove(mesh);
-      if (mesh.geometry && !keptGeos.has(mesh.geometry) && !disposedGeos.has(mesh.geometry)) {
+      if (
+        mesh.geometry &&
+        !(mesh.geometry.userData as { keepAlive?: boolean } | undefined)?.keepAlive &&
+        !keptGeos.has(mesh.geometry) &&
+        !disposedGeos.has(mesh.geometry)
+      ) {
         disposedGeos.add(mesh.geometry);
         mesh.geometry.dispose();
       }

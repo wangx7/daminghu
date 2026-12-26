@@ -21,6 +21,9 @@ export function disposeObject3D(
 
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
+    if ((mesh as unknown as THREE.InstancedMesh).isInstancedMesh) {
+      (mesh as unknown as THREE.InstancedMesh).dispose();
+    }
     if (
       mesh.geometry &&
       !seenGeos.has(mesh.geometry) &&

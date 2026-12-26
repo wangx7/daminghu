@@ -1,5 +1,5 @@
 import { BOARD_GAME_CATALOG, BOARD_GAME_MAP, type BoardGameKind } from './boardgames';
-import type { MatchRankingEntry, MatchResultSummary, RoomMode } from './multiplayer';
+import type { MatchRankingEntry, MatchResultSummary, RoomMember, RoomMode } from './multiplayer';
 import type { SkinId, TeamId, VehicleMode } from './skins';
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -29,9 +29,21 @@ export const VALID_VEHICLES = new Set<VehicleMode>([
 export const VALID_BOARD_GAMES = new Set<BoardGameKind>(BOARD_GAME_CATALOG.map((g) => g.id));
 
 export function generateRoomCode(): string {
+  const len = 6;
+  const alphabetLen = ROOM_CODE_ALPHABET.length;
+  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto;
+  if (cryptoObj?.getRandomValues) {
+    const bytes = new Uint8Array(len);
+    cryptoObj.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < len; i++) {
+      out += ROOM_CODE_ALPHABET[(bytes[i] ?? 0) % alphabetLen];
+    }
+    return out;
+  }
   let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+  for (let i = 0; i < len; i++) {
+    out += ROOM_CODE_ALPHABET[Math.floor(Math.random() * alphabetLen)];
   }
   return out;
 }
@@ -61,6 +73,20 @@ export function getVehicleCnName(v: VehicleMode): string {
 export function getMaxSeatsForBoardGame(game: BoardGameKind | null): number {
   if (!game) return 6;
   return BOARD_GAME_MAP[game]?.maxPlayers ?? 6;
+}
+
+/**
+ * 确定性房主接班人选举：优先按入房顺序（members 数组序）选取首位在线真人非房主成员；
+ * 保证全房间各客机在原房主突发断线时独立算出完全一致的新房主，避免脑裂。
+ */
+export function selectHostMigrationSuccessor(members: readonly RoomMember[]): RoomMember | null {
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    if (m && !m.isHost && !m.isBot) {
+      return m;
+    }
+  }
+  return null;
 }
 
 /**

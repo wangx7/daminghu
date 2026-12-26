@@ -56,6 +56,7 @@ export interface GameEnvironmentHost {
   room: P2PRoomClient;
   boundUnlockAudio(): void;
   syncBgmScene(): void;
+  prepareForTeleport?(): void;
   renderSingleFrame(): void;
   emitHud(force?: boolean): void;
   onNotice?: (title: string, body: string) => void;
@@ -123,7 +124,7 @@ export function applyEnvSeasonSnow(host: GameEnvironmentHost, season: SeasonKey)
 export function setEnvSeason(
   host: GameEnvironmentHost,
   season: SeasonKey,
-  opts?: { keepPreset?: boolean; keepWeather?: boolean },
+  opts?: { keepPreset?: boolean; keepWeather?: boolean; silent?: boolean; targetSnowfall?: boolean },
 ): SeasonKey {
   const idx = SEASONS_LIST.indexOf(season);
   if (idx < 0) return SEASONS_LIST[host.seasonIdx];
@@ -147,26 +148,34 @@ export function setEnvSeason(
     host.player.velY = 4.2;
     host.player.onGround = false;
   }
-  host.world.setSeason(season, host.player.pos.x, host.player.pos.z);
-  host.world.setSnowfall?.(
-    season === 'winter' && (host.weatherKey === 'light_snow' || host.weatherKey === 'heavy_snow'),
-    host.player.pos.x,
-    host.player.pos.z,
-  );
+  const wantSnowfall =
+    opts?.targetSnowfall !== undefined
+      ? opts.targetSnowfall
+      : season === 'winter' && (host.weatherKey === 'light_snow' || host.weatherKey === 'heavy_snow');
+  if (typeof host.world.setSeasonAndSnowfall === 'function') {
+    host.world.setSeasonAndSnowfall(season, wantSnowfall, host.player.pos.x, host.player.pos.z);
+  } else {
+    host.world.setSeason(season, host.player.pos.x, host.player.pos.z);
+    host.world.setSnowfall?.(wantSnowfall, host.player.pos.x, host.player.pos.z);
+  }
   host.vegetation.setSeason(season);
   host.weather.setSeason(season);
-  host.sky.syncAstronomy({ season, liveAstronomy: host.liveEnvironment });
+  if (!opts?.silent) {
+    host.sky.syncAstronomy({ season, liveAstronomy: host.liveEnvironment });
+  }
   applyEnvSeasonSnow(host, season);
   host.sky.invalidateShadow();
-  if (host.renderPaused) host.renderSingleFrame();
-  host.emitHud();
+  if (!opts?.silent) {
+    if (host.renderPaused) host.renderSingleFrame();
+    host.emitHud();
+  }
   return season;
 }
 
 export function setEnvTimeMode(
   host: GameEnvironmentHost,
   mode: TimePeriodKey,
-  opts?: { keepPreset?: boolean },
+  opts?: { keepPreset?: boolean; silent?: boolean },
 ): string {
   if (!opts?.keepPreset) {
     host.activeScenePresetId = null;
@@ -177,10 +186,12 @@ export function setEnvTimeMode(
   if (!host.chaoranFireworks.active && !host.minghuShow.active) {
     host.sky.setChaoranLit(activity.defaultChaoranLit);
   }
-  syncEnvSpringLakeSteam(host);
-  host.syncBgmScene();
-  if (host.renderPaused) host.renderSingleFrame();
-  host.emitHud();
+  if (!opts?.silent) {
+    syncEnvSpringLakeSteam(host);
+    host.syncBgmScene();
+    if (host.renderPaused) host.renderSingleFrame();
+    host.emitHud();
+  }
   return host.sky.getModeName();
 }
 
@@ -203,22 +214,28 @@ export function cycleEnvTime(host: GameEnvironmentHost): string {
 export function setEnvWeather(
   host: GameEnvironmentHost,
   weather: WeatherKey,
-  opts?: { keepPreset?: boolean },
+  opts?: { keepPreset?: boolean; silent?: boolean },
 ): WeatherKey {
   if (!opts?.keepPreset) {
     host.activeScenePresetId = null;
     host.liveEnvironment = false;
   }
+  const wantSnowfall = weather === 'light_snow' || weather === 'heavy_snow';
   const targetSeason = resolveSeasonForWeather(SEASONS_LIST[host.seasonIdx], weather);
   if (targetSeason !== SEASONS_LIST[host.seasonIdx]) {
-    setEnvSeason(host, targetSeason, { keepPreset: true, keepWeather: true });
+    setEnvSeason(host, targetSeason, {
+      keepPreset: true,
+      keepWeather: true,
+      silent: opts?.silent,
+      targetSnowfall: wantSnowfall,
+    });
   }
   host.weatherKey = weather;
   host.weather.setWeather(weather);
   host.sky.setWeather(weather);
   host.sound.setWeather(weather);
   host.world.setSnowfall?.(
-    weather === 'light_snow' || weather === 'heavy_snow',
+    wantSnowfall,
     host.player.pos.x,
     host.player.pos.z,
   );
@@ -229,9 +246,11 @@ export function setEnvWeather(
   if (host.voxelMat) {
     host.voxelMat.roughness = weather === 'thunderstorm' ? 0.62 : weather === 'light_rain' ? 0.72 : 0.88;
   }
-  syncEnvSpringLakeSteam(host);
-  if (host.renderPaused) host.renderSingleFrame();
-  host.emitHud();
+  if (!opts?.silent) {
+    syncEnvSpringLakeSteam(host);
+    if (host.renderPaused) host.renderSingleFrame();
+    host.emitHud();
+  }
   return weather;
 }
 
@@ -288,9 +307,10 @@ export function applyEnvScenePreset(host: GameEnvironmentHost, presetId: string)
   host.liveEnvironment = false;
   host.manualMoonPhase = preset.moonPhase ?? null;
 
-  setEnvSeason(host, preset.season, { keepPreset: true, keepWeather: true });
-  setEnvTimeMode(host, preset.timePeriod, { keepPreset: true });
-  setEnvWeather(host, preset.weather, { keepPreset: true });
+  const wantSnowfall = preset.season === 'winter' && (preset.weather === 'light_snow' || preset.weather === 'heavy_snow');
+  setEnvSeason(host, preset.season, { keepPreset: true, keepWeather: true, silent: true, targetSnowfall: wantSnowfall });
+  setEnvTimeMode(host, preset.timePeriod, { keepPreset: true, silent: true });
+  setEnvWeather(host, preset.weather, { keepPreset: true, silent: true });
   applyEnvFestivalMoonAndOverlay(host, preset.festival);
   host.sky.setChaoranLit(preset.chaoranLit);
   syncEnvSpringLakeSteam(host);
@@ -311,12 +331,11 @@ export function resetEnvToLive(host: GameEnvironmentHost): void {
   const livePeriod = detectCurrentTimePeriod(now);
   const liveFestival = detectCurrentFestival(now);
 
-  setEnvSeason(host, liveSeason, { keepPreset: true, keepWeather: true });
+  setEnvSeason(host, liveSeason, { keepPreset: true, keepWeather: true, silent: true, targetSnowfall: false });
   host.weatherKey = 'clear';
   host.weather.setWeather('clear');
   host.sky.setWeather('clear');
   host.sound.setWeather('clear');
-  host.world.setSnowfall?.(false, host.player.pos.x, host.player.pos.z);
   if (host.voxelMat) host.voxelMat.roughness = 0.88;
   host.sky.setMode(livePeriod, { preserveLive: true, season: liveSeason, date: now });
   applyEnvFestivalMoonAndOverlay(host, liveFestival);
@@ -359,6 +378,7 @@ export function toggleEnvChaoranFireworks(host: GameEnvironmentHost): boolean {
     if (
       Math.hypot(host.player.pos.x - CHAORAN_FIREWORKS_VIEW.x, host.player.pos.z - CHAORAN_FIREWORKS_VIEW.z) > 150
     ) {
+      host.prepareForTeleport?.();
       host.player.teleport(CHAORAN_FIREWORKS_VIEW.x, CHAORAN_FIREWORKS_VIEW.z, CHAORAN_FIREWORKS_VIEW.yaw);
       host.world.primeAround(512, -70, 3);
     }
@@ -384,6 +404,7 @@ export function toggleEnvMinghuShow(host: GameEnvironmentHost): boolean {
     host.sky.setChaoranLit(true);
     syncEnvSpringLakeSteam(host);
     if (Math.hypot(host.player.pos.x - MINGHU_SHOW_VIEW_POSE.x, host.player.pos.z - MINGHU_SHOW_VIEW_POSE.z) > 160) {
+      host.prepareForTeleport?.();
       host.player.teleport(MINGHU_SHOW_VIEW_POSE.x, MINGHU_SHOW_VIEW_POSE.z, MINGHU_SHOW_VIEW_POSE.yaw);
       host.world.primeAround(MINGHU_SHOW_VIEW_POSE.x, MINGHU_SHOW_VIEW_POSE.z + 50, 3);
     }

@@ -32,6 +32,11 @@ export class MinghuShow {
     this.active = false;
     this.time = 0;
     this.liftProgress = 0;
+    this.screenDrawAcc = 0;
+    this._lastShowTime = 0;
+    this._pausedByVisibility = false;
+    this._onVisibilityChange = null;
+    this.videoTex = null;
 
     // 常驻实体层（北岸观演看台 + 停泊在湖面的演艺主船与副船，白天夜晚均可见）
     this.permanentGroup = new THREE.Group();
@@ -64,6 +69,21 @@ export class MinghuShow {
         this.showAudioPlaying = false;
       });
       this.showAudio = audio;
+      if (typeof document !== 'undefined') {
+        this._onVisibilityChange = () => {
+          if (!this.showAudio) return;
+          if (document.hidden) {
+            if (!this.showAudio.paused) {
+              this._pausedByVisibility = true;
+              this.showAudio.pause();
+            }
+          } else if (this._pausedByVisibility && this.active) {
+            this._pausedByVisibility = false;
+            this.showAudio.play().catch(() => {});
+          }
+        };
+        document.addEventListener('visibilitychange', this._onVisibilityChange);
+      }
     }
 
     // Web Audio 古风五声音阶合成器（仅在实景原声不可用时作为兜底）
@@ -765,8 +785,10 @@ export class MinghuShow {
     vid.playsInline = true;
     vid.crossOrigin = 'anonymous';
     vid.addEventListener('canplay', () => {
+      this.videoTex?.dispose?.();
       const vTex = new THREE.VideoTexture(vid);
       vTex.colorSpace = THREE.SRGBColorSpace;
+      this.videoTex = vTex;
       this.waterScreenUniforms.uMap.value = vTex;
       this.boatUniforms.uMap.value = vTex;
       this.videoReady = true;
@@ -1669,6 +1691,12 @@ export class MinghuShow {
       this.showAudioPlaying = false;
     } else {
       this.time = 0;
+      this._lastShowTime = 0;
+      this.liftProgress = 0;
+      this.nextNoteTime = 0;
+      this.nextBurst = 0.6;
+      this.screenDrawAcc = 0;
+      this._pausedByVisibility = false;
       if (this.videoEl) this.videoEl.play().catch(() => {});
       if (this.showAudio) {
         this.showAudio.currentTime = 0;
@@ -1682,7 +1710,7 @@ export class MinghuShow {
     return this.active;
   }
 
-  update(dt, t) {
+  update(dt, t, focusPos = null) {
     // 演艺主船与副船常驻湖面，随水波轻柔起伏
     const bob = Math.sin(t * 1.4) * 0.14;
     this.mainBoat.position.y = 0.1 + bob;
@@ -1693,6 +1721,7 @@ export class MinghuShow {
     if (!this.active) return;
 
     // 同步全局静音开关，并以实景原声音轨作为精准舞美主时钟
+    const prevTime = this._lastShowTime;
     if (this.showAudio) {
       if (this.sound) this.showAudio.muted = !this.sound.enabled;
       if (this.showAudioPlaying && !this.showAudio.paused && Number.isFinite(this.showAudio.currentTime)) {
@@ -1703,6 +1732,12 @@ export class MinghuShow {
     } else {
       this.time += dt;
     }
+    // 音轨循环回绕至 0s 时重置烟花与合成音轨游标，防止二周目烟花停摆
+    if (this.time + 1.0 < prevTime) {
+      this.nextBurst = this.time + 0.6;
+      this.nextNoteTime = this.time;
+    }
+    this._lastShowTime = this.time;
 
     const ch = this._getChapter(this.time);
     const isFinale = ch.idx === 4;
@@ -1802,9 +1837,14 @@ export class MinghuShow {
       l.mat.uniforms.uColor.value.lerp(this._colC, lerpRate);
     }
 
-    // 6. 水幕与大船投影屏实时绘制（15fps 流畅动画，降低 38% Canvas2D 纹理上传带宽）
-    if (Math.floor(this.time * 15) !== Math.floor((this.time - dt) * 15)) {
-      this._drawScreens(this.time);
+    // 6. 水幕与大船投影屏实时绘制（使用独立累加器精准 15fps，避开音频时钟量化抖动；超 460m 距离暂停重绘）
+    const withinDrawDist = !focusPos || Math.hypot(focusPos.x - SHOW_CENTER.x, focusPos.z - SHOW_CENTER.z) <= 460;
+    this.screenDrawAcc += dt;
+    if (this.screenDrawAcc >= 1 / 15) {
+      this.screenDrawAcc %= (1 / 15);
+      if (withinDrawDist) {
+        this._drawScreens(this.time);
+      }
     }
 
     // 7. 仅当实景原声未播放时，启用古风五声合成伴奏兜底
@@ -1841,6 +1881,10 @@ export class MinghuShow {
 
   dispose() {
     this.active = false;
+    if (this._onVisibilityChange && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+      this._onVisibilityChange = null;
+    }
     if (this.showAudio) {
       try {
         this.showAudio.pause();
@@ -1869,6 +1913,7 @@ export class MinghuShow {
     this.scene.remove(this.permanentGroup);
     if (this.fwBits?.mesh) {
       this.scene.remove(this.fwBits.mesh);
+      this.fwBits.mesh.dispose?.();
       this.fwBits.mesh.geometry?.dispose?.();
       this.fwBits.mesh.material?.dispose?.();
     }

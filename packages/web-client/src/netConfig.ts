@@ -15,32 +15,50 @@ export interface P2PDiagnosticResult {
   severity: 'good' | 'warn' | 'bad';
 }
 
-function sanitizeIceServers(raw: unknown): NonNullable<P2PNetworkOptions['iceServers']> | undefined {
+const VALID_ICE_URI_RE = /^(?:stuns?:|turns?:)[^\s]{3,240}$/i;
+const VALID_PEER_HOST_RE = /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*|\[[0-9a-fA-F:]+\])$/;
+const VALID_PEER_PATH_RE = /^\/[a-zA-Z0-9._/-]{0,120}$/;
+
+export function sanitizeIceServers(raw: unknown): NonNullable<P2PNetworkOptions['iceServers']> | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const valid = raw.filter((item): item is NonNullable<P2PNetworkOptions['iceServers']>[number] => {
-    if (!item || typeof item !== 'object') return false;
-    const urls = (item as { urls?: unknown }).urls;
-    if (typeof urls === 'string') return urls.trim().length > 0;
-    return (
-      Array.isArray(urls) &&
-      urls.length > 0 &&
-      urls.every((u) => typeof u === 'string' && u.trim().length > 0)
-    );
-  });
+  const valid: NonNullable<P2PNetworkOptions['iceServers']> = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as { urls?: unknown; username?: unknown; credential?: unknown };
+    const urls = obj.urls;
+    let cleanUrls: string | string[] | null = null;
+    if (typeof urls === 'string') {
+      const trimmed = urls.trim();
+      if (VALID_ICE_URI_RE.test(trimmed)) cleanUrls = trimmed;
+    } else if (Array.isArray(urls) && urls.length > 0) {
+      const arr = urls
+        .filter((u): u is string => typeof u === 'string' && VALID_ICE_URI_RE.test(u.trim()))
+        .map((u) => u.trim());
+      if (arr.length > 0) cleanUrls = arr;
+    }
+    if (!cleanUrls) continue;
+    const entry: NonNullable<P2PNetworkOptions['iceServers']>[number] = { urls: cleanUrls };
+    if (typeof obj.username === 'string' && obj.username.length <= 256) entry.username = obj.username;
+    if (typeof obj.credential === 'string' && obj.credential.length <= 256) entry.credential = obj.credential;
+    valid.push(entry);
+    if (valid.length >= 8) break;
+  }
   return valid.length > 0 ? valid : undefined;
 }
 
-function sanitizePeerServer(raw: unknown): P2PNetworkOptions['peerServer'] | undefined {
+export function sanitizePeerServer(raw: unknown): P2PNetworkOptions['peerServer'] | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
   const host = typeof obj.host === 'string' ? obj.host.trim() : '';
-  if (!host || host.length > 160 || /\s/.test(host)) return undefined;
+  if (!host || host.length > 160 || !VALID_PEER_HOST_RE.test(host)) return undefined;
   const rawPort = obj.port;
   const portNum = typeof rawPort === 'number' ? rawPort : typeof rawPort === 'string' && rawPort.trim() ? Number(rawPort) : undefined;
   const port = portNum !== undefined && Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : undefined;
-  const path = typeof obj.path === 'string' && obj.path.trim() ? obj.path.trim() : undefined;
+  const rawPath = typeof obj.path === 'string' ? obj.path.trim() : '';
+  const normPath = rawPath ? (rawPath.startsWith('/') ? rawPath : `/${rawPath}`) : undefined;
+  if (normPath && (!VALID_PEER_PATH_RE.test(normPath) || normPath.includes('..'))) return undefined;
   const secure = typeof obj.secure === 'boolean' ? obj.secure : undefined;
-  return { host, port, path, secure };
+  return { host, port, path: normPath, secure };
 }
 
 export function getEnvP2PNetworkOptions(): P2PNetworkOptions {
@@ -109,11 +127,18 @@ export function getUrlPeerServerOverride(): P2PNetworkOptions['peerServer'] | un
     const rawPort = params.get('pp')?.trim();
     const rawPath = params.get('pa')?.trim();
     const rawSecure = params.get('ps')?.trim();
+    const isHttpsPage = window.location.protocol === 'https:';
+    const parsedSecure =
+      rawSecure === '1' || rawSecure === 'true'
+        ? true
+        : rawSecure === '0' || rawSecure === 'false'
+          ? (isHttpsPage ? true : false)
+          : undefined;
     return sanitizePeerServer({
       host,
       port: rawPort ? Number(rawPort) : undefined,
       path: rawPath || undefined,
-      secure: rawSecure === '1' || rawSecure === 'true' ? true : rawSecure === '0' || rawSecure === 'false' ? false : undefined,
+      secure: parsedSecure,
     });
   } catch {
     return undefined;

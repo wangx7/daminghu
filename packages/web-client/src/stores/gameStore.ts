@@ -155,6 +155,8 @@ export const useGameStore = defineStore('game', () => {
   });
 
   const landmarks = shallowRef<LandmarkSummary[]>([]);
+  // 独立低频画质状态，避免 App.vue 因 15Hz store.hud 引用替换被全量重渲染
+  const quality = ref<HudSnapshot['quality']>('high');
   const homeOpen = ref(true);
   const garageOpen = ref(false);
   const garageTab = ref<GarageTab>('modes');
@@ -370,10 +372,27 @@ export const useGameStore = defineStore('game', () => {
 
   function updateHud(snapshot: HudSnapshot) {
     hud.value = snapshot;
-    const prevSet = new Set(visitedLandmarks.value);
-    const newlyVisited = snapshot.visitedIds.filter((id) => !prevSet.has(id));
+    if (quality.value !== snapshot.quality) {
+      quality.value = snapshot.quality;
+    }
+    const incoming = snapshot.visitedIds;
+    if (incoming.length === 0) return;
+    const current = visitedLandmarks.value;
+    // O(1) 快速短路：打卡数量未增且末项一致时跳过每帧 15Hz 的 Set 分配与过滤
+    if (incoming.length <= current.length && current.includes(incoming[incoming.length - 1])) {
+      let allPresent = true;
+      for (let i = 0; i < incoming.length; i++) {
+        if (!current.includes(incoming[i])) {
+          allPresent = false;
+          break;
+        }
+      }
+      if (allPresent) return;
+    }
+    const prevSet = new Set(current);
+    const newlyVisited = incoming.filter((id) => !prevSet.has(id));
     if (newlyVisited.length > 0) {
-      visitedLandmarks.value = Array.from(new Set([...visitedLandmarks.value, ...newlyVisited]));
+      visitedLandmarks.value = Array.from(new Set([...current, ...newlyVisited]));
       setLastLandmark(newlyVisited[newlyVisited.length - 1]);
       persistUnlocks();
     }
@@ -398,6 +417,7 @@ export const useGameStore = defineStore('game', () => {
 
   return {
     hud,
+    quality,
     landmarks,
     homeOpen,
     garageOpen,

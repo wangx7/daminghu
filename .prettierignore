@@ -1,0 +1,8 @@
+dist/
+node_modules/
+pnpm-lock.yaml
+test-results/
+playwright-report/
+packages/web-client/public/assets/
+packages/engine-core/src/legacy/osm_data.js
+docs/

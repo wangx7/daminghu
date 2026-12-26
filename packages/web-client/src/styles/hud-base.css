@@ -20,8 +20,14 @@ html,body,#app {
   overflow:hidden;
   touch-action:none;
   background:var(--paper);
+  animation:none;
   color:var(--ink);
   font-family:var(--font-ui)
+}
+
+:where(button, [href], input, select, textarea, [tabindex]):focus-visible {
+  outline:2px solid #2563eb;
+  outline-offset:2px
 }
 
 .game-stage {
@@ -1167,7 +1173,6 @@ input[type=range]::-moz-range-thumb {
   font-weight:800;
   box-shadow:inset 0 2px 0 #ff8c82, inset 0 -3px 0 #a3261f, 0 3px 0 #1e293b;
   font-size:var(--fs-s);
-  font-weight:500;
   cursor:pointer
 }
 
@@ -2808,7 +2813,24 @@ input[type=range]::-moz-range-thumb {
   
 }
 
-.game-stage.quality-low .modal-backdrop,.game-stage.quality-medium .modal-backdrop,.game-stage.quality-low .menu-backdrop,.game-stage.quality-medium .menu-backdrop{
+.game-stage.quality-low .modal-backdrop,
+.game-stage.quality-medium .modal-backdrop,
+.game-stage.quality-low .menu-backdrop,
+.game-stage.quality-medium .menu-backdrop,
+.game-stage.quality-low .match-line,
+.game-stage.quality-medium .match-line,
+.game-stage.quality-low .kill-item,
+.game-stage.quality-medium .kill-item,
+.game-stage.quality-low .chat-feed-item,
+.game-stage.quality-medium .chat-feed-item,
+.game-stage.quality-low .context-prompt,
+.game-stage.quality-medium .context-prompt,
+.game-stage.quality-low .ride-control-bar,
+.game-stage.quality-medium .ride-control-bar,
+.game-stage.quality-low .fp-compass-pill,
+.game-stage.quality-medium .fp-compass-pill,
+.game-stage.quality-low .tt-cue-rail,
+.game-stage.quality-medium .tt-cue-rail {
   backdrop-filter:none!important;
   -webkit-backdrop-filter:none!important
 }
@@ -3498,6 +3520,8 @@ input[type=range]::-moz-range-thumb {
   border-radius: 10px;
   border: 2px solid #1e293b;
   background: rgba(255, 253, 247, 0.94);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: #0f172a;
   font-weight: 800;
   box-shadow:

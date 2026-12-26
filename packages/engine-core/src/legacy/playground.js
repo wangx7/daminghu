@@ -938,19 +938,20 @@ function buildRollerCoaster(solidMat, glowMat, collider, snowMeshes) {
       speed: Number(state.speed.toFixed(2)),
     }),
     applySyncedState(st) {
-      if (!st) return;
+      if (!st || typeof st !== 'object') return;
       state.phase = st.phase === 'running' ? 'running' : 'boarding';
-      state.phaseTime = st.phaseTime ?? 0;
+      state.phaseTime = Number.isFinite(st.phaseTime) ? Math.max(0, st.phaseTime) : 0;
       if (state.phase === 'boarding') {
         state.trackDist = 0;
         state.speed = 0;
       } else {
-        let diff = (st.trackDist ?? 0) - state.trackDist;
+        const targetDist = Number.isFinite(st.trackDist) ? st.trackDist : state.trackDist;
+        let diff = targetDist - state.trackDist;
         const half = spline.total * 0.5;
         if (diff > half) diff -= spline.total;
         if (diff < -half) diff += spline.total;
-        state.trackDist = (state.trackDist + diff * 0.5 + spline.total) % spline.total;
-        state.speed = st.speed ?? 12;
+        state.trackDist = ((state.trackDist + diff * 0.5) % spline.total + spline.total) % spline.total;
+        state.speed = Number.isFinite(st.speed) ? Math.max(0, Math.min(80, st.speed)) : 12;
       }
       positionCars();
     },

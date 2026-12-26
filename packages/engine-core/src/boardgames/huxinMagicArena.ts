@@ -583,6 +583,8 @@ export class HuxinMagicArena {
   public leaveTableSession(keepBoardForMultiplayer = false) {
     this.stage = 'idle';
     this.pendingStartGame = null;
+    this.loadingKind = null;
+    this.loadingError = null;
     this.camInit = false;
     this.seatCameraYawOffset = 0;
     if (!keepBoardForMultiplayer) {
@@ -603,6 +605,8 @@ export class HuxinMagicArena {
     this.applyStoolLayout('hex6');
     this.seatCameraYawOffset = 0;
     this.pendingStartGame = null;
+    this.loadingKind = null;
+    this.loadingError = null;
     this.stage = 'cube';
     this.resetCameraPose();
     this.magicCube.root.visible = true;
@@ -921,9 +925,13 @@ export class HuxinMagicArena {
         this.loadingError = error instanceof Error ? error.message : '游戏资源加载失败';
         this.loadingLabel = '桌面加载失败，请返回选局后重试';
         this.pendingStartGame = null;
-        this.stage = 'cube';
+        this.loadingKind = null;
         this.transforming = false;
         this.magicCube.root.visible = true;
+        // 仅当玩家当前在棋桌会话内时回退魔方态，后台房主漫游中不劫持其镜头
+        if (this.stage !== 'idle') {
+          this.stage = 'cube';
+        }
         this.emitHudSnapshot();
       }
       throw error;
@@ -1073,7 +1081,8 @@ export class HuxinMagicArena {
     this.tableAuraMat.color.setHex(primaryHex);
     this.sweepGroup.visible = true;
 
-    for (const [k, tg] of this.themeGroups.entries()) {
+    // 仅保留当前激活主题，及时释放已退出的全息主题网格与精灵贴图显存
+    for (const [k, tg] of Array.from(this.themeGroups.entries())) {
       if (k === kind) {
         tg.visible = true;
         for (const ch of tg.children) {
@@ -1081,7 +1090,10 @@ export class HuxinMagicArena {
           ch.scale.copy(baseScale).multiplyScalar(0.001);
         }
       } else {
-        tg.visible = false;
+        this.group.remove(tg);
+        disposeObject3D(tg, { disposeTextures: true });
+        this.themeGroups.delete(k);
+        this.themeOrbiters.delete(k);
       }
     }
     this.activeTheme = kind;
@@ -1456,6 +1468,7 @@ export class HuxinMagicArena {
     this.disposed = true;
     this.mountGen++;
     this.clearActiveGame3D();
+    this.settlementStage.dispose();
     this.group.parent?.remove(this.group);
     disposeObject3D(this.group, { disposeTextures: true });
     this.themeGroups.clear();

@@ -704,12 +704,13 @@ function updateJoyKnob(clientX: number, clientY: number) {
 }
 
 function onJoyDown(e: PointerEvent) {
-  if (isPassiveRide.value) return;
+  if (isPassiveRide.value || isModalBlockingInput()) return;
   if (e.pointerType !== 'touch' && e.button !== 0) return;
+  const el = e.currentTarget as HTMLElement | null;
+  // 若左手已按住摇杆，放行第二指冒泡至画布旋转视角，避免左下热区吞噬第二指
+  if (!el || joyPointerId !== null) return;
   e.stopPropagation();
   e.preventDefault();
-  const el = e.currentTarget as HTMLElement | null;
-  if (!el || joyPointerId !== null) return;
   try {
     el.setPointerCapture(e.pointerId);
   } catch {
@@ -764,28 +765,39 @@ function resetJoy(e?: PointerEvent) {
 
 // ===== 右侧按钮按压、长按与拖动瞄准 =====
 const held = reactive<Record<string, boolean>>({});
+const holdPointerIds = new Map<string, number>();
+let jumpPointerId: number | null = null;
 let firePointerId: number | null = null;
 let fireLastPos = { x: 0, y: 0 };
 
 function setHold(code: string, down: boolean, e?: PointerEvent) {
+  if (down && isModalBlockingInput()) return;
   if (e) {
+    if (!down && holdPointerIds.has(code) && holdPointerIds.get(code) !== e.pointerId) return;
     e.stopPropagation();
     e.preventDefault();
     if (down) {
+      holdPointerIds.set(code, e.pointerId);
       try {
         (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
       } catch {
         // ignore
       }
+    } else {
+      holdPointerIds.delete(code);
     }
+  } else if (!down) {
+    holdPointerIds.delete(code);
   }
   held[code] = down;
   props.game?.setVirtualKey(code, down);
 }
 
 function onJumpDown(e: PointerEvent) {
+  if (isModalBlockingInput()) return;
   e.stopPropagation();
   e.preventDefault();
+  jumpPointerId = e.pointerId;
   try {
     (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
   } catch {
@@ -799,6 +811,8 @@ function onJumpDown(e: PointerEvent) {
 }
 
 function onJumpUp(e: PointerEvent) {
+  if (jumpPointerId !== null && e.pointerId !== jumpPointerId) return;
+  jumpPointerId = null;
   e.stopPropagation();
   if (held.Space) {
     held.Space = false;
@@ -807,6 +821,7 @@ function onJumpUp(e: PointerEvent) {
 }
 
 function onFireDown(e: PointerEvent) {
+  if (isModalBlockingInput()) return;
   e.stopPropagation();
   e.preventDefault();
   if (firePointerId !== null) return;
@@ -841,6 +856,7 @@ function onFireUp(e?: PointerEvent) {
 }
 
 function onActionPointerDown(action: ActionSpec, e: PointerEvent) {
+  if (isModalBlockingInput()) return;
   if (e.pointerType !== 'touch' && e.button !== 0) return;
   if (action.kind === 'fire') {
     onFireDown(e);
@@ -864,12 +880,10 @@ function onActionPointerMove(action: ActionSpec, e: PointerEvent) {
 }
 
 function onActionClick(action: ActionSpec, e: MouseEvent) {
-  // 仅响应键盘 Enter/Space 触发的合成点击（detail === 0），指针交互由 pointerdown/up 统一处理避免双触发
-  if (e.detail !== 0) return;
+  // 仅响应键盘 Enter/Space 触发的合成点击（detail === 0），且 jump 已由引擎全局 Space 键处理，避免双跳
+  if (e.detail !== 0 || isModalBlockingInput()) return;
   if (action.kind === 'tap') {
     action.onTap?.();
-  } else if (action.kind === 'jump') {
-    props.game?.triggerJump();
   }
 }
 
@@ -918,6 +932,8 @@ function releaseAllInputs() {
   resetJoy();
   onFireUp();
   clearPressedKeys();
+  jumpPointerId = null;
+  holdPointerIds.clear();
   for (const key of Object.keys(held)) {
     if (held[key]) {
       held[key] = false;
@@ -925,6 +941,12 @@ function releaseAllInputs() {
     }
   }
 }
+
+watch(isLandVehicle, (inLand) => {
+  if (inLand && joyFloating.value) {
+    joyFloating.value = false;
+  }
+});
 
 function onWindowKeyDown(e: KeyboardEvent) {
   if (isModalBlockingInput()) return;

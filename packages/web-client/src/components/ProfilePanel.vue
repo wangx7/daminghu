@@ -111,6 +111,12 @@ function cropImageToAvatarDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('无法解析该图片格式，请选择 JPG / PNG / WebP 图片。'));
       img.onload = () => {
+        const nw = img.naturalWidth || img.width;
+        const nh = img.naturalHeight || img.height;
+        if (!nw || !nh || nw > 4096 || nh > 4096) {
+          reject(new Error('图片分辨率过高（请不超过 4096×4096），请压缩后重试。'));
+          return;
+        }
         const size = 160;
         const canvas = document.createElement('canvas');
         canvas.width = size;
@@ -120,9 +126,9 @@ function cropImageToAvatarDataUrl(file: File): Promise<string> {
           reject(new Error('浏览器不支持画布裁剪。'));
           return;
         }
-        const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
-        const sx = Math.max(0, Math.floor(((img.naturalWidth || img.width) - side) / 2));
-        const sy = Math.max(0, Math.floor(((img.naturalHeight || img.height) - side) / 2));
+        const side = Math.min(nw, nh);
+        const sx = Math.max(0, Math.floor((nw - side) / 2));
+        const sy = Math.max(0, Math.floor((nh - side) / 2));
         ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
         let dataUrl = canvas.toDataURL('image/jpeg', 0.86);
         if (dataUrl.length > 135_000) {
@@ -141,8 +147,9 @@ async function onAvatarFileChange(event: Event) {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
-  if (!file.type.startsWith('image/')) {
-    uploadError.value = '请选择图片文件（JPG / PNG / WebP）。';
+  const ALLOWED_AVATAR_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+  if (!ALLOWED_AVATAR_MIMES.has(file.type)) {
+    uploadError.value = '仅支持 JPG / PNG / WebP / GIF 图片格式。';
     return;
   }
   if (file.size > 10 * 1024 * 1024) {
@@ -218,7 +225,7 @@ async function onAvatarFileChange(event: Event) {
             type="text"
             :maxlength="MAX_NICKNAME_LENGTH"
             placeholder="输入昵称（如：明湖剑仙）"
-            @keydown.enter="saveProfileText"
+            @keydown.enter="(e) => { if (!e.isComposing) saveProfileText(); }"
           />
           <button type="button" class="guofeng-btn" @click="rollRandomNickname">
             <HudIcon name="sparkle" size="sm" />
@@ -249,7 +256,7 @@ async function onAvatarFileChange(event: Event) {
             type="text"
             :maxlength="MAX_PROFILE_TITLE_LENGTH"
             placeholder="自定义或点选下方称号（展示于个人名帖卡片）"
-            @keydown.enter="saveProfileText"
+            @keydown.enter="(e) => { if (!e.isComposing) saveProfileText(); }"
           />
           <button
             v-if="titleDraft"

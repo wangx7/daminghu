@@ -2,13 +2,10 @@ import * as THREE from 'three';
 import {
   BOARD_GAME_CATALOG,
   BOARD_GAME_MAP,
-  FIREWORK_TOOLS,
-  FIREWORK_TOOL_MAP,
   PLAYER_ACTION_MAP,
   ROOFTOP_VIEWPOINTS,
   SEASON_ORDER,
   SKIN_MAP,
-  WEAPON_MAP,
   detectCurrentFestival,
   detectCurrentSeason,
   detectCurrentTimePeriod,
@@ -50,8 +47,8 @@ import {
   type WorldRidesSyncState,
 } from '@daminghu/shared';
 import { GuofengBgmEngine } from './bgmEngine';
-import { computeBallisticAimDirection, selectBestAimTarget, type AimCandidate } from './combatBallistics';
 import { ChaoranFireworksShow } from './chaoranFireworks';
+import { GameCombatController, type GameCombatHost } from './gameCombatController';
 import {
   applyEnvFestivalMoonAndOverlay,
   applyEnvScenePreset,
@@ -88,10 +85,14 @@ import { FestivalOverlay } from './festivals';
 import { FrameTimings } from './frameTimings';
 import { FortuneTellerNpc } from './fortuneNpc';
 import { HuxinMagicArena, HUXIN_ARENA_CENTER } from './boardgames/huxinMagicArena';
+import { disposeBoardTextureCache } from './boardgames/tabletop3d/textureCanvas';
 import type { TabletopHudSnapshot } from './boardgames/tabletop3d';
 import { GameInputController } from './gameInputController';
-import { HandheldFireworksSystem, createFireworkToolMesh } from './handheldFireworks';
-import { MINIMAP_ASPECT, clearMinimapCache, renderDamingMinimap } from './minimapRenderer';
+import { GameQualityManager, type GameQualityHost } from './gameQualityManager';
+import { GameRideController, type GameRideHost } from './gameRideController';
+import { GameTabletopController, type GameTabletopHost } from './gameTabletopController';
+import { HandheldFireworksSystem } from './handheldFireworks';
+import { clearMinimapCache, renderDamingMinimap } from './minimapRenderer';
 import { OverheadChatBubble } from './overheadChatBubble';
 import { OverheadNameplate } from './overheadNameplate';
 import { P2PRoomClient, type LocalPlayerNetState } from './p2pRoomClient';
@@ -100,11 +101,10 @@ import { RemotePlayerManager } from './remotePlayerManager';
 import { RenderCadence } from './renderCadence';
 import {
   PublicRideRegistry,
-  createEmptySeatPose,
   rideKindToVehicleMode,
 } from './rides/rideRegistry';
 import { applySkinToPlayer } from './skinRenderer';
-import { bakeSnowCapBatches, bakeStaticBatches, bakeStaticBatchesAsync } from './staticBatcher';
+import { bakeStaticBatches, bakeStaticBatchesAsync } from './staticBatcher';
 import { disposeObject3D } from './threeDispose';
 import { SatelliteOverlay } from './survey/satelliteOverlay';
 import { SurveyLandmarkLoader } from './survey/surveyLandmarks';
@@ -113,11 +113,10 @@ import { canStreamSurveyLandmark, sortStartupSurveyLandmarks, SurveyLandmarkStre
 import {
   WorldCollider,
   disposeSignboardCaches,
-  ensureSnowMeshesBuilt,
   refreshSignboardsOnFontsReady,
 } from './legacy/collider.js';
 import { prepareTerrain } from './prepareTerrain';
-import { ChunkWorld, SEASON_PALETTES } from './legacy/world.js';
+import { ChunkWorld } from './legacy/world.js';
 import { VegetationSystem } from './legacy/vegetation.js';
 import { createLakeWater } from './legacy/water.js';
 import { DistrictManager } from './legacy/districts/index.js';
@@ -125,7 +124,7 @@ import { LivingWorld } from './legacy/living.js';
 import { TuanPlayer } from './legacy/player.js';
 import { SkyAndLighting } from './legacy/sky.js';
 import { SeasonWeather } from './legacy/seasons.js';
-import { MinghuShow, MINGHU_SHOW_VIEW } from './legacy/show.js';
+import { MinghuShow } from './legacy/show.js';
 import { SoundEngine } from './legacy/audio.js';
 import { DirectorMode } from './legacy/director.js';
 import { capturePostcard } from './legacy/postcard.js';
@@ -218,9 +217,14 @@ export class DamingLakeGame {
   private daoistVoice!: DaoistVoiceEngine;
   private dingdangAudio!: DingdangAudioEngine;
   private rideRegistry!: PublicRideRegistry;
-  private localRideId: string | null = null;
-  private localRideSeatIndex = -1;
-  private tmpRidePose = createEmptySeatPose();
+  private readonly qualityManager: GameQualityManager;
+  private readonly rideController = new GameRideController();
+  private readonly tabletopController = new GameTabletopController();
+  private readonly combatController = new GameCombatController();
+  private qualityHost: GameQualityHost | null = null;
+  private rideHost: GameRideHost | null = null;
+  private tabletopHost: GameTabletopHost | null = null;
+  private combatHost: GameCombatHost | null = null;
   private simTime = 0;
   private remoteTargetSimTime: number | null = null;
   private player: any;
@@ -235,21 +239,13 @@ export class DamingLakeGame {
   private huxinArena!: HuxinMagicArena;
   private localChatBubble!: OverheadChatBubble;
   private localNameplate!: OverheadNameplate;
-  private arenaSweepCamTimer = 0;
   private director!: DirectorMode;
   private combat!: CombatSystem;
   private remotePlayers!: RemotePlayerManager;
   private room!: P2PRoomClient;
 
-  private fireworkId: EquippedFireworkId = null;
-  private lastCombatWeaponId: WeaponId = 'spring_blaster';
   private wasInOnlineCombatMatch = false;
-  private fireworkCooldown = 0;
-  private sparklerBurnSec = 0;
-  private fireworkCastSeq = 1;
   private localChatSeq = 1;
-  private fireworkTipAnchor: THREE.Object3D | null = null;
-  private _tmpFwTip = new THREE.Vector3();
   private _tmpSweepCam = new THREE.Vector3();
 
   private keys: Record<string, boolean> = {};
@@ -262,33 +258,25 @@ export class DamingLakeGame {
   private liveEnvironment = true;
   private initialTimePeriod: TimePeriodKey | null = null;
   private skinId: SkinId;
-  private quality: GraphicsQuality = 'high';
-  private effectiveQuality: GraphicsQuality = 'high';
-  private dynamicDprScale = 1.0;
-  private dprGovernorAcc = 0;
   private lastInteractionAt = 0;
-  private flightRenderingActive = false;
   private renderPaused = false;
   private inputBlocked = false;
+  private tabletopBlocked = false;
+  private cachedLivingActivityKey = '';
+  private cachedLivingActivity: LivingActivityState | null = null;
   private visitedIds = new Set<string>();
   private rafId: number | null = null;
   private disposed = false;
   private clock = new THREE.Clock();
   private elapsed = 0;
   private hudEmitAcc = 0;
-  private lastDriverFireTipAt = 0;
   private lastSpaceDown = 0;
   private aimSensitivity = 1;
   private virtualFire = false;
-  private lastAimTargetId: string | null = null;
   private camShake = 0;
   private dialogueActive = false;
   private dialogueCamBlend = 0;
   private netHitSeq = 1;
-  private _tmpCamDir = new THREE.Vector3();
-  private _tmpAimTarget = new THREE.Vector3();
-  private _tmpMuzzle = new THREE.Vector3();
-  private _tmpAimDir = new THREE.Vector3();
   private _tmpDialogueLook = new THREE.Vector3();
   private readonly loopTimings = new FrameTimings();
   private readonly renderTimings = new FrameTimings();
@@ -297,7 +285,6 @@ export class DamingLakeGame {
   private lastHudKey = '';
   private envHost: GameEnvironmentHost | null = null;
   private hudCtx: HudSnapshotContext | null = null;
-  private autoSlideCooldown = 0;
   private startupFrames = 0;
   private homeOrbit = false;
   private staticBatchGroup: THREE.Group | null = null;
@@ -322,6 +309,8 @@ export class DamingLakeGame {
   private loadingPreviewShotTime = 0;
   private loadingPreviewLastRenderMs = -Infinity;
   private loadingPreviewOnTick: (() => void) | null = null;
+  private lastPreviewWidth = 0;
+  private lastPreviewHeight = 0;
 
   private boundUnlockAudio = () => {
     const sharedCtx = this.bgm.unlock();
@@ -431,9 +420,10 @@ export class DamingLakeGame {
     this.surveyManifestFile = options.surveyManifestFile ?? 'landmarks.json';
     this.surveyOverlayOnStart = Boolean(options.surveyOverlayOnStart);
     this.replacedLandmarkIds = new Set(options.replacedLandmarkIds ?? []);
-    this.quality =
+    const initialQuality: GraphicsQuality =
       options.initialQuality ??
       (this.platform.detectRecommendedQuality?.() ?? (this.platform.isMobileViewport() ? 'medium' : 'high'));
+    this.qualityManager = new GameQualityManager(initialQuality);
     const initialSeason =
       options.initialSeason && SEASONS.includes(options.initialSeason)
         ? options.initialSeason
@@ -577,10 +567,14 @@ export class DamingLakeGame {
     const vp = this.platform.getViewportSize?.();
     const w = this.container.clientWidth || vp?.width || 1280;
     const h = this.container.clientHeight || vp?.height || 720;
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
-    this.sky?.resize?.(w, h);
+    if (w !== this.lastPreviewWidth || h !== this.lastPreviewHeight) {
+      this.lastPreviewWidth = w;
+      this.lastPreviewHeight = h;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h, false);
+      this.sky?.resize?.(w, h);
+    }
     if (!this.sky && !this.loadingPreviewLights) {
       this.scene.background = new THREE.Color(0x9ecce8);
       this.scene.fog = new THREE.FogExp2(0xcde2ee, 0.0014);
@@ -878,7 +872,13 @@ export class DamingLakeGame {
       world: this.world,
       sky: this.sky,
       getCruise: () => this.coreRefs?.cruise ?? null,
-      onStateChange: () => this.emitHud(),
+      onStateChange: (active: boolean) => {
+        if (!active) {
+          this.syncSpringLakeSteam();
+          this.syncBgmScene();
+        }
+        this.emitHud();
+      },
       onCaptionChange: (title: string, subtitle: string) => {
         if (!this.homeOrbit) this.callbacks.onNotice?.(title, subtitle);
       },
@@ -1102,7 +1102,17 @@ export class DamingLakeGame {
           onSendAction: (move: unknown) => this.room.sendTableGameMove(move),
         };
 
-        // 若本地玩家已认领到真实座位，将物理坐姿精准对齐到该席对应的外圈红木圆凳，让全场好友看见你端坐其上！
+        if (this.room.isHostAuthority) {
+          if (!sync.game && sync.seats.length === 0) {
+            this.huxinArena.clearTableGame();
+          } else {
+            this.huxinArena.setMultiplayerContext(mpCtx);
+          }
+        } else {
+          this.huxinArena.syncRemoteTableGame(sync.game, sync.state, mpCtx);
+        }
+
+        // 先同步远程桌游状态（含跳棋玩家人数），再计算真实物理圆凳坐姿，防止客机跳棋坐姿按旧人数错位！
         if (mySeat >= 0 && (this.huxinArena.stage === 'playing' || this.huxinArena.stage === 'cube' || this.huxinArena.stage === 'transforming')) {
           const seatPose = this.huxinArena.getGameSeatWorldPose(sync.game, mySeat, this.huxinArena.getCheckersPlayerCount());
           this.player.pos.set(seatPose.x, seatPose.y, seatPose.z);
@@ -1127,16 +1137,6 @@ export class DamingLakeGame {
             this.huxinArena.enterSpectatorSession(this.camera.position);
             this.callbacks.onNotice?.('👀 已进入围观席', '本桌对弈席位已满，可自由环视看棋并发送头顶冒泡弹幕！');
           }
-        }
-
-        if (this.room.isHostAuthority) {
-          if (!sync.game && sync.seats.length === 0) {
-            this.huxinArena.clearTableGame();
-          } else {
-            this.huxinArena.setMultiplayerContext(mpCtx);
-          }
-        } else {
-          this.huxinArena.syncRemoteTableGame(sync.game, sync.state, mpCtx);
         }
       },
       onTableLaunchFromGuest: (game, actorName) => {
@@ -1211,6 +1211,7 @@ export class DamingLakeGame {
       camera: this.camera,
       huxinArena: this.huxinArena,
       isInputBlocked: () => this.inputBlocked,
+      isTabletopBlocked: () => this.tabletopBlocked,
       isArmed: () => this.combat.weaponId !== null,
       hasFireworkTool: () => this.fireworkId !== null,
       onUnlockAudio: this.boundUnlockAudio,
@@ -1378,6 +1379,11 @@ export class DamingLakeGame {
   }
 
   setVirtualJoystick(moveX: number, moveZ: number) {
+    if (this.inputBlocked && (moveX !== 0 || moveZ !== 0)) {
+      this.virtualInput.moveX = 0;
+      this.virtualInput.moveZ = 0;
+      return;
+    }
     if (Math.abs(moveX) > 0.02 || Math.abs(moveZ) > 0.02) {
       this.lastInteractionAt = this.platform.now();
     }
@@ -1389,6 +1395,7 @@ export class DamingLakeGame {
   }
 
   setVirtualKey(code: string, pressed: boolean) {
+    if (pressed && this.inputBlocked) return;
     this.keys[code] = pressed;
   }
 
@@ -1409,8 +1416,11 @@ export class DamingLakeGame {
 
   private syncLocalNameplate() {
     if (!this.localNameplate) return;
+    const inCoopSparring =
+      this.room.active && (this.combat.weaponId !== null || this.room.currentHp < 100 || !this.room.currentAlive);
     const inCombatMode =
       this.room.isCombatMatch ||
+      inCoopSparring ||
       this.combat.mode === 'practice_solo' ||
       this.combat.mode === 'practice_team';
     const visible =
@@ -1418,13 +1428,14 @@ export class DamingLakeGame {
       !this.homeOrbit &&
       !this.director.active &&
       !this.player?.firstPerson &&
-      !(this.room.isCombatMatch && !this.room.currentAlive);
+      !((this.room.isCombatMatch || inCoopSparring) && !this.room.currentAlive);
     this.localNameplate.setVisible(visible);
     if (visible) {
-      const hp = this.room.isCombatMatch
-        ? Math.round(this.room.currentHp)
-        : Math.round(this.combat.playerHp);
-      const team = this.room.isCombatMatch ? this.room.localTeam : this.combat.playerTeam;
+      const hp =
+        this.room.isCombatMatch || inCoopSparring
+          ? Math.round(this.room.currentHp)
+          : Math.round(this.combat.playerHp);
+      const team = this.room.isCombatMatch || inCoopSparring ? this.room.localTeam : this.combat.playerTeam;
       this.localNameplate.updateState(
         this.combat.getPlayerName(),
         team,
@@ -1474,6 +1485,7 @@ export class DamingLakeGame {
       mesh.visible = vis;
       mesh.castShadow = vis && !!mesh.userData._origCastShadow && dist <= shadowDist;
     }
+    this.surveyLandmarks?.updateCulling(focusPos, maxDist, shadowDist);
   }
 
   private getChunkBuildBudget(): { max: number; budgetMs: number } {
@@ -1561,117 +1573,185 @@ export class DamingLakeGame {
     }
   }
 
+  setTabletopBlocked(blocked: boolean) {
+    this.tabletopBlocked = blocked;
+  }
+
+  private get quality(): GraphicsQuality {
+    return this.qualityManager.quality;
+  }
+
+  private get effectiveQuality(): GraphicsQuality {
+    return this.qualityManager.effectiveQuality;
+  }
+
+  private get localRideId(): string | null {
+    return this.rideController.localRideId;
+  }
+
+  private get localRideSeatIndex(): number {
+    return this.rideController.localRideSeatIndex;
+  }
+
+  private get tmpRidePose() {
+    return this.rideController.tmpRidePose;
+  }
+
+  private get autoSlideCooldown(): number {
+    return this.rideController.autoSlideCooldown;
+  }
+
+  private set autoSlideCooldown(v: number) {
+    this.rideController.autoSlideCooldown = v;
+  }
+
+  private get arenaSweepCamTimer(): number {
+    return this.tabletopController.arenaSweepCamTimer;
+  }
+
+  private set arenaSweepCamTimer(v: number) {
+    this.tabletopController.arenaSweepCamTimer = v;
+  }
+
+  private get fireworkId(): EquippedFireworkId {
+    return this.combatController.fireworkId;
+  }
+
+  private get lastCombatWeaponId(): WeaponId {
+    return this.combatController.lastCombatWeaponId;
+  }
+
+  private getQualityHost(): GameQualityHost {
+    if (!this.qualityHost) {
+      const self = this;
+      this.qualityHost = {
+        get isMobileDevice() { return self.isMobileDevice; },
+        get platform() { return self.platform; },
+        get renderer() { return self.renderer; },
+        get player() { return self.player; },
+        get room() { return self.room; },
+        get world() { return self.world; },
+        get vegetation() { return self.vegetation; },
+        get water() { return self.water; },
+        get sky() { return self.sky; },
+        get weather() { return self.weather; },
+        get bgm() { return self.bgm; },
+        get renderTimings() { return self.renderTimings; },
+        get loopTimings() { return self.loopTimings; },
+        getRenderIntervalMs: (now) => self.getRenderIntervalMs(now),
+        updateStaticBatchCulling: (focusPos, force) => self.updateStaticBatchCulling(focusPos, force),
+        resize: () => self.resize(),
+        emitHud: (force) => self.emitHud(force),
+        onNotice: (title, body) => self.callbacks.onNotice?.(title, body),
+      };
+    }
+    return this.qualityHost;
+  }
+
+  private getRideHost(): GameRideHost {
+    if (!this.rideHost) {
+      const self = this;
+      this.rideHost = {
+        get player() { return self.player; },
+        get world() { return self.world; },
+        get living() { return self.living; },
+        get camera() { return self.camera; },
+        get sky() { return self.sky; },
+        get sound() { return self.sound; },
+        get bgm() { return self.bgm; },
+        get dingdangAudio() { return self.dingdangAudio; },
+        get director() { return self.director; },
+        get room() { return self.room; },
+        get rideRegistry() { return self.rideRegistry; },
+        get simTime() { return self.simTime; },
+        unlockAudio: () => self.boundUnlockAudio(),
+        emitHud: (force) => self.emitHud(force),
+        onNotice: (title, body) => self.callbacks.onNotice?.(title, body),
+      };
+    }
+    return this.rideHost;
+  }
+
+  private getTabletopHost(): GameTabletopHost {
+    if (!this.tabletopHost) {
+      const self = this;
+      this.tabletopHost = {
+        get player() { return self.player; },
+        get world() { return self.world; },
+        get camera() { return self.camera; },
+        get renderer() { return self.renderer; },
+        get director() { return self.director; },
+        get huxinArena() { return self.huxinArena; },
+        get inputController() { return self.inputController; },
+        get room() { return self.room; },
+        get bgm() { return self.bgm; },
+        get hasActiveWeapon() { return self.combat.weaponId !== null; },
+        get hasActiveFirework() { return self.combatController.fireworkId !== null; },
+        unlockAudio: () => self.boundUnlockAudio(),
+        prepareForTeleport: () => self.prepareForTeleport(),
+        stowWeapon: () => self.setWeapon(null),
+        stowFirework: () => self.setFireworkTool(null, true),
+        emitHud: (force) => self.emitHud(force),
+        onOpenMagicArena: () => self.callbacks.onOpenMagicArena?.(),
+        onIslandThemeChanged: (theme) => self.callbacks.onIslandThemeChanged?.(theme),
+        onNotice: (title, body) => self.callbacks.onNotice?.(title, body),
+      };
+    }
+    return this.tabletopHost;
+  }
+
+  private getCombatHost(): GameCombatHost {
+    if (!this.combatHost) {
+      const self = this;
+      this.combatHost = {
+        get player() { return self.player; },
+        get camera() { return self.camera; },
+        get collider() { return self.collider; },
+        get combat() { return self.combat; },
+        get handheldFireworks() { return self.handheldFireworks; },
+        get remotePlayers() { return self.remotePlayers; },
+        get room() { return self.room; },
+        get bgm() { return self.bgm; },
+        get platform() { return self.platform; },
+        get inputController() { return self.inputController; },
+        get keys() { return self.keys; },
+        get inputBlocked() { return self.inputBlocked; },
+        get virtualFire() { return self.virtualFire; },
+        get localRideId() { return self.rideController.localRideId; },
+        get elapsed() { return self.elapsed; },
+        clearVirtualFire: () => { self.virtualFire = false; },
+        releasePointerLock: () => self.releasePointerLock(),
+        unlockAudio: () => self.boundUnlockAudio(),
+        addCameraShake: (amount) => { self.camShake = Math.max(self.camShake, amount); },
+        emitHud: (force) => self.emitHud(force),
+        onNotice: (title, body) => self.callbacks.onNotice?.(title, body),
+      };
+    }
+    return this.combatHost;
+  }
+
   setQuality(level: GraphicsQuality) {
-    this.quality = level;
-    this.dynamicDprScale = 1.0;
-    this.dprGovernorAcc = 0;
-    this.applyQualitySettings(level);
-    this.bgm.playUiClick();
-    const label =
-      level === 'low'
-        ? '流畅节能'
-        : level === 'medium'
-          ? '均衡高清'
-          : level === 'ultra'
-            ? '极致原画'
-            : '臻享超清';
-    this.callbacks.onNotice?.('画质切换', `已切换至「${label}」画质`);
-    this.emitHud();
+    this.qualityManager.setQuality(this.getQualityHost(), level);
   }
 
   private isFlightRenderingActive() {
-    return !!(
-      !!this.player?.flying ||
-      this.room?.currentPassengerVehicle === 'heli'
-    );
+    return this.qualityManager.isFlightRenderingActive({ player: this.player, room: this.room });
   }
 
   private getPixelRatioCap(level: GraphicsQuality, isFlying: boolean) {
-    const base = this.isMobileDevice
-      ? !isFlying
-        ? level === 'low'
-          ? 1.0
-          : level === 'medium'
-            ? 1.25
-            : level === 'ultra'
-              ? 1.85
-              : 1.5
-        : level === 'low'
-          ? 0.95
-          : level === 'medium'
-            ? 1.1
-            : level === 'ultra'
-              ? 1.6
-              : 1.35
-      : !isFlying
-        ? level === 'low'
-          ? 1.15
-          : level === 'medium'
-            ? 1.55
-            : level === 'ultra'
-              ? 2.5
-              : 2.0
-        : level === 'low'
-          ? 1.0
-          : level === 'medium'
-            ? 1.3
-            : level === 'ultra'
-              ? 2.0
-              : 1.65;
-    const minDpr = this.isMobileDevice ? 0.95 : 1.25;
-    const scaled = level === 'low' ? base : Math.max(minDpr, base * this.dynamicDprScale);
-    return Number(scaled.toFixed(2));
+    return this.qualityManager.getPixelRatioCap(this.isMobileDevice, level, isFlying);
   }
 
   private syncFlightQuality(forceApplyDpr = false) {
-    const isFlying = this.isFlightRenderingActive();
-    if (!forceApplyDpr && isFlying === this.flightRenderingActive) return;
-    this.flightRenderingActive = isFlying;
-    this.renderer.setPixelRatio(Math.min(
-      this.platform.getDevicePixelRatio(),
-      this.getPixelRatioCap(this.quality, isFlying),
-    ));
-    this.resize();
+    this.qualityManager.syncFlightQuality(this.getQualityHost(), forceApplyDpr);
   }
 
   private updateDynamicQualityGovernor(dt: number, now: number) {
-    if (this.quality === 'low' || this.loopTimings.sampleCount < 24) return;
-    this.dprGovernorAcc += dt;
-    if (this.dprGovernorAcc < 1.6) return;
-    this.dprGovernorAcc = 0;
-    const avgMs = this.loopTimings.averageMs;
-    let nextScale = this.dynamicDprScale;
-    const minScale = this.isMobileDevice ? 0.72 : 0.84;
-    // 若仅在静默待机降帧（30fps）期间则不触发画质缩放
-    if (this.getRenderIntervalMs(now) > 20) return;
-    if (avgMs > 24.5 && this.dynamicDprScale > minScale) {
-      nextScale = Math.max(minScale, Number((this.dynamicDprScale - 0.08).toFixed(2)));
-    } else if (avgMs < 16.5 && this.dynamicDprScale < 1.0) {
-      nextScale = Math.min(1.0, Number((this.dynamicDprScale + 0.08).toFixed(2)));
-    }
-    if (this.isMobileDevice) {
-      this.sky.setGovernorPerfThrottle?.(avgMs > 28, avgMs > 24.5);
-    }
-    if (nextScale !== this.dynamicDprScale) {
-      this.dynamicDprScale = nextScale;
-      this.syncFlightQuality(true);
-    }
+    this.qualityManager.updateDynamicQualityGovernor(this.getQualityHost(), dt, now);
   }
 
   private applyQualitySettings(level: GraphicsQuality) {
-    this.effectiveQuality = level;
-    this.flightRenderingActive = this.isFlightRenderingActive();
-    const maxDpr = this.getPixelRatioCap(level, this.flightRenderingActive);
-    this.renderer.setPixelRatio(Math.min(this.platform.getDevicePixelRatio(), maxDpr));
-    this.world.viewRadius = this.isMobileDevice
-      ? (level === 'low' ? 2 : level === 'medium' ? 3 : level === 'ultra' ? 5 : 4)
-      : (level === 'low' ? 3 : level === 'medium' ? 4 : level === 'ultra' ? 6 : 5);
-    this.vegetation.setQuality(level);
-    this.water.setQuality?.(level);
-    this.sky.setQuality?.(level);
-    this.weather?.setQuality?.(level);
-    this.updateStaticBatchCulling(this.player.pos, true);
-    this.resize();
+    this.qualityManager.applyQualitySettings(this.getQualityHost(), level);
   }
 
   setSkin(skinId: SkinId) {
@@ -1683,16 +1763,7 @@ export class DamingLakeGame {
   }
 
   private syncArmedCameraState() {
-    const isArmed = this.combat.weaponId !== null;
-    const wasArmed = !!this.player.armed;
-    this.player.armed = isArmed;
-    // 刚拔枪（或从放烟花仰视切入对战）时自动将俯角/大仰角回正到平视水平线，方便即刻锁敌开火！
-    if (isArmed && !wasArmed) {
-      const pitch = this.player.camPitch ?? 0;
-      if (pitch > 0.14 || pitch < -0.16) {
-        this.player.camPitch = 0.04;
-      }
-    }
+    this.combatController.syncArmedCameraState({ combat: this.combat, player: this.player });
   }
 
   /**
@@ -1735,191 +1806,32 @@ export class DamingLakeGame {
   }
 
   setWeapon(weaponId: EquippedWeaponId, silent = false) {
-    if (weaponId !== null) {
-      this.lastCombatWeaponId = weaponId;
-    }
-    this.combat.setWeapon(weaponId);
-    if (weaponId !== null && this.fireworkId !== null) {
-      this.setFireworkTool(null, true);
-    }
-    if (weaponId === null) {
-      this.inputController?.clearMouseAutoFire();
-      this.virtualFire = false;
-      this.lastAimTargetId = null;
-      this.releasePointerLock();
-    }
-    this.syncArmedCameraState();
-    if (!silent) {
-      this.bgm.playUiClick();
-    }
-    this.emitHud(true);
+    this.combatController.setWeapon(this.getCombatHost(), weaponId, silent);
   }
 
   /** 一键拔出上次使用的趁手兵器（在游乐场、自由漫游或放烟花时皆可秒切进入战斗态） */
   equipPreferredWeapon(): WeaponId {
-    this.boundUnlockAudio();
-    if (this.fireworkId !== null) {
-      this.setFireworkTool(null, true);
-    }
-    const target = this.combat.weaponId ?? this.lastCombatWeaponId ?? 'spring_blaster';
-    this.setWeapon(target);
-    return target;
+    return this.combatController.equipPreferredWeapon(this.getCombatHost());
   }
 
   /** 循环秒切已解锁武器列表（单手轮盘快捷切枪） */
   cycleWeapon(unlockedList?: readonly WeaponId[]): WeaponId {
-    this.boundUnlockAudio();
-    const pool: readonly WeaponId[] =
-      unlockedList && unlockedList.length > 0
-        ? unlockedList
-        : (['spring_blaster', 'lotus_mortar', 'quehua_bow'] as const);
-    if (this.combat.weaponId === null) {
-      const preferred = pool.includes(this.lastCombatWeaponId) ? this.lastCombatWeaponId : pool[0];
-      this.setWeapon(preferred);
-      return preferred;
-    }
-    const curIdx = pool.indexOf(this.combat.weaponId);
-    const next = pool[(curIdx + 1) % pool.length];
-    this.setWeapon(next);
-    return next;
+    return this.combatController.cycleWeapon(this.getCombatHost(), unlockedList);
   }
 
-  /**
-   * 装备或收起随身烟花道具（加特林 / 仙女棒 / 高空礼花筒 / 地面喷泉），独立于战斗武器
-   */
+  /** 装备或收起随身烟花道具（加特林 / 仙女棒 / 高空礼花筒 / 地面喷泉），独立于战斗武器 */
   setFireworkTool(toolId: EquippedFireworkId, silent = false) {
-    const prevTool = this.fireworkId;
-    if (toolId !== null) {
-      if (this.combat.weaponId !== null) {
-        this.combat.setWeapon(null);
-        this.syncArmedCameraState();
-        this.releasePointerLock();
-      }
-      // 初次拿出烟花时自动温和抬高仰角，方便直接欣赏升空与绽放夜空
-      if (prevTool === null && (this.player.camPitch ?? 0.14) > -0.24) {
-        this.player.camPitch = toolId === 'fountain' ? -0.14 : -0.36;
-      }
-    } else if (prevTool !== null && (this.player.camPitch ?? 0) < -0.25) {
-      this.player.camPitch = 0.08;
-    }
-    this.fireworkId = toolId;
-    this.player.fireworkId = toolId;
-    this.fireworkCooldown = 0;
-    if (toolId === null) {
-      this.inputController?.clearMouseAutoFire();
-      this.virtualFire = false;
-      this.player.fireworkFiring = false;
-      this.sparklerBurnSec = 0;
-    }
-
-    // 替换角色右手挂点 3D 烟花模型并缓存枪口/尖端节点（避免每帧 getObjectByName 遍历）
-    this.fireworkTipAnchor = null;
-    const holder = this.player.fireworkHolder;
-    if (holder) {
-      while (holder.children.length > 0) {
-        holder.remove(holder.children[0]);
-      }
-      if (toolId) {
-        const mesh = createFireworkToolMesh(toolId);
-        holder.add(mesh);
-        this.fireworkTipAnchor = (mesh.userData.tipAnchor as THREE.Object3D | undefined) ?? mesh.getObjectByName('tipAnchor') ?? null;
-      }
-    }
-
-    if (toolId === 'sparkler') {
-      this.sparklerBurnSec = 18.0;
-    }
-
-    if (!silent) {
-      this.bgm.playUiClick();
-      if (toolId) {
-        const cfg = FIREWORK_TOOL_MAP[toolId];
-        this.callbacks.onNotice?.(`${cfg.icon} 已手持「${cfg.name}」`, cfg.description);
-      } else {
-        this.callbacks.onNotice?.('随身烟花', '已收起手持烟花');
-      }
-    }
-    this.emitHud(true);
+    this.combatController.setFireworkTool(this.getCombatHost(), toolId, silent);
   }
 
   /** 循环切换 4 款随身烟花（未装备时直接拿出加特林烟花！） */
   cycleFireworkTool(allowStow = false) {
-    this.boundUnlockAudio();
-    const ids = FIREWORK_TOOLS.map((t) => t.id);
-    if (!this.fireworkId) {
-      this.setFireworkTool(ids[0]);
-      return;
-    }
-    const idx = ids.indexOf(this.fireworkId);
-    if (allowStow && idx === ids.length - 1) {
-      this.setFireworkTool(null);
-      return;
-    }
-    this.setFireworkTool(ids[(idx + 1) % ids.length]);
+    this.combatController.cycleFireworkTool(this.getCombatHost(), allowStow);
   }
 
   /** 触发当前手持烟花（全图任意楼顶/湖畔/船上/草地皆可自由燃放，并同步广播给联机好友） */
   fireHandheldFirework() {
-    if (!this.fireworkId) return;
-    const cfg = FIREWORK_TOOL_MAP[this.fireworkId];
-    if (this.fireworkCooldown > 0) return;
-    this.boundUnlockAudio();
-    this.fireworkCooldown = cfg.cooldownSec;
-
-    this.camera.getWorldDirection(this._tmpCamDir);
-    let dx = this._tmpCamDir.x;
-    let dy = this._tmpCamDir.y;
-    let dz = this._tmpCamDir.z;
-    // 略微朝向天空抬高，确保无论平视还是仰望都能落入视野正上方最佳绽放区
-    if (this.fireworkId === 'gatling' || this.fireworkId === 'mortar') {
-      dy = Math.max(0.2, dy + 0.12);
-    }
-
-    // 步行或坐着放烟花时面向瞄准方向
-    if (!this.player.inCar && !this.player.inHeli && !this.player.ridingBus && !this.player.ridingCruise && !this.localRideId) {
-      const aimYaw = Math.atan2(dx, dz);
-      this.player.yaw = aimYaw;
-      this.player.root.rotation.y = aimYaw;
-      this.player.root.updateMatrixWorld(true);
-    }
-
-    let ox = this.player.pos.x;
-    let oy = this.player.pos.y + 1.35;
-    let oz = this.player.pos.z;
-    const tipObj = this.fireworkTipAnchor;
-    if (tipObj && this.player.fireworkHolder?.visible) {
-      tipObj.getWorldPosition(this._tmpFwTip);
-      ox = this._tmpFwTip.x;
-      oy = this._tmpFwTip.y;
-      oz = this._tmpFwTip.z;
-    }
-
-    if (this.fireworkId === 'fountain') {
-      // 在脚前方 1.6m 放置地面/楼顶喷泉礼花
-      const fx = Math.sin(this.player.yaw);
-      const fz = Math.cos(this.player.yaw);
-      ox = this.player.pos.x + fx * 1.6;
-      oy = this.player.pos.y;
-      oz = this.player.pos.z + fz * 1.6;
-      dx = 0;
-      dy = 1;
-      dz = 0;
-    } else if (this.fireworkId === 'sparkler') {
-      this.sparklerBurnSec = 18.0;
-    }
-
-    const seed = (this.fireworkCastSeq++ * 17 + ((this.elapsed * 100) | 0)) & 0xffff;
-    this.handheldFireworks.cast(this.fireworkId, ox, oy, oz, dx, dy, dz, seed, true);
-    if (this.room.active) {
-      this.room.sendFireworkCast(this.fireworkId, ox, oy, oz, dx, dy, dz, seed);
-    }
-    if (this.fireworkId === 'gatling') {
-      this.camShake = Math.max(this.camShake, 0.032);
-      this.platform.vibrate?.(6);
-    } else if (this.fireworkId === 'mortar') {
-      this.camShake = Math.max(this.camShake, 0.09);
-      this.platform.vibrate?.(14);
-    }
+    this.combatController.fireHandheldFirework(this.getCombatHost());
   }
 
   /** 随处坐下/起身（任意楼顶、亭台、桥面或草地皆可原地坐下看风景、聊天、放烟花！） */
@@ -1963,12 +1875,22 @@ export class DamingLakeGame {
     this.emitHud(true);
   }
 
+  /** 统一退出公共设施、联机副驾乘客与全景巡游态，防止瞬移/大秀/入座棋牌后下一帧被拉回 */
+  private prepareForTeleport() {
+    if (this.localRideId) this.leavePublicRide();
+    if (this.room.currentPassengerOf) this.room.requestLeaveVehicle(false);
+    if (this.director.active) this.director.stopTour();
+  }
+
   /** 一键传送到精选楼顶/高台观景机位 */
   teleportToRooftop(viewpointId: string) {
+    if (this.room.isCombatMatch) {
+      this.callbacks.onNotice?.('对战公平', '联机对战进行中不可使用楼顶瞬移传送！');
+      return;
+    }
     const vp = ROOFTOP_VIEWPOINTS.find((v) => v.id === viewpointId);
     if (!vp) return;
-    if (this.localRideId) this.leavePublicRide();
-    this.director.stopTour();
+    this.prepareForTeleport();
     this.player._clearVehicles?.();
     this.player.sittingSeat = null;
     this.player.swimming = false;
@@ -1987,167 +1909,53 @@ export class DamingLakeGame {
 
   /** 靠近湖心亭星核玉台或通过快捷入口一键入座，直接切入「湖心亭 3D 桌面全景赏景对弈视角」 */
   enterHuxinMagicArena(autoTeleport = false) {
-    this.boundUnlockAudio();
-    if (this.localRideId) this.leavePublicRide();
-    this.director.stopTour();
-    if (this.combat.weaponId !== null) {
-      this.setWeapon(null);
-    }
-    if (this.fireworkId !== null) {
-      this.setFireworkTool(null, true);
-    }
-    if (autoTeleport) {
-      this.player._clearVehicles?.();
-      this.player.swimming = false;
-      this.world.primeAround(HUXIN_ARENA_CENTER.x, HUXIN_ARENA_CENTER.z, 2);
-    }
-    const seatIdx = 0;
-    const seat = this.huxinArena.getSeatPose(seatIdx);
-    this.player.velX = 0;
-    this.player.velY = 0;
-    this.player.velZ = 0;
-    this.player.pos.set(seat.x, seat.y, seat.z);
-    this.player.yaw = seat.yaw;
-    this.player.camYaw = seat.yaw + Math.PI;
-    this.player.camPitch = 0.16;
-    this.player.sittingSeat = {
-      id: `huxin_arena_seat_${seatIdx}`,
-      type: 'rooftop',
-      label: '湖心亭星核雅座',
-      x: seat.x,
-      y: seat.y,
-      z: seat.z,
-      yaw: seat.yaw,
-    };
-    this.player.sitGraceTimer = 0.4;
-    if (this.player.root) this.player.root.visible = true;
-    this.huxinArena.enterTableSession(this.camera.position);
-    if (this.room.active) {
-      this.room.claimTableSeat();
-    } else {
-      this.huxinArena.setMultiplayerContext(null);
-    }
-    if (this.player.tuanMesh) {
-      this.player.tuanMesh.visible = !this.huxinArena.shouldHideLocalAvatarBody();
-    }
-    this.bgm.playUiClick();
-    this.callbacks.onOpenMagicArena?.();
-    this.emitHud(true);
+    this.tabletopController.enterHuxinMagicArena(this.getTabletopHost(), autoTeleport);
   }
 
   /** 不入座自由近景围观湖心亭正在进行的 3D 棋局（所有圆凳角色完整可见，支持发头顶冒泡弹幕！） */
   enterHuxinSpectator() {
-    if (!this.huxinArena.hasActiveTableGame) {
-      this.enterHuxinMagicArena(false);
-      return;
-    }
-    this.boundUnlockAudio();
-    this.director.stopTour();
-    if (this.player.root) this.player.root.visible = true;
-    if (this.player.tuanMesh) this.player.tuanMesh.visible = true;
-    this.huxinArena.enterSpectatorSession(this.camera.position);
-    this.bgm.playUiClick();
-    this.callbacks.onOpenMagicArena?.();
-    this.emitHud(true);
+    this.tabletopController.enterHuxinSpectator(this.getTabletopHost());
   }
 
   leaveHuxinMagicArena() {
-    if (this.player.root) this.player.root.visible = true;
-    if (this.player.tuanMesh) this.player.tuanMesh.visible = !this.player.firstPerson;
-    this.huxinArena.cancelPointerCardDrag();
-    this.renderer.domElement.style.cursor = '';
-    this.inputController?.resetTabletopGesture();
-    if (this.room.active) {
-      this.room.leaveTableSeat();
-    }
-    this.huxinArena.leaveTableSession(this.room.active);
-    if (this.player.sittingSeat?.id?.startsWith?.('huxin_arena_seat_')) {
-      this.player.sittingSeat = null;
-      this.player.velY = 3.2;
-      this.player.onGround = false;
-    }
-    this.arenaSweepCamTimer = 0;
-    if (this.camera && this.player.firstPerson && !this.director?.active) {
-      this.player.updateCamera(this.camera, 0.016);
-    }
-    this.emitHud(true);
+    this.tabletopController.leaveHuxinMagicArena(this.getTabletopHost());
   }
 
   selectMagicCubeGame(kind: BoardGameKind) {
-    this.boundUnlockAudio();
-    this.bgm.playUiClick();
-    this.huxinArena.selectCubeGame(kind);
+    this.tabletopController.selectMagicCubeGame(this.getTabletopHost(), kind);
   }
 
   launchMagicArenaGame(kind: BoardGameKind) {
-    this.boundUnlockAudio();
-    if (this.room.active && !this.room.isHostAuthority) {
-      this.huxinArena.selectCubeGame(kind);
-      this.room.requestTableLaunch(kind);
-      return;
-    }
-    this.huxinArena.launchGameOnTable(kind);
-    this.callbacks.onIslandThemeChanged?.(kind);
-    if (this.room.active) {
-      this.room.requestTableLaunch(kind);
-      this.room.requestIslandTheme(kind);
-    }
-    const meta = BOARD_GAME_MAP[kind];
-    this.callbacks.onNotice?.(`✨ 湖心岛流光变身 · ${meta.themeTitle}`, meta.themeSubtitle);
+    this.tabletopController.launchMagicArenaGame(this.getTabletopHost(), kind);
   }
 
   openMagicCubeSelector() {
-    this.boundUnlockAudio();
-    this.bgm.playUiClick();
-    this.huxinArena.openCubeSelector();
-    if (this.room.active && this.room.isHostAuthority) {
-      this.room.pushHostTableState(null, null);
-    }
+    this.tabletopController.openMagicCubeSelector(this.getTabletopHost());
   }
 
   useTabletopCameraControl() {
-    this.boundUnlockAudio();
-    this.bgm.playUiClick();
-    this.huxinArena.useTabletopCameraControl();
+    this.tabletopController.useTabletopCameraControl(this.getTabletopHost());
   }
 
   toggleTabletopSettlement() {
-    this.boundUnlockAudio();
-    this.bgm.playUiClick();
-    this.huxinArena.toggleSettlementPlaque();
+    this.tabletopController.toggleTabletopSettlement(this.getTabletopHost());
   }
 
   performTabletopAction(action: string, payload?: unknown) {
-    this.boundUnlockAudio();
-    this.bgm.playUiClick();
-    this.huxinArena.performGameAction(action, payload);
+    this.tabletopController.performTabletopAction(this.getTabletopHost(), action, payload);
   }
 
   getTabletopHudSnapshot(): TabletopHudSnapshot {
-    return this.huxinArena.getHudSnapshot();
+    return this.tabletopController.getTabletopHudSnapshot({ huxinArena: this.huxinArena });
   }
 
   /** 触发湖心岛全岛 3D 流光扫过魔法变身（同时广播给联机全房间） */
   triggerIslandMagicTransform(theme: BoardGameKind | null) {
-    this.boundUnlockAudio();
-    this.huxinArena.triggerTransform(theme, true);
-    if (this.huxinArena.stage === 'idle') {
-      this.arenaSweepCamTimer = 1.45;
-    }
-    this.callbacks.onIslandThemeChanged?.(theme);
-    if (this.room.active) {
-      this.room.requestIslandTheme(theme);
-    }
-    if (theme) {
-      const meta = BOARD_GAME_MAP[theme];
-      this.callbacks.onNotice?.(`✨ 湖心岛流光变身 · ${meta.themeTitle}`, meta.themeSubtitle);
-    } else {
-      this.callbacks.onNotice?.('湖心岛', '星辉回扫，湖心岛恢复静谧湖心亭原景');
-    }
+    this.tabletopController.triggerIslandMagicTransform(this.getTabletopHost(), theme);
   }
 
   getActiveIslandTheme(): BoardGameKind | null {
-    return this.huxinArena.activeTheme;
+    return this.tabletopController.getActiveIslandTheme({ huxinArena: this.huxinArena });
   }
 
   /** 一键切换至浪漫星夜模式（方便白日放烟花时一键赏夜空） */
@@ -2164,123 +1972,11 @@ export class DamingLakeGame {
 
   /** 计算屏幕正中央准星射线落点及实时锁定的目标信息（供开火与 HUD 动态准星共用） */
   private resolveAimRaycast(): { point: THREE.Vector3; target: AimTargetInfo | null } | null {
-    if (this.combat.weaponId === null) return null;
-    const weapon = WEAPON_MAP[this.combat.weaponId];
-    this.camera.getWorldDirection(this._tmpCamDir);
-    const camPos = this.camera.position;
-    let aimDist = weapon.maxRange;
-    const endX = camPos.x + this._tmpCamDir.x * aimDist;
-    const endY = camPos.y + this._tmpCamDir.y * aimDist;
-    const endZ = camPos.z + this._tmpCamDir.z * aimDist;
-
-    const wallHit = this.collider.raycastSolid(camPos.x, camPos.y, camPos.z, endX, endY, endZ, 0.55);
-    // 越肩视角下忽略位于相机与主角之间的近距离遮挡，防止准星反向锁死到主角身后！
-    const minAimHitDist = camPos.distanceTo(this.player.pos) + 0.85;
-    if (wallHit && wallHit.dist > minAimHitDist) {
-      aimDist = Math.min(aimDist, wallHit.dist);
-    }
-    this._tmpAimTarget.copy(camPos).addScaledVector(this._tmpCamDir, aimDist);
-
-    const candidates: AimCandidate[] = this.combat.getAimCandidates();
-    if (this.room.active && (this.room.isCombatMatch || this.combat.weaponId !== null)) {
-      const netCandidates = this.remotePlayers.getAimCandidates(
-        this.room.localTeam,
-        this.room.currentRoomMode,
-        this.combat.weaponId !== null,
-      );
-      for (let i = 0; i < netCandidates.length; i++) {
-        candidates.push(netCandidates[i]);
-      }
-    }
-
-    const locked = selectBestAimTarget({
-      rayOrigin: camPos,
-      rayDir: this._tmpCamDir,
-      maxRange: aimDist,
-      candidates,
-      mode: this.combat.mode,
-      isMultiplayerCombat: this.room.isCombatMatch || (this.room.active && this.combat.weaponId !== null),
-      isTouch: this.inputController?.getLastPointerType() === 'touch' || this.platform.isMobileViewport(),
-      previousTargetId: this.lastAimTargetId,
-      collider: this.collider,
-    });
-    this.lastAimTargetId = locked?.id ?? null;
-
-    if (locked) {
-      this._tmpAimTarget.set(locked.x, locked.y, locked.z);
-      return {
-        point: this._tmpAimTarget,
-        target: {
-          kind: locked.kind,
-          name: locked.name,
-          distance: Math.round(this.player.pos.distanceTo(this._tmpAimTarget)),
-          hpRatio: locked.hpRatio,
-        },
-      };
-    }
-    return { point: this._tmpAimTarget, target: null };
+    return this.combatController.resolveAimRaycast(this.getCombatHost());
   }
 
   fireWeapon() {
-    if (this.combat.weaponId === null) return;
-    if (this.room.isCombatMatch && !this.room.currentAlive) return;
-    // 对战模式下主驾专心驾驶不可开枪；副驾/舱门乘客可 360° 自由开火！
-    const isDriver = !this.room.currentPassengerOf && (this.player.inCar || this.player.inHeli || this.player.inBoat);
-    if (this.room.isCombatMatch && isDriver) {
-      const now = performance.now();
-      if (now - this.lastDriverFireTipAt > 2500) {
-        this.lastDriverFireTipAt = now;
-        this.callbacks.onNotice?.('载具分工', '对战中主驾需专心驾驶，副驾/乘客可 360° 自由开火！');
-      }
-      return;
-    }
-    if (this.combat.cooldown > 0) return;
-    this.boundUnlockAudio();
-
-    const weapon = WEAPON_MAP[this.combat.weaponId];
-    const aimResult = this.resolveAimRaycast();
-    if (!aimResult) return;
-
-    // 先确定真实枪口位置，再求低抛弹道，避免近距离目标出现视差与重力补偿偏移。
-    const provisional = computeBallisticAimDirection({
-      origin: { x: this.player.pos.x, y: this.player.pos.y + 1.45, z: this.player.pos.z },
-      target: this._tmpAimTarget,
-      projectileSpeed: weapon.projectileSpeed,
-      gravity: 0,
-    });
-    const provisionalYaw = Math.atan2(provisional.x, provisional.z);
-    this._tmpMuzzle.set(
-      this.player.pos.x + Math.sin(provisionalYaw) * 0.55,
-      this.player.pos.y + 1.42,
-      this.player.pos.z + Math.cos(provisionalYaw) * 0.55,
-    );
-    const launchDir = computeBallisticAimDirection({
-      origin: this._tmpMuzzle,
-      target: this._tmpAimTarget,
-      projectileSpeed: weapon.projectileSpeed,
-      gravity: weapon.gravity,
-    });
-    this._tmpAimDir.set(launchDir.x, launchDir.y, launchDir.z).normalize();
-    const fireYaw = Math.atan2(this._tmpAimDir.x, this._tmpAimDir.z);
-    const firePitch = Math.asin(THREE.MathUtils.clamp(this._tmpAimDir.y, -0.92, 0.92));
-
-    // 步行/游泳/划船/跳伞开火时自动面向准星方向（不再往侧面盲射）
-    if (!this.player.inCar && !this.player.inHeli && !this.player.ridingBus && !this.player.ridingCruise && !this.localRideId) {
-      this.player.yaw = fireYaw;
-      this.player.root.rotation.y = fireYaw;
-    }
-
-    const fired = this.combat.firePlayer(this.player.pos, fireYaw, firePitch, this._tmpAimDir);
-    if (fired) {
-      this.camShake = Math.max(
-        this.camShake,
-        weapon.id === 'lotus_mortar' ? 0.14 : weapon.id === 'quehua_bow' ? 0.08 : 0.04,
-      );
-      this.platform.vibrate?.(weapon.id === 'lotus_mortar' ? 16 : 8);
-      if (this.room.active && this.combat.weaponId) {
-        this.room.sendFire(this.player.pos.x, this.player.pos.y, this.player.pos.z, fireYaw, this.combat.weaponId, firePitch);
-      }
-    }
+    this.combatController.fireWeapon(this.getCombatHost());
   }
 
   private getLocalNetState(): LocalPlayerNetState {
@@ -2387,8 +2083,7 @@ export class DamingLakeGame {
     }
     const pos = this.remotePlayers.getPlayerPosition(playerId);
     if (!pos) return;
-    if (this.localRideId) this.leavePublicRide();
-    this.director.stopTour();
+    this.prepareForTeleport();
     this.player.teleport(pos.x + 3.2, pos.z + 3.2, this.player.yaw);
     this.world.primeAround(pos.x, pos.z, 2);
     this.bgm.playUiClick();
@@ -2455,6 +2150,7 @@ export class DamingLakeGame {
       get room() { return self.room; },
       boundUnlockAudio: () => this.boundUnlockAudio(),
       syncBgmScene: () => this.syncBgmScene(),
+      prepareForTeleport: () => this.prepareForTeleport(),
       renderSingleFrame: () => this.renderSingleFrame(),
       emitHud: (force?: boolean) => this.emitHud(force),
       onNotice: this.callbacks.onNotice,
@@ -2463,7 +2159,14 @@ export class DamingLakeGame {
   }
 
   private getLivingActivity(): LivingActivityState {
-    return resolveLivingActivity(normalizeTimePeriod(this.sky?.mode) ?? 'morning', this.weatherKey);
+    const period = normalizeTimePeriod(this.sky?.mode) ?? 'morning';
+    const key = `${period}|${this.weatherKey}`;
+    if (this.cachedLivingActivity && this.cachedLivingActivityKey === key) {
+      return this.cachedLivingActivity;
+    }
+    this.cachedLivingActivityKey = key;
+    this.cachedLivingActivity = resolveLivingActivity(period, this.weatherKey);
+    return this.cachedLivingActivity;
   }
 
   private applyFestivalMoonAndOverlay(festival: FestivalKey) {
@@ -2610,198 +2313,43 @@ export class DamingLakeGame {
   }
 
   private clearLocalRideSilent() {
-    if (this.localRideId) {
-      const localKey = this.room.active ? this.room.currentPlayerId : 'local_solo';
-      this.rideRegistry.removeRider(localKey);
-      this.localRideId = null;
-      this.localRideSeatIndex = -1;
-      this.player.clearActiveRide();
-    }
+    this.rideController.clearLocalRideSilent({
+      room: this.room,
+      rideRegistry: this.rideRegistry,
+      player: this.player,
+    });
   }
 
   private applyLocalRideState(rideId: string | null, seatIndex: number) {
-    if (!rideId || seatIndex < 0) {
-      const prevId = this.localRideId;
-      const prevSeat = this.localRideSeatIndex;
-      this.localRideId = null;
-      this.localRideSeatIndex = -1;
-      this.player.clearActiveRide();
-      if (prevId) {
-        const ride = this.rideRegistry.get(prevId);
-        if (ride) {
-          const exit = ride.getExitPos(Math.max(0, prevSeat), {
-            x: this.player.pos.x,
-            y: this.player.pos.y,
-            z: this.player.pos.z,
-          });
-          this.player.pos.set(exit.x, exit.y, exit.z);
-          if (typeof exit.yaw === 'number') {
-            this.player.yaw = exit.yaw;
-            if (this.player.firstPerson) {
-              this.player.camYaw = exit.yaw + Math.PI;
-            }
-          }
-          this.player.swimming = !!exit.swimming;
-          this.player.velX = this.player.velY = this.player.velZ = 0;
-        }
-      }
-      this.emitHud();
-      return;
-    }
-    const ride = this.rideRegistry.get(rideId);
-    if (!ride) return;
-    const isNewRide = this.localRideId !== rideId;
-    this.localRideId = rideId;
-    this.localRideSeatIndex = seatIndex;
-    this.player.setActiveRide(ride.id, ride.kind, ride.name, seatIndex);
-    if (ride.getSeatPose(seatIndex, this.tmpRidePose)) {
-      this.player.applyRidePose(this.tmpRidePose, ride.getSpeed?.() ?? 0, this.simTime, 0.016, this.camera, this.sky.nightFactor);
-      this.world.primeAround(this.tmpRidePose.x, this.tmpRidePose.z, 2);
-    }
-    if (isNewRide) {
-      if (ride.kind === 'ferris') {
-        // 摩天轮默认斜向全景机位，避开塔架立柱俯瞰整片大明湖
-        this.player.camYaw = 0.62;
-      }
-      if (ride.kind === 'slide') {
-        this.dingdangAudio.playSlideWhoosh();
-      } else if (ride.kind === 'bus') {
-        this.dingdangAudio.playTramBell(0.85, true);
-        this.dingdangAudio.triggerDingdangJingle(0.9);
-      } else {
-        this.bgm.playUiClick();
-      }
-      const seatName = ride.getSeatLabel?.(seatIndex);
-      this.callbacks.onNotice?.(
-        `已乘坐 · ${ride.name}`,
-        seatName ? `当前座位：${seatName}${ride.supportsSeatSwitch ? '（按 Tab 可换座）' : ''}` : '祝你游玩愉快！',
-      );
-    }
-    this.emitHud();
+    this.rideController.applyLocalRideState(this.getRideHost(), rideId, seatIndex);
   }
 
   boardPublicRide(rideId: string, preferredSeat?: number) {
-    this.boundUnlockAudio();
-    this.director.stopTour();
-    if (this.room.active) {
-      this.room.requestBoardRide(rideId, preferredSeat);
-      return;
-    }
-    const res = this.rideRegistry.assignRider(
-      'local_solo',
-      rideId,
-      this.player.pos.x,
-      this.player.pos.y,
-      this.player.pos.z,
-      preferredSeat,
-    );
-    if (!res.ok) {
-      this.callbacks.onNotice?.('提示', res.reason);
-      return;
-    }
-    this.applyLocalRideState(rideId, res.seatIndex);
+    this.rideController.boardPublicRide(this.getRideHost(), rideId, preferredSeat);
   }
 
   switchRideSeat() {
-    this.boundUnlockAudio();
-    if (!this.localRideId) return;
-    if (this.room.active) {
-      this.room.requestSwitchRideSeat(this.localRideId);
-      return;
-    }
-    const res = this.rideRegistry.switchSeat('local_solo');
-    if (!res.ok) {
-      this.callbacks.onNotice?.('换座提示', res.reason);
-      return;
-    }
-    this.localRideSeatIndex = res.seatIndex;
-    this.player.activeRideSeatIndex = res.seatIndex;
-    this.player.fpLookYaw = 0;
-    this.player.fpLookPitch = 0;
-    this.player._fpQuatInit = false;
-    const ride = this.rideRegistry.get(res.rideId);
-    const label = ride?.getSeatLabel?.(res.seatIndex) || `${res.seatIndex + 1}号座`;
-    this.bgm.playUiClick();
-    this.callbacks.onNotice?.('已换座', `切换至「${label}」`);
-    this.emitHud();
+    this.rideController.switchRideSeat(this.getRideHost());
   }
 
   leavePublicRide(celebrateSlide = false) {
-    if (!this.localRideId) return;
-    const prevRideId = this.localRideId;
-    if (celebrateSlide) {
-      this.sound.playChime();
-      for (let k = 0; k < 14; k++) {
-        this.player._spawnFx(this.player.pos.x, this.player.pos.y + 0.5, this.player.pos.z, k % 2 ? 0xffd166 : 0xff8fab, 3.0, 0.32);
-      }
-    }
-    if (this.room.active) {
-      this.room.requestLeaveRide();
-      return;
-    }
-    this.rideRegistry.removeRider('local_solo');
-    this.applyLocalRideState(null, -1);
-    if (prevRideId === 'slide_nw') {
-      this.autoSlideCooldown = 1.6;
-      if (celebrateSlide) {
-        this.callbacks.onNotice?.('彩虹滑滑梯', '稳稳滑落软垫，太好玩啦！');
-      }
-    }
+    this.rideController.leavePublicRide(this.getRideHost(), celebrateSlide);
   }
 
   toggleRideCamera() {
-    if (!this.localRideId || this.player.activeRideKind !== 'coaster') return;
-    const currentlyFp = !!this.player.isCoasterFirstPerson?.();
-    const nextFp = !currentlyFp;
-    this.player.rideFirstPerson = nextFp;
-    // 仅覆盖本次过山车乘骑视角，保留玩家在「设置」中的全局 firstPerson 偏好
-    this.player.coasterViewOverride = nextFp ? 'fp' : 'tp';
-    this.player.fpLookYaw = 0;
-    this.player.fpLookPitch = 0;
-    this.player._fpQuatInit = false;
-    this.bgm.playUiClick();
-    this.callbacks.onNotice?.(
-      '过山车视角',
-      nextFp ? '已切换至【刺激第一人称前排视角】（拖动鼠标可自由环顾！）' : '已切换至【360° 全景追尾视角】',
-    );
-    this.emitHud(true);
+    this.rideController.toggleRideCamera(this.getRideHost());
   }
 
   ringDingdangBell() {
-    this.boundUnlockAudio();
-    const targetRideId =
-      this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus'
-        ? this.localRideId
-        : this.living.findNearbyBus(this.player.pos.x, this.player.pos.z, 25)?.rideId;
-    if (!targetRideId) return;
-    if (this.room.active) {
-      this.room.requestRideAction(targetRideId, 'bell');
-    } else {
-      this.rideRegistry.get(targetRideId)?.onRideAction?.('bell');
-      this.dingdangAudio.playTramBell(0.95, true);
-      this.dingdangAudio.triggerDingdangJingle(0.92);
-    }
-    this.callbacks.onNotice?.('🔔 叮铛摇铃', '泉水叮铛，泉水叮铛响~');
+    this.rideController.ringDingdangBell(this.getRideHost());
   }
 
   launchRollerCoaster() {
-    this.boundUnlockAudio();
-    if (this.localRideId !== 'coaster_nw') return;
-    if (this.room.active) {
-      this.room.requestRideAction('coaster_nw', 'launch');
-    } else {
-      this.rideRegistry.get('coaster_nw')?.onRideAction?.('launch');
-      this.dingdangAudio.playCoasterClack(true);
-      this.callbacks.onNotice?.('过山车发车！', '泉城飞龙全速出发，扶好坐稳！');
-    }
+    this.rideController.launchRollerCoaster(this.getRideHost());
   }
 
   toggleDingdangVoice(): boolean {
-    this.boundUnlockAudio();
-    const enabled = this.dingdangAudio.toggleVoice();
-    this.callbacks.onNotice?.('泉水叮铛车播报', enabled ? '已开启「泉水叮铛，泉水叮铛响」近场唱词' : '已静音叮铛车唱词（保留铜铃）');
-    this.emitHud();
-    return enabled;
+    return this.rideController.toggleDingdangVoice(this.getRideHost());
   }
 
   setBoatStyle(style: BoatStyle) {
@@ -2848,6 +2396,9 @@ export class DamingLakeGame {
   }
 
   toggleCar() {
+    if (this.inputBlocked) return;
+    if (this.room.isCombatMatch && !this.room.currentAlive) return;
+    if (this.director.active) this.director.stopTour();
     if (this.localRideId) {
       this.leavePublicRide();
       return;
@@ -2868,6 +2419,9 @@ export class DamingLakeGame {
   }
 
   toggleHeli() {
+    if (this.inputBlocked) return;
+    if (this.room.isCombatMatch && !this.room.currentAlive) return;
+    if (this.director.active) this.director.stopTour();
     if (this.localRideId) {
       this.leavePublicRide();
       return;
@@ -2885,6 +2439,9 @@ export class DamingLakeGame {
   }
 
   toggleBus() {
+    if (this.inputBlocked) return;
+    if (this.director.active) this.director.stopTour();
+    if (this.room.currentPassengerOf) this.room.requestLeaveVehicle(false);
     if (this.localRideId && this.rideRegistry.get(this.localRideId)?.kind === 'bus') {
       this.leavePublicRide();
       return;
@@ -2908,7 +2465,9 @@ export class DamingLakeGame {
   }
 
   triggerEAction() {
+    if (this.inputBlocked) return;
     this.boundUnlockAudio();
+    if (this.director.active) this.director.stopTour();
     // 0. 公共设施/叮铛车/画舫同乘状态：按 E 键安全离开
     if (this.localRideId) {
       this.leavePublicRide();
@@ -2970,7 +2529,9 @@ export class DamingLakeGame {
   }
 
   triggerJump() {
+    if (this.inputBlocked) return;
     this.boundUnlockAudio();
+    if (this.director.active) this.director.stopTour();
     if (this.localRideId === 'coaster_nw') {
       this.launchRollerCoaster();
       return;
@@ -2991,8 +2552,7 @@ export class DamingLakeGame {
     }
     const lm = LANDMARKS.find((item) => item.id === landmarkId);
     if (!lm) return;
-    if (this.localRideId) this.leavePublicRide();
-    this.director.stopTour();
+    this.prepareForTeleport();
     const targetX = lm.spawnX ?? lm.x;
     const targetZ = lm.spawnZ ?? lm.z;
     this.player.teleport(targetX, targetZ, lm.spawnYaw ?? 0);
@@ -3122,7 +2682,7 @@ export class DamingLakeGame {
     }
     // 对局内快捷键：V 视角、Space/Enter 确认或出牌/击球、Z 悔棋、H 支招、方向键切晶石/台球微调、Esc 取消选中
     if (this.inputBlocked) {
-      if (this.huxinArena.stage !== 'idle') {
+      if (this.huxinArena.stage !== 'idle' && !this.tabletopBlocked) {
         const snap = this.huxinArena.getHudSnapshot();
         if (!e.repeat && e.code === 'KeyV') {
           this.useTabletopCameraControl();
@@ -3235,10 +2795,15 @@ export class DamingLakeGame {
         this.toggleFirstPerson();
       }
     }
-    if (e.code === 'Escape') {
+    if (e.code === 'Escape' && this.director.active) {
+      e.preventDefault();
       this.director.stopTour();
+      return;
     }
-    if (this.director.active && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+    if (
+      this.director.active &&
+      ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)
+    ) {
       this.director.stopTour();
     }
   }
@@ -3303,6 +2868,7 @@ export class DamingLakeGame {
   }
 
   setDialogueCamera(active: boolean) {
+    if (this.dialogueActive === active) return;
     this.dialogueActive = active;
     if (active) {
       this.platform.exitPointerLock?.();
@@ -3432,29 +2998,7 @@ export class DamingLakeGame {
   }
 
   private updateFiring(dt: number) {
-    // PC 端长按 J 键/左键 或 移动端长按开火键：武器冷却一好即刻连发 / 随身烟花连发扫射！
-    if (this.fireworkCooldown > 0) this.fireworkCooldown = Math.max(0, this.fireworkCooldown - dt);
-    const holdingFire = !this.inputBlocked && (this.keys['KeyJ'] || Boolean(this.inputController?.isMouseAutoFire()) || this.virtualFire);
-    this.player.fireworkFiring = !!(this.fireworkId !== null && holdingFire);
-    if (holdingFire) {
-      if (this.fireworkId !== null) {
-        if (FIREWORK_TOOL_MAP[this.fireworkId].holdToFire) {
-          this.fireHandheldFirework();
-        }
-      } else if (this.combat.weaponId !== null) {
-        this.fireWeapon();
-      }
-    }
-
-    // 手持星光仙女棒持续拖出金星尾迹（走动/跳跃/坐楼顶都能在夜空画出星光！）
-    if (this.fireworkId === 'sparkler' && this.sparklerBurnSec > 0) {
-      this.sparklerBurnSec = Math.max(0, this.sparklerBurnSec - dt);
-      const tipObj = this.fireworkTipAnchor;
-      if (tipObj && this.player.fireworkHolder?.visible) {
-        tipObj.getWorldPosition(this._tmpFwTip);
-        this.handheldFireworks.emitSparklerTrail(this._tmpFwTip.x, this._tmpFwTip.y, this._tmpFwTip.z, dt, true);
-      }
-    }
+    this.combatController.updateFiring(this.getCombatHost(), dt);
   }
 
   private loop = () => {
@@ -3714,11 +3258,13 @@ export class DamingLakeGame {
             this.camera.updateProjectionMatrix();
           }
           if (this.player.tuanMesh) {
-            const hideForFp = !!(
-              this.player.activeRideId && this.player.activeRideKind === 'coaster'
-                ? this.player.isCoasterFirstPerson?.()
-                : this.player.firstPerson
-            );
+            const hideForFp =
+              !this.dialogueActive &&
+              !!(
+                this.player.activeRideId && this.player.activeRideKind === 'coaster'
+                  ? this.player.isCoasterFirstPerson?.()
+                  : this.player.firstPerson
+              );
             if (this.player.tuanMesh.visible === hideForFp) {
               this.player.tuanMesh.visible = !hideForFp;
             }
@@ -3752,7 +3298,7 @@ export class DamingLakeGame {
     this.water.update(this.elapsed, this.player, this.coreRefs.cruises, this.living.rippleEvents);
     this.weather.update(this.elapsed, focusPos, this.sky.nightFactor, this.sky.sun?.color);
     this.festivals?.update(dt, this.elapsed, lampFactor);
-    this.minghuShow.update(dt, this.elapsed);
+    this.minghuShow.update(dt, this.elapsed, focusPos);
     this.huxinArena.update(dt, this.elapsed, focusPos.x, focusPos.z, rawDt);
     this.handheldFireworks.update(dt, this.player.pos.x, this.player.pos.z);
     this.chaoranFireworks.update(dt);
@@ -3855,6 +3401,7 @@ export class DamingLakeGame {
       () => this.surveyLandmarks?.dispose(),
       () => disposeObject3D(this.scene, { disposeTextures: true }),
       disposeSignboardCaches,
+      () => disposeBoardTextureCache(),
       () => this.voxelMat?.dispose(),
       clearMinimapCache,
       () => this.renderer?.dispose(),

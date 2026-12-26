@@ -793,30 +793,18 @@ export class ChunkWorld {
     }
   }
 
-  // 切换春夏秋冬：清空当前 Chunk 缓存并立即重建玩家周边区块
-  setSeason(seasonKey, px, pz) {
+  // 切换春夏秋冬与降雪状态：合并重建避免切冬季雪景时全图地形同步重建两次
+  setSeasonAndSnowfall(seasonKey, snowfallActive, px, pz) {
     if (!SEASON_PALETTES[seasonKey]) return;
+    const nextPalette = SEASON_PALETTES[seasonKey];
+    const nextSnowfall = !!(snowfallActive && nextPalette.snow);
+    const sameSeason = this.season === seasonKey;
+    const sameSnowfall = this.snowfallActive === nextSnowfall;
     this.season = seasonKey;
-    this.palette = SEASON_PALETTES[seasonKey];
-    if (!this.palette.snow) this.snowfallActive = false;
+    this.palette = nextPalette;
+    this.snowfallActive = nextSnowfall;
     this._syncHeroLotusSeason(!!this.palette.showLotus);
-    for (const [, entry] of this.chunks) {
-      this.group.remove(entry.group);
-      entry.dispose();
-    }
-    this.chunks.clear();
-    this._buildMacroTerrain();
-    this.lastCX = null;
-    this.lastCZ = null;
-    this._areaComplete = false;
-    this.primeAround(px, pz, 1);
-  }
-
-  // 降雪中（微雪/鹅毛大雪）将步道、广场、驳岸与道路一并覆白，雪后初晴恢复「雪中清径」石板层次
-  setSnowfall(active, px, pz) {
-    const next = !!(active && this.palette?.snow);
-    if (this.snowfallActive === next) return;
-    this.snowfallActive = next;
+    if (sameSeason && sameSnowfall) return;
     for (const [, entry] of this.chunks) {
       this.group.remove(entry.group);
       entry.dispose();
@@ -829,6 +817,20 @@ export class ChunkWorld {
     if (Number.isFinite(px) && Number.isFinite(pz)) {
       this.primeAround(px, pz, 1);
     }
+  }
+
+  // 切换春夏秋冬：清空当前 Chunk 缓存并立即重建玩家周边区块
+  setSeason(seasonKey, px, pz) {
+    if (!SEASON_PALETTES[seasonKey]) return;
+    const nextSnow = SEASON_PALETTES[seasonKey].snow ? this.snowfallActive : false;
+    this.setSeasonAndSnowfall(seasonKey, nextSnow, px, pz);
+  }
+
+  // 降雪中（微雪/鹅毛大雪）将步道、广场、驳岸与道路一并覆白，雪后初晴恢复「雪中清径」石板层次
+  setSnowfall(active, px, pz) {
+    const next = !!(active && this.palette?.snow);
+    if (this.snowfallActive === next) return;
+    this.setSeasonAndSnowfall(this.season, next, px, pz);
   }
 
   update(px, pz, maxBuildPerFrame = 3, budgetMs = 3.0) {

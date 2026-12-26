@@ -255,7 +255,10 @@ export function buildHudSnapshotIfChanged(
   const statusText = ctx.room.currentPassengerOf
     ? '🤝 同乘好友载具中'
     : ctx.player.getStatusText?.() || '🐾 漫步中';
-  const hp = ctx.room.isCombatMatch ? Math.round(ctx.room.currentHp) : Math.round(ctx.combat.playerHp);
+  const useRoomHp =
+    ctx.room.isCombatMatch ||
+    (ctx.room.active && (ctx.combat.weaponId !== null || ctx.room.currentHp < 100 || !ctx.room.currentAlive));
+  const hp = useRoomHp ? Math.round(ctx.room.currentHp) : Math.round(ctx.combat.playerHp);
   const cdQ = Math.round(ctx.combat.getCooldownRatio() * 50);
 
   const combatTargets = ctx.combat.getMinimapTargets();

@@ -910,6 +910,7 @@ export class JungleTable3D implements ITabletop3DGame {
 
   public exportState(): unknown {
     return {
+      kind: 'jungle',
       board: this.state.board,
       turnSeat: this.state.turnSeat,
       seatSides: this.state.seatSides,
@@ -933,7 +934,9 @@ export class JungleTable3D implements ITabletop3DGame {
 
   public importState(snapshot: unknown): void {
     this.clearAiTimer();
+    if (!snapshot || typeof snapshot !== 'object') return;
     const s = snapshot as (Partial<JungleState> & {
+      kind?: string;
       _syncMeta?: {
         matchSeq?: number;
         moveCount?: number;
@@ -942,10 +945,13 @@ export class JungleTable3D implements ITabletop3DGame {
         ratKillsElephant?: boolean;
         mutualCount?: number;
       };
-    }) | null;
-    if (!s || !Array.isArray(s.board)) return;
+    });
+    if (s.kind && s.kind !== 'jungle') return;
+    if (!Array.isArray(s.board) || s.board.length !== 4 || !Array.isArray(s.board[0]) || s.board[0].length !== 4) return;
     this.selected = null;
     const prevWinner = this.state.winner;
+    const prevLastJson = this.state.lastAction ? JSON.stringify(this.state.lastAction) : '';
+    const prevMoveCount = this.syncedMoveCount;
     this.state = {
       board: s.board,
       turnSeat: s.turnSeat ?? 0,
@@ -971,7 +977,9 @@ export class JungleTable3D implements ITabletop3DGame {
     } else if (!this.state.winner) {
       this.endedAt = null;
     }
-    if (this.state.lastAction) {
+    const nextLastJson = this.state.lastAction ? JSON.stringify(this.state.lastAction) : '';
+    const isNewAction = !!this.state.lastAction && (nextLastJson !== prevLastJson || this.syncedMoveCount !== prevMoveCount);
+    if (isNewAction && this.state.lastAction) {
       const la = this.state.lastAction;
       if (la.kind === 'flip') this.callbacks.onPlaySfx?.('flip');
       else if (la.outcome === 'mutual') this.callbacks.onPlaySfx?.('mutual');
@@ -985,18 +993,39 @@ export class JungleTable3D implements ITabletop3DGame {
         this.state.winner === 'draw' ? 'draw' : mySide && this.state.winner === mySide ? 'win' : 'lose',
       );
     }
-    this.rebuildPieces(this.state.lastAction);
+    this.rebuildPieces(isNewAction ? this.state.lastAction : null);
   }
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
     if (!this.mp?.enabled || !this.mp.isHost) return;
-    const m = move as JungleAction | { kind: 'restart' };
-    if (m && m.kind === 'restart') {
-      this.performAction('restart');
+    if (!move || typeof move !== 'object') return;
+    const m = move as Record<string, unknown>;
+    if (m.kind === 'restart') {
+      if (this.state.winner) this.performAction('restart');
       return;
     }
     if (fromSeat !== this.state.turnSeat) return;
-    this.executePlayerAction(m as JungleAction);
+    if (m.kind === 'flip') {
+      if (typeof m.r !== 'number' || typeof m.c !== 'number' || !Number.isInteger(m.r) || !Number.isInteger(m.c)) return;
+      this.executePlayerAction({ kind: 'flip', r: m.r, c: m.c });
+    } else if (m.kind === 'move') {
+      if (
+        typeof m.fromR !== 'number' ||
+        typeof m.fromC !== 'number' ||
+        typeof m.toR !== 'number' ||
+        typeof m.toC !== 'number' ||
+        !Number.isInteger(m.fromR) ||
+        !Number.isInteger(m.fromC) ||
+        !Number.isInteger(m.toR) ||
+        !Number.isInteger(m.toC)
+      ) {
+        return;
+      }
+      const legalMove = getJunglePieceMoves(this.state, m.fromR, m.fromC).find(
+        (a) => a.toR === m.toR && a.toC === m.toC,
+      );
+      if (legalMove) this.executePlayerAction(legalMove);
+    }
   }
 
   public dispose(): void {

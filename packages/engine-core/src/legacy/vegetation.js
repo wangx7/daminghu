@@ -1218,15 +1218,15 @@ transformed.y += min(0.32, (abs(wPush) + abs(wSide) * 0.5) * 0.22 * wFlex);`
   return mat;
 }
 
-// 为树叶材质注入微风轻拂顶点着色器（唯一 customProgramCacheKey 防材质复用冲突）
-function createSwayLeafMaterial(colorHex, swayAmp, keyTag, sharedTimeUniform) {
+// 为树叶材质注入微风轻拂顶点着色器（全部普通树叶共享同一 GLSL 程序缓存键，仅 uSwayAmp 不同，省去 4 次冗余 PBR Shader 编译！）
+function createSwayLeafMaterial(colorHex, swayAmp, _keyTag, sharedTimeUniform) {
   const mat = new THREE.MeshStandardMaterial({
     color: colorHex,
     vertexColors: true,
     roughness: 0.88,
     metalness: 0.0,
   });
-  mat.customProgramCacheKey = () => `vegSway_${keyTag}`;
+  mat.customProgramCacheKey = () => 'vegSway_v1';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uVegTime = sharedTimeUniform;
     shader.uniforms.uSwayAmp = { value: swayAmp };
@@ -1679,6 +1679,9 @@ export class VegetationSystem {
       const woodMesh = new THREE.InstancedMesh(proto.woodGeo, woodMat, cap);
       const leafMesh = new THREE.InstancedMesh(proto.leafGeo, leafMat, cap);
       const snowMesh = new THREE.InstancedMesh(proto.snowGeo, snowMat, cap);
+      woodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      leafMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      snowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       woodMesh.castShadow = true;
       woodMesh.receiveShadow = true;
       leafMesh.castShadow = true;
@@ -1691,6 +1694,7 @@ export class VegetationSystem {
 
       if (useInstanceColor) {
         leafMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+        leafMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
       }
 
       const preMat = new Float32Array(cap * 16);
@@ -2062,6 +2066,9 @@ export class VegetationSystem {
 
   dispose() {
     this.scene.remove(this.group);
+    for (const mesh of this._meshes) {
+      if (mesh?.isInstancedMesh) mesh.dispose();
+    }
     for (const g of this._geos) g.dispose();
     for (const m of this._mats) m.dispose();
     this._geos.length = 0;

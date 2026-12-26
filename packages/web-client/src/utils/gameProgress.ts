@@ -87,6 +87,12 @@ export function loadDivinationHistory(): DivinationResult[] {
         ? raw.movingLines.filter((n: unknown): n is number => typeof n === 'number' && Number.isFinite(n))
         : undefined;
     }
+    if (raw.primaryBits !== undefined && !Array.isArray(raw.primaryBits)) delete item.primaryBits;
+    if (raw.changedBits !== undefined && !Array.isArray(raw.changedBits)) delete item.changedBits;
+    if (raw.palacePath !== undefined && !Array.isArray(raw.palacePath)) delete item.palacePath;
+    if (raw.ceziInfo !== undefined && (!raw.ceziInfo || typeof raw.ceziInfo !== 'object')) {
+      delete item.ceziInfo;
+    }
     if (raw.baziInfo !== undefined) {
       const b = raw.baziInfo;
       if (!b || typeof b !== 'object' || !b.elementCounts || typeof b.elementCounts !== 'object') {
@@ -160,12 +166,13 @@ export function loadGameUnlocks(defaultSkinId: SkinId = detectDefaultSkinId()): 
         : 0,
     visitedIds: Array.isArray(parsed.visitedIds)
       ? Array.from(
-          new Set(
+          new Set<string>(
             parsed.visitedIds.filter(
-              (value: unknown): value is string => typeof value === 'string',
+              (value: unknown): value is string =>
+                typeof value === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(value),
             ),
           ),
-        )
+        ).slice(0, 40)
       : [],
   };
 }

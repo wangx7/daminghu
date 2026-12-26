@@ -776,6 +776,7 @@ export class CheckersTable3D implements ITabletop3DGame {
 
   public exportState(): unknown {
     return {
+      kind: 'checkers',
       playerCount: this.playerCount,
       activeCorners: this.state.activeCorners,
       turnIdx: this.state.turnIdx,
@@ -794,7 +795,9 @@ export class CheckersTable3D implements ITabletop3DGame {
 
   public importState(snapshot: unknown): void {
     this.clearAiTimer();
+    if (!snapshot || typeof snapshot !== 'object') return;
     const s = snapshot as (Partial<CheckersState> & {
+      kind?: string;
       playerCount?: 2 | 3 | 6;
       _syncMeta?: {
         matchSeq?: number;
@@ -803,8 +806,9 @@ export class CheckersTable3D implements ITabletop3DGame {
         endedAt?: number | null;
         maxHopChain?: number;
       };
-    }) | null;
-    if (!s || !Array.isArray(s.occupants)) return;
+    });
+    if (s.kind && s.kind !== 'checkers') return;
+    if (!Array.isArray(s.occupants)) return;
     this.selectedId = null;
     this.pendingTargetId = null;
     if (s.playerCount === 2 || s.playerCount === 3 || s.playerCount === 6) {
@@ -839,13 +843,14 @@ export class CheckersTable3D implements ITabletop3DGame {
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
     if (!this.mp?.enabled || !this.mp.isHost) return;
-    const m = move as { action?: string; fromId?: number; toId?: number };
-    if (m?.action === 'restart') {
-      this.performAction('restart');
+    if (!move || typeof move !== 'object') return;
+    const m = move as { action?: string; fromId?: unknown; toId?: unknown };
+    if (m.action === 'restart') {
+      if (this.state.winnerCorner !== null) this.performAction('restart');
       return;
     }
     if (fromSeat !== this.state.turnIdx) return;
-    if (typeof m.fromId === 'number' && typeof m.toId === 'number') {
+    if (typeof m.fromId === 'number' && Number.isInteger(m.fromId) && typeof m.toId === 'number' && Number.isInteger(m.toId)) {
       const legal = getCheckersLegalMoves(this.state, m.fromId).find((x) => x.toId === m.toId);
       if (!legal) return;
       const next = applyCheckersMove(this.state, m.fromId, m.toId);

@@ -1,7 +1,7 @@
 // 全局 3D 体素碰撞器 + 自动屋顶积雪层生成器 + 高清书法牌匾工具
 import * as THREE from 'three';
 import { Vox, hash } from './voxel/vox.js';
-import { sampleTerrain, getBridgeHeight } from './map_data.js';
+import { sampleTerrain, sampleTerrainHeight, getBridgeHeight } from './map_data.js';
 
 const GRID_CELL = 32;
 function cellKey(cx, cz) {
@@ -314,10 +314,8 @@ export class WorldCollider {
     const iy = Math.floor(wy);
     const iz = Math.floor(wz);
 
-    // 1. 地形与水面以下水底
-    const t = sampleTerrain(ix, iz);
-    if (!t.isWater && iy < t.height) return true;
-    if (t.isWater && iy < t.height) return true;
+    // 1. 地形与水面以下水底（零分配高度速查）
+    if (iy < sampleTerrainHeight(ix, iz)) return true;
 
     // 2. 桥梁桥面厚度（0.85m 足够防穿模且为低拱/平板桥下留出完整游泳净空）
     const bh = getBridgeHeight(wx, wz);

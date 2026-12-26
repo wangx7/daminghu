@@ -1,18 +1,6 @@
 import * as THREE from 'three';
 import type { BoardGameKind } from '@daminghu/shared';
 import { createPlatformCanvas } from '../platformAdapter';
-import { JUNGLE_NAMES, type JungleRank } from './engines/jungleEngine';
-import { getJungleMysteryBackTexture, getJunglePieceTexture } from './tabletop3d/boardTextures';
-import { getPokerBackTexture, getPokerCardTexture } from './tabletop3d/cardTextures';
-import { getMahjongTileTexture } from './tabletop3d/mahjongTextures';
-import {
-  VOX_CARD_HERO_GEO,
-  VOX_CARD_RIM_MAT,
-  VOX_JUNGLE_BLOCK_GEO,
-  VOX_JUNGLE_SHELL_MAT,
-  VOX_MJ_HERO_GEO,
-  VOX_MJ_SHELL_MAT,
-} from './tabletop3d/voxelCardGeo';
 
 function makeOrbitFaceMat(tex: THREE.CanvasTexture | null, fallbackHex: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial(tex ? { map: tex } : { color: fallbackHex });
@@ -159,22 +147,30 @@ export function buildHuxinThemeGroup(kind: BoardGameKind): BuiltHuxinTheme {
     addCornerBeacons(tg, 0x22c55e, 0xfacc15, 10.5);
     const orb = new THREE.Group();
     orb.position.y = 10.8;
-    const ranks: JungleRank[] = [8, 7, 6, 5, 4, 3, 2, 1];
-    const backMat = makeOrbitFaceMat(getJungleMysteryBackTexture(), 0x0f172a);
-    ranks.forEach((rk, idx) => {
-      const ang = (idx / ranks.length) * Math.PI * 2;
-      const side = idx % 2 === 0 ? 'red' : 'blue';
-      const meta = JUNGLE_NAMES[rk];
-      const frontMat = makeOrbitFaceMat(getJunglePieceTexture(side, meta.name, rk), side === 'red' ? 0xdc2626 : 0x2563eb);
-      const block = new THREE.Mesh(VOX_JUNGLE_BLOCK_GEO, [VOX_JUNGLE_SHELL_MAT, frontMat, backMat]);
-      block.scale.setScalar(5.4);
-      block.position.set(Math.cos(ang) * 12.5, Math.sin(idx * 1.4) * 1.1, Math.sin(ang) * 12.5);
-      block.lookAt(0, block.position.y, 0);
-      block.rotateX(Math.PI * 0.42);
-      block.userData.noStaticBatch = true;
-      orb.add(block);
-    });
     tg.add(tagProp(orb, 12.5));
+    // 按需异步加载狮虎兽高模与贴图，避免击穿棋牌首屏懒加载
+    void Promise.all([
+      import('./engines/jungleEngine'),
+      import('./tabletop3d/boardTextures'),
+      import('./tabletop3d/voxelCardGeo'),
+    ]).then(([engineMod, texMod, geoMod]) => {
+      if (!tg.parent) return;
+      const ranks = [8, 7, 6, 5, 4, 3, 2, 1] as const;
+      const backMat = makeOrbitFaceMat(texMod.getJungleMysteryBackTexture(), 0x0f172a);
+      ranks.forEach((rk, idx) => {
+        const ang = (idx / ranks.length) * Math.PI * 2;
+        const side = idx % 2 === 0 ? 'red' : 'blue';
+        const meta = engineMod.JUNGLE_NAMES[rk];
+        const frontMat = makeOrbitFaceMat(texMod.getJunglePieceTexture(side, meta.name, rk), side === 'red' ? 0xdc2626 : 0x2563eb);
+        const block = new THREE.Mesh(geoMod.VOX_JUNGLE_BLOCK_GEO, [geoMod.VOX_JUNGLE_SHELL_MAT, frontMat, backMat]);
+        block.scale.setScalar(5.4);
+        block.position.set(Math.cos(ang) * 12.5, Math.sin(idx * 1.4) * 1.1, Math.sin(ang) * 12.5);
+        block.lookAt(0, block.position.y, 0);
+        block.rotateX(Math.PI * 0.42);
+        block.userData.noStaticBatch = true;
+        orb.add(block);
+      });
+    }).catch(() => {});
     return { group: tg, orbiter: orb };
   }
 
@@ -266,27 +262,33 @@ export function buildHuxinThemeGroup(kind: BoardGameKind): BuiltHuxinTheme {
     addCornerBeacons(tg, 0xf59e0b, 0xf43f5e, 11.0);
     const orb = new THREE.Group();
     orb.position.y = 10.6;
-    const showcaseCards = [
-      { id: 53, rank: 17, suit: 'joker' as const, label: '大王', isRed: true },
-      { id: 0, rank: 14, suit: '♠' as const, label: 'A', isRed: false },
-      { id: 1, rank: 12, suit: '♥' as const, label: 'Q', isRed: true },
-      { id: 52, rank: 16, suit: 'joker' as const, label: '小王', isRed: false },
-      { id: 2, rank: 13, suit: '♦' as const, label: 'K', isRed: true },
-      { id: 3, rank: 11, suit: '♣' as const, label: 'J', isRed: false },
-    ];
-    const backMat = makeOrbitFaceMat(getPokerBackTexture(), 0x1d4ed8);
-    showcaseCards.forEach((card, idx) => {
-      const ang = (idx / showcaseCards.length) * Math.PI * 2;
-      const frontMat = makeOrbitFaceMat(getPokerCardTexture(card), 0xffffff);
-      const mesh = new THREE.Mesh(VOX_CARD_HERO_GEO, [VOX_CARD_RIM_MAT, frontMat, backMat]);
-      mesh.scale.setScalar(9.6);
-      mesh.position.set(Math.cos(ang) * 12.6, Math.sin(idx * 1.5) * 1.1, Math.sin(ang) * 12.6);
-      mesh.lookAt(0, mesh.position.y, 0);
-      mesh.rotateY(0.24);
-      mesh.userData.noStaticBatch = true;
-      orb.add(mesh);
-    });
     tg.add(tagProp(orb, 12.6));
+    void Promise.all([
+      import('./tabletop3d/cardTextures'),
+      import('./tabletop3d/voxelCardGeo'),
+    ]).then(([texMod, geoMod]) => {
+      if (!tg.parent) return;
+      const showcaseCards = [
+        { id: 53, rank: 17, suit: 'joker' as const, label: '大王', isRed: true },
+        { id: 0, rank: 14, suit: '♠' as const, label: 'A', isRed: false },
+        { id: 1, rank: 12, suit: '♥' as const, label: 'Q', isRed: true },
+        { id: 52, rank: 16, suit: 'joker' as const, label: '小王', isRed: false },
+        { id: 2, rank: 13, suit: '♦' as const, label: 'K', isRed: true },
+        { id: 3, rank: 11, suit: '♣' as const, label: 'J', isRed: false },
+      ];
+      const backMat = makeOrbitFaceMat(texMod.getPokerBackTexture(), 0x1d4ed8);
+      showcaseCards.forEach((card, idx) => {
+        const ang = (idx / showcaseCards.length) * Math.PI * 2;
+        const frontMat = makeOrbitFaceMat(texMod.getPokerCardTexture(card), 0xffffff);
+        const mesh = new THREE.Mesh(geoMod.VOX_CARD_HERO_GEO, [geoMod.VOX_CARD_RIM_MAT, frontMat, backMat]);
+        mesh.scale.setScalar(9.6);
+        mesh.position.set(Math.cos(ang) * 12.6, Math.sin(idx * 1.5) * 1.1, Math.sin(ang) * 12.6);
+        mesh.lookAt(0, mesh.position.y, 0);
+        mesh.rotateY(0.24);
+        mesh.userData.noStaticBatch = true;
+        orb.add(mesh);
+      });
+    }).catch(() => {});
     return { group: tg, orbiter: orb };
   }
 
@@ -314,18 +316,24 @@ export function buildHuxinThemeGroup(kind: BoardGameKind): BuiltHuxinTheme {
   addCornerBeacons(tg, 0x10b981, 0xfde047, 11.0);
   const orb = new THREE.Group();
   orb.position.y = 10.8;
-  const mjShowcaseTiles = [31, 32, 33, 9, 18, 7, 27];
-  mjShowcaseTiles.forEach((tileId, idx) => {
-    const ang = (idx / mjShowcaseTiles.length) * Math.PI * 2;
-    const faceMat = makeOrbitFaceMat(getMahjongTileTexture(tileId), 0xfffdf7);
-    const mesh = new THREE.Mesh(VOX_MJ_HERO_GEO, [VOX_MJ_SHELL_MAT, faceMat]);
-    mesh.scale.setScalar(15.5);
-    mesh.position.set(Math.cos(ang) * 12.4, Math.sin(idx * 1.2) * 0.9, Math.sin(ang) * 12.4);
-    mesh.lookAt(0, mesh.position.y, 0);
-    mesh.rotateY(0.32);
-    mesh.userData.noStaticBatch = true;
-    orb.add(mesh);
-  });
   tg.add(tagProp(orb, 12.4));
+  void Promise.all([
+    import('./tabletop3d/mahjongTextures'),
+    import('./tabletop3d/voxelCardGeo'),
+  ]).then(([texMod, geoMod]) => {
+    if (!tg.parent) return;
+    const mjShowcaseTiles = [31, 32, 33, 9, 18, 7, 27];
+    mjShowcaseTiles.forEach((tileId, idx) => {
+      const ang = (idx / mjShowcaseTiles.length) * Math.PI * 2;
+      const faceMat = makeOrbitFaceMat(texMod.getMahjongTileTexture(tileId), 0xfffdf7);
+      const mesh = new THREE.Mesh(geoMod.VOX_MJ_HERO_GEO, [geoMod.VOX_MJ_SHELL_MAT, faceMat]);
+      mesh.scale.setScalar(15.5);
+      mesh.position.set(Math.cos(ang) * 12.4, Math.sin(idx * 1.2) * 0.9, Math.sin(ang) * 12.4);
+      mesh.lookAt(0, mesh.position.y, 0);
+      mesh.rotateY(0.32);
+      mesh.userData.noStaticBatch = true;
+      orb.add(mesh);
+    });
+  }).catch(() => {});
   return { group: tg, orbiter: orb };
 }

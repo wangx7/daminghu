@@ -27,20 +27,25 @@ export class DingdangAudioEngine {
   private jinglePlaying = false;
   private jingleCooldown = 1.6;
   private duckTimer = 0;
+  private duckApplied = false;
   private lastBellAt = 0;
   private carouselAcc = 0;
   private carouselStep = 0;
   private coasterClackAcc = 0;
+  private unbindVisibility: () => void;
 
   constructor(platform: PlatformAdapter = getDefaultPlatformAdapter()) {
     this.platform = platform;
+    this.unbindVisibility = this.platform.onVisibilityChange((hidden) => {
+      if (hidden) this.stopJingle();
+    });
   }
 
   unlock(sharedCtx?: AudioContext | null) {
     if (sharedCtx && !this.ctx) {
       this.ctx = sharedCtx;
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
   }
@@ -264,10 +269,21 @@ export class DingdangAudioEngine {
       bgm?: GuofengBgmEngine | null;
     } = {},
   ) {
-    // 1. BGM 闪避平滑恢复
+    // 1. BGM 闪避平滑恢复（仅状态边沿切换时下发，避免每帧重复调度 AudioParam）
     if (this.duckTimer > 0) {
       this.duckTimer = Math.max(0, this.duckTimer - dt);
-      options.bgm?.setDuckFactor(this.duckTimer > 0 ? 0.56 : 1.0);
+      if (this.duckTimer > 0) {
+        if (!this.duckApplied) {
+          this.duckApplied = true;
+          options.bgm?.setDuckFactor(0.56);
+        }
+      } else if (this.duckApplied) {
+        this.duckApplied = false;
+        options.bgm?.setDuckFactor(1.0);
+      }
+    } else if (this.duckApplied) {
+      this.duckApplied = false;
+      options.bgm?.setDuckFactor(1.0);
     }
 
     // 2. 泉水叮铛车 3D 近场音量与循环「泉水叮铛，泉水叮铛响」
@@ -312,8 +328,8 @@ export class DingdangAudioEngine {
       this.jingleCooldown = Math.min(this.jingleCooldown, 1.2);
     }
 
-    // 3. 旋转木马轻柔八音盒旋律（骑乘或靠近 22m 内）
-    if (!this.globalMuted && this.ctx && options.carouselPos) {
+    // 3. 旋转木马轻柔八音盒旋律（骑乘或靠近 22m 内，且仅在 AudioContext 运行态发声）
+    if (!this.globalMuted && this.ctx && this.ctx.state === 'running' && options.carouselPos) {
       const cd = Math.hypot(playerX - options.carouselPos.x, playerZ - options.carouselPos.z);
       const cVol = options.ridingCarousel ? 0.065 : cd < 22 ? Math.pow(1 - cd / 22, 1.5) * 0.045 : 0;
       if (cVol > 0.008) {
@@ -352,6 +368,7 @@ export class DingdangAudioEngine {
   }
 
   dispose() {
+    this.unbindVisibility?.();
     this.stopJingle();
     if (this.jingleAudio) {
       try {

@@ -75,6 +75,7 @@ function getDingdangSideTexture() {
     ctx.fillText('泉水叮铛 · 泉水叮铛响', 256, 98);
   }
   _dingdangSideTex = new THREE.CanvasTexture(cvs);
+  _dingdangSideTex.userData = { ...(_dingdangSideTex.userData || {}), keepAlive: true };
   _dingdangSideTex.needsUpdate = true;
   return _dingdangSideTex;
 }
@@ -586,14 +587,15 @@ export class LivingWorld {
   applySyncedBusStates(states) {
     if (!Array.isArray(states)) return;
     for (const st of states) {
+      if (!st || typeof st !== 'object') continue;
       const b = this.buses[st.id];
-      if (!b) continue;
+      if (!b || !Number.isFinite(st.dist) || !Number.isFinite(st.speed)) continue;
       let diff = st.dist - b.dist;
       const half = this.road.total * 0.5;
       if (diff > half) diff -= this.road.total;
       if (diff < -half) diff += this.road.total;
-      b.dist = (b.dist + diff * 0.45 + this.road.total) % this.road.total;
-      b.currentSpeed = st.speed;
+      b.dist = ((b.dist + diff * 0.45) % this.road.total + this.road.total) % this.road.total;
+      b.currentSpeed = Math.max(0, Math.min(40, st.speed));
       b.braking = !!st.braking;
     }
   }

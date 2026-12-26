@@ -313,9 +313,9 @@ export function traceAuthoritativeBallistic(params: {
   let x = originX;
   let y = originY;
   let z = originZ;
-  let vx = ndx * weapon.projectileSpeed;
+  const vx = ndx * weapon.projectileSpeed;
   let vy = ndy * weapon.projectileSpeed;
-  let vz = ndz * weapon.projectileSpeed;
+  const vz = ndz * weapon.projectileSpeed;
 
   let hitType: 'none' | 'wall' | 'ground' | 'target' = 'none';
   let directTargetId: string | null = null;

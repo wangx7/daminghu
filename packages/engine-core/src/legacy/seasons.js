@@ -5,7 +5,8 @@
 // - 冬日不冻泉湖热气：260 缕程序化卷曲 3D 立体升腾暖泉水汽柱（面向相机自动立面，岸边平视与高空俯瞰均袅袅升腾！）
 import * as THREE from 'three';
 import { Bits, hash, uploadInstanceRange } from './voxel/vox.js';
-import { sampleTerrain } from './map_data.js';
+import { sampleTerrainInto } from './map_data.js';
+const _tmpSteamTerrain = { isWater: false, height: 0, type: 0, edgeDist: 0 };
 
 export function detectCurrentSeason(date = new Date()) {
   const month = date.getMonth() + 1;
@@ -74,6 +75,7 @@ export class SeasonWeather {
       depthWrite: false,
     });
     this.rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, MAX_RAIN);
+    this.rainMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.rainMesh.count = 0;
     this.rainMesh.visible = false;
     this.rainMesh.frustumCulled = false;
@@ -451,8 +453,8 @@ export class SeasonWeather {
         const sw = this.steamWisps[i];
         const x = wrapAxis(sw.ox + t * 0.95 * sw.drift + Math.sin(t * 0.24 + sw.ph) * 4.2, px, 172);
         const z = wrapAxis(sw.oz + t * 0.36 * sw.drift + Math.cos(t * 0.21 + sw.ph) * 3.6, pz, 172);
-        // 严格只在不冻水面生成热气，绝不飘进陆地建筑内部！
-        if (!sampleTerrain(x, z).isWater) continue;
+        // 严格只在不冻水面生成热气，绝不飘进陆地建筑内部（零分配采样）！
+        if (!sampleTerrainInto(x, z, _tmpSteamTerrain).isWater) continue;
         const cycle = (t * 0.12 * sw.drift + sw.ph / (Math.PI * 2)) % 1;
         const fadeWeight = Math.sin(cycle * Math.PI);
         if (fadeWeight < 0.06) continue;
@@ -484,10 +486,12 @@ export class SeasonWeather {
 
   dispose() {
     this.scene.remove(this.bits.mesh);
+    this.bits.mesh.dispose?.();
     this.bits.mesh.geometry.dispose();
     this.bits.mesh.material.dispose();
 
     this.scene.remove(this.rainMesh);
+    this.rainMesh.dispose?.();
     this.rainMesh.geometry.dispose();
     this.rainMesh.material.dispose();
 
@@ -496,6 +500,7 @@ export class SeasonWeather {
     this.boltMat.dispose();
 
     this.scene.remove(this.steamMesh);
+    this.steamMesh.dispose?.();
     this.steamMesh.geometry.dispose();
     this.steamMesh.material.dispose();
 

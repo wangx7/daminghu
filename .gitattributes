@@ -1,0 +1,30 @@
+# 统一源码换行符，避免跨平台无意义 diff
+* text=auto eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.vue text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+
+# 二进制资源与体量较大的参考照片/3D模型标记为 binary，防止 Git 文本合并破坏
+*.glb binary
+*.glb.gz binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.mp3 binary
+*.ogg binary
+*.wav binary
+*.woff2 binary
+*.wasm binary
+docs/实景参考/** binary
+docs/建筑复核实机图/** binary
+
+# 推荐仓库维护者在安装 git-lfs 后启用以下规则，将 ~60MB 参考图迁出主对象库：
+# docs/实景参考/** filter=lfs diff=lfs merge=lfs -text
+# docs/建筑复核实机图/** filter=lfs diff=lfs merge=lfs -text

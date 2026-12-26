@@ -285,6 +285,8 @@ export class DoudizhuTable3D implements ITabletop3DGame {
 
   private rebuildTable3D(animateLatestPlay: boolean) {
     this.tweens.length = 0;
+    this.dragStartIdx = null;
+    this.dragEndIdx = null;
     this.clearGroup(this.kittyGroup);
     this.clearGroup(this.playedGroup);
     this.clearGroup(this.statusBadgesGroup);
@@ -909,24 +911,33 @@ export class DoudizhuTable3D implements ITabletop3DGame {
 
   public exportState(): unknown {
     return {
+      kind: 'doudizhu',
       ...this.state,
       _syncMeta: {
         matchSeq: this.matchSeq,
         startedAt: this.startedAt,
         endedAt: this.endedAt,
+        playedCardIds: Array.from(this.playedCardIds),
       },
     };
   }
 
   public importState(snapshot: unknown): void {
     this.clearAiTimer();
-    const s = snapshot as (DdzState & { _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null } }) | null;
-    if (!s || !Array.isArray(s.hands)) return;
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const s = snapshot as (DdzState & {
+      kind?: string;
+      _syncMeta?: { matchSeq?: number; startedAt?: number; endedAt?: number | null; playedCardIds?: number[] };
+    });
+    if (s.kind && s.kind !== 'doudizhu') return;
+    if (!Array.isArray(s.hands) || s.hands.length !== 3 || !Array.isArray(s.kitty)) return;
     const prevPlay = this.state.lastPlay;
     const prevPhase = this.state.phase;
     const prevRedeal = this.state.redealCount ?? 0;
     const prevMatchSeq = this.matchSeq;
-    const animate = !!(s.lastPlay && (!prevPlay || prevPlay.seat !== s.lastPlay.seat || prevPlay.pattern.cards.length !== s.lastPlay.pattern.cards.length));
+    const prevCardSig = prevPlay ? prevPlay.pattern.cards.map((c) => c.id).join(',') : '';
+    const nextCardSig = s.lastPlay ? s.lastPlay.pattern.cards.map((c) => c.id).join(',') : '';
+    const animate = !!(s.lastPlay && (!prevPlay || prevPlay.seat !== s.lastPlay.seat || prevCardSig !== nextCardSig));
     this.state = s;
     if (s._syncMeta) {
       if (typeof s._syncMeta.matchSeq === 'number') this.matchSeq = s._syncMeta.matchSeq;
@@ -944,8 +955,9 @@ export class DoudizhuTable3D implements ITabletop3DGame {
     if (animate && s.lastPlay) {
       this.recordPlayedCards(s.lastPlay.pattern.cards);
     }
-    if (this.mySeat >= 0) {
-      const validIds = new Set(this.state.hands[this.mySeat].map((c) => c.id));
+    const myHand = this.mySeat >= 0 ? this.state.hands[this.mySeat] : null;
+    if (Array.isArray(myHand)) {
+      const validIds = new Set(myHand.map((c) => c.id));
       for (const id of [...this.selectedIds]) {
         if (!validIds.has(id)) this.selectedIds.delete(id);
       }
@@ -967,12 +979,18 @@ export class DoudizhuTable3D implements ITabletop3DGame {
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
     if (!this.mp?.enabled || !this.mp.isHost) return;
-    const m = move as { action?: string; bid?: 0 | 1 | 2 | 3; ids?: number[] };
-    if (m?.action === 'restart') {
-      this.performAction('restart');
+    if (!move || typeof move !== 'object') return;
+    const m = move as { action?: string; bid?: unknown; ids?: unknown };
+    if (m.action === 'restart') {
+      if (this.state.phase === 'ended') this.performAction('restart');
       return;
     }
-    if (m?.action === 'bid' && this.state.phase === 'bidding' && this.state.bidTurn === fromSeat && m.bid !== undefined) {
+    if (
+      m.action === 'bid' &&
+      this.state.phase === 'bidding' &&
+      this.state.bidTurn === fromSeat &&
+      (m.bid === 0 || m.bid === 1 || m.bid === 2 || m.bid === 3)
+    ) {
       const prevRedeal = this.state.redealCount ?? 0;
       const next = applyDdzBid(this.state, fromSeat, m.bid);
       if (next) {
@@ -986,8 +1004,11 @@ export class DoudizhuTable3D implements ITabletop3DGame {
         this.callbacks.onHudChange();
         this.advanceAiIfNeeded();
       }
-    } else if ((m?.action === 'play' || m?.action === 'pass') && this.state.phase === 'playing' && this.state.turn === fromSeat) {
-      const ids = m.action === 'pass' ? [] : (m.ids ?? []);
+    } else if ((m.action === 'play' || m.action === 'pass') && this.state.phase === 'playing' && this.state.turn === fromSeat) {
+      if (m.action === 'play' && (!Array.isArray(m.ids) || !m.ids.every((id) => typeof id === 'number' && Number.isInteger(id)))) {
+        return;
+      }
+      const ids: number[] = m.action === 'pass' ? [] : (m.ids as number[]);
       const next = applyDdzPlay(this.state, fromSeat, ids);
       if (next) {
         this.state = next;

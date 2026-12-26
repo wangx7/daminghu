@@ -15,7 +15,7 @@ type WorkerEvent = {
   waitUntil: (work: Promise<unknown>) => void;
 };
 
-function startWorker() {
+function startWorker(extraCacheKeys: string[] = []) {
   const handlers = new Map<string, (event: WorkerEvent) => void>();
   const buckets = new Map<string, Map<string, Response>>();
   const networkRequests: string[] = [];
@@ -38,6 +38,7 @@ function startWorker() {
   runInNewContext(source, {
     URL,
     Response,
+    Headers,
     self: {
       registration: { scope },
       skipWaiting: async () => {
@@ -54,6 +55,7 @@ function startWorker() {
         `daminghu-static:${scope}:0`,
         staticCacheName,
         mediaCacheName,
+        ...extraCacheKeys,
       ],
       delete: async (key: string) => {
         deletedCaches.push(key);
@@ -186,4 +188,47 @@ test('service worker installs core shell, shares offline shell across invite URL
   worker.goOffline();
   assert.equal(await (await worker.dispatch('fetch', '?room=SECOND', nav))?.text(), 'first');
   assert.equal(worker.matchOptions[0]?.ignoreVary, true, 'invite URL navigation must match cached index.html with ignoreVary');
+});
+
+test('service worker serves font & immutable GLB cache-first, handles 206 audio Range offline, and prunes stale media cache buckets', async () => {
+  const staleMediaCache = `daminghu-media:${scope}:v0`;
+  const worker = startWorker([staleMediaCache]);
+
+  await worker.dispatch('activate');
+  assert.ok(
+    worker.deletedCaches.includes(staleMediaCache),
+    'activate should clean up older versioned media cache buckets',
+  );
+  assert.equal(worker.deletedCaches.includes(mediaCacheName), false);
+
+  // 字体与 .glb.gz 二进制模型均走 Cache-First（在线改动远端内容也不会重新发网络请求）
+  const font = 'assets/LXGWWenKai-Daming.woff2';
+  const model = 'assets/survey/models/chaoran.glb.gz';
+  worker.setBody('v1-binary');
+  assert.equal(await (await worker.dispatch('fetch', font))?.text(), 'v1-binary');
+  assert.equal(await (await worker.dispatch('fetch', model))?.text(), 'v1-binary');
+
+  worker.setBody('v2-should-not-refetch');
+  assert.equal(await (await worker.dispatch('fetch', font))?.text(), 'v1-binary');
+  assert.equal(await (await worker.dispatch('fetch', model))?.text(), 'v1-binary');
+  assert.deepEqual(worker.networkRequests, [scope + font, scope + model]);
+
+  // 演出音频 Range 分片返回 206 Partial Content 并缓存完整音频，离线后仍可 206 seek
+  worker.setBody('0123456789abcdef');
+  const audioPath = 'assets/minghushow_audio.mp3';
+  const r1 = await worker.dispatch('fetch', audioPath, {
+    headers: new Headers({ Range: 'bytes=0-3' }),
+  });
+  assert.equal(r1?.status, 206);
+  assert.equal(r1?.headers.get('Content-Range'), 'bytes 0-3/16');
+  assert.equal(await r1?.text(), '0123');
+  assert.ok(worker.mediaEntries().has(scope + audioPath), 'full audio payload should be cached in media bucket');
+
+  worker.goOffline();
+  const r2 = await worker.dispatch('fetch', audioPath, {
+    headers: new Headers({ Range: 'bytes=4-7' }),
+  });
+  assert.equal(r2?.status, 206);
+  assert.equal(r2?.headers.get('Content-Range'), 'bytes 4-7/16');
+  assert.equal(await r2?.text(), '4567');
 });

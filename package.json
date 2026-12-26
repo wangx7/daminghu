@@ -9,10 +9,13 @@
     "build": "pnpm --filter @daminghu/web-client build",
     "preview": "pnpm --filter @daminghu/web-client preview",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.tests.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test": "node scripts/run-tests.mjs",
     "test:e2e": "playwright test",
     "test:production": "pnpm build && playwright test --config=playwright.production.config.ts",
-    "check": "pnpm typecheck && pnpm test && pnpm build"
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "engines": {
     "node": ">=20",
@@ -20,8 +23,15 @@
   },
   "packageManager": "pnpm@10.6.2",
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.2",
     "@types/node": "^20",
-    "typescript": "^5.7.3"
+    "eslint": "^10.17.0",
+    "eslint-plugin-vue": "^10.14.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.77.0",
+    "vue-eslint-parser": "^10.5.1"
   }
 }

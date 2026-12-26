@@ -1676,17 +1676,18 @@ export class TuanPlayer {
     }
 
     const curBH = getBridgeHeight(this.pos.x, this.pos.z);
+    const vertColR = isMoto ? 0.48 : 0.72;
     if (curBH !== null && Math.abs(curBH - this.pos.y) <= 1.2) {
       this.pos.y = curBH;
       this.velY = 0;
-    } else if (this.collider.hasGroundSupport(this.pos.x, this.pos.y, this.pos.z, 0.72) && this.velY <= 0) {
+    } else if (this.collider.hasGroundSupport(this.pos.x, this.pos.y, this.pos.z, vertColR) && this.velY <= 0) {
       this.velY = 0;
     } else {
       this.velY -= 24 * dt;
       const ny = this.pos.y + this.velY * dt;
-      if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, 0.72, 1.3)) {
+      if (this.collider.collidesBox(this.pos.x, ny, this.pos.z, vertColR, 1.3)) {
         this.pos.y = Math.floor(ny) + 1;
-        for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.72, 1.3); iter++) {
+        for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, vertColR, 1.3); iter++) {
           this.pos.y += 1;
         }
         this.velY = 0;
@@ -1715,6 +1716,12 @@ export class TuanPlayer {
       this.motoLean = 0;
       this.motoWheelie = 0;
       this.carSpeed = 0;
+      this.drifting = false;
+      this.driftTime = 0;
+      this.driftSlip = 0;
+      this.miniBoostTimer = 0;
+      this.nitroTimer = 0;
+      this.carRearLook = false;
       this.swimming = true;
       this.pos.y = -0.35;
     }
@@ -1880,20 +1887,43 @@ export class TuanPlayer {
       else if (keys['KeyC'] || keys['ControlLeft']) targetVy = hoverBrake ? -9 : -26;
       this.velY = THREE.MathUtils.lerp(this.velY, targetVy, dt * (hoverBrake ? 10 : 6));
 
-      const nx = THREE.MathUtils.clamp(this.pos.x + this.velX * dt, WORLD.MIN_X + 10, WORLD.MAX_X - 10);
-      const nz = THREE.MathUtils.clamp(this.pos.z + this.velZ * dt, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10);
-      const ny = THREE.MathUtils.clamp(this.pos.y + this.velY * dt, 0.6, 160);
-
-      if (!this.collider.collidesBox(nx, this.pos.y, this.pos.z, 1.0, 2.2)) this.pos.x = nx; else this.velX *= -0.2;
-      if (!this.collider.collidesBox(this.pos.x, this.pos.y, nz, 1.0, 2.2)) this.pos.z = nz; else this.velZ *= -0.2;
-      if (!this.collider.collidesBox(this.pos.x, ny, this.pos.z, 1.0, 2.2)) {
-        this.pos.y = ny;
-      } else if (this.velY < 0) {
-        // 向下降落触及屋顶或地面 -> 稳稳收起直升机落地！
-        this.inHeli = false;
-        this.heliHoverBraking = false;
-        this.heli.group.visible = false;
-        this.velX = this.velY = this.velZ = 0;
+      // 高速直升机按 <=0.45m 子步进推进，防止 75m/s 单帧穿透 1~2m 城墙与楼板
+      const totalDx = THREE.MathUtils.clamp(this.pos.x + this.velX * dt, WORLD.MIN_X + 10, WORLD.MAX_X - 10) - this.pos.x;
+      const totalDz = THREE.MathUtils.clamp(this.pos.z + this.velZ * dt, WORLD.MIN_Z + 10, WORLD.MAX_Z - 10) - this.pos.z;
+      const totalDy = THREE.MathUtils.clamp(this.pos.y + this.velY * dt, 0.6, 160) - this.pos.y;
+      const maxAxisDelta = Math.max(Math.abs(totalDx), Math.abs(totalDz), Math.abs(totalDy));
+      const heliSteps = Math.max(1, Math.min(10, Math.ceil(maxAxisDelta / 0.45)));
+      const stepX = totalDx / heliSteps;
+      const stepZ = totalDz / heliSteps;
+      const stepY = totalDy / heliSteps;
+      let hitX = false, hitZ = false, landed = false;
+      for (let s = 0; s < heliSteps && !landed; s++) {
+        if (!hitX && stepX !== 0) {
+          const nx = this.pos.x + stepX;
+          if (!this.collider.collidesBox(nx, this.pos.y, this.pos.z, 1.0, 2.2)) this.pos.x = nx;
+          else { this.velX *= -0.2; hitX = true; }
+        }
+        if (!hitZ && stepZ !== 0) {
+          const nz = this.pos.z + stepZ;
+          if (!this.collider.collidesBox(this.pos.x, this.pos.y, nz, 1.0, 2.2)) this.pos.z = nz;
+          else { this.velZ *= -0.2; hitZ = true; }
+        }
+        if (stepY !== 0) {
+          const ny = this.pos.y + stepY;
+          if (!this.collider.collidesBox(this.pos.x, ny, this.pos.z, 1.0, 2.2)) {
+            this.pos.y = ny;
+          } else if (this.velY < 0) {
+            // 向下降落触及屋顶或地面 -> 稳稳收起直升机落地并清零姿态角！
+            this.inHeli = false;
+            this.heliHoverBraking = false;
+            this.heliPitch = 0;
+            this.heliRoll = 0;
+            this.onGround = true;
+            this.heli.group.visible = false;
+            this.velX = this.velY = this.velZ = 0;
+            landed = true;
+          }
+        }
       }
 
       // 计算实时离地/离屋顶高度 AGL + 低空掠水下洗水花（已移除多余地面着陆圆圈）
@@ -2203,21 +2233,30 @@ export class TuanPlayer {
           this.jumpCount = 0;
         } else {
           this.velY -= 24 * dt;
-          const nextY = this.pos.y + this.velY * dt;
+          const dy = this.velY * dt;
           if (this.velY <= 0) {
-            if (this.collider.collidesBox(this.pos.x, nextY, this.pos.z, 0.38, 1.4)) {
-              this.pos.y = Math.floor(nextY) + 1;
-              for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.38, 1.4); iter++) {
-                this.pos.y += 1;
+            // 垂直高速下落按 <=0.4m 子步进，防止高处跃下穿透 0.85m 桥面或薄楼板
+            const vSteps = Math.max(1, Math.min(8, Math.ceil(Math.abs(dy) / 0.4)));
+            const subDy = dy / vSteps;
+            let hitGround = false;
+            for (let s = 0; s < vSteps; s++) {
+              const testY = this.pos.y + subDy;
+              if (this.collider.collidesBox(this.pos.x, testY, this.pos.z, 0.38, 1.4)) {
+                this.pos.y = Math.floor(testY) + 1;
+                for (let iter = 0; iter < 12 && this.collider.collidesBox(this.pos.x, this.pos.y, this.pos.z, 0.38, 1.4); iter++) {
+                  this.pos.y += 1;
+                }
+                this.velY = 0;
+                this.onGround = true;
+                this.jumpCount = 0;
+                hitGround = true;
+                break;
               }
-              this.velY = 0;
-              this.onGround = true;
-              this.jumpCount = 0;
-            } else {
-              this.pos.y = nextY;
-              this.onGround = false;
+              this.pos.y = testY;
             }
+            if (!hitGround) this.onGround = false;
           } else {
+            const nextY = this.pos.y + dy;
             if (this.collider.collidesBox(this.pos.x, nextY, this.pos.z, 0.38, 1.4)) this.velY = 0;
             else this.pos.y = nextY;
           }

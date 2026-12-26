@@ -1180,21 +1180,35 @@ export function onLandmarksChanged(fn) {
   LANDMARK_LISTENERS.push(fn);
 }
 
-export function sampleTerrain(x, z) {
+// 零分配原地地形采样，消除碰撞检测与粒子热路径每帧数百次临时对象 GC 压力
+export function sampleTerrainInto(x, z, out) {
   const gx = Math.floor(x) - GRID_MIN_X;
   const gz = Math.floor(z) - GRID_MIN_Z;
   if (gx < 0 || gx >= W || gz < 0 || gz >= H) {
     for (let i = 0; i < EXTRA_TERRAINS.length; i++) {
       const ext = EXTRA_TERRAINS[i];
       if (x >= ext.minX && x < ext.maxX && z >= ext.minZ && z < ext.maxZ) {
-        return ext.sample(x, z);
+        const res = ext.sample(x, z);
+        out.isWater = res.isWater;
+        out.height = res.height;
+        out.type = res.type;
+        out.edgeDist = res.edgeDist;
+        return out;
       }
     }
-    return { isWater: false, height: 2, type: TERRAIN.GRASS, edgeDist: 120 };
+    out.isWater = false;
+    out.height = 2;
+    out.type = TERRAIN.GRASS;
+    out.edgeDist = 120;
+    return out;
   }
   const type = GRID[gz * W + gx];
   if (type === TERRAIN.WATER) {
-    return { isWater: true, height: -2, type: TERRAIN.WATER, edgeDist: 0 };
+    out.isWater = true;
+    out.height = -2;
+    out.type = TERRAIN.WATER;
+    out.edgeDist = 0;
+    return out;
   }
   let effType = type;
   let adjWater = false;
@@ -1224,8 +1238,55 @@ export function sampleTerrain(x, z) {
   const sx = Math.min(SDF_W - 1, gx >> 1);
   const sz = Math.min(SDF_H - 1, gz >> 1);
   const realWaterDist = Math.max(1, LAND_WATER_DIST[sz * SDF_W + sx]);
-  const edgeDist = effType === TERRAIN.STONE_BANK ? Math.min(1.5, realWaterDist) : realWaterDist;
-  return { isWater: false, height: h, type: effType, edgeDist };
+  out.isWater = false;
+  out.height = h;
+  out.type = effType;
+  out.edgeDist = effType === TERRAIN.STONE_BANK ? Math.min(1.5, realWaterDist) : realWaterDist;
+  return out;
+}
+
+// 零分配高度速查（专供 WorldCollider.isSolid 等超高频碰撞原语调用）
+export function sampleTerrainHeight(x, z) {
+  const gx = Math.floor(x) - GRID_MIN_X;
+  const gz = Math.floor(z) - GRID_MIN_Z;
+  if (gx < 0 || gx >= W || gz < 0 || gz >= H) {
+    for (let i = 0; i < EXTRA_TERRAINS.length; i++) {
+      const ext = EXTRA_TERRAINS[i];
+      if (x >= ext.minX && x < ext.maxX && z >= ext.minZ && z < ext.maxZ) {
+        return ext.sample(x, z).height;
+      }
+    }
+    return 2;
+  }
+  const type = GRID[gz * W + gx];
+  if (type === TERRAIN.WATER) return -2;
+  let effType = type;
+  let adjWater = false;
+  if (type === TERRAIN.STONE_BANK) {
+    const idx = gz * W + gx;
+    adjWater =
+      (gx > 0 && GRID[idx - 1] === TERRAIN.WATER) ||
+      (gx + 1 < W && GRID[idx + 1] === TERRAIN.WATER) ||
+      (gz > 0 && GRID[idx - W] === TERRAIN.WATER) ||
+      (gz + 1 < H && GRID[idx + W] === TERRAIN.WATER);
+    const adjIsland =
+      (gx > 0 && GRID[idx - 1] === TERRAIN.ISLAND) ||
+      (gx + 1 < W && GRID[idx + 1] === TERRAIN.ISLAND) ||
+      (gz > 0 && GRID[idx - W] === TERRAIN.ISLAND) ||
+      (gz + 1 < H && GRID[idx + W] === TERRAIN.ISLAND);
+    if (!adjWater && adjIsland) effType = TERRAIN.ISLAND;
+  }
+  if (x >= -52 && x <= 28 && z >= -44 && z <= 36) {
+    if (effType === TERRAIN.ISLAND) return 3;
+    if (effType === TERRAIN.STONE_BANK) return adjWater ? 1 : 2;
+    return 2;
+  }
+  if (x >= 475 && x <= 532 && z >= -98 && z <= -42) return 3;
+  return effType === TERRAIN.STONE_BANK ? 1 : 2;
+}
+
+export function sampleTerrain(x, z) {
+  return sampleTerrainInto(x, z, { isWater: false, height: 2, type: TERRAIN.GRASS, edgeDist: 120 });
 }
 
 export const SHORE_SDF_INFO = {

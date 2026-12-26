@@ -325,9 +325,11 @@ export class ChaoranFireworksShow {
   private flashIntensities: number[] = [0, 0, 0];
 
   private stars: Star[] = [];
+  private activeStars = 0;
   private starCursor = 0;
 
   private sparks: Spark[] = [];
+  private activeSparks = 0;
   private sparkCursor = 0;
 
   private shells: Shell[] = [];
@@ -706,11 +708,19 @@ export class ChaoranFireworksShow {
   }
 
   private clearBuffers() {
-    for (const s of this.stars) {
-      s.alive = false;
-      s.histCount = 0;
+    for (let i = 0; i < this.activeStars; i++) {
+      this.stars[i].alive = false;
+      this.stars[i].histCount = 0;
     }
-    for (const p of this.sparks) p.alive = false;
+    for (let i = 0; i < this.activeSparks; i++) {
+      this.sparks[i].alive = false;
+    }
+    this.activeStars = 0;
+    this.activeSparks = 0;
+    this.starCursor = 0;
+    this.sparkCursor = 0;
+    this.lineGeo.setDrawRange(0, 0);
+    this.ptsGeo.setDrawRange(0, 0);
     this.lineColors.fill(0);
     this.ptsSizes.fill(0);
     (this.lineGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
@@ -740,8 +750,13 @@ export class ChaoranFireworksShow {
     twinkle: boolean,
     crackleAt = 0,
   ) {
-    const s = this.stars[this.starCursor];
-    this.starCursor = (this.starCursor + 1) % MAX_STARS;
+    let s: Star;
+    if (this.activeStars < MAX_STARS) {
+      s = this.stars[this.activeStars++];
+    } else {
+      s = this.stars[this.starCursor];
+      this.starCursor = (this.starCursor + 1) % MAX_STARS;
+    }
     s.alive = true;
     s.x = x;
     s.y = y;
@@ -792,8 +807,13 @@ export class ChaoranFireworksShow {
     windFactor = 1.15,
     twinkle = true,
   ) {
-    const p = this.sparks[this.sparkCursor];
-    this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
+    let p: Spark;
+    if (this.activeSparks < MAX_SPARKS) {
+      p = this.sparks[this.activeSparks++];
+    } else {
+      p = this.sparks[this.sparkCursor];
+      this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
+    }
     p.alive = true;
     p.x = x;
     p.y = y;
@@ -1219,7 +1239,7 @@ export class ChaoranFireworksShow {
       if (!ctx) return null;
       this.audioCtx = ctx;
     }
-    if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+    if (this.audioCtx.state !== 'running') this.audioCtx.resume().catch(() => {});
     return { ctx: this.audioCtx, dest: this.audioCtx.destination };
   }
 
@@ -1356,30 +1376,19 @@ export class ChaoranFireworksShow {
       }
     }
 
-    // 3. 更新主星体 + 写入连续丝绒拖尾（LineSegments）+ 写入星头点（Points 前 MAX_STARS 位）
-    let maxActiveLineVert = 0;
-    let maxActivePt = 0;
-    for (let i = 0; i < MAX_STARS; i++) {
+    // 3. 紧凑活动池更新主星体（swap-with-last O(1) 紧致排列，单发手持烟花零冗余扫描与仅数 KB 上传！）
+    let activeLineVerts = 0;
+    let ptWrite = 0;
+    for (let i = 0; i < this.activeStars; ) {
       const s = this.stars[i];
-      const baseVert = i * SEGMENTS_PER_STAR * 2;
-      const ptIdx = i;
-      const ptIdx3 = ptIdx * 3;
-
-      if (!s.alive) {
-        this.ptsSizes[ptIdx] = 0;
-        if (this.lineColors[baseVert * 3] !== 0 || this.lineColors[baseVert * 3 + 1] !== 0) {
-          const end = (baseVert + SEGMENTS_PER_STAR * 2) * 3;
-          this.lineColors.fill(0, baseVert * 3, end);
-        }
-        continue;
-      }
-
       s.age += safeDt;
-      if (s.age >= s.life || s.y <= 1.5) {
+      if (!s.alive || s.age >= s.life || s.y <= 1.5) {
         s.alive = false;
-        this.ptsSizes[ptIdx] = 0;
-        const end = (baseVert + SEGMENTS_PER_STAR * 2) * 3;
-        this.lineColors.fill(0, baseVert * 3, end);
+        const last = --this.activeStars;
+        if (i !== last) {
+          this.stars[i] = this.stars[last];
+          this.stars[last] = s;
+        }
         continue;
       }
 
@@ -1394,7 +1403,6 @@ export class ChaoranFireworksShow {
       const prog = Math.min(1, s.age / s.life);
       const lutIdx = Math.min(PROG_LUT_SIZE, Math.max(0, (prog * PROG_LUT_SIZE) | 0));
 
-      // 历史轨迹采样：每次移动头部位置，按采样间隔推入新节点
       s.sampleAcc += safeDt;
       if (s.sampleAcc >= s.sampleInterval) {
         s.sampleAcc = 0;
@@ -1410,13 +1418,11 @@ export class ChaoranFireworksShow {
       s.histY[0] = s.y;
       s.histZ[0] = s.z;
 
-      // 黑体降温变色（查表零 Math.pow 开销）
       const cool = PROG_COOL_LUT[lutIdx];
       const cr = s.r0 + (s.r1 - s.r0) * cool;
       const cg = s.g0 + (s.g1 - s.g0) * cool;
       const cb = s.b0 + (s.b1 - s.b0) * cool;
 
-      // 沿途洒下轻盈的星雨微尘
       if (prog > 0.08 && prog < 0.82) {
         s.shedAcc += safeDt;
         if (s.shedAcc >= s.shedInterval) {
@@ -1441,7 +1447,6 @@ export class ChaoranFireworksShow {
         }
       }
 
-      // 二次裂星（Time Rain / Crackle）
       if (s.crackleAt > 0 && !s.crackled && prog >= s.crackleAt) {
         s.crackled = true;
         this.triggerCrackle(s);
@@ -1451,31 +1456,26 @@ export class ChaoranFireworksShow {
       if (s.twinkle && prog > 0.38) {
         headAlpha *= 0.35 + 0.65 * Math.abs(Math.sin(s.age * 20 + s.phase));
       }
-      // 炸开初段（0~0.28s）百余星火高度聚合在爆心，渐入衰减可彻底消除“电灯泡式白爆”
       const starBirth = 0.24 + 0.76 * Math.min(1, s.age / 0.28);
       const headGain = headAlpha * starBirth * 0.95;
 
-      // 写入星头 Points
+      const ptIdx3 = ptWrite * 3;
       this.ptsPositions[ptIdx3] = s.x;
       this.ptsPositions[ptIdx3 + 1] = s.y;
       this.ptsPositions[ptIdx3 + 2] = s.z;
       this.ptsColors[ptIdx3] = cr * headGain;
       this.ptsColors[ptIdx3 + 1] = cg * headGain;
       this.ptsColors[ptIdx3 + 2] = cb * headGain;
-      this.ptsSizes[ptIdx] = s.size * (0.48 + 0.52 * headAlpha);
-      maxActivePt = ptIdx + 1;
+      this.ptsSizes[ptWrite] = s.size * (0.48 + 0.52 * headAlpha);
+      ptWrite++;
 
-      // 写入连续丝绒拖尾 LineSegments（查表零 Math.pow，初段柔缓渐显避免球心汇成白团）
       const activeSegs = Math.max(0, s.histCount - 1);
       if (activeSegs > 0) {
-        maxActiveLineVert = baseVert + activeSegs * 2;
-      }
-      const trailBirth = Math.min(1, s.age / 0.32);
-      const trailIntensity = PROG_TRAIL_INT_LUT[lutIdx] * 0.56 * trailBirth;
-      for (let seg = 0; seg < SEGMENTS_PER_STAR; seg++) {
-        const v0 = (baseVert + seg * 2) * 3;
-        const v1 = v0 + 3;
-        if (seg < activeSegs) {
+        const trailBirth = Math.min(1, s.age / 0.32);
+        const trailIntensity = PROG_TRAIL_INT_LUT[lutIdx] * 0.56 * trailBirth;
+        for (let seg = 0; seg < activeSegs; seg++) {
+          const v0 = activeLineVerts * 3;
+          const v1 = v0 + 3;
           this.linePositions[v0] = s.histX[seg];
           this.linePositions[v0 + 1] = s.histY[seg];
           this.linePositions[v0 + 2] = s.histZ[seg];
@@ -1492,32 +1492,25 @@ export class ChaoranFireworksShow {
           this.lineColors[v1] = s.r1 * a1;
           this.lineColors[v1 + 1] = s.g1 * a1;
           this.lineColors[v1 + 2] = s.b1 * a1;
-        } else {
-          this.lineColors[v0] = 0;
-          this.lineColors[v0 + 1] = 0;
-          this.lineColors[v0 + 2] = 0;
-          this.lineColors[v1] = 0;
-          this.lineColors[v1 + 1] = 0;
-          this.lineColors[v1 + 2] = 0;
+          activeLineVerts += 2;
         }
       }
+      i++;
     }
 
-    // 4. 更新漫天星雨微粒（写入 Points 后 MAX_SPARKS 位，缓存常用阻尼并查表消除每帧上万次 Math.pow）
+    // 4. 紧凑活动池更新星雨微粒（直接紧贴星头连续写入 Points，避免空槽位和数 MB 无效上传）
     const drag94 = Math.pow(0.94, dragPow);
     const drag95 = Math.pow(0.95, dragPow);
-    for (let i = 0; i < MAX_SPARKS; i++) {
+    for (let i = 0; i < this.activeSparks; ) {
       const p = this.sparks[i];
-      const ptIdx = MAX_STARS + i;
-      if (!p.alive) {
-        this.ptsSizes[ptIdx] = 0;
-        continue;
-      }
-
       p.age += safeDt;
-      if (p.age >= p.life || p.y <= 1.2) {
+      if (!p.alive || p.age >= p.life || p.y <= 1.2) {
         p.alive = false;
-        this.ptsSizes[ptIdx] = 0;
+        const last = --this.activeSparks;
+        if (i !== last) {
+          this.sparks[i] = this.sparks[last];
+          this.sparks[last] = p;
+        }
         continue;
       }
 
@@ -1539,30 +1532,44 @@ export class ChaoranFireworksShow {
       const sparkBirth = 0.22 + 0.78 * Math.min(1, p.age / 0.24);
       const sparkGain = alpha * sparkBirth * 0.68;
 
-      const ptIdx3 = ptIdx * 3;
+      const ptIdx3 = ptWrite * 3;
       this.ptsPositions[ptIdx3] = p.x;
       this.ptsPositions[ptIdx3 + 1] = p.y;
       this.ptsPositions[ptIdx3 + 2] = p.z;
       this.ptsColors[ptIdx3] = p.r * sparkGain;
       this.ptsColors[ptIdx3 + 1] = p.g * sparkGain;
       this.ptsColors[ptIdx3 + 2] = p.b * sparkGain;
-      this.ptsSizes[ptIdx] = p.size * (0.45 + 0.55 * alpha);
-      maxActivePt = ptIdx + 1;
+      this.ptsSizes[ptWrite] = p.size * (0.45 + 0.55 * alpha);
+      ptWrite++;
+      i++;
     }
 
-    this.lineGeo.setDrawRange(0, maxActiveLineVert);
-    this.ptsGeo.setDrawRange(0, maxActivePt);
-    const uploadAttr = (attr: THREE.BufferAttribute, count: number) => {
-      if (count <= 0) return;
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0, count);
-      attr.needsUpdate = true;
-    };
-    uploadAttr(this.lineGeo.attributes.position as THREE.BufferAttribute, maxActiveLineVert * 3);
-    uploadAttr(this.lineGeo.attributes.color as THREE.BufferAttribute, maxActiveLineVert * 3);
-    uploadAttr(this.ptsGeo.attributes.position as THREE.BufferAttribute, maxActivePt * 3);
-    uploadAttr(this.ptsGeo.attributes.aColor as THREE.BufferAttribute, maxActivePt * 3);
-    uploadAttr(this.ptsGeo.attributes.aSize as THREE.BufferAttribute, maxActivePt);
+    this.lineGeo.setDrawRange(0, activeLineVerts);
+    this.ptsGeo.setDrawRange(0, ptWrite);
+    if (activeLineVerts > 0) {
+      const lp = this.lineGeo.attributes.position as THREE.BufferAttribute;
+      lp.clearUpdateRanges();
+      lp.addUpdateRange(0, activeLineVerts * 3);
+      lp.needsUpdate = true;
+      const lc = this.lineGeo.attributes.color as THREE.BufferAttribute;
+      lc.clearUpdateRanges();
+      lc.addUpdateRange(0, activeLineVerts * 3);
+      lc.needsUpdate = true;
+    }
+    if (ptWrite > 0) {
+      const pp = this.ptsGeo.attributes.position as THREE.BufferAttribute;
+      pp.clearUpdateRanges();
+      pp.addUpdateRange(0, ptWrite * 3);
+      pp.needsUpdate = true;
+      const pc = this.ptsGeo.attributes.aColor as THREE.BufferAttribute;
+      pc.clearUpdateRanges();
+      pc.addUpdateRange(0, ptWrite * 3);
+      pc.needsUpdate = true;
+      const ps = this.ptsGeo.attributes.aSize as THREE.BufferAttribute;
+      ps.clearUpdateRanges();
+      ps.addUpdateRange(0, ptWrite);
+      ps.needsUpdate = true;
+    }
 
     // 5. 三点高空暖光衰减
     const lightDecay = Math.pow(0.87, dragPow);

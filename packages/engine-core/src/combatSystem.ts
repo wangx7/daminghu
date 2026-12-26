@@ -989,16 +989,19 @@ export class CombatSystem {
 
       const segTargets: BallisticTarget[] = [];
       if (p.fromPlayer) {
-        for (let wi = 0; wi < this.wildlife.length; wi++) {
-          const w = this.wildlife[wi];
-          if (!w.alive) continue;
-          segTargets.push({
-            id: `w:${wi}`,
-            x: w.root.position.x,
-            y: w.root.position.y,
-            z: w.root.position.z,
-            hitRadius: (w.kind === 'bird' ? 2.4 : 2.6) + p.weapon.projectileRadius,
-          });
+        // 联机对战时（含远端敌方目标），跳过本地野生飞鸟/锦鲤防止视觉子弹被野生动物截胡而房主仍命中敌方
+        if (!externalTargets || externalTargets.length === 0) {
+          for (let wi = 0; wi < this.wildlife.length; wi++) {
+            const w = this.wildlife[wi];
+            if (!w.alive) continue;
+            segTargets.push({
+              id: `w:${wi}`,
+              x: w.root.position.x,
+              y: w.root.position.y,
+              z: w.root.position.z,
+              hitRadius: (w.kind === 'bird' ? 2.4 : 2.6) + p.weapon.projectileRadius,
+            });
+          }
         }
         if (externalTargets && externalTargets.length > 0) {
           for (let ei = 0; ei < externalTargets.length; ei++) {

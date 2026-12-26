@@ -146,10 +146,11 @@ function buildRealisticMahjongTile(
 
   const parts: NonIndexedGroupPart[] = [{ geometry: body, materialIndex: 0, vertexColorFn: colorFn }];
 
+  let plate: THREE.PlaneGeometry | null = null;
   if (withPlate) {
     const pw = faceW - bevel * 1.45;
     const ph = faceH - bevel * 1.45;
-    const plate = new THREE.PlaneGeometry(pw, ph);
+    plate = new THREE.PlaneGeometry(pw, ph);
     if (stackAxis === 'z') {
       plate.translate(0, 0, thick / 2 + 0.0008);
     } else {
@@ -161,6 +162,7 @@ function buildRealisticMahjongTile(
 
   const merged = mergeMultiMatParts(parts);
   body.dispose();
+  plate?.dispose();
   return merged;
 }
 
@@ -495,13 +497,25 @@ export function buildVoxelRackMesh(length: number): THREE.Group {
   return g;
 }
 
-/** 斗地主桌面正北 3 张地主底牌的紫檀鎏金浅托盘 */
+let cachedKittyFrameGeo: THREE.BoxGeometry | null = null;
+let cachedKittyFeltGeo: THREE.BoxGeometry | null = null;
+let cachedKittyTrimGeo: THREE.BoxGeometry | null = null;
+
+/** 斗地主桌面正北 3 张地主底牌的紫檀鎏金浅托盘（复用共享 keepAlive 几何体，杜绝每回合 GPU 泄漏） */
 export function buildVoxelKittyTrayMesh(): THREE.Group {
+  if (!cachedKittyFrameGeo) {
+    cachedKittyFrameGeo = new THREE.BoxGeometry(0.98, 0.024, 0.42);
+    cachedKittyFrameGeo.userData.keepAlive = true;
+    cachedKittyFeltGeo = new THREE.BoxGeometry(0.92, 0.012, 0.36);
+    cachedKittyFeltGeo.userData.keepAlive = true;
+    cachedKittyTrimGeo = new THREE.BoxGeometry(0.96, 0.006, 0.4);
+    cachedKittyTrimGeo.userData.keepAlive = true;
+  }
   const g = new THREE.Group();
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.024, 0.42), RACK_WOOD_MAT);
-  const felt = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.012, 0.36), KITTY_FELT_MAT);
+  const frame = new THREE.Mesh(cachedKittyFrameGeo, RACK_WOOD_MAT);
+  const felt = new THREE.Mesh(cachedKittyFeltGeo!, KITTY_FELT_MAT);
   felt.position.y = 0.01;
-  const trim = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.006, 0.4), RACK_GOLD_MAT);
+  const trim = new THREE.Mesh(cachedKittyTrimGeo!, RACK_GOLD_MAT);
   trim.position.y = 0.011;
   g.add(frame, trim, felt);
   return g;

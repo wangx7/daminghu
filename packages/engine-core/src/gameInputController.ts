@@ -8,6 +8,7 @@ export interface GameInputControllerOptions {
   camera: THREE.Camera;
   huxinArena: HuxinMagicArena;
   isInputBlocked: () => boolean;
+  isTabletopBlocked?: () => boolean;
   isArmed: () => boolean;
   hasFireworkTool: () => boolean;
   onUnlockAudio: () => void;
@@ -75,7 +76,13 @@ export class GameInputController {
     const { canvas, camera, huxinArena } = this.opts;
     // 湖心亭真 3D 桌面棋牌交互：轻点直选 3D 魔方晶面/棋子/牌面，立牌架横划多选，双指捏合缩放，空白或右键拖拽 360° 环视湖景与桌面！
     if (huxinArena.stage !== 'idle') {
+      if (this.opts.isTabletopBlocked?.()) return;
       if (e.pointerType !== 'touch' && e.button !== 0 && e.button !== 2) return;
+      try {
+        canvas.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore unsupported pointer capture
+      }
       if (e.pointerType === 'touch') {
         e.preventDefault();
         this.tableTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -118,12 +125,14 @@ export class GameInputController {
       if (this.opts.isArmed()) {
         if (e.button === 0 || e.button === 2) {
           this.lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          try { canvas.setPointerCapture?.(e.pointerId); } catch {}
         }
         return;
       }
       if (e.button !== 0) return;
     }
     this.lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { canvas.setPointerCapture?.(e.pointerId); } catch {}
     if (this.lookPointers.size === 2) {
       const pts = Array.from(this.lookPointers.values());
       this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -132,6 +141,17 @@ export class GameInputController {
 
   private readonly handlePointerMove = (e: PointerEvent) => {
     const { canvas, camera, huxinArena, platform } = this.opts;
+    // 鼠标按键已抬起但漏收 pointerup 时的幽灵指针自愈清理
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      if (this.lookPointers.has(e.pointerId)) {
+        this.lookPointers.delete(e.pointerId);
+        if (this.lookPointers.size < 2) this.lastPinchDist = null;
+      }
+      if (this.tablePointer && this.tablePointer.id === e.pointerId) {
+        if (this.tablePointer.mode === 'card-drag') huxinArena.cancelPointerCardDrag();
+        this.tablePointer = null;
+      }
+    }
     if (this.tableTouchPoints.has(e.pointerId)) {
       this.tableTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.tableTouchPoints.size === 2) {
@@ -167,8 +187,9 @@ export class GameInputController {
       }
       return;
     }
-    // 桌面模式鼠标悬停检测：悬停可交互 3D 棋子/手牌/晶石时自动切换手型光标
+    // 桌面模式鼠标悬停检测：悬停可交互 3D 棋子/手牌/晶石时自动切换手型光标（上层弹窗盖住时暂停检测）
     if (e.pointerType !== 'touch' && huxinArena.stage !== 'idle') {
+      if (this.opts.isTabletopBlocked?.()) return;
       const now = platform.now();
       if (now - this.lastHoverProbeAt >= 55) {
         this.lastHoverProbeAt = now;
@@ -211,6 +232,11 @@ export class GameInputController {
 
   private readonly handlePointerUp = (e: PointerEvent) => {
     const { canvas, camera, huxinArena } = this.opts;
+    try {
+      if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
     if (this.tableTouchPoints.has(e.pointerId)) {
       this.tableTouchPoints.delete(e.pointerId);
       if (this.tableTouchPoints.size < 2) this.tablePinchDist = null;
@@ -255,11 +281,12 @@ export class GameInputController {
   };
 
   private readonly handleWheel = (e: WheelEvent) => {
-    if (this.opts.isInputBlocked()) return;
     if (this.opts.huxinArena.stage !== 'idle') {
+      if (this.opts.isTabletopBlocked?.()) return;
       this.opts.huxinArena.zoomTabletopCamera(e.deltaY * 0.0008);
       return;
     }
+    if (this.opts.isInputBlocked()) return;
     this.opts.onZoomCamera(e.deltaY * 0.02);
   };
 
@@ -293,12 +320,13 @@ export class GameInputController {
     listenWindow('pointercancel', this.handlePointerUp);
     listenWindow('blur', this.handleBlur);
     listenWindow('resize', this.handleResize);
-    const unbindVis = platform.onVisibilityChange?.((visible) => {
-      if (!visible) this.handleBlur();
+    const unbindVis = platform.onVisibilityChange?.((hidden) => {
+      if (hidden) this.handleBlur();
     });
     if (unbindVis) this.windowDisposers.push(unbindVis);
 
     canvas.addEventListener('pointerdown', this.handlePointerDown);
+    canvas.addEventListener('lostpointercapture', this.handlePointerUp);
     canvas.addEventListener('mousedown', this.handleMouseDown);
     canvas.addEventListener('contextmenu', this.handleContextMenu);
     canvas.addEventListener('wheel', this.handleWheel, { passive: true });
@@ -342,6 +370,7 @@ export class GameInputController {
     const { canvas } = this.opts;
     canvas.removeEventListener('mousedown', this.handleMouseDown);
     canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    canvas.removeEventListener('lostpointercapture', this.handlePointerUp);
     canvas.removeEventListener('contextmenu', this.handleContextMenu);
     canvas.removeEventListener('wheel', this.handleWheel);
   }

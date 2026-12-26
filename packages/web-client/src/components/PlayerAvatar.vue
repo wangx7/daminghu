@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { AVATAR_PRESET_MAP, type AvatarPresetId } from '@daminghu/shared';
+import { AVATAR_PRESET_MAP, isValidCustomAvatarDataUrl, type AvatarPresetId } from '@daminghu/shared';
 
 const props = withDefaults(
   defineProps<{
@@ -17,9 +17,11 @@ const props = withDefaults(
 );
 
 const presetConfig = computed(() => AVATAR_PRESET_MAP[props.preset] ?? AVATAR_PRESET_MAP.initial);
-const initialChar = computed(() => props.nickname.trim().slice(0, 1) || '团');
+const safeCustomDataUrl = computed(() =>
+  props.customDataUrl && isValidCustomAvatarDataUrl(props.customDataUrl) ? props.customDataUrl : null,
+);
 const sealStyle = computed(() => ({
-  background: props.customDataUrl ? '#0f172a' : presetConfig.value.gradient,
+  background: safeCustomDataUrl.value ? '#0f172a' : presetConfig.value.gradient,
   borderColor: presetConfig.value.ringColor,
 }));
 </script>
@@ -27,8 +29,8 @@ const sealStyle = computed(() => ({
 <template>
   <div class="avatar-seal" :class="`avatar-seal-${size}`" :style="sealStyle">
     <img
-      v-if="customDataUrl"
-      :src="customDataUrl"
+      v-if="safeCustomDataUrl"
+      :src="safeCustomDataUrl"
       :alt="`${nickname || '玩家'}头像`"
       class="avatar-seal-img"
     />

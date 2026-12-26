@@ -79,7 +79,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="quiz" class="modal-backdrop quiz-backdrop" role="dialog" aria-modal="true" @click.self="closeIfAllowed">
+  <div v-if="quiz" class="modal-backdrop quiz-backdrop" role="dialog" aria-modal="true" :aria-label="quiz.title" @click.self="closeIfAllowed">
     <div class="quiz-card">
       <div class="quiz-top">
         <span class="quiz-seal">书院</span>
@@ -87,7 +87,7 @@ onBeforeUnmount(() => {
           <h3>{{ quiz.title }}</h3>
           <span>{{ quiz.subtitle }}（进度 {{ solvedCount }}/{{ quiz.requiredCount }}）</span>
         </div>
-        <button v-if="!quiz.mandatory" class="close-btn" @click="closeIfAllowed">
+        <button v-if="!quiz.mandatory" type="button" class="close-btn" aria-label="关闭答题" @click="closeIfAllowed">
           <HudIcon name="close" size="sm" />
         </button>
       </div>

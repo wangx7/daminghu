@@ -152,7 +152,7 @@ export function getVehicleIcon(vehicle: VehicleMode, boatStyle?: 'rowboat' | 'sw
 export function cleanUiText(value: string | null | undefined): string {
   if (!value) return '';
   return value
-    .replace(/[\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D]+/gu, '')
+    .replace(/(?:\p{Extended_Pictographic}|[\u2600-\u27BF]|\uFE0F|\u200D)+/gu, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

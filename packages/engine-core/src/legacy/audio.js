@@ -21,13 +21,22 @@ export class SoundEngine {
     this.rainFilter = null;
     this.rainGain = null;
     this.weather = 'clear';
+    this._thunderBuf = null;
+    this._lastEngFreq = -1;
+    this._lastEngFilter = -1;
+    this._lastEngGain = -1;
+    this._lastHeliLfo = -1;
+    this._lastHeliFilter = -1;
+    this._lastHeliGain = -1;
+    this._lastWindVol = -1;
+    this._lastRainVol = -1;
   }
 
   // 首次用户点击或按键时解锁音频上下文（优先复用外部共享的 AudioContext，避免多实例功耗与 iOS 兼容问题）
   /** @param {AudioContext | null} [sharedCtx] */
   unlock(sharedCtx = null) {
     if (this.started) {
-      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
       return;
     }
     try {
@@ -193,21 +202,24 @@ export class SoundEngine {
 
   // 程序化远空低沉滚雷（零外部音频体积）
   playThunder(intensity = 1.0) {
-    if (!this.enabled || !this.ctx || !this.master) return;
+    if (!this.enabled || !this.ctx || !this.master || this.ctx.state !== 'running') return;
     try {
       const now = this.ctx.currentTime;
       const dur = 2.6;
-      const len = Math.floor(this.ctx.sampleRate * dur);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < len; i++) {
-        const white = Math.random() * 2 - 1;
-        last = (last + 0.04 * white) / 1.04;
-        data[i] = last * 3.5;
+      if (!this._thunderBuf || this._thunderBuf.sampleRate !== this.ctx.sampleRate) {
+        const len = Math.floor(this.ctx.sampleRate * dur);
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        let last = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          last = (last + 0.04 * white) / 1.04;
+          data[i] = last * 3.5;
+        }
+        this._thunderBuf = buf;
       }
       const src = this.ctx.createBufferSource();
-      src.buffer = buf;
+      src.buffer = this._thunderBuf;
       const lp = this.ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.setValueAtTime(190, now);
@@ -267,44 +279,71 @@ export class SoundEngine {
   }
 
   update(player) {
-    if (!this.started || !this.ctx || !this.enabled) return;
+    if (!this.started || !this.ctx || !this.enabled || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const isFp = !!player.firstPerson;
-    // 跑车/摩托引擎随速度与氮气变调（摩托音色更清脆高转，跑车更浑厚低沉）
+    // 跑车/摩托引擎随速度与氮气变调（加变化阈值避免 60Hz 轰炸 AudioParam 队列）
     if (player.inCar) {
       const isMoto = !!player.inMoto;
       const boostPitch = (player.nitroTimer > 0 || player.miniBoostTimer > 0) ? (isMoto ? 38 : 26) : 0;
       const freq = (isMoto ? 82 : 52) + player.speed * (isMoto ? 4.8 : 3.6) + boostPitch;
-      this.engineOsc.frequency.setTargetAtTime(freq, now, 0.05);
-      if (this.engineFilter) {
-        this.engineFilter.frequency.setTargetAtTime(
-          (isMoto ? (isFp ? 320 : 420) : (isFp ? 210 : 280)) + player.speed * (isMoto ? 6.8 : 5.2) + boostPitch * 3.5,
-          now,
-          0.08,
-        );
+      if (Math.abs(freq - this._lastEngFreq) > 0.6) {
+        this._lastEngFreq = freq;
+        this.engineOsc.frequency.setTargetAtTime(freq, now, 0.05);
       }
-      this.engineGain.gain.setTargetAtTime((isMoto ? 0.085 : 0.1) + Math.min(0.12, player.speed * 0.0038), now, 0.08);
-    } else {
+      if (this.engineFilter) {
+        const ef = (isMoto ? (isFp ? 320 : 420) : (isFp ? 210 : 280)) + player.speed * (isMoto ? 6.8 : 5.2) + boostPitch * 3.5;
+        if (Math.abs(ef - this._lastEngFilter) > 2.0) {
+          this._lastEngFilter = ef;
+          this.engineFilter.frequency.setTargetAtTime(ef, now, 0.08);
+        }
+      }
+      const eg = (isMoto ? 0.085 : 0.1) + Math.min(0.12, player.speed * 0.0038);
+      if (Math.abs(eg - this._lastEngGain) > 0.004) {
+        this._lastEngGain = eg;
+        this.engineGain.gain.setTargetAtTime(eg, now, 0.08);
+      }
+    } else if (this._lastEngGain !== 0) {
+      this._lastEngGain = 0;
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
     }
     // 直升机旋翼随速度与爬升加快频率（第一视角座舱低通更浑厚不刺耳）
     if (player.inHeli) {
       const climbBonus = Math.abs(player.velY || 0) * 0.08;
-      this.heliLfo.frequency.setTargetAtTime(10 + player.speed * 0.14 + climbBonus, now, 0.08);
-      if (this.heliFilter) {
-        this.heliFilter.frequency.setTargetAtTime(isFp ? 195 : 360, now, 0.12);
+      const hl = 10 + player.speed * 0.14 + climbBonus;
+      if (Math.abs(hl - this._lastHeliLfo) > 0.15) {
+        this._lastHeliLfo = hl;
+        this.heliLfo.frequency.setTargetAtTime(hl, now, 0.08);
       }
-      this.heliOutGain.gain.setTargetAtTime(isFp ? 0.24 : 0.28, now, 0.1);
-    } else {
+      if (this.heliFilter) {
+        const hf = isFp ? 195 : 360;
+        if (hf !== this._lastHeliFilter) {
+          this._lastHeliFilter = hf;
+          this.heliFilter.frequency.setTargetAtTime(hf, now, 0.12);
+        }
+      }
+      const hg = isFp ? 0.24 : 0.28;
+      if (hg !== this._lastHeliGain) {
+        this._lastHeliGain = hg;
+        this.heliOutGain.gain.setTargetAtTime(hg, now, 0.1);
+      }
+    } else if (this._lastHeliGain !== 0) {
+      this._lastHeliGain = 0;
       this.heliOutGain.gain.setTargetAtTime(0, now, 0.1);
     }
     // 湖风底噪在高空或大雪/雷雨时微增
     const weatherWind = this.weather === 'thunderstorm' ? 0.11 : (this.weather === 'heavy_snow' ? 0.09 : 0);
     const windVol = (player.pos.y > 20 ? 0.16 : 0.08) + weatherWind;
-    this.windGain.gain.setTargetAtTime(windVol, now, 0.2);
+    if (Math.abs(windVol - this._lastWindVol) > 0.004) {
+      this._lastWindVol = windVol;
+      this.windGain.gain.setTargetAtTime(windVol, now, 0.2);
+    }
     if (this.rainGain) {
       const targetRain = this.weather === 'thunderstorm' ? 0.24 : (this.weather === 'light_rain' ? 0.11 : 0);
-      this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
+      if (Math.abs(targetRain - this._lastRainVol) > 0.004) {
+        this._lastRainVol = targetRain;
+        this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
+      }
     }
   }
 

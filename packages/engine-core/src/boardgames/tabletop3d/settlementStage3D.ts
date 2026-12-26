@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { disposeObject3D } from '../../threeDispose';
 import { createSettlementPlaqueTexture } from './tableStatusTextures';
 import type { TabletopSettlementSummary } from './types';
 
@@ -40,7 +41,9 @@ export class SettlementStage3D {
     this.group.add(body);
 
     this.frameMat = new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.95 });
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.48, 0.94, 0.07)), this.frameMat);
+    const frameBoxGeo = new THREE.BoxGeometry(1.48, 0.94, 0.07);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(frameBoxGeo), this.frameMat);
+    frameBoxGeo.dispose();
     edges.position.z = -0.03;
     this.group.add(edges);
 
@@ -70,11 +73,11 @@ export class SettlementStage3D {
     this.group.add(this.bar);
 
     const cGeo = new THREE.BoxGeometry(0.035, 0.02, 0.006);
+    const confettiMats = CONFETTI_COLORS.map(
+      (color) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
+    );
     for (let i = 0; i < 54; i++) {
-      const m = new THREE.Mesh(
-        cGeo,
-        new THREE.MeshBasicMaterial({ color: CONFETTI_COLORS[i % CONFETTI_COLORS.length], side: THREE.DoubleSide }),
-      );
+      const m = new THREE.Mesh(cGeo, confettiMats[i % confettiMats.length]);
       this.confettiGroup.add(m);
       this.confetti.push({
         m,
@@ -128,6 +131,15 @@ export class SettlementStage3D {
 
   public hide() {
     this.group.visible = false;
+    if (this.plaque) {
+      this.group.remove(this.plaque);
+      this.plaque.geometry.dispose();
+      this.plaque = null;
+    }
+    this.tex?.dispose();
+    this.tex = null;
+    this.plaqueMat?.dispose();
+    this.plaqueMat = null;
   }
 
   /** 返回剩余秒数 */
@@ -170,8 +182,8 @@ export class SettlementStage3D {
   }
 
   public dispose() {
-    this.tex?.dispose();
-    this.plaqueMat?.dispose();
+    this.hide();
+    disposeObject3D(this.group, { disposeTextures: true });
     this.group.parent?.remove(this.group);
   }
 }

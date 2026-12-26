@@ -86,8 +86,14 @@ function liftForNormalY(ny: number): number {
   return ny >= 0.86 ? FLAT_SNOW_THICKNESS : SLOPE_SNOW_THICKNESS;
 }
 
-function quantizeVertexKey(x: number, y: number, z: number): string {
-  return `${Math.round(x * 20)},${Math.round(y * 20)},${Math.round(z * 20)}`;
+const VERT_KEY_BIAS = 1 << 19; // 支持坐标 [-26214, +26214]m × 20 量化精度
+const VERT_KEY_MASK = (1n << 20n) - 1n;
+
+function packVertexKey(x: number, y: number, z: number): bigint {
+  const qx = BigInt((Math.round(x * 20) + VERT_KEY_BIAS)) & VERT_KEY_MASK;
+  const qy = BigInt((Math.round(y * 20) + VERT_KEY_BIAS)) & VERT_KEY_MASK;
+  const qz = BigInt((Math.round(z * 20) + VERT_KEY_BIAS)) & VERT_KEY_MASK;
+  return (qx << 40n) | (qy << 20n) | qz;
 }
 
 function pushSnowVertex(
@@ -325,12 +331,12 @@ export function buildSurveyLandmarkSnowCap(
     return y >= top - SKY_EXPOSURE_TOLERANCE;
   };
 
-  // Pass 2: 仅为露空屋面/露台/压顶生成冬雪顶面，同时追踪有向边以便挤出 3D 积雪外沿厚边
+  // Pass 2: 仅为露空屋面/露台/压顶生成冬雪顶面，同时用 120-bit BigInt 键追踪有向边（零字符串 GC）
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
-  const directedEdges = new Map<string, BoundaryEdge>();
-  const edgeCounts = new Map<string, number>();
+  const directedEdges = new Map<bigint, BoundaryEdge>();
+  const edgeCounts = new Map<bigint, number>();
   const largeThreshold = cellSize * 2.2;
 
   const recordEdge = (
@@ -342,10 +348,10 @@ export function buildSurveyLandmarkSnowCap(
     bz: number,
     lift: number,
   ) => {
-    const ka = quantizeVertexKey(ax, ay, az);
-    const kb = quantizeVertexKey(bx, by, bz);
+    const ka = packVertexKey(ax, ay, az);
+    const kb = packVertexKey(bx, by, bz);
     if (ka === kb) return;
-    const key = `${ka}>${kb}`;
+    const key = (ka << 60n) | kb;
     edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + 1);
     if (!directedEdges.has(key)) {
       directedEdges.set(key, { ax, ay, az, bx, by, bz, lift });
@@ -484,9 +490,9 @@ export function buildSurveyLandmarkSnowCap(
   }
 
   // Pass 3: 沿所有未闭合外沿边挤出 3D 积雪侧厚裙边（使南门牌坊、超然楼等平顶重檐从平视视角同样清晰可见洁白厚雪！）
+  const EDGE_HALF_MASK = (1n << 60n) - 1n;
   for (const [key, edge] of directedEdges.entries()) {
-    const sep = key.indexOf('>');
-    const revKey = `${key.slice(sep + 1)}>${key.slice(0, sep)}`;
+    const revKey = ((key & EDGE_HALF_MASK) << 60n) | (key >> 60n);
     if ((edgeCounts.get(revKey) ?? 0) > 0) continue;
 
     const dx = edge.bx - edge.ax;

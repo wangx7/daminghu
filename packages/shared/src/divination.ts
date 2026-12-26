@@ -243,7 +243,7 @@ const RAW_HEXAGRAMS: Array<[number, string, string, number, number, FortuneLevel
   [64, '火水未济', '未济', 3, 6, '中吉', '火在水上，慎辨物居方，小狐汔济。', '尚未完结正蕴无限可能，临门一脚切莫松懈，终能渡河。', ['审慎收尾', '保持希望'], ['临阵大意', '半途而废']],
 ];
 
-export const HEXAGRAMS_64: HexagramInfo[] = RAW_HEXAGRAMS.map(
+export const HEXAGRAMS_64: HexagramInfo[] = /*#__PURE__*/ RAW_HEXAGRAMS.map(
   ([number, name, shortName, upper, lower, fortune, guaCi, summary, yi, ji]) => ({
     number,
     name,
@@ -258,15 +258,21 @@ export const HEXAGRAMS_64: HexagramInfo[] = RAW_HEXAGRAMS.map(
   }),
 );
 
-const HEXAGRAM_LOOKUP = new Map<string, HexagramInfo>();
-for (const h of HEXAGRAMS_64) {
-  HEXAGRAM_LOOKUP.set(`${h.upper}-${h.lower}`, h);
+let hexagramLookup: Map<string, HexagramInfo> | null = null;
+function getHexagramLookup(): Map<string, HexagramInfo> {
+  if (!hexagramLookup) {
+    hexagramLookup = new Map<string, HexagramInfo>();
+    for (const h of HEXAGRAMS_64) {
+      hexagramLookup.set(`${h.upper}-${h.lower}`, h);
+    }
+  }
+  return hexagramLookup;
 }
 
 export function getHexagramByTrigrams(upper: number, lower: number): HexagramInfo {
   const u = (((upper - 1) % 8) + 8) % 8 + 1;
   const l = (((lower - 1) % 8) + 8) % 8 + 1;
-  return HEXAGRAM_LOOKUP.get(`${u}-${l}`) ?? HEXAGRAMS_64[0]!;
+  return getHexagramLookup().get(`${u}-${l}`) ?? HEXAGRAMS_64[0]!;
 }
 
 export function getHexagramByBits(bits: Array<0 | 1>): HexagramInfo {

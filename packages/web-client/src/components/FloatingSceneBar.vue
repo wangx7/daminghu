@@ -429,8 +429,13 @@ onBeforeUnmount(() => {
   color: var(--ink, #26231f);
   font-family: inherit;
   cursor: pointer;
-  outline: none;
   transition: transform 0.13s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sky-seal:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  border-radius: 10px;
 }
 
 .sky-seal:active {

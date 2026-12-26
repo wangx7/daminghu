@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { WEAPON_MAP } from '../packages/shared/src/index.ts';
+import { WEAPON_MAP, selectHostMigrationSuccessor } from '../packages/shared/src/index.ts';
 import { P2PRoomClient } from '../packages/engine-core/src/p2pRoomClient.ts';
+import {
+  decodeBinaryP2PFrame,
+  encodeClientStateBinary,
+  encodeWorldSnapshotBinary,
+  isBinaryP2PFrame,
+} from '../packages/engine-core/src/net/p2pBinaryProtocol.ts';
 import { PublicRideRegistry, createEmptySeatPose } from '../packages/engine-core/src/rides/rideRegistry.ts';
 import {
   computeSeatWorldPos,
@@ -925,12 +931,16 @@ function createMockPeerHarness() {
   const createdPeers: any[] = [];
   class MockConn {
     peer: string;
+    label?: string;
+    metadata?: Record<string, unknown>;
     open = false;
     closed = false;
     sent: any[] = [];
     handlers = new Map<string, Array<(...args: any[]) => void>>();
-    constructor(peerId: string) {
+    constructor(peerId: string, opts?: { label?: string; metadata?: Record<string, unknown> }) {
       this.peer = peerId;
+      this.label = opts?.label;
+      this.metadata = opts?.metadata;
     }
     on(ev: string, fn: (...args: any[]) => void) {
       const arr = this.handlers.get(ev) ?? [];
@@ -976,8 +986,8 @@ function createMockPeerHarness() {
     emit(ev: string, ...args: any[]) {
       for (const fn of [...(this.handlers.get(ev) ?? [])]) fn(...args);
     }
-    connect(targetId: string) {
-      const conn = new MockConn(targetId);
+    connect(targetId: string, opts?: { label?: string; metadata?: Record<string, unknown> }) {
+      const conn = new MockConn(targetId, opts);
       this.connections.push(conn);
       return conn;
     }
@@ -1174,4 +1184,387 @@ test('room host visibility recovery: grants grace period to connected guests whe
   ctl.emitVisibility(false);
   room.update(0.06, state);
   assert.equal(room.getSnapshot().members.length, 2, 'host returning from background must not falsely evict connected guests');
+});
+
+test('room security & sync hardening: failConnection clears passenger/ride, table state resets cleanly, cooldown & velocity anti-cheat', () => {
+  const fake = createFakePlatform(60000);
+  const passengerEvents: Array<string | null> = [];
+  const rideEvents: Array<string | null> = [];
+  const snapshotCounts: number[] = [];
+  const tableStateEvents: Array<{ game: unknown; state: unknown }> = [];
+
+  const room = new P2PRoomClient(
+    {
+      onPassengerSync: (info) => passengerEvents.push(info.driverId),
+      onRideSync: (info) => rideEvents.push(info.rideId),
+      onWorldSnapshot: (entities) => snapshotCounts.push(entities.length),
+      onTableStateSync: (payload) => tableStateEvents.push({ game: payload.game, state: payload.state }),
+    },
+    null,
+    fake.platform,
+  );
+  const r = room as any;
+
+  // 1) 客机作为乘客/乘坐公共设施时掉线（failConnection），必须彻底解除载具与设施软锁并清空远端实体
+  r.status = 'connected';
+  r.isHost = false;
+  r.localPassengerOf = 'driver-host';
+  r.localRideId = 'ferris_nw';
+  r.failConnection('连接中断');
+  assert.equal(r.localPassengerOf, null);
+  assert.equal(r.localRideId, null);
+  assert.deepEqual(passengerEvents, [null]);
+  assert.deepEqual(rideEvents, [null]);
+  assert.deepEqual(snapshotCounts, [0]);
+
+  // 2) 房主切换棋牌时清理旧 tableRawState，且 pushHostTableState 广播时不反向重入房主自身 onTableStateSync
+  r.status = 'connected';
+  r.isHost = true;
+  r.localPlayerId = 'host-1';
+  r.phase = 'playing';
+  r.config = { mode: 'ffa', teamSize: 2, matchDurationSec: 180, fillBots: false };
+  r.tableGameKind = 'xiangqi';
+  r.tableRawState = { kind: 'xiangqi', stale: true };
+  r.hostEntities.set('host-1', {
+    id: 'host-1',
+    name: '房主',
+    isHost: true,
+    isBot: false,
+    team: 'none',
+    x: 0,
+    y: 2,
+    z: 0,
+    yaw: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    vehicle: 'foot',
+    passengerOf: null,
+    seatIndex: -1,
+    vehicleHp: 0,
+    vehicleMaxHp: 0,
+    rideId: null,
+    rideSeatIndex: -1,
+    skinId: 'summer_lotus',
+    weaponId: 'quehua_bow',
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    kills: 0,
+    deaths: 0,
+    respawnTimer: 0,
+    respawnAt: 0,
+    lastFireAt: 0,
+    nextFireAllowedAt: 0,
+    botHomeX: 0,
+    botHomeZ: 0,
+    botPhase: 0,
+    botFireCd: 0,
+  });
+
+  room.requestTableLaunch('gomoku');
+  assert.equal(r.tableRawState, null, 'switching tabletop game must discard previous game raw state');
+
+  tableStateEvents.length = 0;
+  room.pushHostTableState({ kind: 'gomoku', board: [] }, 'gomoku');
+  assert.equal(tableStateEvents.length, 0, 'pushHostTableState must not re-invoke host onTableStateSync');
+
+  // 3) 跨武器冷却绕过拦截：射出长冷却 quehua_bow (560ms) 后 200ms 切 spring_blaster (220ms) 必须被拒
+  r.processAuthoritativeFire('host-1', 0, 2, 0, 0, 'quehua_bow', 0);
+  const bowFireAt = r.hostEntities.get('host-1').lastFireAt;
+  assert.equal(bowFireAt, fake.platform.now());
+  fake.advanceMs(250);
+  r.processAuthoritativeFire('host-1', 0, 2, 0, 0, 'spring_blaster', 0);
+  assert.equal(
+    r.hostEntities.get('host-1').lastFireAt,
+    bowFireAt,
+    'switching to faster weapon must not bypass previous weapon recovery cooldown',
+  );
+
+  // 4) 房主处理客机恶意畸形包与伪造速度：不崩溃，且速度按位移除以时间差计算而非轻信客机 vx
+  const fakeConn = {
+    peer: 'guest-sec',
+    open: true,
+    sent: [] as any[],
+    send(msg: any) {
+      this.sent.push(msg);
+    },
+    close() {},
+  };
+  r.handleClientMessage(fakeConn, { type: 'join', name: '访客', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+  const guestEntity = r.hostEntities.get('guest-sec');
+  assert.ok(guestEntity);
+  assert.doesNotThrow(() => {
+    r.handleClientMessage(fakeConn, { type: 'table_action', move: null });
+    r.handleClientMessage(fakeConn, { type: 'state', x: 5, y: 2, z: 0, yaw: 0, vx: 9999, vy: 9999, vz: 9999, vehicle: 'foot', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+  });
+  fake.advanceMs(100);
+  r.handleClientMessage(fakeConn, { type: 'state', x: 6, y: 2, z: 0, yaw: 0, vx: 9999, vy: 0, vz: 0, vehicle: 'foot', skinId: 'summer_lotus', weaponId: 'spring_blaster' });
+  assert.ok(Math.abs(guestEntity.vx) < 25, `host-derived vx must ignore spoofed client velocity 9999, got ${guestEntity.vx}`);
+});
+
+test('p2p binary protocol: compact round-trip for client state & world_snapshot with worldRides, plus malformed frame protection', () => {
+  const stateMsg = {
+    type: 'state' as const,
+    x: 123.45,
+    y: 12.75,
+    z: -345.6,
+    yaw: 1.571,
+    vx: 8.5,
+    vy: -1.2,
+    vz: 3.4,
+    vehicle: 'heli' as const,
+    boatStyle: 'swan' as const,
+    skinId: 'winter_snow' as const,
+    weaponId: 'quehua_bow' as const,
+    fireworkId: 'gatling' as const,
+    sitting: true,
+    emote: 'cheer' as const,
+  };
+  const stateBin = encodeClientStateBinary(stateMsg);
+  assert.equal(stateBin.byteLength, 37, 'binary client state frame must stay compact at 37 bytes');
+  assert.ok(stateBin.byteLength < JSON.stringify(stateMsg).length * 0.3, 'binary state must save >70% bytes vs JSON');
+  assert.equal(isBinaryP2PFrame(stateBin), true);
+  const decodedState = decodeBinaryP2PFrame(stateBin);
+  assert.ok(decodedState && decodedState.type === 'state');
+  assert.ok(Math.abs(decodedState.x - stateMsg.x) < 1e-3);
+  assert.ok(Math.abs(decodedState.z - stateMsg.z) < 1e-3);
+  assert.equal(decodedState.vehicle, 'heli');
+  assert.equal(decodedState.boatStyle, 'swan');
+  assert.equal(decodedState.skinId, 'winter_snow');
+  assert.equal(decodedState.weaponId, 'quehua_bow');
+  assert.equal(decodedState.fireworkId, 'gatling');
+  assert.equal(decodedState.sitting, true);
+  assert.equal(decodedState.emote, 'cheer');
+
+  const snapMsg = {
+    type: 'world_snapshot' as const,
+    redScore: 14,
+    blueScore: 11,
+    timeRemainingSec: 94.5,
+    entities: [
+      {
+        id: 'host-1',
+        name: '明湖房主',
+        isBot: false,
+        team: 'red' as const,
+        x: 10.5,
+        y: 2.25,
+        z: -42.5,
+        yaw: 0.75,
+        vx: 2.5,
+        vy: 0,
+        vz: -1.5,
+        vehicle: 'boat' as const,
+        boatStyle: 'swan' as const,
+        passengerOf: null,
+        seatIndex: -1,
+        rideId: null,
+        rideSeatIndex: -1,
+        vehicleHp: 115,
+        vehicleMaxHp: 120,
+        skinId: 'spring_willow' as const,
+        weaponId: 'spring_blaster' as const,
+        fireworkId: null,
+        sitting: false,
+        emote: 'wave' as const,
+        hp: 96,
+        maxHp: 100,
+        alive: true,
+        kills: 4,
+        deaths: 1,
+      },
+      {
+        id: 'guest-2',
+        name: '泉城游侠',
+        isBot: false,
+        team: 'blue' as const,
+        x: -180,
+        y: 18,
+        z: 65,
+        yaw: -1.2,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        vehicle: 'coaster' as const,
+        boatStyle: 'rowboat' as const,
+        passengerOf: 'host-1',
+        seatIndex: 1,
+        rideId: 'coaster_nw',
+        rideSeatIndex: 3,
+        vehicleHp: 0,
+        vehicleMaxHp: 0,
+        skinId: 'autumn_maple' as const,
+        weaponId: null,
+        fireworkId: 'sparkler' as const,
+        sitting: true,
+        emote: null,
+        hp: 100,
+        maxHp: 100,
+        alive: true,
+        kills: 2,
+        deaths: 3,
+      },
+    ],
+    worldRides: {
+      simTime: 42.25,
+      coaster: { phase: 'running' as const, phaseTime: 5.5, trackDist: 128.5, speed: 24.5 },
+      buses: [
+        { id: 0, dist: 310.5, speed: 6.2, braking: false },
+        { id: 1, dist: 812.25, speed: 0, braking: true },
+      ],
+    },
+  };
+  const snapBin = encodeWorldSnapshotBinary(snapMsg);
+  assert.ok(snapBin.byteLength < JSON.stringify(snapMsg).length * 0.45, 'binary snapshot must significantly beat JSON size');
+  const decodedSnap = decodeBinaryP2PFrame(snapBin);
+  assert.ok(decodedSnap && decodedSnap.type === 'world_snapshot');
+  assert.equal(decodedSnap.redScore, 14);
+  assert.equal(decodedSnap.blueScore, 11);
+  assert.equal(decodedSnap.entities.length, 2);
+  assert.equal(decodedSnap.entities[0].name, '明湖房主');
+  assert.equal(decodedSnap.entities[1].rideId, 'coaster_nw');
+  assert.equal(decodedSnap.entities[1].rideSeatIndex, 3);
+  assert.equal(decodedSnap.entities[1].passengerOf, 'host-1');
+  assert.equal(decodedSnap.worldRides?.coaster?.phase, 'running');
+  assert.equal(decodedSnap.worldRides?.buses?.length, 2);
+  assert.equal(decodedSnap.worldRides?.buses?.[1].braking, true);
+
+  // 畸形与截断帧均须静默返回 null
+  assert.equal(decodeBinaryP2PFrame(new ArrayBuffer(2)), null);
+  assert.equal(decodeBinaryP2PFrame(snapBin.slice(0, 20)), null);
+  assert.equal(decodeBinaryP2PFrame(new Uint8Array([0, 0, 1, 1, 0, 0])), null);
+});
+
+test('p2p dual-channel unreliable binary transport & graceful host migration', async () => {
+  const ctl = createControllablePlatform(70000);
+  const harness = createMockPeerHarness();
+  const hostRoom = new P2PRoomClient({}, null, ctl.platform, {}, async () => harness.MockPeer);
+  const localState = {
+    x: 10,
+    y: 2,
+    z: 20,
+    yaw: 0.5,
+    vehicle: 'foot' as const,
+    skinId: 'summer_lotus' as const,
+    weaponId: null,
+  };
+
+  hostRoom.createRoom('老房主', localState);
+  await Promise.resolve();
+  const hostPeer = harness.createdPeers[0];
+  hostPeer.emit('open', hostPeer.id);
+  const roomCode = hostRoom.getSnapshot().roomCode;
+
+  // 2 位客机入房：guest-a 开通 dmh_fast 二进制通道，guest-b 仅走 JSON 兜底
+  const ctrlA = new harness.MockConn('guest-a');
+  const ctrlB = new harness.MockConn('guest-b');
+  hostPeer.emit('connection', ctrlA);
+  ctrlA.emit('open');
+  ctrlA.emit('data', { type: 'join', name: '接班游侠', skinId: 'spring_willow', weaponId: null });
+
+  hostPeer.emit('connection', ctrlB);
+  ctrlB.emit('open');
+  ctrlB.emit('data', { type: 'join', name: '观景好友', skinId: 'autumn_maple', weaponId: null });
+
+  const fastA = new harness.MockConn('guest-a', { label: 'dmh_fast', metadata: { channel: 'fast' } });
+  hostPeer.emit('connection', fastA);
+  fastA.emit('open');
+  assert.equal(hostRoom.getSnapshot().fastChannelActive, true);
+
+  // guest-a 通过 dmh_fast 发送二进制 state 包，房主正确解码更新位置
+  fastA.emit(
+    'data',
+    encodeClientStateBinary({
+      type: 'state',
+      x: 42.5,
+      y: 3.0,
+      z: -15.5,
+      yaw: 1.1,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      vehicle: 'car',
+      boatStyle: 'rowboat',
+      skinId: 'spring_willow',
+      weaponId: null,
+      fireworkId: null,
+      sitting: false,
+      emote: null,
+    }),
+  );
+  const entA = (hostRoom as any).hostEntities.get('guest-a');
+  assert.ok(Math.abs(entA.x - 42.5) < 1e-2, 'host must apply binary state frames from dmh_fast');
+  assert.equal(entA.vehicle, 'car');
+
+  // 房主广播快照：guest-a 在 dmh_fast 收到二进制 ArrayBuffer，guest-b 在 ctrlB 收到 JSON 兜底
+  ctrlA.sent.length = 0;
+  ctrlB.sent.length = 0;
+  fastA.sent.length = 0;
+  ctl.advanceAndRun(60);
+  hostRoom.update(0.06, localState);
+  assert.ok(fastA.sent.some((f) => f instanceof ArrayBuffer && isBinaryP2PFrame(f)), 'fast-channel guest receives binary snapshot');
+  assert.equal(ctrlA.sent.some((m) => m?.type === 'world_snapshot'), false, 'fast-channel guest skips redundant JSON snapshot');
+  assert.ok(ctrlB.sent.some((m) => m?.type === 'world_snapshot'), 'legacy/single-channel guest falls back to JSON snapshot');
+
+  // 棋牌进行中，老房主主动离房触发平滑房主迁移：仅接班人 guest-a 收到完整 tableRawState，guest-b 不泄密
+  hostRoom.requestTableLaunch('doudizhu');
+  hostRoom.pushHostTableState({ kind: 'doudizhu', secretDeck: [1, 2, 3] }, 'doudizhu');
+  assert.equal(selectHostMigrationSuccessor(hostRoom.getSnapshot().members)?.id, 'guest-a');
+  ctrlA.sent.length = 0;
+  ctrlB.sent.length = 0;
+  hostRoom.leaveRoom(true);
+
+  const migA = ctrlA.sent.find((m) => m?.type === 'host_migrate');
+  const migB = ctrlB.sent.find((m) => m?.type === 'host_migrate');
+  assert.ok(migA && migB, 'both guests should receive host_migrate instead of room_closed');
+  assert.equal(migA.payload.nextHostId, 'guest-a');
+  assert.deepEqual(migA.payload.tableRawState, { kind: 'doudizhu', secretDeck: [1, 2, 3] });
+  assert.equal(migB.payload.tableRawState, undefined, 'non-successor guest must not receive raw private table state');
+
+  // 模拟接班人 guest-a 收到 host_migrate：保留原房间码，遇到 unavailable-id 重试而不换码，成功后无缝接管！
+  const guestARoom = new P2PRoomClient({}, null, ctl.platform, {}, async () => harness.MockPeer);
+  (guestARoom as any).status = 'connected';
+  (guestARoom as any).isHost = false;
+  (guestARoom as any).localPlayerId = 'guest-a';
+  (guestARoom as any).roomCode = roomCode;
+  (guestARoom as any).handleHostMessage(migA);
+
+  assert.equal(guestARoom.getSnapshot().isHost, true);
+  assert.equal(guestARoom.getSnapshot().roomCode, roomCode);
+  assert.equal(guestARoom.getSnapshot().hostMigratedCount, 1);
+
+  const peersBefore = harness.createdPeers.length;
+  ctl.advanceAndRun(400);
+  await Promise.resolve();
+  assert.equal(harness.createdPeers.length, peersBefore + 1);
+  const migPeer1 = harness.createdPeers[peersBefore];
+  // 模拟旧房主 PeerID 尚未释放 -> 必须保留原房间码延迟重试，绝不换码
+  migPeer1.emit('error', { type: 'unavailable-id' });
+  assert.equal(guestARoom.getSnapshot().roomCode, roomCode, 'host migration must preserve original roomCode on unavailable-id');
+  ctl.advanceAndRun(650);
+  await Promise.resolve();
+  const migPeer2 = harness.createdPeers[peersBefore + 1];
+  migPeer2.emit('open', migPeer2.id);
+
+  assert.equal(guestARoom.getSnapshot().status, 'connected');
+  assert.equal(guestARoom.getSnapshot().isHost, true);
+  assert.equal(guestARoom.getSnapshot().roomCode, roomCode);
+  assert.deepEqual((guestARoom as any).tableRawState, { kind: 'doudizhu', secretDeck: [1, 2, 3] });
+
+  // 模拟非接班人 guest-b 收到 host_migrate：切入重连状态并自动连向原房间码新房主
+  const guestBRoom = new P2PRoomClient({}, null, ctl.platform, {}, async () => harness.MockPeer);
+  (guestBRoom as any).status = 'connected';
+  (guestBRoom as any).isHost = false;
+  (guestBRoom as any).localPlayerId = 'guest-b';
+  (guestBRoom as any).roomCode = roomCode;
+  (guestBRoom as any).handleHostMessage(migB);
+
+  assert.equal(guestBRoom.getSnapshot().isHost, false);
+  assert.equal(guestBRoom.getSnapshot().status, 'joining');
+  assert.equal(guestBRoom.getSnapshot().connectStage, 'reconnecting');
+  const peersBeforeB = harness.createdPeers.length;
+  ctl.advanceAndRun(1500);
+  await Promise.resolve();
+  assert.equal(harness.createdPeers.length, peersBeforeB + 1, 'non-successor guest should reconnect to migrated host');
 });

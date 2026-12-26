@@ -584,6 +584,7 @@ export class GomokuTable3D implements ITabletop3DGame {
     }
     if (action === 'hint') {
       if (this.state.winner || this.aiThinking) return;
+      if (this.mp?.enabled && this.mySide !== this.state.turn) return;
       const mv = pickGomokuAiMove(this.state);
       if (!mv) return;
       this.pendingPos = mv;
@@ -638,6 +639,7 @@ export class GomokuTable3D implements ITabletop3DGame {
 
   public exportState(): unknown {
     return {
+      kind: 'gomoku',
       board: this.state.board,
       turn: this.state.turn,
       winner: this.state.winner,
@@ -654,10 +656,13 @@ export class GomokuTable3D implements ITabletop3DGame {
 
   public importState(snapshot: unknown): void {
     this.clearAiTimer();
+    if (!snapshot || typeof snapshot !== 'object') return;
     const s = snapshot as (Partial<GomokuState> & {
+      kind?: string;
       _syncMeta?: { matchSeq?: number; moveCount?: number; startedAt?: number; endedAt?: number | null };
-    }) | null;
-    if (!s || !Array.isArray(s.board)) return;
+    });
+    if (s.kind && s.kind !== 'gomoku') return;
+    if (!Array.isArray(s.board) || s.board.length !== GOMOKU_SIZE) return;
     this.pendingPos = null;
     const prevWinner = this.state.winner;
     const prevLast = this.state.lastMove;
@@ -695,14 +700,15 @@ export class GomokuTable3D implements ITabletop3DGame {
 
   public applyRemoteMove(fromSeat: number, move: unknown): void {
     if (!this.mp?.enabled || !this.mp.isHost) return;
-    const m = move as { action?: string; r?: number; c?: number };
-    if (m?.action === 'restart') {
-      this.performAction('restart');
+    if (!move || typeof move !== 'object') return;
+    const m = move as { action?: string; r?: unknown; c?: unknown };
+    if (m.action === 'restart') {
+      if (this.state.winner) this.performAction('restart');
       return;
     }
     const expectedSide = fromSeat === 0 ? 'black' : 'white';
     if (this.state.turn !== expectedSide) return;
-    if (typeof m.r === 'number' && typeof m.c === 'number') {
+    if (typeof m.r === 'number' && Number.isInteger(m.r) && typeof m.c === 'number' && Number.isInteger(m.c)) {
       this.commitMove(m.r, m.c);
     }
   }

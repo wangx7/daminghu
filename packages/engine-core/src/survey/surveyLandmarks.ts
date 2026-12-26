@@ -144,9 +144,17 @@ export class SurveyLandmarkLoader {
   private isWinter = false;
   private lastNightFactor = 0;
   private lastChaoranGlowVal = 0;
+  private lastIsInsideChaoran = false;
   private disposed = false;
   private readonly requests = new AbortController();
   private readonly mountedIds = new Set<string>();
+  private readonly mountedCullEntries: Array<{
+    root: THREE.Object3D;
+    cx: number;
+    cz: number;
+    radius: number;
+    castMeshes: THREE.Mesh[];
+  }> = [];
 
   constructor(
     scene: THREE.Scene,
@@ -314,6 +322,7 @@ export class SurveyLandmarkLoader {
     }
 
     const snowCaps: THREE.Object3D[] = [];
+    const castMeshes: THREE.Mesh[] = [];
     obj.name = `survey_${entry.id}`;
     obj.position.set(entry.x, entry.y, entry.z);
     obj.rotation.y = entry.rotationY;
@@ -323,6 +332,7 @@ export class SurveyLandmarkLoader {
       if (mesh.isMesh) {
         mesh.castShadow = entry.castShadow;
         mesh.receiveShadow = entry.receiveShadow;
+        if (entry.castShadow) castMeshes.push(mesh);
         if (mesh.name.startsWith('snow-cap') || child.parent?.name.startsWith('snow-cap')) {
           mesh.visible = this.isWinter;
           snowCaps.push(mesh);
@@ -387,7 +397,7 @@ export class SurveyLandmarkLoader {
     this.mountedIds.add(entry.id);
     this.snowCapMeshes.push(...snowCaps);
     this.registerEmissiveMaterials(entry, obj);
-    this.updateLighting(this.lastNightFactor, this.lastChaoranGlowVal);
+    this.updateLighting(this.lastNightFactor, this.lastChaoranGlowVal, this.lastIsInsideChaoran);
     this.group.add(obj);
     obj.updateMatrixWorld(true);
     if (snowCaps.length === 0) {
@@ -397,6 +407,26 @@ export class SurveyLandmarkLoader {
         this.pendingAutoSnowRoots.push({ id: entry.id, root: obj });
       }
     }
+    // 冻结全部静态实景 GLB 节点的矩阵更新，并缓存包围球用于与静态合批一致的远距剔除/阴影开关
+    const worldBox = new THREE.Box3().setFromObject(obj);
+    const sphere = new THREE.Sphere();
+    if (!worldBox.isEmpty()) {
+      worldBox.getBoundingSphere(sphere);
+    } else {
+      sphere.center.set(entry.x, entry.y, entry.z);
+      sphere.radius = 24;
+    }
+    this.mountedCullEntries.push({
+      root: obj,
+      cx: sphere.center.x,
+      cz: sphere.center.z,
+      radius: sphere.radius,
+      castMeshes,
+    });
+    obj.traverse((child) => {
+      child.updateMatrix();
+      child.matrixAutoUpdate = false;
+    });
     return true;
   }
 
@@ -406,7 +436,9 @@ export class SurveyLandmarkLoader {
     autoSnow.name = `snow-cap-auto-${id}`;
     autoSnow.visible = this.isWinter;
     root.add(autoSnow);
+    autoSnow.updateMatrix();
     autoSnow.updateMatrixWorld(true);
+    autoSnow.matrixAutoUpdate = false;
     this.snowCapMeshes.push(autoSnow);
   }
 
@@ -498,6 +530,7 @@ export class SurveyLandmarkLoader {
   updateLighting(nightFactor: number, chaoranGlowVal = 0, isInsideChaoran = false): void {
     this.lastNightFactor = nightFactor;
     this.lastChaoranGlowVal = chaoranGlowVal;
+    this.lastIsInsideChaoran = isInsideChaoran;
     // 遐园与超然楼昼夜漫反射补光：
     // - 白天柔和抬亮背光古铜立面与六层室内展馆
     // - 夜晚楼外大幅收敛（仅留极微弱环境轮廓），凸显超然楼金色飞檐与华灯明暗对比；步入楼内时自动提亮保证展陈清晰
@@ -548,6 +581,23 @@ export class SurveyLandmarkLoader {
     }
   }
 
+  /**
+   * 按与静态合批一致的雾距与太阳阴影半径剔除远距实景 GLB 并关闭超距投影，削减远岸三角形与阴影开销。
+   */
+  updateCulling(focusPos: { x: number; z: number }, maxDist: number, shadowDist: number): void {
+    for (let i = 0; i < this.mountedCullEntries.length; i++) {
+      const item = this.mountedCullEntries[i];
+      const dist = Math.hypot(item.cx - focusPos.x, item.cz - focusPos.z) - item.radius;
+      const vis = dist <= maxDist;
+      item.root.visible = vis;
+      const wantShadow = vis && dist <= shadowDist;
+      const meshes = item.castMeshes;
+      for (let m = 0; m < meshes.length; m++) {
+        meshes[m].castShadow = wantShadow;
+      }
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -555,6 +605,7 @@ export class SurveyLandmarkLoader {
     this.emissiveControls = [];
     this.snowCapMeshes = [];
     this.pendingAutoSnowRoots = [];
+    this.mountedCullEntries.length = 0;
     this.textureLoader?.dispose();
     for (const id of this.mountedIds) this.collider.clearScope(`survey_landmark:${id}`);
     this.mountedIds.clear();

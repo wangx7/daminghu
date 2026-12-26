@@ -630,9 +630,14 @@ export class GuofengBgmEngine {
     this.unbindVisibility = this.platform.onVisibilityChange((hidden) => {
       if (!this.ctx) return;
       if (hidden) {
+        this.stopLoop();
         this.ctx.suspend().catch(() => {});
       } else if (this.bgmEnabled || this.sfxEnabled) {
         this.ctx.resume().catch(() => {});
+        if (this.bgmEnabled) {
+          this.nextNoteTime = this.ctx.currentTime + 0.05;
+          this.startLoop();
+        }
       }
     });
   }
@@ -647,8 +652,11 @@ export class GuofengBgmEngine {
 
   unlock(): AudioContext | null {
     if (this.unlocked) {
-      if (this.ctx?.state === 'suspended') {
+      if (this.ctx && this.ctx.state !== 'running') {
         this.ctx.resume().catch(() => {});
+      }
+      if (this.bgmEnabled && this.timer === null && !this.platform.isHidden()) {
+        this.startLoop();
       }
       return this.ctx;
     }
@@ -656,6 +664,9 @@ export class GuofengBgmEngine {
     if (!ctx) return null;
 
     this.ctx = ctx;
+    if (ctx.state !== 'running') {
+      ctx.resume().catch(() => {});
+    }
     this.outputBus = this.ctx.createDynamicsCompressor();
     this.outputBus.threshold.value = -18;
     this.outputBus.knee.value = 18;
@@ -710,12 +721,15 @@ export class GuofengBgmEngine {
 
   toggleBgm(): boolean {
     this.bgmEnabled = !this.bgmEnabled;
-    if (this.bgmEnabled && this.ctx?.state === 'suspended') {
+    if (this.bgmEnabled && this.ctx && this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     if (this.bgmGain && this.ctx) {
       if (this.bgmEnabled) {
         this.nextNoteTime = this.ctx.currentTime + 0.04;
+        this.startLoop();
+      } else {
+        this.stopLoop();
       }
       this.bgmGain.gain.setTargetAtTime(
         this.bgmEnabled ? this.bgmVolume * this.duckFactor : 0,
@@ -728,7 +742,7 @@ export class GuofengBgmEngine {
 
   toggleSfx(): boolean {
     this.sfxEnabled = !this.sfxEnabled;
-    if (this.sfxEnabled && this.ctx?.state === 'suspended') {
+    if (this.sfxEnabled && this.ctx && this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     if (this.sfxGain && this.ctx) {
@@ -751,15 +765,20 @@ export class GuofengBgmEngine {
     }
   }
 
-  private startLoop() {
+  private stopLoop() {
     if (this.timer !== null) {
       this.platform.clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  private startLoop() {
+    this.stopLoop();
+    if (!this.bgmEnabled || this.platform.isHidden()) return;
     // 50ms 轻量前瞻时钟巡检，提前 140ms 排程到 WebAudio 硬件线程，手机低帧率下依然零卡顿、零抢拍
     this.timer = this.platform.setInterval(() => {
       if (!this.ctx || !this.bgmGain || !this.bgmEnabled || this.platform.isHidden()) return;
-      if (this.ctx.state === 'suspended') return;
+      if (this.ctx.state !== 'running') return;
 
       const pattern = PATTERNS[this.scene];
       const stepSec = (60 / pattern.bpm) * 0.5; // 八分音符基准步长

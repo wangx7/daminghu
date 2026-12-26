@@ -38,8 +38,13 @@ export class DaoistVoiceEngine {
   private activeAudio: HTMLAudioElement | null = null;
   private audioCache = new Map<DaoistVoiceClipId, HTMLAudioElement>();
 
+  private unbindVisibility: () => void;
+
   constructor(platform: PlatformAdapter = getDefaultPlatformAdapter()) {
     this.platform = platform;
+    this.unbindVisibility = this.platform.onVisibilityChange((hidden) => {
+      if (hidden) this.stopVoice();
+    });
   }
 
   /** 复用主引擎共享 AudioContext，避免多实例与移动端后台音频冲突 */
@@ -48,7 +53,7 @@ export class DaoistVoiceEngine {
       this.audioCtx = sharedCtx;
       this.ownsCtx = false;
     }
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+    if (this.audioCtx && this.audioCtx.state !== 'running') {
       this.audioCtx.resume().catch(() => {});
     }
   }
@@ -68,7 +73,7 @@ export class DaoistVoiceEngine {
       this.audioCtx = ctx;
       this.ownsCtx = true;
     }
-    if (this.audioCtx.state === 'suspended') {
+    if (this.audioCtx.state !== 'running') {
       this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
@@ -259,6 +264,7 @@ export class DaoistVoiceEngine {
   }
 
   dispose() {
+    this.unbindVisibility?.();
     this.stopVoice();
     for (const el of this.audioCache.values()) {
       try {

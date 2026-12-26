@@ -19,7 +19,7 @@ const M_PER_DEG_LNG = M_PER_DEG_LAT * Math.cos(GEO_ORIGIN.lat * DEG_TO_RAD);
 
 // 火星坐标系 (GCJ-02) 椭球参数（Krasovsky 1940）
 const GCJ_A = 6378245.0;
-const GCJ_EE = 0.00669342162296594323;
+const GCJ_EE = 0.006693421622965943;
 const X_PI = (Math.PI * 3000.0) / 180.0;
 
 export interface LatLng {

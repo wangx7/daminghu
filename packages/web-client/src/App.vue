@@ -213,8 +213,8 @@ async function mountGame() {
     initState.value = 'ready';
     dismissBootSplash();
 
-    // 识别分享链接或扫码 URL 中的 ?room=XXXXXX 参数，自动弹出快捷进房入口
-    const inviteCode = searchParams.get('room')?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    // 识别分享链接或扫码 URL 中的 ?room=XXXXXX 参数，自动弹出快捷进房入口（限制最长 8 字符防撑破布局）
+    const inviteCode = searchParams.get('room')?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
     if (inviteCode && inviteCode.length >= 4) {
       store.pendingInviteCode = inviteCode;
     }
@@ -256,17 +256,30 @@ watch(
     chatOpen: store.chatOpen,
   }),
   (state) => {
-    const anyModal =
+    const tabletopBlocked =
       state.homeOpen ||
       state.garageOpen ||
       state.hasQuiz ||
       state.hasPostcard ||
       state.hasResult ||
       state.divinationOpen ||
-      state.magicArenaOpen ||
       state.chatOpen;
+    const anyModal = tabletopBlocked || state.magicArenaOpen;
+    if (
+      state.chatOpen &&
+      (state.homeOpen ||
+        state.garageOpen ||
+        state.hasQuiz ||
+        state.hasPostcard ||
+        state.hasResult ||
+        state.divinationOpen ||
+        state.magicArenaOpen)
+    ) {
+      store.chatOpen = false;
+    }
     const showcaseActive = state.garageOpen;
     game.value?.setInputBlocked(anyModal);
+    game.value?.setTabletopBlocked(tabletopBlocked);
     game.value?.setRenderPaused(showcaseActive);
     game.value?.setDialogueCamera(state.divinationOpen);
     game.value?.setHomeOrbit(state.homeOpen);
@@ -282,7 +295,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="game-stage" :class="`quality-${store.hud.quality}`">
+  <div class="game-stage" :class="`quality-${store.quality}`">
     <div ref="stageRef" class="webgl-host" />
     <GameHud v-if="initState === 'ready'" :game="game" />
     <Transition name="dmh-fade">

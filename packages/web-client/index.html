@@ -37,9 +37,7 @@
         height: 100%;
         height: 100dvh;
         overscroll-behavior: none;
-        background: linear-gradient(160deg, #98cbe8 0%, #c6e2f2 44%, #dff0ec 76%, #eaf2e9 100%);
-        background-size: 180% 180%;
-        animation: bootSkyDrift 9s ease-in-out infinite alternate;
+        background: #c6e2f2;
         overflow: hidden;
       }
 
@@ -61,7 +59,9 @@
         align-items: center;
         justify-content: flex-end;
         padding: 24px 24px max(8vh, env(safe-area-inset-bottom) + 32px);
-        background: transparent;
+        background: linear-gradient(160deg, #98cbe8 0%, #c6e2f2 44%, #dff0ec 76%, #eaf2e9 100%);
+        background-size: 180% 180%;
+        animation: bootSkyDrift 9s ease-in-out infinite alternate;
         color: #1e293b;
         font-family: -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
         transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.36s ease;

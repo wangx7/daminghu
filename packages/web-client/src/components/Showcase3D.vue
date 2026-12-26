@@ -149,6 +149,9 @@ onMounted(() => {
     resizeObserver.observe(hostRef.value);
   }
 
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
   const start = performance.now();
   let lastNow = start;
   const tick = (now: number) => {
@@ -158,15 +161,15 @@ onMounted(() => {
     const dt = Math.min(0.1, Math.max(0, (now - lastNow) * 0.001));
     lastNow = now;
     const t = (now - start) * 0.001;
-    if (!dragging) rotY += dt * 0.55;
+    if (!dragging && !reducedMotion) rotY += dt * 0.55;
     if (avatarGroup) {
       avatarGroup.rotation.y = rotY;
-      avatarGroup.position.y = Math.sin(t * 2.4) * 0.05;
+      avatarGroup.position.y = reducedMotion ? 0 : Math.sin(t * 2.4) * 0.05;
     }
-    if (ringMesh) {
+    if (ringMesh && !reducedMotion) {
       ringMesh.rotation.z = t * 0.42;
     }
-    if (outerRingMesh) {
+    if (outerRingMesh && !reducedMotion) {
       outerRingMesh.rotation.z = -t * 0.28;
     }
     renderer.render(scene, camera);

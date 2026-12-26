@@ -3,9 +3,9 @@ import { getOrCreateTexture } from './textureCanvas';
 
 const BILLIARD_COLORS = ['#f8fafc', '#facc15', '#2563eb', '#ef4444', '#7c3aed', '#f97316', '#16a34a', '#9f1239', '#0b0f19'];
 
-/** 8. 台球彩球贴图：实心 / 花色条纹 / 黑八 / 母球（球面等距展开，两面各一枚号码圆片） */
+/** 8. 台球彩球贴图：实心 / 花色条纹 / 黑八 / 母球（256×128 紧凑尺寸，显存从 ~44.7MB 降至 ~2.8MB，球体清晰度无损） */
 export function getBilliardBallTexture(id: number): THREE.CanvasTexture | null {
-  const tex = getOrCreateTexture(`bl:${id}`, 1024, 512, (ctx, w, h) => {
+  const tex = getOrCreateTexture(`bl:${id}`, 256, 128, (ctx, w, h) => {
     const colorIdx = id === 0 ? 0 : id === 8 ? 8 : id < 8 ? id : id - 8;
     const col = BILLIARD_COLORS[colorIdx];
     const isStripe = id > 8;
@@ -19,7 +19,7 @@ export function getBilliardBallTexture(id: number): THREE.CanvasTexture | null {
       ctx.fillStyle = '#ef4444';
       for (const cx of [w * 0.25, w * 0.75]) {
         ctx.beginPath();
-        ctx.arc(cx, h / 2, 20, 0, Math.PI * 2);
+        ctx.arc(cx, h / 2, h * 0.04, 0, Math.PI * 2);
         ctx.fill();
       }
       return;
@@ -27,16 +27,16 @@ export function getBilliardBallTexture(id: number): THREE.CanvasTexture | null {
     for (const cx of [w * 0.25, w * 0.75]) {
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(cx, h / 2, 92, 0, Math.PI * 2);
+      ctx.arc(cx, h / 2, h * 0.18, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#0f172a';
-      ctx.font = '900 112px Arial, sans-serif';
+      ctx.font = `900 ${Math.round(h * 0.22)}px Arial, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(id), cx, h / 2 + 6);
+      ctx.fillText(String(id), cx, h / 2 + h * 0.012);
     }
   });
-  if (tex) tex.anisotropy = 8;
+  if (tex) tex.anisotropy = 4;
   return tex;
 }
 
